@@ -45,7 +45,7 @@ from app.services.certification_versions.tool_results import (
     CheckResult, CompletionResult, LessonResult, ModuleResult, ProgressResult,
     ProvisionResult, ReflectionResult, certification_result,
 )
-from app.services.kb_section_context import SECTION_NOTE, SectionIndex
+from app.services.kb_section_context import SECTION_NOTE, SectionIndex, section_from_chunk
 from app.services.page_locator import annotate_chunk_pages, cited_pages, format_page_range
 
 logger = logging.getLogger(__name__)
@@ -922,14 +922,15 @@ async def search_knowledge_base(
                 entry["url"] = src.url
             if src.source_reference:
                 entry["source_reference"] = src.source_reference
-            if isinstance(src.content, str) and src.content:
+            section = section_from_chunk(meta)
+            if section is None and isinstance(src.content, str) and src.content:
                 index = section_indexes.get(sid)
                 if index is None:
                     index = section_indexes[sid] = SectionIndex(src.content)
                 section = index.section_for(content)
-                if section:
-                    entry["section"] = section
-                    any_section = True
+            if section:
+                entry["section"] = section
+                any_section = True
         enriched.append(entry)
 
         # Several searches in one turn return some of the same chunks. Each

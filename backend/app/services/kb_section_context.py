@@ -207,6 +207,30 @@ class SectionIndex:
         return None
 
 
+def section_from_chunk(meta: Optional[dict]) -> Optional[str]:
+    """The section a chunk sits in, as recorded when it was cut.
+
+    Chunks cut by :mod:`app.services.kb_chunking` carry their heading path
+    ("§ 200.423 Alcoholic beverages.", "VII.A.1 Monitoring Project
+    Performance — Recipient Responsibilities"), so their label needs no
+    stored source text — which only web sources keep, so document sources
+    went unlabelled. None for a chunk cut before that (no
+    ``chunker_version``), and for a source with no headings, whose chunks
+    are keyed by the source itself; callers then fall back to
+    :meth:`SectionIndex.section_for`.
+    """
+    if not isinstance(meta, dict) or not meta.get("chunker_version"):
+        return None
+    key = meta.get("section_key")
+    if not isinstance(key, str) or not key or key.startswith("source:"):
+        return None
+    for field in ("heading_path", "section_title"):
+        value = meta.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 SECTION_NOTE = (
     "`section` is where the passage BEGINS in its source (parent section > "
     "section > exhibit or table). A passage with no heading of its own belongs "

@@ -96,7 +96,7 @@ from app.services.model_routing import (
     suggest_document_model,
 )
 from app.services.native_token_count import count_natively, native_count_for
-from app.services.kb_section_context import SectionIndex
+from app.services.kb_section_context import SectionIndex, section_from_chunk
 from app.services.page_locator import (
     annotate_chunk_pages,
     chunk_page_segments,
@@ -4433,8 +4433,10 @@ async def _render_kb_segment(
         # Where the snippet sits in its source: a snippet cut from the middle
         # of a section or table carries no heading of its own (support ticket:
         # a Standard Term of Award credited to the prior-approval exhibit).
-        index = section_indexes.get(meta.get("source_id") or "")
-        section = index.section_for(content) if index else None
+        section = section_from_chunk(meta)
+        if section is None:
+            index = section_indexes.get(meta.get("source_id") or "")
+            section = index.section_for(content) if index else None
         any_section = any_section or bool(section)
         section_line = f"_Section: {section}_\n" if section else ""
         snippet_blocks.append(f"\n**[S{ref}] Source: {label}**\n{section_line}{annotated}\n")
