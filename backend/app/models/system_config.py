@@ -222,6 +222,25 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
+    #   "kb_section_completion_enabled": bool (default False) — hand a KB
+    #       question the rest of every short section its passages come from
+    #       (kb_grounding.complete_sections). With it:
+    #       "kb_section_completion_max_chars" (a section at most this long is
+    #       completed; default 12000) and "kb_section_completion_turn_chars"
+    #       (what a turn gains at most; default 24000).
+    #   "kb_long_section_pick_enabled": bool (default False) — with section
+    #       completion on, a one-KB question also gets, from each section its
+    #       passages come from that is too long to complete, the chunks it
+    #       lacks that best match the question by BM25
+    #       (kb_grounding.pick_long_sections). With it:
+    #       "kb_long_section_pick_chunks" (per section; default 2) and
+    #       "kb_long_section_pick_turn_chars" (what a turn gains at most;
+    #       default 4000).
+    #   "kb_defined_term_pick_enabled": bool (default False) — with section
+    #       completion on, a question that names a term its base defines
+    #       ("Equipment means …") also gets the defining chunk when its
+    #       passages lack it (kb_grounding.pick_defined_terms). With it:
+    #       "kb_defined_term_pick_terms" (terms per turn; default 2).
     # Missing keys mean "use the default" so deployments never need a
     # migration to pick up new phases.
     chat_config: dict = {}

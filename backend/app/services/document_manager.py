@@ -1,5 +1,5 @@
 """Document Manager  - ChromaDB-backed document ingestion and semantic search for RAG."""
-from chromadb.api.types import Metadata, Where
+from chromadb.api.types import IncludeEnum, Metadata, Where
 from chromadb.types import InclusionExclusionOperator, LiteralValue
 
 
@@ -156,6 +156,13 @@ def get_chroma_client(persist_directory: str | None = None) -> chromadb.ClientAP
 #: Characters per chunk and overlap between neighbours, for every collection.
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
+
+#: Collection metadata naming the last write to a knowledge base's chunks.
+#: Every KB write below stamps a new one, so a process holding an index over
+#: the chunks (``kb_retrieval.index_for``) can tell any rewrite from none —
+#: one that keeps the chunk count, and a delete-then-add that writes the
+#: same ids, included.
+KB_REVISION_KEY = "kb_revision"
 
 
 def count_chunks(text: str) -> int:
@@ -674,6 +681,19 @@ class DocumentManager:
         except Exception:
             return None
 
+    def _stamp_kb_revision(self, collection: chromadb.Collection) -> None:
+        """Give a KB collection a new :data:`KB_REVISION_KEY` after its chunks
+        were written. Chroma's ``modify`` replaces a collection's metadata, so
+        the rest is carried over. A failed stamp is logged, not raised: the
+        chunks are written, and a reader still sees a changed count."""
+        try:
+            meta = collection.metadata
+            meta = dict(meta) if isinstance(meta, dict) else {}
+            meta[KB_REVISION_KEY] = uuid.uuid4().hex
+            collection.modify(metadata=meta)
+        except Exception as e:
+            logger.warning(f"Error stamping a revision on KB collection {getattr(collection, 'name', '?')}: {e}")
+
     def add_to_kb(
         self,
         kb_uuid: str,
@@ -741,7 +761,11 @@ class DocumentManager:
             metadatas.append(meta)
             embed_texts.append(f"{chunk.heading_path}\n{chunk.text}" if chunk.heading_path else chunk.text)
 
-        self._add_in_batches(collection, ids, documents, metadatas, embed_texts=embed_texts)
+        try:
+            self._add_in_batches(collection, ids, documents, metadatas, embed_texts=embed_texts)
+        finally:
+            # Also when a batch failed: the ones before it are in.
+            self._stamp_kb_revision(collection)
         return len(chunks)
 
     def query_kb(
@@ -846,6 +870,62 @@ class DocumentManager:
             })
         return output
 
+    def get_kb_chunks_by_ids(self, kb_uuid: str, ids: list[str]) -> list[dict[str, Any]]:
+        """KB chunks by id, in the order asked for; ids not in the store are
+        skipped. Chunk ids are ``{source}_chunk_{n}``, so this is how a caller
+        reads the chunks that follow one it retrieved — the rest of a section
+        whose heading closed that chunk. Same shape as :meth:`query_kb`, with
+        no score. A failed read returns ``[]``."""
+        collection = self.get_kb_collection_readonly(kb_uuid)
+        if collection is None or not ids:
+            return []
+        try:
+            results = collection.get(ids=list(ids), include=[IncludeEnum.documents, IncludeEnum.metadatas])
+        except Exception as e:
+            logger.debug("KB chunk read failed for kb=%s ids=%s: %s", kb_uuid, ids[:3], e)
+            return []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        found: dict[str, dict[str, Any]] = {}
+        for i, cid in enumerate(results.get("ids") or []):
+            found[cid] = {
+                "content": docs[i] if i < len(docs) else "",
+                "metadata": metas[i] if i < len(metas) else {},
+                "chunk_id": cid,
+                "score": None,
+                "similarity": None,
+            }
+        return [found[cid] for cid in ids if cid in found]
+
+    def get_kb_all_chunks(self, kb_uuid: str, limit: int = 50_000) -> list[dict[str, Any]]:
+        """Every chunk of a KB collection, in the store's order, with no
+        score — what a lexical index over the whole base is built from.
+        Returns ``[]`` for a base that was never ingested, a failed read, or
+        one larger than ``limit`` (an index over it would not be worth the
+        memory)."""
+        collection = self.get_kb_collection_readonly(kb_uuid)
+        if collection is None:
+            return []
+        try:
+            if collection.count() > limit:
+                return []
+            results = collection.get(include=[IncludeEnum.documents, IncludeEnum.metadatas])
+        except Exception as e:
+            logger.debug("KB full read failed for kb=%s: %s", kb_uuid, e)
+            return []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        return [
+            {
+                "content": docs[i] if i < len(docs) else "",
+                "metadata": metas[i] if i < len(metas) else {},
+                "chunk_id": cid,
+                "score": None,
+                "similarity": None,
+            }
+            for i, cid in enumerate(results.get("ids") or [])
+        ]
+
     def delete_kb_collection(self, kb_uuid: str) -> None:
         """Drop an entire KB collection. No-op if the collection never existed."""
         collection_name = f"kb_{kb_uuid}"
@@ -870,10 +950,11 @@ class DocumentManager:
         try:
             collection = self.get_kb_collection(kb_uuid)
             collection.delete(where={"source_id": source_id})
-            return True
         except Exception as e:
             logger.error(f"Error deleting KB source {source_id}: {e}")
             return False
+        self._stamp_kb_revision(collection)
+        return True
 
     def replace_kb_source(
         self,
@@ -913,6 +994,9 @@ class DocumentManager:
             except Exception as cleanup_error:
                 logger.error(f"Error cleaning up partial chunks for KB source {source_id}: {cleanup_error}")
             raise
+        finally:
+            # After the old chunks (or the partial new ones) are gone.
+            self._stamp_kb_revision(collection)
         return count
 
     def rename_kb_source(self, kb_uuid: str, source_id: str, new_name: str) -> None:
@@ -939,3 +1023,5 @@ class DocumentManager:
             collection.update(ids=ids, metadatas=updated)
         except Exception as e:
             logger.error(f"Error updating KB source {source_id} metadata: {e}")
+            return
+        self._stamp_kb_revision(collection)

@@ -3543,6 +3543,12 @@ def _recent_turns(
     return turns[-max_turns:]
 
 
+def _previous_question(recent: list[tuple[str, str]]) -> Optional[str]:
+    """The last user turn of ``recent`` (:func:`_recent_turns`): the question
+    a follow-up follows."""
+    return next((text for role, text in reversed(recent) if role == "user" and text.strip()), None)
+
+
 _MANIFEST_MAX_ENTRIES = 60
 _MANIFEST_MAX_CHARS = 3000
 
@@ -4025,6 +4031,17 @@ def _rank_pinned_chunks(chunks: list[dict], pattern: re.Pattern) -> list[dict]:
 async def _retrieve_pinned_chunks(
     kb_uuid: str, terms: list[str], limit_per_ref: int = 6,
 ) -> list[dict]:
+    """Chat's pin lookup; see :func:`retrieve_pinned_chunks_sync`."""
+    from app.services.document_manager import get_document_manager
+
+    return await asyncio.to_thread(
+        retrieve_pinned_chunks_sync, get_document_manager(), kb_uuid, terms, limit_per_ref,
+    )
+
+
+def retrieve_pinned_chunks_sync(
+    dm: Any, kb_uuid: str, terms: list[str], limit_per_ref: int = 6,
+) -> list[dict]:
     """Lexically fetch chunks that literally contain each pin term.
 
     A candidate pool comes from ChromaDB's substring filter (which would also
@@ -4035,10 +4052,10 @@ async def _retrieve_pinned_chunks(
 
     ``$contains`` is case-sensitive, so a multi-word phrase is also looked up
     in the capitalisations a heading or a title would actually use.
-    """
-    from app.services.document_manager import get_document_manager
 
-    dm = get_document_manager()
+    Sync, so precise retrieval (kb_grounding._pinned_hits) pins the same way
+    from a worker thread; chat runs it through ``_retrieve_pinned_chunks``.
+    """
     out: list[dict] = []
     seen: set = set()
     for term in terms:
@@ -4054,9 +4071,7 @@ async def _retrieve_pinned_chunks(
         candidates: list[dict] = []
         pooled: set = set()
         for variant in dict.fromkeys(variants):
-            for r in await asyncio.to_thread(
-                dm.get_kb_chunks_containing, kb_uuid, variant, _PIN_FETCH_POOL,
-            ):
+            for r in dm.get_kb_chunks_containing(kb_uuid, variant, _PIN_FETCH_POOL):
                 cid = r.get("chunk_id")
                 if cid is not None and cid in pooled:
                     continue
@@ -4212,6 +4227,9 @@ async def _build_multi_kb_segment(
     """
     if not kbs:
         return None, []
+    # The section the chat model names from the bases' table of contents is
+    # asked for, both ways at once, while they are searched (kb_sections).
+    picking = _SectionPicks(kbs, message, model_name, history)
     if len(kbs) == 1:
         # One KB reads exactly as it always has: naming it on every snippet
         # and citation would relabel every existing chat, where there is no
@@ -4223,9 +4241,14 @@ async def _build_multi_kb_segment(
             manifest=(manifests or {}).get(kb_uuid), history=history,
         )
         if not results:
+            picking.cancel()
             return None, []
         for r in results:
             r["kb_uuid"] = kb_uuid
+        results = await _with_section(await _with_adjacent(results), picking, message)
+        # The long-section pick was measured on one-KB turns only, so only
+        # they hand over the question it scores against.
+        results = await _with_complete_sections(results, message, history)
         return await _render_kb_segment(results, message, user_id=user_id)
 
     pools = await asyncio.gather(*[
@@ -4251,6 +4274,8 @@ async def _build_multi_kb_segment(
         failed_kbs.extend(failed)
 
     merged = _round_robin_merge(tagged)[:MULTI_KB_SNIPPET_BUDGET]
+    if not merged:
+        picking.cancel()
     if failed and not merged:
         raise KBRetrievalFailed(
             f"retrieval failed for {len(failed)} of {len(kbs)} knowledge bases "
@@ -4261,7 +4286,172 @@ async def _build_multi_kb_segment(
             "KB query returned no results across %d knowledge bases", len(kbs),
         )
         return None, []
+    merged = await _with_section(await _with_adjacent(merged), picking, message, titles=dict(kbs))
+    merged = await _with_complete_sections(merged)
     return await _render_kb_segment(merged, message, user_id=user_id)
+
+
+class _SectionPicks:
+    """The turn's section pick, asked for twice at once: at the model's
+    default reasoning effort, which names the governing section more often,
+    and at a low one (kb_sections.FAST_EFFORT), which answers in about half
+    the time. Once the bases have been searched the turn takes the first if
+    it is back, and otherwise whichever of the two next names a section."""
+
+    def __init__(self, kbs: list[tuple[str, str]], message: str, model_name: str,
+                 history: Optional[list[ModelMessage]] = None) -> None:
+        from app.services import kb_sections
+
+        self.full = asyncio.ensure_future(_pick_section(kbs, message, model_name, history))
+        self.fast = asyncio.ensure_future(
+            _pick_section(kbs, message, model_name, history, effort=kb_sections.FAST_EFFORT))
+
+    def cancel(self) -> None:
+        self.full.cancel()
+        self.fast.cancel()
+
+    async def result(self) -> Optional[tuple[str, str]]:
+        pending = {self.full, self.fast}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            # The default pick first when both are back.
+            for task in sorted(done, key=lambda t: t is not self.full):
+                if not task.cancelled() and task.result() is not None:
+                    for other in pending:
+                        other.cancel()
+                    return task.result()
+        return None
+
+
+async def _pick_section(
+    kbs: list[tuple[str, str]],
+    message: str,
+    model_name: str,
+    history: Optional[list[ModelMessage]] = None,
+    effort: Optional[str] = None,
+) -> Optional[tuple[str, str]]:
+    """(kb_uuid, section key) of the section the chat model names first from
+    the table of contents of the turn's bases (kb_sections.pick) at reasoning
+    ``effort``, with the question a follow-up follows; None when precise
+    retrieval cannot run here or the model names none."""
+    from app.services import kb_retrieval, kb_sections
+    from app.services.document_manager import get_document_manager
+    from app.services.kb_validation_service import _ensure_system_config_loaded
+
+    if not kb_retrieval.enabled():
+        return None
+    try:
+        # A task of its own, started before retrieval loads the config the
+        # model is built from: it loads it into its own context.
+        await _ensure_system_config_loaded()
+        dm = get_document_manager()
+        indexes = await asyncio.gather(*[asyncio.to_thread(kb_retrieval.index_for, dm, kb_uuid) for kb_uuid, _ in kbs])
+        previous = None
+        if history and _looks_anaphoric(message):
+            previous = _previous_question(_recent_turns(history))
+        bases = [(kb_uuid, title, index) for (kb_uuid, title), index in zip(kbs, indexes) if index is not None]
+        return await kb_sections.pick(bases, message, previous, model_name, effort=effort)
+    except Exception as e:  # noqa: BLE001 — the turn goes on without it
+        logger.warning("KB section pick failed: %s", e)
+        return None
+
+
+async def _with_section(
+    results: list[dict],
+    picking: _SectionPicks,
+    message: str,
+    titles: Optional[dict[str, str]] = None,
+) -> list[dict]:
+    """The turn's snippets with the best chunks of the section the chat model
+    named (kb_grounding.with_section), added after every cap; the snippets as
+    they are when it named none or one they already hold. ``titles`` labels
+    them in a multi-KB turn."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+
+    try:
+        picked = await picking.result()
+        if picked is None:
+            return results
+        return await asyncio.to_thread(
+            kb_grounding.with_section, get_document_manager(), results, picked, message,
+            kb_title=(titles or {}).get(picked[0]),
+        )
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("Picked KB section not added: %s", e)
+        return results
+
+
+async def _with_adjacent(results: list[dict]) -> list[dict]:
+    """The turn's snippets with the chunks either side of each base's best
+    passages (kb_grounding.with_adjacent), added after every cap: the rest
+    of a rule cut across chunks is what they hold."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+
+    try:
+        return await asyncio.to_thread(kb_grounding.with_adjacent, get_document_manager(), results)
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("Adjacent KB chunks not added: %s", e)
+        return results
+
+
+async def _with_complete_sections(
+    results: list[dict], message: str = "", history: Optional[list[ModelMessage]] = None,
+) -> list[dict]:
+    """The turn's snippets with the rest of each short section they come
+    from (kb_grounding.complete_sections), added after every cap, when
+    ``chat_config.kb_section_completion_enabled`` is on; the snippets as
+    they are otherwise. Given the turn's ``message`` (and ``history``), and
+    with ``chat_config.kb_long_section_pick_enabled`` on as well, each
+    section too long to complete adds its chunks that best match the
+    question (kb_grounding.pick_long_sections); with
+    ``chat_config.kb_defined_term_pick_enabled`` on, a term the question
+    names that the base defines adds its definition
+    (kb_grounding.pick_defined_terms)."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+    from app.services.kb_validation_service import _active_system_config_doc
+
+    try:
+        doc = _active_system_config_doc.get()
+        cfg = kb_grounding.section_completion(doc)
+        if not cfg or not results:
+            return results
+        dm = get_document_manager()
+        results = await asyncio.to_thread(
+            kb_grounding.complete_sections, dm, results,
+            max_chars=cfg["max_chars"], turn_chars=cfg["turn_chars"],
+        )
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("KB sections not completed: %s", e)
+        return results
+    if not (message or "").strip():
+        return results
+    try:
+        previous = _previous_question(_recent_turns(history or []))
+    except Exception as e:  # noqa: BLE001 — the question alone still scores
+        logger.warning("KB picks score the question without the one before: %s", e)
+        previous = None
+    query = f"{message} {previous or ''}".strip()
+    try:
+        pick = kb_grounding.long_section_pick(doc)
+        if pick:
+            results = await asyncio.to_thread(
+                kb_grounding.pick_long_sections, dm, results, query,
+                max_chars=cfg["max_chars"], per_section=pick["per_section"], turn_chars=pick["turn_chars"],
+            )
+    except Exception as e:  # noqa: BLE001 — the completed snippets stand without them
+        logger.warning("KB long sections not picked from: %s", e)
+    try:
+        defined = kb_grounding.defined_term_pick(doc)
+        if defined:
+            results = await asyncio.to_thread(
+                kb_grounding.pick_defined_terms, dm, results, query, terms=defined["terms"],
+            )
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("KB defined terms not added: %s", e)
+    return results
 
 
 async def _retrieve_kb_results(
@@ -4279,6 +4469,7 @@ async def _retrieve_kb_results(
         annotate_amendments,
         condense_retrieval_query,
         load_amendment_links,
+        resolve_kb_rag_config,
         retrieve_amendment_chunks,
         retrieve_kb_chunks,
     )
@@ -4293,6 +4484,7 @@ async def _retrieve_kb_results(
     # search query using recent turns; the raw message still drives the answer
     # prompt and rerank scoring.
     retrieval_query: Optional[str] = None
+    previous_question: Optional[str] = None
     if history and _looks_anaphoric(message):
         recent = _recent_turns(history)
         if recent:
@@ -4300,6 +4492,7 @@ async def _retrieve_kb_results(
                 message, recent, model_name,
             )
             retrieval_query = _keep_own_terms(message, retrieval_query)
+            previous_question = _previous_question(recent)
 
     # Honour the KB's tuned retrieval knobs (k, min_similarity, query
     # rewriting, rerank). cfg.model / prompt_variant / answer_temperature
@@ -4313,7 +4506,46 @@ async def _retrieve_kb_results(
     # fairly represented before the top-k trim. Skipped for anaphoric turns
     # (single condensed intent) and single-question turns (unchanged path).
     sub_questions = _split_questions(message) if retrieval_query is None else []
-    if sub_questions:
+
+    # Precise retrieval: the sections a question names, literal identifiers,
+    # and hybrid candidates reranked by a cross-encoder and kept only above
+    # its relevance cut, so a question the base cannot answer hands over
+    # nothing rather than the nearest text (kb_grounding). It has its own
+    # section and identifier lanes, so chat's pins are not added on top. None
+    # when it cannot run here (store, reranker or setting): the tuned vector
+    # pipeline below stands.
+    from app.services import kb_grounding, kb_retrieval
+    from app.services.document_manager import get_document_manager
+
+    rag_cfg = await resolve_kb_rag_config(kb_uuid)
+    asked_queries = sub_questions or [retrieval_query or message]
+    precise_queries = list(asked_queries)
+    # A follow-up is also searched with the question it follows, the second
+    # pool after the condensed one. The condensed query is one model call's
+    # reading of the conversation and differs from call to call; the earlier
+    # question's passages are what the answer being followed up rests on,
+    # and often hold the rule the follow-up turns on (a second extension
+    # after "the one-time extension"). On the KB accuracy eval's development
+    # follow-ups this raised answer recall from 0.74 to 0.82 and the
+    # governing context reached from 0.56 to 0.73, and the same follow-up
+    # retrieved the same answer text from run to run more often.
+    if previous_question and previous_question not in precise_queries:
+        precise_queries = precise_queries + [previous_question]
+    precise_pools: list = []
+    if kb_retrieval.enabled():
+        dm = get_document_manager()
+        precise_pools = await asyncio.gather(*[
+            asyncio.to_thread(
+                kb_grounding.chat_pool, dm, kb_uuid, q, k=rag_cfg.k, floor=rag_cfg.min_similarity,
+            )
+            for q in precise_queries
+        ])
+    precise = bool(precise_pools) and all(pool is not None for pool in precise_pools)
+
+    pinned_results: list[dict] = []
+    if precise:
+        kb_results = kb_grounding.merge_pools([precise_pools], rag_cfg.k)
+    elif sub_questions:
         pools = await asyncio.gather(*[
             retrieve_kb_chunks(
                 kb_uuid, q, model_name, per_step_timeout=6.0,
@@ -4336,8 +4568,7 @@ async def _retrieve_kb_results(
     # them — and near-identical documents that differ only by an identifier are
     # not separable at all. Fetch those chunks lexically and pin them into the
     # final slots.
-    pinned_results: list[dict] = []
-    pin_terms = _extract_pin_terms(message)
+    pin_terms = _extract_pin_terms(message) if not precise else []
     if pin_terms:
         pinned_results = await _retrieve_pinned_chunks(kb_uuid, pin_terms)
 
@@ -4355,6 +4586,12 @@ async def _retrieve_kb_results(
             per_step_timeout=6.0,
             retrieval_query=retrieval_query,
         )
+        if precise:
+            # The named file's nearest text, held to the same relevance cut.
+            named_cut = await asyncio.to_thread(
+                kb_grounding.precise_cut, dm, kb_uuid, retrieval_query or message, named_results,
+            )
+            named_results = named_cut or []
 
     general_results = kb_results
     kb_results = _compose_kb_results(
@@ -4370,6 +4607,13 @@ async def _retrieve_kb_results(
         kb_uuid, kb_results, retrieval_query or message, links,
         min_similarity=rag_cfg.min_similarity,
     )
+    if amendment_results and precise:
+        # An amended passage keeps its "amended by" mark either way; the
+        # amendment's own text is shown only where it is about the question.
+        amendment_cut = await asyncio.to_thread(
+            kb_grounding.precise_cut, dm, kb_uuid, retrieval_query or message, amendment_results,
+        )
+        amendment_results = amendment_cut or []
     if amendment_results:
         kb_results = _compose_kb_results(
             general_results, named_results + amendment_results, rag_cfg.k,
@@ -4378,6 +4622,16 @@ async def _retrieve_kb_results(
     kb_results = annotate_amendments(kb_results, links)
     if not kb_results:
         logger.warning("KB query returned no results for kb_uuid=%s", kb_uuid)
+        return kb_results
+    # A chunk holding only items of a list ("(5) The transfer of funds
+    # budgeted for participant support costs …") is read with the sentence
+    # that says what the list is ("… must request prior written approval …
+    # for the following"): without it, an answer once read the prior-approval
+    # list as things allowed without approval. Precise retrieval sets it on
+    # its own pool; this covers the other lanes and the vector pipeline.
+    from app.services.kb_lead_in import attach_lead_ins
+
+    await asyncio.to_thread(attach_lead_ins, get_document_manager, kb_uuid, kb_results)
     return kb_results
 
 
@@ -4395,6 +4649,7 @@ async def _render_kb_segment(
     if not kb_results:
         return None, []
 
+    from app.services.kb_lead_in import with_lead_in
     from app.services.kb_validation_service import AMENDMENT_INSTRUCTION, amendment_label
 
     kb_sources: list[dict] = []
@@ -4439,7 +4694,11 @@ async def _render_kb_segment(
             section = index.section_for(content) if index else None
         any_section = any_section or bool(section)
         section_line = f"_Section: {section}_\n" if section else ""
-        snippet_blocks.append(f"\n**[S{ref}] Source: {label}**\n{section_line}{annotated}\n")
+        # A chunk holding only items of a list is read under the sentence
+        # that says what the list is (kb_lead_in).
+        snippet_blocks.append(
+            f"\n**[S{ref}] Source: {label}**\n{section_line}{with_lead_in(annotated, r.get('lead_in'))}\n"
+        )
         kb_sources.append({
             "ref": ref,
             # What [S{ref}] reads as in the answer the user sees and the one
