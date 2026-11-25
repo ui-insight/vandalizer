@@ -86,6 +86,11 @@ class ChatMessage(Document):
     # shares almost none of the words the answer attributes to it. Chat shows
     # them under the answer.
     unsupported_citations: Optional[list[str]] = None
+    # Each cited claim of a KB answer checked against the passage it cites
+    # (see chat_claim_check): ``{version, claims: [{claim, citations, status,
+    # reason, quote?}], summary}``. The UI marks a chip whose claim the
+    # passage does not state.
+    claim_checks: Optional[dict] = None
     # A KB answer checked against every passage the model saw, and repaired
     # where both checkers found a sentence contradicted or a point left out
     # (see chat_answer_repair): ``{version, outcome, sentences, checks,
@@ -153,6 +158,8 @@ class ChatMessage(Document):
             d["interruption"] = self.interruption
         if self.unsupported_citations:
             d["unsupported_citations"] = self.unsupported_citations
+        if self.claim_checks:
+            d["claim_checks"] = self.claim_checks
         if self.answer_check:
             d["answer_check"] = self.answer_check
         if self.page_citations:
@@ -419,6 +426,7 @@ class ChatConversation(Document):
         interruption: Optional[str] = None,
         calculated_figures: Optional[list[dict]] = None,
         unsupported_citations: Optional[list[str]] = None,
+        claim_checks: Optional[dict] = None,
         answer_check: Optional[dict] = None,
         page_citations: Optional[dict] = None,
         kb_citation_attach: Optional[dict] = None,
@@ -441,6 +449,7 @@ class ChatConversation(Document):
             silence_inferences=silence_inferences or None,
             interruption=interruption or None,
             unsupported_citations=unsupported_citations or None,
+            claim_checks=claim_checks or None,
             answer_check=answer_check or None,
             page_citations=page_citations or None,
             kb_citation_attach=kb_citation_attach or None,

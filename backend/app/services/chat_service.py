@@ -3107,14 +3107,12 @@ async def chat_stream(
                                 # Tools embed a "quality" key in their return dict;
                                 # we strip it here so it goes to the frontend but
                                 # NOT back into the LLM context.
-                                quality = None
                                 result_content = (
                                     _retry_as_error(tool_event.result)
                                     if isinstance(tool_event.result, RetryPromptPart)
                                     else tool_event.result.content
                                 )
-                                if isinstance(result_content, dict) and "quality" in result_content:
-                                    quality = result_content.pop("quality")
+                                quality, cited_sources = _pop_ui_sidecars(result_content)
                                 # Also check the deps annotations dict (future-proof)
                                 if quality is None and deps and tool_event.tool_call_id in deps.quality_annotations:
                                     quality = deps.quality_annotations.pop(tool_event.tool_call_id)
@@ -3126,6 +3124,8 @@ async def chat_stream(
                                     "content": result_content,
                                     "quality": quality,
                                 }
+                                if cited_sources:
+                                    result_data["sources"] = cited_sources
                                 streamed_tool_results.append(result_data)
                                 streamed_segments.append({"kind": "tool_result", "result": result_data})
                                 yield json.dumps({"kind": "tool_result", **result_data}) + "\n"
@@ -3477,6 +3477,20 @@ async def chat_stream(
                     streamed_tool_results, previous_messages,
                     kbs_attached=bool(active_kbs),
                 )
+                # Each cited claim, checked against the passage it cites: a
+                # claim can share every word with its passage and still say
+                # something else ("must" for "should", a prior-approval item
+                # read as allowed). The answer is already on screen; the UI
+                # marks the chips when this arrives.
+                claim_checks = await _check_cited_claims(
+                    assistant_message, message, streamed_citations, model_name, sys_config_doc,
+                )
+                if claim_checks:
+                    yield json.dumps({
+                        "kind": "claim_checks",
+                        "content": "",
+                        "claim_checks": claim_checks,
+                    }) + "\n"
                 # The checklist says how many of this reply's approval cards
                 # are still waiting, so it never reads "All steps completed"
                 # while nothing has been saved yet.
@@ -3504,6 +3518,7 @@ async def chat_stream(
                     unsupported_citations=miscited or None,
                     unconfirmed_web_facts=unconfirmed_web or None,
                     calculated_figures=calculated_figures or None,
+                    claim_checks=claim_checks,
                     answer_check=answer_check,
                     page_citations=page_citations,
                     kb_citation_attach=kb_citation_attach,
@@ -5281,6 +5296,51 @@ def _repair_page_citations(
         return answer, None
 
 
+def _pop_ui_sidecars(result_content: object) -> tuple[Optional[dict], Optional[list]]:
+    """The keys a tool's result carries for the UI alone — ``quality`` and a
+    workflow output's ``cited_sources`` — popped off it in place. The result
+    is the same object the next model request sends, so the model never reads
+    them (the passages a workflow cites can run to 60,000 characters)."""
+    if not isinstance(result_content, dict):
+        return None, None
+    return result_content.pop("quality", None), result_content.pop("cited_sources", None)
+
+
+CLAIM_CHECK_ENV = "CHAT_CLAIM_CHECK"
+
+
+async def _check_cited_claims(
+    answer: str,
+    question: str,
+    citations: list[dict],
+    model_name: str,
+    system_config_doc: Optional[dict],
+) -> Optional[dict]:
+    """Every claim of ``answer`` that cites a knowledge-base passage,
+    checked against it (``chat_claim_check``); None when none does, or
+    when the deployment turns the check off (``CHAT_CLAIM_CHECK=off``).
+    Never raises: a turn's answer must not depend on it."""
+    import os
+
+    if os.environ.get(CLAIM_CHECK_ENV, "on").strip().lower() in ("0", "off", "false", "no"):
+        return None
+    # Only passages carry their text; a chip derived from an attached
+    # document's page does not, and stays out (kept as {} so ``cites``
+    # still indexes the stored citations).
+    sources = [c if c.get("label") and c.get("content") else {} for c in citations or []]
+    if not any(sources):
+        return None
+    from app.services import chat_claim_check
+
+    try:
+        return await chat_claim_check.check_claims(
+            answer, sources, question, chat_claim_check.model_ask(model_name, system_config_doc),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Chat claim check failed: %s", e)
+        return None
+
+
 async def _repair_answer(
     answer: str,
     question: str,
@@ -6215,6 +6275,7 @@ async def _finalize(
     unsupported_citations: Optional[list[str]] = None,
     unconfirmed_web_facts: Optional[list[str]] = None,
     calculated_figures: Optional[list[dict]] = None,
+    claim_checks: Optional[dict] = None,
     answer_check: Optional[dict] = None,
     page_citations: Optional[dict] = None,
     kb_citation_attach: Optional[dict] = None,
@@ -6234,6 +6295,7 @@ async def _finalize(
         silence_inferences=silence_inferences,
         unsupported_citations=unsupported_citations,
         unconfirmed_web_facts=unconfirmed_web_facts,
+        claim_checks=claim_checks,
         answer_check=answer_check,
         page_citations=page_citations,
         kb_citation_attach=kb_citation_attach,

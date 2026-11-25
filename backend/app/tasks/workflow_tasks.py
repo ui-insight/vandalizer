@@ -56,6 +56,44 @@ def _wants_selected_document(task_data: dict) -> bool:
     return task_data.get("input_source") == "select_document"
 
 
+def _task_kb_uuids(task_name: str, task_data: dict) -> list[str]:
+    """Every knowledge base a task will query (the same list the access
+    checks read, see ``step_knowledge_access.task_kb_uuids``)."""
+    from app.services.step_knowledge_access import task_kb_uuids
+
+    return task_kb_uuids(task_name, task_data)
+
+
+def _preload_kb_meta(db: Database[dict], task_name: str, task_data: dict) -> None:
+    """Attach ``_kb_meta`` — title, tuned retrieval settings and existence —
+    for every knowledge base the task queries, the way document texts are
+    pre-loaded. Retrieval (kb_grounding.py) then needs no database of its
+    own, and a base that no longer exists fails the step by name instead of
+    silently querying an empty collection."""
+    uuids = _task_kb_uuids(task_name, task_data)
+    if not uuids:
+        return
+    meta: dict[str, dict] = {}
+    try:
+        rows = db.knowledge_bases.find(
+            {"uuid": {"$in": uuids}},
+            {"uuid": 1, "title": 1, "rag_config_override": 1},
+        )
+        for row in rows:
+            override = row.get("rag_config_override")
+            meta[row["uuid"]] = {
+                "title": row.get("title"),
+                "rag_config_override": override if isinstance(override, dict) else None,
+                "exists": True,
+            }
+    except Exception as e:  # noqa: BLE001 — metadata is a nicety; retrieval still runs
+        logger.warning("Could not pre-load knowledge base metadata: %s", e)
+        return
+    for uuid in uuids:
+        meta.setdefault(uuid, {"title": None, "rag_config_override": None, "exists": False})
+    task_data["_kb_meta"] = meta
+
+
 def _resolve_saved_prompt_formatter(db: Database[dict], task_name: str | None, task_data: dict) -> None:
     """Resolve a linked saved Prompt/Formatter into the inline body in-place.
 
@@ -396,6 +434,8 @@ def build_steps_data(db: Database[dict], workflow_doc: dict, workflow_id: str, t
                 if (task_data.get("template_document_uuid") or "").strip() in denied_fixed:
                     raise FixedDocumentsDenied(len(denied_fixed))
                 _preload_form_filler_template(db, task_data)
+
+            _preload_kb_meta(db, task_doc.get("name", ""), task_data)
 
             tasks.append({"name": task_doc.get("name", ""), "data": task_data})
 
@@ -1604,11 +1644,14 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
     # Aggregate citations from every step that produced retrieved_sources so
     # the frontend can render them next to the workflow output without
     # walking the steps_output dict itself.
-    retrieved_sources: list[dict] = []
-    for step in data or []:
-        sources = step.get("retrieved_sources") if isinstance(step, dict) else None
-        if isinstance(sources, list):
-            retrieved_sources.extend(sources)
+    # A step that keeps its input's citations carries the same passages
+    # forward, so the lists are merged rather than concatenated: one chip per
+    # passage, numbered once.
+    from app.services.kb_grounding import merge_sources
+
+    retrieved_sources: list[dict] = merge_sources(
+        *[step.get("retrieved_sources") for step in (data or []) if isinstance(step, dict)]
+    )
 
     # Save final result. The status guard matters: cancellation flips the row to
     # "canceled" out-of-band, and a step already in flight keeps running until
@@ -1631,6 +1674,14 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
         fresh_artifact_result = db.workflow_result.find_one({"_id": ObjectId(workflow_result_id)})
         if fresh_artifact_result and fresh_artifact_result.get("status") == "completed" and not fresh_artifact_result.get("is_passive"):
             deliver_workflow_artifact(db, fresh_artifact_result, _activity_owner(db, activity_id) or workflow_doc["user_id"])
+
+    # Where each statement came from is traced afterwards, from the saved
+    # output, into its own field: it never delays or touches the result.
+    from app.tasks.sourcing_tasks import queue_run_sourcing, run_document_uuids
+
+    queue_run_sourcing(
+        db, workflow_result_id, run_document_uuids(workflow_doc, trigger_step_data, steps_data),
+    )
 
     # Everything below runs *after* execute() returned, and sits outside the
     # try — so an AutoReconnect on the $inc, or a Redis blip on the
@@ -1823,6 +1874,8 @@ def execute_task_step_test(self: Task, task_name: str, task_data: dict, doc_uuid
     if task_name == "FormFiller":
         _preload_form_filler_template(db, task_data)
 
+    _preload_kb_meta(db, task_name, task_data)
+
     # Resolve a linked saved Prompt/Formatter so Test Step uses the live body.
     _resolve_saved_prompt_formatter(db, task_name, task_data)
 
@@ -1887,8 +1940,17 @@ def execute_task_step_test(self: Task, task_name: str, task_data: dict, doc_uuid
     for i in range(1, len(nodes)):
         engine.connect(nodes[i - 1], nodes[i])
 
+    # Each step's full output, as a run writes it to steps_output: the step
+    # summaries execute() returns leave out where values came from.
+    step_outputs: list[dict] = []
+
+    def capture_step_output(update: dict) -> None:
+        step_outputs.extend(
+            v for k, v in update.items() if k.startswith("steps_output.") and isinstance(v, dict)
+        )
+
     try:
-        final_output, steps = engine.execute()
+        final_output, steps = engine.execute(workflow_result_updater=capture_step_output)
     except WorkflowStepError as e:
         # Deterministic config/user error (blocked URL, HTTP failure, bad
         # headers…). Return a structured failure instead of raising: the task
@@ -1910,8 +1972,42 @@ def execute_task_step_test(self: Task, task_name: str, task_data: dict, doc_uuid
         s["warning"] for s in steps
         if isinstance(s, dict) and isinstance(s.get("warning"), str) and s["warning"]
     ]
-    if warnings:
-        return {"step_test_warning": " | ".join(warnings), "output": final_output}
+    # Citations from a Knowledge Base Query or a grounded task: the editor
+    # shows them under the test output, so an author can see which passages
+    # a retrieval query actually pulled before running the whole workflow.
+    from app.services.kb_grounding import merge_sources
+
+    sources = merge_sources(*[s.get("retrieved_sources") for s in steps if isinstance(s, dict)])
+    # Where each value came from in the documents — a Form Filler's per-field
+    # table and an Extraction's traced passages — so the test shows the same
+    # document chips the run view does. The tested task is the last step.
+    tested = step_outputs[-1] if step_outputs else {}
+    traced = {
+        key: tested[key] for key in ("fill_report", "field_sources")
+        if isinstance(tested.get(key), list) and tested[key]
+    }
+    if "field_sources" in traced:
+        # The values the sources are index-aligned with: the test's output
+        # is the formatted display text ("### Result 1 …").
+        traced["field_values"] = tested.get("output")
+    # Where each statement in the output came from is traced by a separate
+    # task the editor polls, so the test result is never held up by it.
+    from app.tasks.sourcing_tasks import queue_test_sourcing
+
+    selected = task_data.get("selected_document_uuid") if _wants_selected_document(task_data) else None
+    sourcing_task_id = queue_test_sourcing(
+        final_output, list(doc_uuids or []) + ([selected] if selected else []), sources,
+        task_data.get("model"), task_data.get("user_id"),
+    )
+    if warnings or sources or traced or sourcing_task_id:
+        payload: dict = {"output": final_output, **traced}
+        if warnings:
+            payload["step_test_warning"] = " | ".join(warnings)
+        if sources:
+            payload["retrieved_sources"] = sources
+        if sourcing_task_id:
+            payload["sourcing_task_id"] = sourcing_task_id
+        return payload
     return final_output
 
 
@@ -2231,6 +2327,12 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             "final_output": {"output": final_output, "data": data},
             "retrieved_sources": retrieved_sources,
         }},
+    )
+
+    from app.tasks.sourcing_tasks import queue_run_sourcing, run_document_uuids
+
+    queue_run_sourcing(
+        db, workflow_result_id, run_document_uuids(workflow_doc, trigger_data, steps_data),
     )
 
     # Same claim the non-approval path makes, for the same reason: this task

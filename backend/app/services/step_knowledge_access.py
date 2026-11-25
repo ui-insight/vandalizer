@@ -1,8 +1,10 @@
 """Who may have a workflow step query a knowledge base.
 
-A Knowledge Base Query step names a knowledge base in its settings
-(``kb_uuid``) and the run searches it. That follows the same two rules as a
-document in a workflow's setup (see ``fixed_document_access``):
+A Knowledge Base Query step names the knowledge bases it searches in its
+settings (``knowledge_bases``, or the single ``kb_uuid`` of older steps), and
+any groundable task can name its own (``kb_grounding``); the run searches
+them. That follows the same two rules as a document in a workflow's setup
+(see ``fixed_document_access``):
 
 * **Saving**: a step can only be pointed at a knowledge base its author can
   open.
@@ -53,22 +55,48 @@ def task_kb_uuid(task_name: str | None, task_data: dict | None) -> str | None:
     return uuid or None
 
 
+def task_kb_uuids(task_name: str | None, task_data: dict | None) -> list[str]:
+    """Every knowledge base a task will query: a Knowledge Base Query step's
+    list and its single ``kb_uuid`` (the editor mirrors the first base there),
+    and the bases any task is grounded in (``kb_grounding``)."""
+    if not isinstance(task_data, dict):
+        return []
+    from app.services.kb_grounding import _as_str_list, grounding_targets
+
+    uuids: list[str] = []
+    if task_name == KB_TASK_NAME:
+        uuids.extend(_as_str_list(task_data.get("knowledge_bases")))
+        uuids.extend(_as_str_list(task_data.get("kb_uuid")))
+    uuids.extend(t.kb_uuid for t in grounding_targets(task_data.get("kb_grounding")))
+    return list(dict.fromkeys(u.strip() for u in uuids if isinstance(u, str) and u.strip()))
+
+
+def _queried_after_import(task_name: str | None, task_data: dict) -> list[str]:
+    """``task_kb_uuids`` for a task of an export file. Where the file carries
+    the original knowledge bases' details beside their ids, importing binds
+    the task to matching local bases the importer can see, or clears the ids
+    for them to choose — so those ids are never queried."""
+    data = dict(task_data)
+    if data.get("_embedded_knowledge_base") or data.get("_embedded_knowledge_bases"):
+        data.pop("kb_uuid", None)
+        data.pop("knowledge_bases", None)
+    grounding = data.get("kb_grounding")
+    if isinstance(grounding, dict) and grounding.get("_embedded_knowledge_bases"):
+        data.pop("kb_grounding")
+    return task_kb_uuids(task_name, data)
+
+
 def definition_kb_uuids(definition: dict | None) -> list[str]:
     """Knowledge bases queried by the steps of a workflow definition
     (the shape versions and export files store)."""
     uuids: list[str] = []
     for step in (definition or {}).get("steps") or []:
         for task in (step.get("tasks") if isinstance(step, dict) else None) or []:
-            if not isinstance(task, dict):
+            if not isinstance(task, dict) or not isinstance(task.get("data"), dict):
                 continue
-            # An export file carries the original knowledge base's details
-            # beside its id; importing clears the id for the user to choose a
-            # local one, so it is never queried.
-            if isinstance(task.get("data"), dict) and task["data"].get("_embedded_knowledge_base"):
-                continue
-            uuid = task_kb_uuid(task.get("name"), task.get("data"))
-            if uuid and uuid not in uuids:
-                uuids.append(uuid)
+            for uuid in _queried_after_import(task.get("name"), task["data"]):
+                if uuid not in uuids:
+                    uuids.append(uuid)
     return uuids
 
 
@@ -84,9 +112,9 @@ async def workflow_kb_uuids(wf: "Workflow") -> list[str]:
         return []
     uuids: list[str] = []
     for task in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list():
-        uuid = task_kb_uuid(task.name, task.data)
-        if uuid and uuid not in uuids:
-            uuids.append(uuid)
+        for uuid in task_kb_uuids(task.name, task.data):
+            if uuid not in uuids:
+                uuids.append(uuid)
     return uuids
 
 
@@ -97,9 +125,9 @@ def workflow_kb_uuids_sync(db: "Database[dict]", workflow_doc: dict) -> list[str
         step = db.workflow_step.find_one({"_id": step_id}, {"tasks": 1}) or {}
         for task_id in step.get("tasks") or []:
             task = db.workflow_step_task.find_one({"_id": task_id}, {"name": 1, "data": 1}) or {}
-            uuid = task_kb_uuid(task.get("name"), task.get("data"))
-            if uuid and uuid not in uuids:
-                uuids.append(uuid)
+            for uuid in task_kb_uuids(task.get("name"), task.get("data")):
+                if uuid not in uuids:
+                    uuids.append(uuid)
     return uuids
 
 
@@ -142,9 +170,10 @@ async def ensure_task_kb_readable(
     """The save-time check for one task. A knowledge base the task already
     queried is left alone, so editing its other settings isn't blocked by a
     choice its author made."""
-    kb_uuid = task_kb_uuid(task_name, task_data)
-    if kb_uuid and kb_uuid != task_kb_uuid(already_name, already_data):
-        await ensure_kb_readable(kb_uuid, user)
+    already = set(task_kb_uuids(already_name, already_data))
+    for kb_uuid in task_kb_uuids(task_name, task_data):
+        if kb_uuid not in already:
+            await ensure_kb_readable(kb_uuid, user)
 
 
 async def ensure_definition_kbs_readable(

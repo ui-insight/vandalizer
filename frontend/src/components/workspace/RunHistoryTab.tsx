@@ -1,11 +1,14 @@
 import { Link } from '@tanstack/react-router'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAdminQuery } from '../admin/shared/useAdminQuery'
 import { CheckCircle, XCircle, Loader2, Clock, FileText, ChevronDown, ChevronRight, Zap, Download, ClipboardCheck, Cpu } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { relativeTime } from '../../utils/time'
 import { getWorkflowStatus, downloadResults } from '../../api/workflows'
+import type { WorkflowCitation, WorkflowSourcing } from '../../types/workflow'
+import { CitedMarkdown } from './CitedMarkdown'
+import { useSourcing } from './Sourcing'
 import { FileOutputCard } from './FileOutputCard'
 import { summarizeFilePayload } from './outputFilePayload'
 
@@ -133,6 +136,36 @@ function WorkflowRunOutput({ sessionId }: { sessionId: string }) {
   const downloadButton = useRef<HTMLButtonElement>(null)
   const finalOutput = status?.final_output as Record<string, unknown> | null
   const output = finalOutput && typeof finalOutput === 'object' && 'output' in finalOutput ? finalOutput.output : finalOutput
+  const citations: WorkflowCitation[] = status?.retrieved_sources ?? []
+  // A run that has only just finished may still be tracing its sources, or
+  // not have queued the trace yet; pick them up as they land (bounded by the
+  // trace's ten-minute budget). Undefined until a poll returns.
+  const [polled, setPolled] = useState<{ status: unknown, sourcing: WorkflowSourcing | null }>()
+  const sourcing = polled && polled.status === status ? polled.sourcing : status?.sourcing ?? null
+  // Where each statement of the deliverable came from, as in the run view.
+  const src = useSourcing(sourcing, 'final')
+
+  useEffect(() => {
+    if (!status) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let polls = 0
+    const waitForSources = (s: WorkflowSourcing | null | undefined) => {
+      const waiting = s ? s.status === 'pending' || s.status === 'running' : polls < 3
+      if (cancelled || !waiting || polls++ > 300) return
+      timer = setTimeout(() => {
+        getWorkflowStatus(sessionId)
+          .then(next => {
+            if (cancelled) return
+            setPolled({ status, sourcing: next?.sourcing ?? null })
+            waitForSources(next?.sourcing)
+          })
+          .catch(() => waitForSources(s))
+      }, 2000)
+    }
+    waitForSources(status.sourcing)
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [status, sessionId])
 
   if (loading) {
     return (
@@ -154,23 +187,36 @@ function WorkflowRunOutput({ sessionId }: { sessionId: string }) {
   }
 
   const file = summarizeFilePayload(output)
+  const outputStyle = {
+    backgroundColor: '#f9fafb', border: "1px solid var(--workspace-border)", borderRadius: 'var(--workspace-radius-small)',
+    padding: 'var(--workspace-space-12)', fontSize: 'var(--workspace-font-control)', lineHeight: 1.6,
+    maxHeight: '50vh', overflowY: 'auto' as const, overflowX: 'auto' as const,
+    color: '#374151', wordBreak: 'break-word' as const,
+  }
   return (
     <div style={{ marginTop: 'var(--workspace-space-8)' }}>
+      {!file && src.summary}
       {file ? (
         <FileOutputCard summary={file} downloadHref={downloadResults(sessionId, 'text')} maxHeight="50vh" />
+      ) : typeof output === 'string' ? (
+        // The same rendering as the run view: knowledge-base citation chips,
+        // and each traced statement underlined, opening its source.
+        <CitedMarkdown
+          markdown={output}
+          sources={citations}
+          className="chat-markdown"
+          style={outputStyle}
+          sourcing={src.text}
+        />
       ) : (
         <div
           role="region" aria-label="Saved workflow output" tabIndex={0}
           className="chat-markdown"
-          style={{
-            backgroundColor: '#f9fafb', border: "1px solid var(--workspace-border)", borderRadius: 'var(--workspace-radius-small)',
-            padding: 'var(--workspace-space-12)', fontSize: 'var(--workspace-font-control)', lineHeight: 1.6,
-            maxHeight: '50vh', overflowY: 'auto', overflowX: 'auto',
-            color: '#374151', wordBreak: 'break-word',
-          }}
+          style={outputStyle}
           dangerouslySetInnerHTML={{ __html: renderMarkdownOutput(output) }}
         />
       )}
+      {src.popover}
       <div onKeyDown={event => { if (event.key === 'Escape') { setShowDownload(false); downloadButton.current?.focus() } }} style={{ marginTop: 'var(--workspace-space-8)' }}>
         <button
           ref={downloadButton}
@@ -368,12 +414,24 @@ function RunRow({ run, type }: { run: HistoryRun; type: 'workflow' | 'extraction
 
 export function RunHistoryTab({
   fetchHistory,
+  historyKey,
   type,
 }: {
   fetchHistory: () => Promise<{ runs: HistoryRun[] }>
+  /** What the history is of (a workflow or extraction id). The list is
+   *  fetched again only when this changes: callers pass a new
+   *  `fetchHistory` closure on every render, and refetching on each one
+   *  blanked the list and collapsed the run a user had just opened. */
+  historyKey?: string
   type: 'workflow' | 'extraction'
 }) {
-  const { data, loading, error, load } = useAdminQuery(fetchHistory)
+  const fetchRef = useRef(fetchHistory)
+  // Before the query below: effects run in order.
+  useEffect(() => { fetchRef.current = fetchHistory })
+  // Keyed on what the history is of; without a key, on the fetcher itself.
+  const reloadOn = historyKey ?? fetchHistory
+  const request = useCallback(() => fetchRef.current(), [reloadOn])
+  const { data, loading, error, load } = useAdminQuery(request)
   const runs = data?.runs ?? []
 
   if (loading) {

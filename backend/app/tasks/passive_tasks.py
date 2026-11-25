@@ -683,6 +683,10 @@ def execute_workflow_passive(self: Task, trigger_event_id: str) -> dict:
             }},
         )
 
+        from app.tasks.sourcing_tasks import queue_run_sourcing, run_document_uuids
+
+        queue_run_sourcing(db, result_id, run_document_uuids(workflow, trigger_step_data, steps_data))
+
         # Update event
         started_at = now
         duration_ms = int((completed_at - started_at).total_seconds() * 1000)

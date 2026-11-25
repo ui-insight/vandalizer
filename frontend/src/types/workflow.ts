@@ -170,6 +170,28 @@ export interface ClaimCheck {
   source?: number;
 }
 
+/** One knowledge base a grounded task reads, with the retrieval queries it is
+ *  searched with (`{{ inputs.output }}` templating allowed). */
+export interface KbGroundingTarget {
+  kb_uuid: string;
+  queries: string[];
+}
+
+/** A task's knowledge-base grounding (`data.kb_grounding`). A property of the
+ *  task, independent of the step's data sources: each base has its own
+ *  queries, so parallel tasks in one step can read different policy. The
+ *  backend also reads an older flat form (`knowledge_bases: string[]` plus a
+ *  shared `queries`). See backend kb_grounding.py. */
+export interface KbGroundingConfig {
+  knowledge_bases: KbGroundingTarget[];
+  /** Passages per knowledge base per query. */
+  k?: number;
+  /** Total passages after merge and dedupe. */
+  max_passages?: number;
+  /** 0 = inherit each base's tuned relevance floor. */
+  min_similarity?: number;
+}
+
 export interface WorkflowStatus {
   status: string;
   num_steps_completed: number;
@@ -191,6 +213,9 @@ export interface WorkflowStatus {
   workflow_version?: number | null;
   /** The run's configuration snapshot; documents names the run's input files. */
   run_metadata?: { documents?: { uuid?: string; title?: string | null }[] } | null;
+  /** Where each statement in the outputs came from, traced after the run
+   *  completed (backend output_sourcing.py). Absent on older runs. */
+  sourcing?: WorkflowSourcing | null;
 }
 
 /** The place one statement was traced to: an input document, or a
