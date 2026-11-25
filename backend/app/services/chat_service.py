@@ -2796,6 +2796,7 @@ async def chat_stream(
     streamed_citations: list[dict] = list(kb_sources)
     answer_check: Optional[dict] = None
     page_citations: Optional[dict] = None
+    kb_citation_attach: Optional[dict] = None
     page_requested = requests_page(message)
     preparing_page = page_requested
 
@@ -3051,6 +3052,17 @@ async def chat_stream(
                     )
                     if page_citations and page_citations.get("changed"):
                         answer = paged
+                # A knowledge-base answer's uncited claims given the passage
+                # that holds each: the answer check's pick first, then the
+                # chips' lexical test (kb_citation_attach; on unless
+                # chat_config turns it off). The sources the new citations
+                # name are marked used below with the rest.
+                if streamed_citations:
+                    answer, kb_citation_attach = _attach_kb_citations(
+                        answer, kb_passages, streamed_citations,
+                        deps.kb_snippet_texts if deps is not None else {},
+                        answer_check, sys_config_doc,
+                    )
                 # The model was sent back once for yearly figures that don't
                 # match the spreadsheet's own row and year, or years that don't
                 # add up to the total beside them. If the reply still has them,
@@ -3301,6 +3313,7 @@ async def chat_stream(
                     calculated_figures=calculated_figures or None,
                     answer_check=answer_check,
                     page_citations=page_citations,
+                    kb_citation_attach=kb_citation_attach,
                 )
                 # Which approval cards are still waiting, so the client keeps
                 # exactly those clickable after this turn.
@@ -5099,6 +5112,46 @@ async def _repair_answer(
     return chat_answer_repair.to_refs(checked), record
 
 
+def _attach_kb_citations(
+    answer: str,
+    prefetched: dict[int, dict],
+    citations: list[dict],
+    tool_texts: dict[int, str],
+    answer_check: Optional[dict],
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` with each uncited checkable claim given the knowledge-base
+    passage that holds it outright (``kb_citation_attach``): the answer to
+    keep, and the record of what was done. The passages are the ones the
+    answer check numbered, so its picks (``answer_check``) name them; a new
+    citation of a pre-fetched snippet is written as [S3], one of a search
+    result by its name, as the model cites them. The record is None when
+    ``chat_config`` turns the step off or the turn has no KB passage. Never
+    raises: a failure keeps the answer."""
+    from app.services import chat_answer_repair, kb_citation_attach
+
+    config = kb_citation_attach.config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    passages = chat_answer_repair.turn_passages(prefetched, citations, tool_texts)
+    if not passages:
+        return answer, None
+    try:
+        picks = (kb_citation_attach.checker_picks(answer_check, passages)
+                 if config["checker"] and answer_check else None)
+        text, record = kb_citation_attach.attach_citations(
+            chat_answer_repair.to_labels(answer, passages), passages,
+            min_share=config["min_share"], anchored_min_share=config["anchored_min_share"],
+            margin=config["margin"], picks=picks,
+        )
+    except Exception as e:  # noqa: BLE001 — the answer stands as written
+        logger.warning("KB citations not attached: %s", e)
+        return answer, None
+    if not record.get("changed"):
+        return answer, record
+    return chat_answer_repair.to_refs(text), record
+
+
 def _mark_used_citations(
     answer: str, citations: list[dict], texts: dict[int, str] | None = None,
 ) -> Optional[list[int]]:
@@ -5868,6 +5921,7 @@ async def _finalize(
     calculated_figures: Optional[list[dict]] = None,
     answer_check: Optional[dict] = None,
     page_citations: Optional[dict] = None,
+    kb_citation_attach: Optional[dict] = None,
 ) -> None:
     """Save assistant message and update activity metrics."""
     await conversation.add_message(
@@ -5886,6 +5940,7 @@ async def _finalize(
         unconfirmed_web_facts=unconfirmed_web_facts,
         answer_check=answer_check,
         page_citations=page_citations,
+        kb_citation_attach=kb_citation_attach,
     )
 
     # Stamp the usage anchor for next turn's cheap context estimate (uplift

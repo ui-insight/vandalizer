@@ -227,6 +227,19 @@ class SystemConfig(Document):
     #       documents that hold what they cite (doc_page_citations). With it:
     #       "doc_page_citation_attach_enabled" (default True): also give a
     #       sentence that cites no page the one page that holds it.
+    #   "kb_citation_attach_enabled": bool (default True) — give each
+    #       uncited checkable claim of a finished knowledge-base answer the
+    #       passage that holds it outright, by the source chips' lexical test
+    #       (kb_citation_attach). With it: "kb_citation_attach_min_share"
+    #       (content words an anchorless claim needs on the passage; default
+    #       0.85), "kb_citation_attach_anchored_min_share" (the same for a
+    #       claim whose figures, dates and quoted phrases are all on it;
+    #       default 0.6), "kb_citation_attach_margin" (how far the passage
+    #       must beat the best one cited another way; default 0.2) and
+    #       "kb_citation_attach_checker_enabled" (default True: when the
+    #       answer check ran, a sentence its first checker placed on a
+    #       passage, and its second checker did not dispute, is given that
+    #       passage first; the lexical test decides the rest).
     #   "answer_repair_enabled": bool (default False) — check a finished KB
     #       answer, before it is shown, against every passage the model saw,
     #       and rewrite the sentences two checkers both find contradicted
