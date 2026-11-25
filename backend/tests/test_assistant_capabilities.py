@@ -280,6 +280,8 @@ async def test_the_real_chat_agent_withholds_every_tool_of_an_off_capability(mon
     withheld = set(caps._BY_ID["workflows"].tools) | set(caps._BY_ID["web_search"].tools)
     # No browser extension on this chat page, so the browser tools are held back too.
     withheld |= set(caps._BY_ID["browser"].tools)
+    # No attached document was cut to fit, so the in-document search is held back too.
+    withheld.add("search_attached_documents")
     assert offered[0] == every - withheld
 
 

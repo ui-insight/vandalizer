@@ -222,6 +222,34 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
+    #   "doc_answer_check_enabled": bool (default True) — check a finished
+    #       answer about attached documents for a value they give for
+    #       something other than what was asked, and rewrite it when they do
+    #       (chat_doc_answer_check). With it: "doc_answer_check_model",
+    #       "doc_answer_rewrite_model".
+    #   "doc_low_quality_hold_enabled": bool (default True) — an attached
+    #       document whose stored text is garbled (non-letter ratio over
+    #       extraction_max_nonletter_ratio) is not sent to the model or its
+    #       document tools; a turn left with nothing readable is held with a
+    #       pointer to "Retry extraction" (chat_service
+    #       _hold_back_low_quality_documents).
+    #   "doc_low_quality_hold_list_tools_enabled": bool (default True) —
+    #       with the hold above, a held-back document is listed as unreadable
+    #       in the attachments block (no uuid), and get_document_text,
+    #       search_attached_documents and analyze_documents refuse a garbled
+    #       document (chat_tools._garbled_text_held_back).
+    #   "doc_answer_check_held_target_enabled": bool (default True) — with
+    #       the check after a hold, the checker also gets the held-back
+    #       documents' titles, and a question about one of them gets the
+    #       can't-read reply instead of another document's figures
+    #       (chat_doc_answer_check HELD_LABEL). On a turn a tool result
+    #       (a workspace search) keeps out of the check's scope, the checker
+    #       still runs for that label alone (check_and_rewrite target_only).
+    #   "doc_answer_check_after_hold_enabled": bool (default True) — with
+    #       the hold above, the attached-document answer check also runs on a
+    #       turn whose garbled documents were held back, reading only the
+    #       documents the model read (chat_service
+    #       _documents_for_answer_check).
     #   "doc_page_citation_repair_enabled": bool (default True) — point a
     #       finished answer's page references at the pages of the attached
     #       documents that hold what they cite (doc_page_citations). With it:

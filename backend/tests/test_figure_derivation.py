@@ -58,11 +58,15 @@ def test_an_invented_figure_is_still_flagged():
     assert missing == ["$199,300"]
 
 
-def test_figures_in_different_sentences_are_not_combined():
-    """$150,000 + $50,000 = $200,000, but nothing in the reply says so."""
+def test_figures_in_different_sentences_are_not_listed_as_calculated():
+    """$150,000 + $50,000 = $200,000, but nothing in the reply says so: no
+    derivation is claimed. It is not flagged either: the sum of two figures
+    the answer states and the sources support is arithmetic, not recall
+    (kb_answer_grounding._worked_figures; attached-document eval 2026-10-30,
+    flags 192 -> 16 with correctness unchanged)."""
     answer = "Personnel is $150,000. Equipment is $50,000. The award is capped at $200,000."
     missing, calculated = check_figures(answer, PAGE_2)
-    assert missing == ["$200,000"] and calculated == []
+    assert missing == [] and calculated == []
 
 
 def test_a_wrong_calculation_is_not_calculated():

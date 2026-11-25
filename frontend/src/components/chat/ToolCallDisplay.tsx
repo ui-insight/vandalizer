@@ -115,6 +115,8 @@ function getActiveHint(toolName: string, args: Record<string, unknown>): string 
     }
     case 'get_document_text':
       return ''
+    case 'search_attached_documents':
+      return queryStr ? `for "${queryStr}"` : ''
     case 'save_to_folder':
       return queryStr ? `"${queryStr}"` : ''
     case 'get_certification_module':
@@ -264,6 +266,13 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       if (pages.length === 0) return { text: 'No matching pages', qualityHint: '' }
       if (pages.length === 1) return { text: `Found "${String(pages[0].title).slice(0, 60)}" (version ${pages[0].version})`, qualityHint: '' }
       return { text: `Found ${pages.length} page${pages.length !== 1 ? 's' : ''}`, qualityHint: '' }
+    }
+
+    case 'search_attached_documents': {
+      if (!Array.isArray(obj.passages)) break
+      const n = obj.passages.length
+      if (n === 0) return { text: 'No matching passages', qualityHint: '' }
+      return { text: `Found ${n} passage${n !== 1 ? 's' : ''}`, qualityHint }
     }
 
     case 'get_document_text': {

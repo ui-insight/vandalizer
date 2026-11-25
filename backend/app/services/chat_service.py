@@ -57,8 +57,10 @@ from app.services import document_service
 from app.services.config_service import get_llm_model_by_name, get_user_model_name
 from app.services.context_budget import (
     build_context_meter,
+    count_tokens,
     DocumentSegment,
     NativeCount,
+    ToolResultBudget,
     effective_input_window,
     estimate_input_tokens,
     estimate_next_request_tokens,
@@ -566,6 +568,7 @@ def build_document_segments(
             segments.append(DocumentSegment(
                 label=f"doc:{doc.title or doc.uuid}",
                 text=f"\n\n## Document: {doc.title}\n{page_note}{body}",
+                source_uuid=doc.uuid,
             ))
             if document_service.is_extraction_low_quality(doc):
                 low_quality.append(doc.title or doc.uuid)
@@ -575,6 +578,25 @@ def build_document_segments(
             skipped_no_text.append(doc.title or doc.uuid)
 
     return segments, skipped_no_text, errored, low_quality
+
+
+def documents_in_context(built: list[DocumentSegment], sent: list[DocumentSegment]) -> dict:
+    """What of each attached document went with the question, by uuid.
+
+    ``built`` are the segments from ``build_document_segments``, ``sent`` the
+    planner's. The document tools read it (doc_passages.DocumentContext) so
+    they never send a page the model already has.
+    """
+    from app.services.context_budget import _DOCUMENT_CUT_MARKER, _TRUNCATED_MARKER
+    from app.services.doc_passages import context_after_compaction
+
+    sent_text = {s.source_uuid: s.text for s in sent if s.source_uuid}
+    return {
+        seg.source_uuid: context_after_compaction(
+            seg.text, sent_text.get(seg.source_uuid, ""), (_DOCUMENT_CUT_MARKER, _TRUNCATED_MARKER),
+        )
+        for seg in built if seg.source_uuid
+    }
 
 
 def partially_ingested_titles(documents: list) -> list[str]:
@@ -1392,6 +1414,7 @@ def _hold_message_for_unreadable_docs(
     skipped_no_text: list[str],
     errored_docs: list[str],
     final_failures: list[str] | None = None,
+    low_quality: list[str] | None = None,
 ) -> Optional[str]:
     """Honest holding reply when attached docs aren't readable yet.
 
@@ -1402,18 +1425,35 @@ def _hold_message_for_unreadable_docs(
 
     Returns a message to stream (and persist) instead of running the agent when
     the user explicitly attached documents but none yielded readable text —
-    either extraction is still in flight (``skipped_no_text``) or it failed
-    (``errored_docs``) — and there's no other grounding (KB snippets, pasted
-    attachments). Returns ``None`` when the agent should run normally.
+    either extraction is still in flight (``skipped_no_text``), it failed
+    (``errored_docs``), or its text layer is garbled and was held back
+    (``low_quality``, with ``chat_config.doc_low_quality_hold_enabled``) —
+    and there's no other grounding (KB snippets, pasted attachments). Returns
+    ``None`` when the agent should run normally.
     """
+    low_quality = list(low_quality or [])
     if not (
         document_uuids
         and not doc_segments
         and not kb_sources
         and not attachment_segments
-        and (skipped_no_text or errored_docs)
+        and (skipped_no_text or errored_docs or low_quality)
     ):
         return None
+    garbled = ""
+    if low_quality:
+        g_names = ", ".join(low_quality[:3]) + ("…" if len(low_quality) > 3 else "")
+        g_many = len(low_quality) != 1
+        garbled = (
+            f"I can't reliably read {g_names} — the text stored for {'them' if g_many else 'it'} "
+            "is garbled (a broken text layer), so anything I said about "
+            f"{'their' if g_many else 'its'} contents would be a guess. Open "
+            f"{'each document' if g_many else 'the document'} and use \"Retry extraction\" to read "
+            f"{'their' if g_many else 'its'} pages with OCR, or upload a scanned or printed copy, "
+            "then ask again."
+        )
+        if not skipped_no_text and not errored_docs:
+            return garbled
     if skipped_no_text:
         names = ", ".join(skipped_no_text[:3]) + ("…" if len(skipped_no_text) > 3 else "")
         many = len(skipped_no_text) != 1
@@ -1421,7 +1461,7 @@ def _hold_message_for_unreadable_docs(
             f"I can't read {names} yet — {'they are' if many else 'it is'} still being "
             f"processed (text extraction/OCR). I'll analyze {'them' if many else 'it'} as "
             "soon as that finishes — ask again in a moment."
-        )
+        ) + (f" {garbled}" if garbled else "")
     final = set(final_failures or ())
     retryable = [d for d in errored_docs if d not in final]
     damaged = [d for d in errored_docs if d in final]
@@ -1432,7 +1472,7 @@ def _hold_message_for_unreadable_docs(
             f"I couldn't read {names} — text extraction failed, so there's nothing for me "
             f"to work from. Open {'each document' if many else 'the document'} and use "
             '"Retry extraction", then ask again.'
-        )
+        ) + (f" {garbled}" if garbled else "")
     damaged_names = ", ".join(damaged[:3]) + ("…" if len(damaged) > 3 else "")
     message = (
         f"I couldn't read {names} — text extraction failed, so there's nothing for me "
@@ -1443,7 +1483,92 @@ def _hold_message_for_unreadable_docs(
     )
     if retryable:
         message += ' For the others, open the document and use "Retry extraction", then ask again.'
+    if garbled:
+        message += f" {garbled}"
     return message
+
+
+def _doc_low_quality_hold_enabled(sys_config_doc: dict | None) -> bool:
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    return bool(chat_cfg.get("doc_low_quality_hold_enabled", True))
+
+
+def _doc_low_quality_hold_list_tools_enabled(sys_config_doc: dict | None) -> bool:
+    """Whether the hold also reaches the attachments list and the document
+    tools: a held-back document is listed as unreadable, without its uuid, and
+    get_document_text, search_attached_documents and analyze_documents refuse a
+    garbled one (``chat_config.doc_low_quality_hold_list_tools_enabled``, with
+    the hold itself on). Without it the list named the held-back scan with its
+    uuid and told the model to read it with get_document_text, which would hand
+    over the garbled text (live smoke 2026-11-10)."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    return _doc_low_quality_hold_enabled(sys_config_doc) and bool(
+        chat_cfg.get("doc_low_quality_hold_list_tools_enabled", True))
+
+
+def _hold_back_low_quality_documents(
+    documents: list, doc_segments: list[DocumentSegment], low_quality: list[str],
+    sys_config_doc: dict | None,
+) -> tuple[list[DocumentSegment], set[str]]:
+    """``doc_segments`` without the documents whose stored text is garbled
+    (``document_service.is_extraction_low_quality``), and those documents'
+    uuids, when ``chat_config.doc_low_quality_hold_enabled`` is on; the
+    segments as they are and no uuid otherwise.
+
+    A garbled text layer is no basis for an answer: models read it as text
+    and answer with confident, invented amounts, dates and names. Held back,
+    such a document reaches neither the prompt nor the agent's document
+    tools, and a turn left with nothing readable is held
+    (:func:`_hold_message_for_unreadable_docs`)."""
+    if not low_quality or not _doc_low_quality_hold_enabled(sys_config_doc):
+        return doc_segments, set()
+    held = {d.uuid for d in documents if d.raw_text and document_service.is_extraction_low_quality(d)}
+    return [s for s in doc_segments if s.source_uuid not in held], held
+
+
+def _documents_for_answer_check(
+    documents: list, low_quality: list[str], held_low_quality_uuids: set[str],
+    sys_config_doc: dict | None,
+) -> tuple[list, bool]:
+    """The documents the attached-document answer check reads, and whether a
+    garbled one is among them (which keeps the check off the turn).
+
+    As measured, the check stays off any turn with a garbled document: it
+    reads every page, and garbled text is no basis for judging an answer.
+    Once :func:`_hold_back_low_quality_documents` has kept those documents
+    from the model, that reason is gone, and with
+    ``chat_config.doc_answer_check_after_hold_enabled`` on the check reads
+    just the documents the model read. Without it, a garbled scan attached
+    next to a readable award left the award's answers unchecked (live smoke
+    2026-11-10: an invented start date in 2 of 6 such turns, 0 of 6 alone).
+    Otherwise as before: every attached document, and the flag for any
+    garbled one."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    if not held_low_quality_uuids or not chat_cfg.get("doc_answer_check_after_hold_enabled", True):
+        return documents, bool(low_quality)
+    kept = [d for d in documents or [] if d.uuid not in held_low_quality_uuids]
+    garbled_left = any(d.raw_text and document_service.is_extraction_low_quality(d) for d in kept)
+    return kept, garbled_left
+
+
+def _held_back_titles_for_check(
+    documents: list, held_low_quality_uuids: set[str], sys_config_doc: dict | None,
+) -> list[str]:
+    """The titles of the documents held back this turn, for the answer check
+    to name (``chat_doc_answer_check.check_and_rewrite(held_back=)``), when
+    ``chat_config.doc_answer_check_held_target_enabled`` is on with the check
+    after a hold. Asked about a held-back scan with a readable award attached,
+    the model answered with the award's figures in 5 of 6 live turns
+    (2026-11-11); named, the checker catches a question about the scan and
+    the answer becomes the can't-read reply. On the offline probe (7
+    questions about a held scan x 3 runs, 26 questions about the readable
+    award x 3) wrong-document answers fell from 8 to 3 of 21 and the label
+    never fired on the 78 readable-award turns. Empty otherwise."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    if not (held_low_quality_uuids and chat_cfg.get("doc_answer_check_after_hold_enabled", True)
+            and chat_cfg.get("doc_answer_check_held_target_enabled", True)):
+        return []
+    return [d.title or d.uuid for d in documents or [] if d.uuid in held_low_quality_uuids]
 
 
 REFERENCE_DOCUMENTS_BEGIN = (
@@ -1906,6 +2031,9 @@ async def chat_stream(
     doc_segments, skipped_no_text, errored_docs, low_quality_docs = (
         build_document_segments(documents)
     )
+    doc_segments, held_low_quality_uuids = _hold_back_low_quality_documents(
+        documents, doc_segments, low_quality_docs, sys_config_doc,
+    )
     partial_docs = partially_ingested_titles(documents)
     unchecked_docs = unchecked_hidden_text_titles(documents)
 
@@ -1942,13 +2070,18 @@ async def chat_stream(
         # "text", and models answer over it with fluent, confidently wrong
         # summaries — the user gets no signal unless we give one.
         joined = ", ".join(low_quality_docs[:5]) + ("…" if len(low_quality_docs) > 5 else "")
+        consequence = (
+            "so they were not sent to the model"
+            if held_low_quality_uuids else
+            "so answers about these documents are likely to be unreliable "
+            "or wrong"
+        )
         yield json.dumps({
             "kind": "context_notice",
             "content": (
                 f"Text extracted poorly from {len(low_quality_docs)} selected "
                 f"document(s): {joined}. Most of the stored text is unreadable, "
-                "so answers about these documents are likely to be unreliable "
-                "or wrong. Use \"Retry extraction\" on the document to read "
+                f"{consequence}. Use \"Retry extraction\" on the document to read "
                 "its pages again with OCR, or re-upload it as a scanned or "
                 "printed copy so OCR can produce clean text."
             ),
@@ -2149,6 +2282,7 @@ async def chat_stream(
             d.title or d.uuid for d in documents
             if d.task_status == "error" and getattr(d, "error_retryable", None) is False
         ],
+        low_quality=low_quality_docs if held_low_quality_uuids else None,
     )
     if hold_text is not None:
         yield json.dumps({"kind": "text", "content": hold_text}) + "\n"
@@ -2309,7 +2443,8 @@ async def chat_stream(
     # this, the model has to search by filename — which is both fragile and
     # expensive on large workspaces (see chat_tools.search_documents).
     open_docs_block = _build_open_documents_block(
-        documents, file_attachments, url_attachments
+        documents, file_attachments, url_attachments,
+        held_back=held_low_quality_uuids if _doc_low_quality_hold_list_tools_enabled(sys_config_doc) else None,
     )
     if open_docs_block:
         reminder_blocks.append(open_docs_block)
@@ -2722,7 +2857,9 @@ async def chat_stream(
         # Only inject the onboarding sample doc during the scripted demo.
         # Outside the demo, force-injecting it leaks a phantom NSF proposal
         # into normal agent tool calls.
-        effective_doc_uuids = list(document_uuids)
+        # A document held back for its garbled text stays out of the agent's
+        # document tools too.
+        effective_doc_uuids = [u for u in document_uuids if u not in held_low_quality_uuids]
         if run_demo and onboarding_context and onboarding_context.sample_doc_uuid:
             if onboarding_context.sample_doc_uuid not in effective_doc_uuids:
                 effective_doc_uuids.append(onboarding_context.sample_doc_uuid)
@@ -2757,6 +2894,15 @@ async def chat_stream(
             kb_snippet_ref=max(
                 (s["ref"] for s in kb_sources if isinstance(s.get("ref"), int)),
                 default=0,
+            ),
+            documents_in_context=documents_in_context(doc_segments, compacted.documents),
+            # The plan sized the first request only; tool results share
+            # what it left (see ToolResultBudget).
+            tool_result_budget=ToolResultBudget(
+                input_budget=compacted.plan.input_budget,
+                planned_tokens=compacted.plan.total_input_tokens,
+                planned_messages=len(compacted.history) + 1,
+                count=lambda text: count_tokens(text, model_name, model_config),
             ),
         )
         # One click approves one card (support ticket): decide which armed
@@ -3070,6 +3216,22 @@ async def chat_stream(
                     streamed_tool_results, bool(documents or attachment_segments),
                     previous_messages, model_name, sys_config_doc,
                 )
+                # An answer from attached documents, checked for a value the
+                # documents give for something other than what was asked, and
+                # rewritten when they do (chat_doc_answer_check; on unless
+                # chat_config turns it off). Never on a KB turn, so the two
+                # steps never both run.
+                if answer_check is None:
+                    check_docs, check_low_quality = _documents_for_answer_check(
+                        documents, low_quality_docs, held_low_quality_uuids, sys_config_doc,
+                    )
+                    answer, answer_check = await _check_document_answer(
+                        answer, message, check_docs,
+                        documents_in_context(doc_segments, compacted.documents),
+                        bool(active_kbs), bool(attachment_segments), check_low_quality,
+                        streamed_tool_results, previous_messages, model_name, sys_config_doc,
+                        held_back=_held_back_titles_for_check(documents, held_low_quality_uuids, sys_config_doc),
+                    )
                 # An attached-document answer's page references pointed at
                 # the pages that hold what they cite, and its uncited claims
                 # given theirs (doc_page_citations; on unless chat_config
@@ -5158,6 +5320,73 @@ async def _repair_answer(
     return chat_answer_repair.to_refs(checked), record
 
 
+async def _check_document_answer(
+    answer: str,
+    question: str,
+    documents: list,
+    held: dict,
+    knowledge_bases: bool,
+    other_attachments: bool,
+    low_quality: bool,
+    tool_results: list[dict],
+    history: list[ModelMessage],
+    model_name: str,
+    system_config_doc: Optional[dict],
+    held_back: Optional[list[str]] = None,
+) -> tuple[str, Optional[dict]]:
+    """``answer`` checked for a value the attached documents give for
+    something other than what was asked, and rewritten when the check finds
+    one (``chat_doc_answer_check``): the answer to keep, and the record of
+    the check. ``held`` is ``documents_in_context`` for the turn. The record
+    is None when ``chat_config`` leaves the step off or the turn is not one
+    it was measured on. Never raises: a failure keeps the answer."""
+    from app.services import chat_doc_answer_check, model_calls
+    from app.services.doc_passages import DocumentContext
+
+    config = chat_doc_answer_check.check_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    whole = [isinstance(held.get(d.uuid), DocumentContext) and held[d.uuid].whole for d in documents or []]
+    document_chars = sum(len(d.raw_text or "") for d in documents or [])
+
+    def in_scope(results: list[dict]) -> bool:
+        return chat_doc_answer_check.in_scope(
+            documents_whole=whole, document_chars=document_chars, knowledge_bases=knowledge_bases,
+            other_attachments=other_attachments, low_quality=low_quality, tool_results=results,
+        )
+
+    target_only = False
+    if not in_scope(tool_results):
+        # A question about a held-back document is still caught when a tool
+        # result (a workspace search, say) is all that keeps the turn out of
+        # scope; the checker then acts on that label alone.
+        if not (held_back and in_scope([])):
+            return answer, None
+        target_only = True
+    # Passed only when set, so the call is otherwise as measured.
+    extra: dict[str, Any] = {}
+    if held_back:
+        extra["held_back"] = held_back
+    if target_only:
+        extra["target_only"] = True
+    pages = []
+    for d in documents:
+        markers = getattr(d, "text_markers", None)
+        pages += chat_doc_answer_check.document_pages(
+            d.title or d.uuid, d.raw_text or "", _page_positions(markers, len(d.raw_text or "")), markers,
+        )
+    try:
+        return await chat_doc_answer_check.check_and_rewrite(
+            answer, question, pages, config,
+            model_calls.model_ask(model_name, system_config_doc),
+            prev_question=_previous_question(_recent_turns(history)),
+            **extra,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Attached-document answer check failed: %s", e)
+        return answer, None
+
+
 def _attach_kb_citations(
     answer: str,
     prefetched: dict[int, dict],
@@ -5528,6 +5757,7 @@ def _build_open_documents_block(
     documents: list[SmartDocument],
     file_attachments: list | None = None,
     url_attachments: list | None = None,
+    held_back: set[str] | None = None,
 ) -> str:
     """Format everything currently attached to this chat — selected documents,
     uploaded files, and fetched URLs — so the model can (a) reference documents
@@ -5566,7 +5796,9 @@ def _build_open_documents_block(
         "",
         "For documents below, use their UUIDs directly for tools like "
         "run_extraction or get_document_text — do NOT call search_documents to "
-        "look them up.",
+        "look them up. To find a passage in one that was cut to fit, use the "
+        "search its cut note names: search_documents only finds other files by "
+        "title.",
         "",
         "These documents are what the user is working on — usually the file "
         "open in their viewer. When they ask to run a workflow or extraction, "
@@ -5575,8 +5807,19 @@ def _build_open_documents_block(
         "other workspace files as alternatives. Ask only when several are "
         "attached and the request plainly means just one of them.",
     ]
+    held_back = held_back or set()
     for doc in documents:
-        lines.append(f'- Document: "{doc.title}" (uuid: {doc.uuid})')
+        if doc.uuid in held_back:
+            # Held back for a garbled text layer (_hold_back_low_quality_documents):
+            # still attached, so still listed, but with no uuid to read it by.
+            lines.append(
+                f'- Document: "{doc.title}" — not readable: its stored text is garbled '
+                "(a broken text layer), so it was held back from you. Do not read it, "
+                "answer from it or cite it. If the user asks about it, say you can't read "
+                'it reliably and point them to "Retry extraction" on the document.'
+            )
+        else:
+            lines.append(f'- Document: "{doc.title}" (uuid: {doc.uuid})')
     for att in file_attachments:
         lines.append(f'- Uploaded file: "{getattr(att, "filename", "file")}"')
     for att in url_attachments:
