@@ -2052,6 +2052,7 @@ async def chat_stream(
         active_kbs = [(kb_uuid, "")]
     kb_sources: list[dict] = []
     kb_page_segments: dict[int, list[tuple[int, str]]] = {}
+    kb_passages: dict[int, dict] = {}
     kb_manifest: list[dict] = []
     kb_retrieval_failed = False
     # Titles of attached KBs that could not be searched this turn while
@@ -2089,6 +2090,7 @@ async def chat_stream(
             if kb_segment:
                 doc_segments.insert(0, kb_segment)
                 kb_page_segments = kb_segment.page_segments
+                kb_passages = kb_segment.passages
         except Exception as e:
             logger.error(
                 "KB context retrieval failed for kb_uuids=%s: %s",
@@ -2792,6 +2794,7 @@ async def chat_stream(
     # Citations accumulated this turn: pre-agent KB context (classic path)
     # plus any search_knowledge_base tool calls (agentic path).
     streamed_citations: list[dict] = list(kb_sources)
+    answer_check: Optional[dict] = None
     page_requested = requests_page(message)
     preparing_page = page_requested
 
@@ -3022,6 +3025,18 @@ async def chat_stream(
                 # "Mentioned in the document" is not "compliant", and a
                 # threshold the 2024 Uniform Guidance replaced is not current.
                 answer = relabel_presence_checks(answer, streamed_tool_results)
+                # Every sentence checked against all the passages the model
+                # was given, and rewritten where two checkers find one
+                # contradicted or a point a passage states left out
+                # (chat_answer_repair; off unless chat_config turns it on).
+                # The answer is still held back, so only the checked one is
+                # shown.
+                answer, answer_check = await _repair_answer(
+                    answer, message, kb_passages, streamed_citations,
+                    deps.kb_snippet_texts if deps is not None else {},
+                    streamed_tool_results, bool(documents or attachment_segments),
+                    previous_messages, model_name, sys_config_doc,
+                )
                 # The model was sent back once for yearly figures that don't
                 # match the spreadsheet's own row and year, or years that don't
                 # add up to the total beside them. If the reply still has them,
@@ -3270,6 +3285,7 @@ async def chat_stream(
                     unsupported_citations=miscited or None,
                     unconfirmed_web_facts=unconfirmed_web or None,
                     calculated_figures=calculated_figures or None,
+                    answer_check=answer_check,
                 )
                 # Which approval cards are still waiting, so the client keeps
                 # exactly those clickable after this turn.
@@ -4763,6 +4779,7 @@ async def _render_kb_segment(
     any_section = False
     section_indexes = await _kb_section_indexes(kb_results)
     page_segments: dict[int, list[tuple[int, str]]] = {}
+    passages: dict[int, dict] = {}
     for ref, r in enumerate(kb_results, start=1):
         meta = r.get("metadata") or {}
         content = r.get("content") or ""
@@ -4785,6 +4802,7 @@ async def _render_kb_segment(
             label = f"{label} — {kb_title}"
         any_approximate = any_approximate or approximate
         annotated = annotate_chunk_pages(content, meta)
+        passages[ref] = {"content": annotated, "lead_in": r.get("lead_in")}
         any_spanning = any_spanning or annotated != content
         # Numbered so the answer can say which snippets it used: a filename
         # can't, when one document contributes several.
@@ -4893,7 +4911,8 @@ async def _render_kb_segment(
     # cannot fit the KB evidence, failing loudly (over-budget notice) is the
     # honest outcome — an answer wearing citation chips for evidence the model
     # never saw is not.
-    return DocumentSegment(label="kb", text=kb_text, required=True, page_segments=page_segments), kb_sources
+    return DocumentSegment(label="kb", text=kb_text, required=True, page_segments=page_segments,
+                           passages=passages), kb_sources
 
 
 async def _kb_section_indexes(kb_results: list[dict]) -> dict[str, "SectionIndex"]:
@@ -4995,6 +5014,52 @@ def _completed_tool_work(
         "tool_results": list(tool_results) or None,
         "segments": kept or None,
     }
+
+
+async def _repair_answer(
+    answer: str,
+    question: str,
+    prefetched: dict[int, dict],
+    citations: list[dict],
+    tool_texts: dict[int, str],
+    tool_results: list[dict],
+    attached_documents: bool,
+    history: list[ModelMessage],
+    model_name: str,
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` checked against every passage the model was given, and
+    repaired where both checkers find a sentence contradicted or a point a
+    passage states left out (``chat_answer_repair``): the answer to show,
+    and the record of the check. The record is None when ``chat_config``
+    leaves the step off or the turn is not a KB answer it was measured on.
+
+    The checks and the repair read citations as ``[Source: <label>]``, as
+    they were measured; the answer's [S3] citations are written that way for
+    them and put back after. Never raises: a failure keeps the answer."""
+    from app.services import chat_answer_repair, model_calls
+
+    config = chat_answer_repair.repair_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    if not chat_answer_repair.in_scope(tool_results, attached_documents=attached_documents):
+        return answer, None
+    passages = chat_answer_repair.turn_passages(prefetched, citations, tool_texts)
+    if not passages:
+        return answer, None
+    try:
+        checked, record = await chat_answer_repair.check_and_repair(
+            chat_answer_repair.to_labels(answer, passages), question, passages, config,
+            model_calls.model_ask(model_name, system_config_doc),
+            prev_question=_previous_question(_recent_turns(history)),
+        )
+    except Exception as e:  # noqa: BLE001 — the answer stands unchecked
+        logger.warning("Chat answer check failed: %s", e)
+        return answer, None
+    if record.get("outcome") != "repaired":
+        return answer, record
+    record["original_answer"] = answer
+    return chat_answer_repair.to_refs(checked), record
 
 
 def _mark_used_citations(
@@ -5764,6 +5829,7 @@ async def _finalize(
     unsupported_citations: Optional[list[str]] = None,
     unconfirmed_web_facts: Optional[list[str]] = None,
     calculated_figures: Optional[list[dict]] = None,
+    answer_check: Optional[dict] = None,
 ) -> None:
     """Save assistant message and update activity metrics."""
     await conversation.add_message(
@@ -5780,6 +5846,7 @@ async def _finalize(
         silence_inferences=silence_inferences,
         unsupported_citations=unsupported_citations,
         unconfirmed_web_facts=unconfirmed_web_facts,
+        answer_check=answer_check,
     )
 
     # Stamp the usage anchor for next turn's cheap context estimate (uplift

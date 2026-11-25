@@ -86,6 +86,12 @@ class ChatMessage(Document):
     # shares almost none of the words the answer attributes to it. Chat shows
     # them under the answer.
     unsupported_citations: Optional[list[str]] = None
+    # A KB answer checked against every passage the model saw, and repaired
+    # where both checkers found a sentence contradicted or a point left out
+    # (see chat_answer_repair): ``{version, outcome, sentences, checks,
+    # repair?, original_answer?}``. ``message`` is the repaired answer when
+    # outcome is "repaired".
+    answer_check: Optional[dict] = None
     # Dates, dollar amounts and percentages in an answer that searched the web
     # which no page read states — taken from a search snippet or from memory.
     # Chat shows them under the answer; a later turn that reads the cited page
@@ -136,6 +142,8 @@ class ChatMessage(Document):
             d["interruption"] = self.interruption
         if self.unsupported_citations:
             d["unsupported_citations"] = self.unsupported_citations
+        if self.answer_check:
+            d["answer_check"] = self.answer_check
         if self.unconfirmed_web_facts:
             d["unconfirmed_web_facts"] = self.unconfirmed_web_facts
         if self.approval_for:
@@ -396,6 +404,7 @@ class ChatConversation(Document):
         interruption: Optional[str] = None,
         calculated_figures: Optional[list[dict]] = None,
         unsupported_citations: Optional[list[str]] = None,
+        answer_check: Optional[dict] = None,
         unconfirmed_web_facts: Optional[list[str]] = None,
         approval_for: Optional[str] = None,
         decline_for: Optional[str] = None,
@@ -415,6 +424,7 @@ class ChatConversation(Document):
             silence_inferences=silence_inferences or None,
             interruption=interruption or None,
             unsupported_citations=unsupported_citations or None,
+            answer_check=answer_check or None,
             unconfirmed_web_facts=unconfirmed_web_facts or None,
             approval_for=approval_for or None,
             decline_for=decline_for or None,

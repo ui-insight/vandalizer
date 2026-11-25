@@ -632,6 +632,10 @@ class DocumentSegment:
     # chunk crosses a page break, so its citation can name the page that
     # holds the claim the answer makes (#1058). Never sent to the model.
     page_segments: dict = field(default_factory=dict)
+    # KB segment only: snippet number -> {content, lead_in}, the text the
+    # model was shown, which the answer check reads (chat_answer_repair).
+    # Never sent to the model.
+    passages: dict = field(default_factory=dict)
 
 
 @dataclass

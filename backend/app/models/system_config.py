@@ -222,6 +222,29 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
+    #   "answer_repair_enabled": bool (default False) — check a finished KB
+    #       answer, before it is shown, against every passage the model saw,
+    #       and rewrite the sentences two checkers both find contradicted
+    #       (chat_answer_repair). With it: "answer_repair_checker_model"
+    #       (default qwen/qwen3.5-122b), "answer_repair_second_checker_model"
+    #       (default moonshotai/kimi-k3; empty for none), "answer_repair_model"
+    #       (default: the first checker) and
+    #       "answer_repair_second_check_seconds" (default 20). A checker not
+    #       in the model list is called on the answering model's endpoint.
+    #       These extend it and default to True, the configuration measured
+    #       on the KB accuracy eval:
+    #       "answer_repair_completeness_enabled" (the checks also list what
+    #       the passages state that the answer leaves out, and the repair
+    #       adds the points both name), "answer_repair_both_checkers_enabled"
+    #       (the repair reads both checkers' findings),
+    #       "answer_repair_unsupported_enabled" (it also reads sentences no
+    #       passage states), "answer_repair_late_fallback_enabled" and
+    #       "answer_repair_first_fallback_enabled" (a checker that runs late
+    #       or fails leaves the repair to the other's findings),
+    #       "answer_repair_second_alone_enabled" (the slow checker's own
+    #       findings open the repair when the two disagree) and
+    #       "answer_check_name_passage_enabled" (the checkers name the
+    #       passage behind every "ok" claim).
     #   "kb_section_completion_enabled": bool (default True) — hand a KB
     #       question the rest of every short section its passages come from
     #       (kb_grounding.complete_sections). With it:
