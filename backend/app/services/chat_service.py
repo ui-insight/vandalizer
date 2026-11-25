@@ -7,6 +7,8 @@ from pydantic_ai.run import AgentRunResult
 from pydantic_ai.usage import RunUsage
 
 if TYPE_CHECKING:
+    from contextvars import ContextVar, Token
+
     from app.config import Settings
     from app.schemas.skills import SkillSnapshot
     from app.services.chat_deps import AgenticChatDeps
@@ -4208,6 +4210,61 @@ async def _build_multi_kb_segment(
     user_id: Optional[str] = None,
     failed_kbs: Optional[list[str]] = None,
 ) -> tuple[Optional[DocumentSegment], list[dict]]:
+    """Retrieve across several knowledge bases for one chat turn
+    (``_search_kbs``), its model steps run on the turn's ``model_name`` or,
+    with ``chat_config.kb_retrieval_helper_enabled`` on, on the helper model
+    (kb_retrieval_helper). The System Config snapshot those steps build their
+    agents from holds the helper while they run, and only then; so does the
+    fallback a failed helper step is asked of ``model_name`` by, with
+    ``chat_config.kb_retrieval_helper_fallback_enabled`` on."""
+    helper, tokens = await _retrieval_helper(model_name)
+    try:
+        return await _search_kbs(
+            kbs, message, helper or model_name, manifests=manifests,
+            history=history, user_id=user_id, failed_kbs=failed_kbs,
+        )
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
+async def _retrieval_helper(model_name: str) -> tuple[Optional[str], list[tuple[ContextVar[Any], Token[Any]]]]:
+    """The helper model a turn's KB search runs on (kb_retrieval_helper), and
+    the (context variable, token) pairs set for it: the System Config snapshot
+    that holds it and, with the fallback on, the turn's (helper, answering
+    model); (None, []) when the turn's model searches."""
+    from app.services import kb_retrieval_helper
+    from app.services.kb_validation_service import _active_system_config_doc, _ensure_system_config_loaded
+
+    try:
+        await _ensure_system_config_loaded()
+        doc = _active_system_config_doc.get()
+        helper = kb_retrieval_helper.helper_model(doc, model_name)
+        if helper is None:
+            return None, []
+        snapshot = kb_retrieval_helper.with_helper(doc, helper, model_name)
+        falls_back = kb_retrieval_helper.fallback_enabled(doc)
+        tokens: list[tuple[ContextVar[Any], Token[Any]]] = [
+            (_active_system_config_doc, _active_system_config_doc.set(snapshot)),
+        ]
+        if falls_back:
+            turn = kb_retrieval_helper._TURN
+            tokens.append((turn, turn.set((helper, model_name))))
+        return helper, tokens
+    except Exception as e:  # noqa: BLE001 — the turn's model searches
+        logger.warning("KB retrieval helper not used: %s", e)
+        return None, []
+
+
+async def _search_kbs(
+    kbs: list[tuple[str, str]],
+    message: str,
+    model_name: str,
+    manifests: Optional[dict[str, list[dict]]] = None,
+    history: Optional[list[ModelMessage]] = None,
+    user_id: Optional[str] = None,
+    failed_kbs: Optional[list[str]] = None,
+) -> tuple[Optional[DocumentSegment], list[dict]]:
     """Retrieve across several knowledge bases for one chat turn.
 
     ``kbs`` is ``[(kb_uuid, kb_title)]``. Each KB is retrieved with its own
@@ -4401,9 +4458,9 @@ async def _with_complete_sections(
 ) -> list[dict]:
     """The turn's snippets with the rest of each short section they come
     from (kb_grounding.complete_sections), added after every cap, when
-    ``chat_config.kb_section_completion_enabled`` is on; the snippets as
-    they are otherwise. Given the turn's ``message`` (and ``history``), and
-    with ``chat_config.kb_long_section_pick_enabled`` on as well, each
+    ``chat_config.kb_section_completion_enabled`` is on (the default); the
+    snippets as they are otherwise. Given the turn's ``message`` (and ``history``), and
+    with ``chat_config.kb_long_section_pick_enabled`` on as well (the default), each
     section too long to complete adds its chunks that best match the
     question (kb_grounding.pick_long_sections); with
     ``chat_config.kb_defined_term_pick_enabled`` on, a term the question
@@ -4511,10 +4568,13 @@ async def _retrieve_kb_results(
     # and hybrid candidates reranked by a cross-encoder and kept only above
     # its relevance cut, so a question the base cannot answer hands over
     # nothing rather than the nearest text (kb_grounding). It has its own
-    # section and identifier lanes, so chat's pins are not added on top. None
-    # when it cannot run here (store, reranker or setting): the tuned vector
-    # pipeline below stands.
-    from app.services import kb_grounding, kb_retrieval
+    # section and identifier lanes, so chat's pins are not added on top. A
+    # question that keeps nothing is asked again in the base's own words
+    # (kb_paraphrase), and when that finds nothing either, a model may read
+    # its best candidates (kb_empty_check, kb_hypothetical; behind settings).
+    # None when it cannot run here (store, reranker or setting): the tuned
+    # vector pipeline below stands.
+    from app.services import kb_grounding, kb_paraphrase, kb_retrieval
     from app.services.document_manager import get_document_manager
 
     rag_cfg = await resolve_kb_rag_config(kb_uuid)
@@ -4534,16 +4594,38 @@ async def _retrieve_kb_results(
     precise_pools: list = []
     if kb_retrieval.enabled():
         dm = get_document_manager()
+        # A question that asks several things is also searched part by part
+        # (kb_paraphrase): searched whole, it hands over the passages of
+        # whichever part scores best. The split is asked for while the
+        # question itself is searched.
+        asked = retrieval_query or message
+        split = (
+            asyncio.ensure_future(kb_paraphrase.parts(asked, model_name))
+            if kb_paraphrase.looks_compound(asked) else None
+        )
         precise_pools = await asyncio.gather(*[
-            asyncio.to_thread(
-                kb_grounding.chat_pool, dm, kb_uuid, q, k=rag_cfg.k, floor=rag_cfg.min_similarity,
+            kb_paraphrase.precise_pool(
+                dm, kb_uuid, q, k=rag_cfg.k, floor=rag_cfg.min_similarity, model_name=model_name,
             )
             for q in precise_queries
         ])
+        if split is not None:
+            parts = await split
+            if parts and all(pool is not None for pool in precise_pools):
+                precise_pools = list(precise_pools) + await kb_paraphrase.part_pools(
+                    dm, kb_uuid, asked, parts, k=rag_cfg.k, floor=rag_cfg.min_similarity,
+                )
     precise = bool(precise_pools) and all(pool is not None for pool in precise_pools)
 
     pinned_results: list[dict] = []
     if precise:
+        # When the question as asked kept nothing, every passage is one a
+        # reworded search, a part of the question or the earlier question
+        # found, and is marked so: on the development questions such a
+        # pool missed the answer text in a third of the turns, and an answer
+        # then read a neighbouring rule as the one asked about.
+        if not any(not r.get(kb_paraphrase.RESCUED) for pool in precise_pools[:len(asked_queries)] for r in pool):
+            precise_pools = [kb_paraphrase.mark_rescued(pool) for pool in precise_pools]
         kb_results = kb_grounding.merge_pools([precise_pools], rag_cfg.k)
     elif sub_questions:
         pools = await asyncio.gather(*[
@@ -4635,6 +4717,25 @@ async def _retrieve_kb_results(
     return kb_results
 
 
+# A snippet the question as asked did not find (kb_paraphrase.RESCUED) is
+# marked, and the turn told what the mark means. On the KB accuracy eval's
+# development questions (2026-10-25) such pools missed the answer text in a
+# third of the turns, and most of those answers came back wrong with a
+# citation: the 30-day report rule given for a risk ORI must hear of at once,
+# the dependent-care rule for a dependent's travel. Without the note the model
+# reads whatever was handed over as the answer.
+RESCUED_SNIPPET_MARK = "_(Found by a reworded search, not by the question as asked.)_"
+RESCUED_SNIPPETS_NOTE = (
+    "A snippet marked *found by a reworded search* matched no search on the question as "
+    "asked: it was found by searching the question in other words, one part of it, or the "
+    "earlier question. It may state a neighbouring rule — another cost, case, party, report "
+    "or deadline — rather than the one asked about. Answer from such a snippet only when it "
+    "states the rule for the case the question asks about. When no snippet does, say that the "
+    "search found related text but not this rule, say in a line what the snippets cover, "
+    "cite none of them, and do not fill the gap from memory."
+)
+
+
 async def _render_kb_segment(
     kb_results: list[dict],
     message: str,
@@ -4650,6 +4751,7 @@ async def _render_kb_segment(
         return None, []
 
     from app.services.kb_lead_in import with_lead_in
+    from app.services.kb_paraphrase import RESCUED
     from app.services.kb_validation_service import AMENDMENT_INSTRUCTION, amendment_label
 
     kb_sources: list[dict] = []
@@ -4657,6 +4759,7 @@ async def _render_kb_segment(
     any_approximate = False
     any_spanning = False
     any_amendment = False
+    any_rescued = False
     any_section = False
     section_indexes = await _kb_section_indexes(kb_results)
     page_segments: dict[int, list[tuple[int, str]]] = {}
@@ -4694,10 +4797,14 @@ async def _render_kb_segment(
             section = index.section_for(content) if index else None
         any_section = any_section or bool(section)
         section_line = f"_Section: {section}_\n" if section else ""
+        rescued = bool(r.get(RESCUED)) and bool(RESCUED_SNIPPETS_NOTE)
+        any_rescued = any_rescued or rescued
         # A chunk holding only items of a list is read under the sentence
         # that says what the list is (kb_lead_in).
         snippet_blocks.append(
-            f"\n**[S{ref}] Source: {label}**\n{section_line}{with_lead_in(annotated, r.get('lead_in'))}\n"
+            f"\n**[S{ref}] Source: {label}**\n{section_line}"
+            + (f"{RESCUED_SNIPPET_MARK}\n" if rescued else "")
+            + f"{with_lead_in(annotated, r.get('lead_in'))}\n"
         )
         kb_sources.append({
             "ref": ref,
@@ -4753,6 +4860,8 @@ async def _render_kb_segment(
         )
     if any_amendment:
         kb_text += f"_{AMENDMENT_INSTRUCTION}_\n"
+    if any_rescued:
+        kb_text += f"_{RESCUED_SNIPPETS_NOTE}_\n"
     if any_spanning:
         kb_text += (
             "_A snippet that runs across pages carries `[p. N]` where the next "

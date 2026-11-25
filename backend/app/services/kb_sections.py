@@ -207,7 +207,11 @@ async def pick(bases: Sequence[tuple[str, str, KbIndex]], question: str, previou
         picks = parse(str(run.output or ""))
     except Exception as e:  # noqa: BLE001 — the turn goes on without it
         logger.warning("KB section pick by %s failed: %r", model_name, e)
-        return None
+        # A retrieval helper's failed pick is asked of the answering model (kb_retrieval_helper.fallback).
+        from app.services.kb_retrieval_helper import fallback
+
+        backup = fallback(model_name)
+        return await pick(bases, question, previous, backup, effort) if backup else None
     found = resolve(picks[0], contents) if picks else None
     _CACHE[key] = found
     while len(_CACHE) > CACHE_SIZE:

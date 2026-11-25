@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from app.services.kb_chunking import SECTION_TITLE_START
 from app.services.kb_lead_in import attach_lead_ins
+from app.services.kb_paraphrase import RESCUED
 from app.services.page_locator import page_breaks_of
 
 if TYPE_CHECKING:
@@ -434,6 +435,7 @@ def _precise_pool(dm: Any, kb_uuid: str, query: str, *, k: int, floor: float,
             seen.add(r.get("chunk_id"))
             final.append(r)
 
+    lanes_empty = not seen
     general = [c for c in kr.candidates(dm, index, kb_uuid, expanded, floor=floor) if c.get("chunk_id") not in seen]
     ranked = kr.rerank(index, expanded, general)
     for r in kr.keep(ranked, anchor_section=anchor, index=index, other_within=other_within):
@@ -444,6 +446,80 @@ def _precise_pool(dm: Any, kb_uuid: str, query: str, *, k: int, floor: float,
         seen.add(r.get("chunk_id"))
         final.append(r)
     pool = attach_lead_ins(dm, kb_uuid, final[:k])
+    kr.remember(cache_key, pool)
+    if lanes_empty and not pool:
+        # Nothing cleared the cut and no lane set a chunk aside: these are
+        # all the hybrid candidates, scored. Kept for best_candidates, so
+        # chat's check of the best of them does not score them again.
+        kr.remember(_ranked_key(index, kb_uuid, query, floor), ranked)
+    return pool
+
+
+def _ranked_key(index: KbIndex, kb_uuid: str, query: str, floor: float) -> tuple:
+    return (kb_uuid, index.revision, index.count, index.built_at, ("ranked", query), floor)
+
+
+def best_candidates(dm: Any, kb_uuid: str, query: str, *, n: int, floor: float) -> Optional[list[dict]]:
+    """The ``n`` best of :func:`_precise_pool`'s hybrid candidates for ``query``
+    by cross-encoder score, with no relevance cut, best first and with their
+    lead-ins (for a pool that kept nothing: :mod:`app.services.kb_empty_check`);
+    None when precise retrieval cannot run here. The scores of a pool that kept
+    nothing for the same ``query`` and ``floor`` are reused while cached: the
+    cross-encoder over the candidates is most of the check's time when turns
+    run at once (A/B of 2026-10-29: 8.9 s of a check's 10 s at 6 concurrent)."""
+    from app.services import kb_retrieval as kr
+
+    index = kr.index_for(dm, kb_uuid)
+    if index is None or not kr.ready():
+        return None
+    cache_key = (kb_uuid, index.revision, index.count, index.built_at, ("best", query, n), floor)
+    hit = kr.cached(cache_key)
+    if hit is not None:
+        return hit
+    ranked = kr.cached(_ranked_key(index, kb_uuid, query, floor))
+    if ranked is None:
+        expanded = kr.expand(index, query)
+        ranked = kr.rerank(index, expanded, kr.candidates(dm, index, kb_uuid, expanded, floor=floor))
+    best = attach_lead_ins(dm, kb_uuid, ranked[:n])
+    kr.remember(cache_key, best)
+    return best
+
+
+def paraphrase_pool(dm: Any, kb_uuid: str, query: str, phrases: list[str], *, k: int,
+                    floor: float, min_score: Optional[float] = None) -> Optional[list[dict]]:
+    """The passages a question that kept nothing finds through paraphrases of
+    it in the base's own words (:mod:`app.services.kb_paraphrase`), or None
+    when precise retrieval cannot run here.
+
+    Each paraphrase is searched like the general lane of :func:`_precise_pool`
+    and its passages are scored against the paraphrase, so they must clear
+    the paraphrase cut (``min_score``, by default ``PARAPHRASE_MIN_SCORE``),
+    not the question's; a short query in the base's words ranks what it
+    finds near the top, so only its first ``RESCUE_RERANK_POOL`` candidates
+    are scored. A passage several paraphrases find keeps its best score; the
+    best ``k`` are handed over."""
+    from app.services import kb_retrieval as kr
+
+    index = kr.index_for(dm, kb_uuid)
+    if index is None or not kr.ready():
+        return None
+    cut = kr.PARAPHRASE_MIN_SCORE if min_score is None else min_score
+    cache_key = (kb_uuid, index.revision, index.count, index.built_at, ("paraphrase", query, tuple(phrases), cut),
+                 k, floor)
+    hit = kr.cached(cache_key)
+    if hit is not None:
+        return hit
+    found: dict[str, dict] = {}
+    for phrase in phrases:
+        expanded = kr.expand(index, phrase)
+        lane = kr.candidates(dm, index, kb_uuid, expanded, floor=floor)[: kr.RESCUE_RERANK_POOL]
+        scored = kr.rerank(index, expanded, lane)
+        for r in kr.keep(scored, anchor_section=None, index=index, min_score=cut):
+            cid = str(r.get("chunk_id"))
+            if cid not in found or r["rerank_score"] > found[cid]["rerank_score"]:
+                found[cid] = r
+    best = sorted(found.values(), key=lambda r: -r["rerank_score"])[:k]
+    pool = attach_lead_ins(dm, kb_uuid, best)
     kr.remember(cache_key, pool)
     return pool
 
@@ -488,21 +564,6 @@ def with_neighbours(dm: Any, kb_uuid: str, query: str, pool: list[dict], *, k: i
     scored = kr.rerank(index, kr.expand(index, query), [kr._chunk_result(index, j) for j in near])
     added = [r for r in scored if r["rerank_score"] >= kr.NEIGHBOUR_MIN_SCORE][: k - len(pool)]
     return pool + attach_lead_ins(dm, kb_uuid, added) if added else pool
-
-
-
-def chat_pool(dm: Any, kb_uuid: str, query: str, *, k: int, floor: float) -> Optional[list[dict]]:
-    """A chat turn's precise pool for ``query`` (:func:`_precise_pool`) at
-    chat's window for passages of other sections
-    (``kb_retrieval.CHAT_OTHER_SECTION_WITHIN``), followed by its passages'
-    neighbours in their sections (:func:`with_neighbours`). None when precise
-    retrieval cannot run here."""
-    from app.services import kb_retrieval as kr
-
-    pool = _precise_pool(dm, kb_uuid, query, k=k, floor=floor, other_within=kr.CHAT_OTHER_SECTION_WITHIN)
-    if pool:
-        pool = with_neighbours(dm, kb_uuid, query, pool, k=k)
-    return pool
 
 
 def with_adjacent(dm: Any, passages: list[dict], *, n: Optional[int] = None) -> list[dict]:
@@ -551,7 +612,7 @@ def with_adjacent(dm: Any, passages: list[dict], *, n: Optional[int] = None) -> 
                         and index.keys[j] == index.keys[i] and source(j) == source(i):
                     held.add(j)
                     nb = kr._chunk_result(index, j)
-                    nb.update({key: r[key] for key in ("kb_uuid", "kb_title") if key in r})
+                    nb.update({key: r[key] for key in ("kb_uuid", "kb_title", RESCUED) if key in r})
                     beside.setdefault(at, []).append(nb)
                     added.append(nb)
         attach_lead_ins(dm, kb_uuid, added)
@@ -562,14 +623,14 @@ def with_adjacent(dm: Any, passages: list[dict], *, n: Optional[int] = None) -> 
 
 def section_completion(sys_config_doc: Optional[dict]) -> Optional[dict]:
     """The section-completion settings of ``chat_config`` when it is on, else
-    None: ``kb_section_completion_enabled`` (default False) turns it on;
+    None: ``kb_section_completion_enabled`` (default True) turns it off;
     ``kb_section_completion_max_chars`` and ``kb_section_completion_turn_chars``
     override :data:`kb_retrieval.SECTION_COMPLETE_MAX_CHARS` and
     :data:`kb_retrieval.SECTION_COMPLETE_TURN_CHARS`."""
     from app.services import kb_retrieval as kr
 
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    if not bool(cfg.get("kb_section_completion_enabled", False)):
+    if not bool(cfg.get("kb_section_completion_enabled", True)):
         return None
 
     def num(key: str, default: int) -> int:
@@ -654,7 +715,7 @@ def complete_sections(dm: Any, passages: list[dict], *, max_chars: Optional[int]
             for j in missing:
                 held.add(j)
                 nb = kr._chunk_result(index, j)
-                nb.update({k: r[k] for k in ("kb_uuid", "kb_title") if k in r})
+                nb.update({k: r[k] for k in ("kb_uuid", "kb_title", RESCUED) if k in r})
                 nb["_completed"] = key
                 after.setdefault(at, []).append(nb)
                 added.append(nb)
@@ -667,15 +728,15 @@ def complete_sections(dm: Any, passages: list[dict], *, max_chars: Optional[int]
 
 def long_section_pick(sys_config_doc: Optional[dict]) -> Optional[dict]:
     """The long-section pick settings of ``chat_config`` when it is on, else
-    None: ``kb_long_section_pick_enabled`` (default False) turns it on, for
-    turns whose sections are completed (:func:`section_completion`);
+    None: ``kb_long_section_pick_enabled`` (default True) turns it off; it
+    runs on turns whose sections are completed (:func:`section_completion`);
     ``kb_long_section_pick_chunks`` and ``kb_long_section_pick_turn_chars``
     override :data:`kb_retrieval.LONG_SECTION_PICK_CHUNKS` and
     :data:`kb_retrieval.LONG_SECTION_PICK_TURN_CHARS`."""
     from app.services import kb_retrieval as kr
 
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    if not bool(cfg.get("kb_long_section_pick_enabled", False)):
+    if not bool(cfg.get("kb_long_section_pick_enabled", True)):
         return None
 
     def num(key: str, default: int) -> int:
@@ -758,7 +819,7 @@ def pick_long_sections(dm: Any, passages: list[dict], query: str, *, max_chars: 
                 at = last_at[key]
                 r = passages[at]
                 nb = kr._chunk_result(index, j)
-                nb.update({k: r[k] for k in ("kb_uuid", "kb_title") if k in r})
+                nb.update({k: r[k] for k in ("kb_uuid", "kb_title", RESCUED) if k in r})
                 nb["_picked"] = key
                 after.setdefault(at, []).append(nb)
                 added.append(nb)
@@ -774,7 +835,11 @@ def defined_term_pick(sys_config_doc: Optional[dict]) -> Optional[dict]:
     None: ``kb_defined_term_pick_enabled`` (default False) turns it on, for
     turns whose sections are completed (:func:`section_completion`);
     ``kb_defined_term_pick_terms`` overrides
-    :data:`kb_retrieval.DEFINED_TERM_PICK_TERMS`."""
+    :data:`kb_retrieval.DEFINED_TERM_PICK_TERMS`.
+
+    Off by default: it helped with gpt-oss-120b answering and was neutral to
+    slightly worse with kimi-k3 (see ``kb_retrieval.DEFINED_TERM_PICK_TERMS``),
+    so a site turns it on for the model it answers with once measured there."""
     from app.services import kb_retrieval as kr
 
     cfg = (sys_config_doc or {}).get("chat_config") or {}
@@ -898,7 +963,7 @@ def pick_defined_terms(dm: Any, passages: list[dict], query: str, *, terms: Opti
             continue
         seen.add((kb_uuid, at))
         nb = kr._chunk_result(index, at)
-        nb.update({k: last[kb_uuid][k] for k in ("kb_uuid", "kb_title") if k in last[kb_uuid]})
+        nb.update({k: last[kb_uuid][k] for k in ("kb_uuid", "kb_title", RESCUED) if k in last[kb_uuid]})
         nb["_defined"] = form
         added.setdefault(kb_uuid, []).append(nb)
     if not added:

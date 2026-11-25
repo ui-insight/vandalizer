@@ -88,7 +88,7 @@ MIN_SCORE = -3.0
 WITHIN_TOP = 3.0
 OTHER_SECTION_WITHIN = 1.5
 # Chat keeps a passage from another section on the same terms as one from the
-# first passage's section (kb_grounding.chat_pool). OTHER_SECTION_WITHIN was
+# first passage's section (kb_paraphrase.precise_pool). OTHER_SECTION_WITHIN was
 # set for a grounded workflow task's queries, written in the base's terms
 # about one section. A chat question is asked as a
 # case and often turns on a sibling section: § 46.109 beside § 46.110,
@@ -98,6 +98,27 @@ OTHER_SECTION_WITHIN = 1.5
 # lacked their answer text, for 0.4 more passages per question; it lost none,
 # and handed nothing to a question that keeps nothing.
 CHAT_OTHER_SECTION_WITHIN = WITHIN_TOP
+# The cut for a passage scored against a paraphrase of the question in the
+# base's own words (app.services.kb_paraphrase) rather than the question. A
+# short search query is what the cross-encoder was trained on, and its scores
+# run several points higher for the same passage, so its cut is higher too.
+# On the development questions that keep nothing (2026-10-25), two
+# paraphrases at 0.5 let a passage through for one question in seven the base
+# cannot answer, and for answerable ones handed over a pool without the
+# answer for every 2.4 that held it — answered from as if it did. Four
+# paraphrases at 2.0 let none of the former through and halved the latter,
+# for 5% of the pools that held the answer.
+PARAPHRASE_MIN_SCORE = 2.0
+# The same for one part of a compound question (kb_paraphrase.part_pools).
+# A part is searched with one query, not four, so it has no others to make
+# up for what a higher cut drops: at 2.0 it lost a quarter of the answer
+# text the parts reached.
+PART_MIN_SCORE = 1.5
+# The fused candidates a paraphrase or part query has the cross-encoder read
+# (RERANK_POOL for the question itself). Every passage those queries kept on
+# the development questions was among their first 8; reading 30 tripled the
+# cost of a turn that falls back on them.
+RESCUE_RERANK_POOL = 8
 # The cut for the chunk either side of a passage handed over, in the same
 # section of the same source (kb_grounding.with_neighbours). The section has
 # already cleared the relevance cut; its next lines often hold the rest of

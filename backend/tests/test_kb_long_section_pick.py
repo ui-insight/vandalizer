@@ -1,5 +1,5 @@
 """A section too long to complete gives a turn its chunks that best match the question (kb_grounding.pick_long_sections),
-behind chat_config.kb_long_section_pick_enabled, after section completion."""
+after section completion, unless chat_config.kb_long_section_pick_enabled is False."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -111,11 +111,12 @@ def test_nothing_is_added_without_a_long_section_a_question_or_an_index(base):
     assert kb_grounding.pick_long_sections(MagicMock(), other, QUESTION, max_chars=5000) is other
 
 
-def test_the_setting_is_off_by_default_and_carries_its_caps():
-    assert kb_grounding.long_section_pick(None) is None
-    assert kb_grounding.long_section_pick({"chat_config": {"kb_section_completion_enabled": True}}) is None
-    on = kb_grounding.long_section_pick({"chat_config": {"kb_long_section_pick_enabled": True}})
-    assert on == {"per_section": kr.LONG_SECTION_PICK_CHUNKS, "turn_chars": kr.LONG_SECTION_PICK_TURN_CHARS}
+def test_the_setting_is_on_by_default_and_carries_its_caps():
+    on = {"per_section": kr.LONG_SECTION_PICK_CHUNKS, "turn_chars": kr.LONG_SECTION_PICK_TURN_CHARS}
+    assert kb_grounding.long_section_pick(None) == on
+    assert kb_grounding.long_section_pick({"chat_config": {"kb_section_completion_enabled": True}}) == on
+    assert kb_grounding.long_section_pick({"chat_config": {"kb_long_section_pick_enabled": True}}) == on
+    assert kb_grounding.long_section_pick({"chat_config": {"kb_long_section_pick_enabled": False}}) is None
     custom = kb_grounding.long_section_pick({"chat_config": {
         "kb_long_section_pick_enabled": True, "kb_long_section_pick_chunks": "3",
         "kb_long_section_pick_turn_chars": "x"}})
@@ -133,7 +134,7 @@ async def test_chat_picks_only_with_both_settings_on_and_scores_the_follow_up_wi
     monkeypatch.setattr(kb_grounding, "complete_sections", lambda dm, passages, **kw: passages)
     monkeypatch.setattr(kb_grounding, "pick_long_sections", pick)
     monkeypatch.setattr("app.services.document_manager.get_document_manager", lambda: MagicMock())
-    cfg = {"chat_config": {"kb_section_completion_enabled": True}}
+    cfg = {"chat_config": {"kb_section_completion_enabled": True, "kb_long_section_pick_enabled": False}}
     monkeypatch.setattr("app.services.kb_validation_service._active_system_config_doc", SimpleNamespace(get=lambda: cfg))
     pool = [{"chunk_id": "c0", "kb_uuid": "kb-1"}]
     history = [ModelRequest(parts=[UserPromptPart(content="What is a deemed export?")]),
@@ -143,12 +144,12 @@ async def test_chat_picks_only_with_both_settings_on_and_scores_the_follow_up_wi
     assert await chat_service._with_complete_sections(pool, "And for software?", history) == pool
     assert calls == []
     # The pick without completion: nothing at all.
-    cfg["chat_config"] = {"kb_long_section_pick_enabled": True}
+    cfg["chat_config"] = {"kb_section_completion_enabled": False, "kb_long_section_pick_enabled": True}
     assert await chat_service._with_complete_sections(pool, "And for software?", history) is pool
     assert calls == []
-    # Both on: the follow-up is scored together with the question it follows.
-    cfg["chat_config"] = {"kb_section_completion_enabled": True, "kb_long_section_pick_enabled": True,
-                          "kb_section_completion_max_chars": 9000}
+    # Both on, as they are by default: the follow-up is scored together with
+    # the question it follows.
+    cfg["chat_config"] = {"kb_section_completion_max_chars": 9000}
     out = await chat_service._with_complete_sections(pool, "And for software?", history)
     assert [p["chunk_id"] for p in out] == ["c0", "best"]
     assert calls == [("And for software? What is a deemed export?", 9000, kr.LONG_SECTION_PICK_CHUNKS,

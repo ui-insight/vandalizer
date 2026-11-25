@@ -150,21 +150,21 @@ async def test_chat_adds_definitions_only_with_completion_on_and_scores_the_foll
                         lambda dm, passages, query, **kw: passages + [{"chunk_id": "long", "_picked": "200.313"}])
     monkeypatch.setattr(kb_grounding, "pick_defined_terms", define)
     monkeypatch.setattr("app.services.document_manager.get_document_manager", lambda: MagicMock())
-    cfg = {"chat_config": {"kb_section_completion_enabled": True}}
+    cfg = {"chat_config": {"kb_long_section_pick_enabled": False}}
     monkeypatch.setattr("app.services.kb_validation_service._active_system_config_doc", SimpleNamespace(get=lambda: cfg))
     pool = [{"chunk_id": "c0", "kb_uuid": "kb-1"}]
     history = [ModelRequest(parts=[UserPromptPart(content="Is a laptop equipment?")]),
                ModelResponse(parts=[TextPart(content="It depends on its cost.")])]
 
-    # Completion alone: no definitions.
+    # Completion alone, on by default: no definitions.
     assert await chat_service._with_complete_sections(pool, "And a printer?", history) == pool
     assert calls == []
     # The pick without completion: nothing at all.
-    cfg["chat_config"] = {"kb_defined_term_pick_enabled": True}
+    cfg["chat_config"] = {"kb_section_completion_enabled": False, "kb_defined_term_pick_enabled": True}
     assert await chat_service._with_complete_sections(pool, "And a printer?", history) is pool
     assert calls == []
     # Both on: the follow-up is scored together with the question it follows.
-    cfg["chat_config"] = {"kb_section_completion_enabled": True, "kb_defined_term_pick_enabled": True,
+    cfg["chat_config"] = {"kb_long_section_pick_enabled": False, "kb_defined_term_pick_enabled": True,
                           "kb_defined_term_pick_terms": 1}
     out = await chat_service._with_complete_sections(pool, "And a printer?", history)
     assert _ids(out) == ["c0", "def"]

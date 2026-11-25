@@ -540,11 +540,16 @@ class TestPrecisePool:
         assert _pool(_store(), "parking permits for visitors") is None
 
     def test_a_chat_pool_adds_the_neighbours_of_its_passages(self, precise):
+        import asyncio
+
+        from app.services import kb_paraphrase
+
         store = _store()
-        pool = _pool(store, "program income")
-        chat = kg.chat_pool(store, KB, "program income", k=4, floor=0.0)
+        pool = kg._precise_pool(store, KB, "program income", k=4, floor=0.0,
+                                other_within=kr.CHAT_OTHER_SECTION_WITHIN)
+        chat = asyncio.run(kb_paraphrase.precise_pool(store, KB, "program income", k=4, floor=0.0, model_name=None))
         # The pool first, then same-section neighbours up to k.
-        assert chat[: len(pool)] == pool and len(chat) <= 4
+        assert pool and chat[: len(pool)] == pool and len(chat) <= 4
 
 
 # ---------------------------------------------------------------------------

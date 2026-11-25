@@ -310,7 +310,15 @@ async def condense_retrieval_query(
         if condensed:
             return condensed, _usage_tokens(run)
     except Exception as e:
-        logger.warning("Query condense failed; using keyword carryover: %s", e)
+        logger.warning("Query condense by %s failed: %r", model_name, e)
+    # A chat retrieval helper's failed rewrite is asked of the answering
+    # model before falling back (kb_retrieval_helper.fallback).
+    from app.services.kb_retrieval_helper import fallback
+
+    backup = fallback(model_name)
+    if backup:
+        return await condense_retrieval_query(message, recent_turns, backup, timeout)
+    logger.warning("Query condense: using keyword carryover")
     last_user = next(
         (text for role, text in reversed(recent_turns) if role == "user" and text),
         "",

@@ -1,5 +1,5 @@
-"""The rest of a short section a turn's passages come from joins the pool (kb_grounding.complete_sections), behind
-chat_config.kb_section_completion_enabled."""
+"""The rest of a short section a turn's passages come from joins the pool (kb_grounding.complete_sections), unless
+chat_config.kb_section_completion_enabled is False."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -77,11 +77,12 @@ def test_a_section_the_turn_already_holds_whole_and_a_base_without_an_index_add_
     assert kb_grounding.complete_sections(MagicMock(), []) == []
 
 
-def test_the_setting_is_off_by_default_and_carries_its_caps():
-    assert kb_grounding.section_completion(None) is None
-    assert kb_grounding.section_completion({"chat_config": {}}) is None
-    on = kb_grounding.section_completion({"chat_config": {"kb_section_completion_enabled": True}})
-    assert on == {"max_chars": kr.SECTION_COMPLETE_MAX_CHARS, "turn_chars": kr.SECTION_COMPLETE_TURN_CHARS}
+def test_the_setting_is_on_by_default_and_carries_its_caps():
+    on = {"max_chars": kr.SECTION_COMPLETE_MAX_CHARS, "turn_chars": kr.SECTION_COMPLETE_TURN_CHARS}
+    assert kb_grounding.section_completion(None) == on
+    assert kb_grounding.section_completion({"chat_config": {}}) == on
+    assert kb_grounding.section_completion({"chat_config": {"kb_section_completion_enabled": True}}) == on
+    assert kb_grounding.section_completion({"chat_config": {"kb_section_completion_enabled": False}}) is None
     custom = kb_grounding.section_completion({"chat_config": {
         "kb_section_completion_enabled": True, "kb_section_completion_max_chars": "5000",
         "kb_section_completion_turn_chars": "x"}})
@@ -89,7 +90,7 @@ def test_the_setting_is_off_by_default_and_carries_its_caps():
 
 
 @pytest.mark.asyncio
-async def test_chat_completes_sections_only_when_the_setting_is_on(monkeypatch):
+async def test_chat_completes_sections_unless_the_setting_is_off(monkeypatch):
     calls = []
 
     def complete(dm, passages, *, max_chars=None, turn_chars=None):
@@ -100,7 +101,7 @@ async def test_chat_completes_sections_only_when_the_setting_is_on(monkeypatch):
     monkeypatch.setattr("app.services.document_manager.get_document_manager", lambda: MagicMock())
     pool = [{"chunk_id": "c0", "kb_uuid": "kb-1"}]
     monkeypatch.setattr("app.services.kb_validation_service._active_system_config_doc",
-                        SimpleNamespace(get=lambda: {"chat_config": {}}))
+                        SimpleNamespace(get=lambda: {"chat_config": {"kb_section_completion_enabled": False}}))
     assert await chat_service._with_complete_sections(pool) is pool
     assert calls == []
     monkeypatch.setattr("app.services.kb_validation_service._active_system_config_doc",

@@ -80,11 +80,120 @@ async def test_chat_uses_precise_retrieval_and_cites_sections(precise_on, monkey
 @pytest.mark.asyncio
 async def test_a_question_the_base_cannot_answer_gets_no_snippets(precise_on, monkeypatch):
     monkeypatch.setattr(kb_grounding, "_precise_pool", lambda dm, kb, q, k, floor, other_within=None: [])
+    asked = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.services.kb_paraphrase.paraphrases", asked)
     mocks = _patched()
     segment, sources = await _segment("Can grant funds buy beer for a lab party?", mocks)
     assert segment is None and sources == []
+    # Asked again in the base's own words, which found nothing either.
+    asked.assert_awaited_once_with("Can grant funds buy beer for a lab party?", "test-model")
     # Nothing cleared the cut, and the nearest vector text is not handed over instead.
     mocks["app.services.kb_validation_service.retrieve_kb_chunks"].assert_not_awaited()
+
+
+RESCUED_HEAD = (f"**[S1] Source: {SOURCE}**\n_Section: § 200.308 Revision of budget and program plans._\n"
+                f"{chat_service.RESCUED_SNIPPET_MARK}\n")
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_keeps_nothing_gets_what_its_paraphrase_finds(precise_on, monkeypatch):
+    monkeypatch.setattr(kb_grounding, "_precise_pool", lambda dm, kb, q, k, floor, other_within=None: [])
+    monkeypatch.setattr("app.services.kb_paraphrase.paraphrases",
+                        AsyncMock(return_value=["revision of budget and program plans"]))
+    found = MagicMock(return_value=[_section_chunk(4, 1)])
+    monkeypatch.setattr(kb_grounding, "paraphrase_pool", found)
+    segment, sources = await _segment("We want to move money between budget lines. Is that ok?", _patched())
+    assert [s["chunk_id"] for s in sources] == ["src-d_chunk_4"]
+    assert found.call_args.args[3] == ["revision of budget and program plans"]
+    # The question as asked found none of it, and the model is told so.
+    assert RESCUED_HEAD in segment.text
+    assert chat_service.RESCUED_SNIPPETS_NOTE in segment.text
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_only_its_earlier_question_finds_is_marked(precise_on, monkeypatch):
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+    earlier = "How long is the one-time no-cost extension we can take ourselves?"
+    monkeypatch.setattr(kb_grounding, "_precise_pool",
+                        lambda dm, kb, q, k, floor, other_within=None: [_section_chunk(5, 1)] if q == earlier else [])
+    monkeypatch.setattr("app.services.kb_paraphrase.paraphrases", AsyncMock(return_value=[]))
+    history = [
+        ModelRequest(parts=[UserPromptPart(content=earlier)]),
+        ModelResponse(parts=[TextPart(content="Up to 12 months.")]),
+    ]
+    mocks = _patched(**{
+        "app.services.kb_validation_service.condense_retrieval_query":
+            AsyncMock(return_value=("second no-cost extension after the one-time extension", 0)),
+    })
+    patches = [patch(target, new=mock) for target, mock in mocks.items()]
+    for p in patches:
+        p.start()
+    try:
+        segment, sources = await chat_service._build_kb_segment(
+            "kb-1", "We already used it. Can we get a second extension?", "test-model", history=history,
+        )
+    finally:
+        for p in patches:
+            p.stop()
+    # The earlier question's passage is about the first extension, not the
+    # second one asked about now.
+    assert [s["chunk_id"] for s in sources] == ["src-d_chunk_5"]
+    assert RESCUED_HEAD in segment.text
+    assert chat_service.RESCUED_SNIPPETS_NOTE in segment.text
+
+
+@pytest.mark.asyncio
+async def test_each_part_of_a_compound_question_is_searched(precise_on, monkeypatch):
+    message = "Can we rebudget into equipment, and who approves the extension?"
+    monkeypatch.setattr(kb_grounding, "_precise_pool",
+                        lambda dm, kb, q, k, floor, other_within=None: [_section_chunk(4, 1)])
+    split = AsyncMock(return_value=["rebudgeting into equipment", "approval of a no-cost extension"])
+    monkeypatch.setattr("app.services.kb_paraphrase.parts", split)
+    found = {"rebudgeting into equipment": [_section_chunk(4, 1)],
+             "approval of a no-cost extension": [_section_chunk(7, 2, section="200.309")]}
+    cuts: list = []
+    monkeypatch.setattr(kb_grounding, "paraphrase_pool",
+                        lambda dm, kb, q, phrases, k, floor, min_score=None:
+                        cuts.append(min_score) or list(found[phrases[0]]))
+    segment, sources = await _segment(message, _patched())
+    split.assert_awaited_once_with(message, "test-model")
+    # Each part is held to the part cut, not the paraphrase cut.
+    assert cuts == [kb_retrieval.PART_MIN_SCORE] * 2
+    # The question's own passage, then the part the whole question missed.
+    assert [s["chunk_id"] for s in sources] == ["src-d_chunk_4", "src-d_chunk_7"]
+    # Beside a passage the question kept, a part's passages are not marked.
+    assert chat_service.RESCUED_SNIPPET_MARK not in segment.text
+
+
+@pytest.mark.asyncio
+async def test_a_question_asking_one_thing_is_not_split(precise_on, monkeypatch):
+    monkeypatch.setattr(kb_grounding, "_precise_pool",
+                        lambda dm, kb, q, k, floor, other_within=None: [_section_chunk(4, 1)])
+    split = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.services.kb_paraphrase.parts", split)
+    await _segment("Do we need prior approval to rebudget into equipment?", _patched())
+    split.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_multi_kb_question_asking_one_thing_is_not_split(precise_on, monkeypatch):
+    monkeypatch.setattr(kb_grounding, "_precise_pool", lambda dm, kb, q, k, floor, other_within=None: [])
+    monkeypatch.setattr("app.services.kb_paraphrase.paraphrases", AsyncMock(return_value=[]))
+    split = AsyncMock(return_value=["rebudgeting into equipment", "approval of a no-cost extension"])
+    monkeypatch.setattr("app.services.kb_paraphrase.parts", split)
+    patches = [patch(target, new=mock) for target, mock in _patched().items()]
+    for p in patches:
+        p.start()
+    try:
+        await chat_service._build_multi_kb_segment(
+            [("kb-1", "Uniform Guidance"), ("kb-2", "UI policy")],
+            "Do we need prior approval to rebudget into equipment?", "test-model",
+        )
+    finally:
+        for p in patches:
+            p.stop()
+    split.assert_not_awaited()
 
 
 @pytest.mark.asyncio

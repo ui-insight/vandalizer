@@ -222,13 +222,13 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
-    #   "kb_section_completion_enabled": bool (default False) — hand a KB
+    #   "kb_section_completion_enabled": bool (default True) — hand a KB
     #       question the rest of every short section its passages come from
     #       (kb_grounding.complete_sections). With it:
     #       "kb_section_completion_max_chars" (a section at most this long is
     #       completed; default 12000) and "kb_section_completion_turn_chars"
     #       (what a turn gains at most; default 24000).
-    #   "kb_long_section_pick_enabled": bool (default False) — with section
+    #   "kb_long_section_pick_enabled": bool (default True) — with section
     #       completion on, a one-KB question also gets, from each section its
     #       passages come from that is too long to complete, the chunks it
     #       lacks that best match the question by BM25
@@ -240,7 +240,26 @@ class SystemConfig(Document):
     #       completion on, a question that names a term its base defines
     #       ("Equipment means …") also gets the defining chunk when its
     #       passages lack it (kb_grounding.pick_defined_terms). With it:
-    #       "kb_defined_term_pick_terms" (terms per turn; default 2).
+    #       "kb_defined_term_pick_terms" (terms per turn; default 2). Measured
+    #       to help with gpt-oss-120b answering; neutral to slightly worse
+    #       with kimi-k3, so off until measured for the answering model.
+    #   "kb_retrieval_helper_enabled": bool (default False) — a KB turn's
+    #       search steps before the answer (section pick, rewording, the
+    #       follow-up rewrite) run on "kb_retrieval_helper_model" (default
+    #       moonshotai/kimi-k3) instead of the answering model; one not in
+    #       the model list is called on the answering model's endpoint
+    #       (kb_retrieval_helper). "kb_retrieval_helper_fallback_enabled"
+    #       (default False): a helper step that fails is asked once of the
+    #       answering model.
+    #   "empty_pool_check_enabled": bool (default False) — a KB question that
+    #       keeps no passage, even reworded, has its best candidates read by
+    #       "empty_pool_check_model" (default qwen/qwen3.5-122b), and keeps
+    #       those it finds answer the question (kb_empty_check).
+    #   "kb_hypothetical_search_enabled": bool (default False) — when that
+    #       check keeps nothing either, the base is searched with the text the
+    #       model expects it to hold, and the check reads the best
+    #       "kb_hypothetical_search_candidates" (default 8) of each
+    #       (kb_hypothetical).
     # Missing keys mean "use the default" so deployments never need a
     # migration to pick up new phases.
     chat_config: dict = {}
