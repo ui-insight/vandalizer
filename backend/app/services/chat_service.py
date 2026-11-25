@@ -3207,7 +3207,7 @@ async def chat_stream(
                 # Every sentence checked against all the passages the model
                 # was given, and rewritten where two checkers find one
                 # contradicted or a point a passage states left out
-                # (chat_answer_repair; off unless chat_config turns it on).
+                # (chat_answer_repair; on unless chat_config turns it off).
                 # The answer is still held back, so only the checked one is
                 # shown.
                 answer, answer_check = await _repair_answer(
@@ -3518,7 +3518,13 @@ async def chat_stream(
                         "content": "",
                         "call_ids": pending_call_ids(getattr(conversation, "pending_confirmations", None)),
                     }) + "\n"
-                if unsupported or silent or miscited or unconfirmed_web or calculated_figures:
+                # The answer check rides along when it rewrote the answer, so
+                # the client's "corrected after checking" note shows at once;
+                # the text that streamed is already the corrected answer.
+                repaired_check = (
+                    answer_check if answer_check and answer_check.get("outcome") == "repaired" else None
+                )
+                if unsupported or silent or miscited or unconfirmed_web or calculated_figures or repaired_check:
                     yield json.dumps({
                         "kind": "grounding_warning",
                         "content": "",
@@ -3527,6 +3533,7 @@ async def chat_stream(
                         "silence_inferences": silent,
                         "unsupported_citations": miscited,
                         "unconfirmed_web_facts": unconfirmed_web,
+                        "answer_check": repaired_check,
                     }) + "\n"
 
                 # Ground truth has just arrived. The planner's belief and what

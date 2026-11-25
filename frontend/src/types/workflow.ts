@@ -130,6 +130,44 @@ export interface WorkflowCitation {
   content_preview?: string;
   /** A web result's address (Web Search step); the chip opens it. */
   url?: string | null;
+  /** Set when several knowledge bases fed one step or task, so a chip can say
+   *  which base a passage came from. */
+  kb_uuid?: string | null;
+  kb_title?: string | null;
+  /** The exact source line the model was told to cite for this passage,
+   *  e.g. "OMB Uniform Guidance — Subpart F · p. 12". Matches a bracketed
+   *  citation in the output to this entry. */
+  label?: string | null;
+  /** The passage text itself (the chunk the claim rests on), for the
+   *  citation popover. Older runs only carry `content_preview`. */
+  content?: string | null;
+  /** Statements in the output this passage was checked to support, each with
+   *  the excerpt (verbatim from `content`) that supports it; the popover
+   *  highlights the excerpts. Absent on runs from before citations were
+   *  checked. */
+  quotes?: { claim: string; quote: string }[] | null;
+  /** For a passage holding only items of a list, the sentence earlier in its
+   *  section that says what the list is ("… must request prior written
+   *  approval … for the following …:"); shown above the passage. */
+  lead_in?: string | null;
+}
+
+/** One cited claim of a chat answer, checked against the passage it cites
+ *  (backend chat_claim_check). The UI finds its chip by `citations` and the
+ *  claim text before it. */
+export interface ClaimCheck {
+  claim: string;
+  /** The bracketed citations the claim carries, as written. */
+  citations: string[];
+  /** Indexes into the message's citations. */
+  cites: number[];
+  status: 'verified' | 'unverified' | 'unchecked';
+  reason?: string;
+  /** The checker's few words on why the passage does not state it. */
+  why?: string;
+  /** The excerpt that states a verified claim (verbatim from the passage). */
+  quote?: string;
+  source?: number;
 }
 
 export interface WorkflowStatus {
@@ -153,6 +191,65 @@ export interface WorkflowStatus {
   workflow_version?: number | null;
   /** The run's configuration snapshot; documents names the run's input files. */
   run_metadata?: { documents?: { uuid?: string; title?: string | null }[] } | null;
+}
+
+/** The place one statement was traced to: an input document, or a
+ *  knowledge-base passage the run retrieved. `excerpt` is the source's text
+ *  around the statement, with the supporting `quote` at
+ *  `excerpt.slice(quote_start, quote_end)`. The page is the engine's, from
+ *  the document's page markers; `page_approximate` marks a scan. */
+export interface SourcingLink {
+  kind: 'document' | 'kb';
+  quote: string;
+  excerpt: string;
+  quote_start: number;
+  quote_end: number;
+  page?: number | null;
+  page_end?: number | null;
+  page_approximate?: boolean;
+  document_uuid?: string | null;
+  document_title?: string | null;
+  kb_title?: string | null;
+  kb_uuid?: string | null;
+  label?: string | null;
+  chunk_id?: string | null;
+}
+
+/** One statement of an output. `s`/`e` are code-point offsets into a text
+ *  output, or into the string leaf at path `p` of a structured one (absent
+ *  for a whole number or boolean leaf). A text output that is JSON also
+ *  gives `p` and the offsets inside that leaf, `ls`/`le`. `src` indexes
+ *  `WorkflowSourcing.sources`; `t` marks a statement no source can show — a
+ *  claim that something is absent, or a judgment. */
+export interface SourcedStatement {
+  s?: number;
+  e?: number;
+  p?: Array<string | number>;
+  ls?: number;
+  le?: number;
+  src?: number;
+  t?: 'absent' | 'verdict';
+  /** Still being checked: only while `WorkflowSourcing.status` is `running`. */
+  w?: 1;
+}
+
+export interface SourcingTarget {
+  format: 'text' | 'json' | 'none';
+  statements: SourcedStatement[];
+  summary: { statements: number; traced: number };
+}
+
+/** Targets: `final` (the deliverable), `step:<steps_output key>`, or `test`.
+ *  While `running`, `targets` holds what is settled so far — the
+ *  deliverable first — and grows; a source's index never changes. */
+export interface WorkflowSourcing {
+  status: 'pending' | 'running' | 'done' | 'failed';
+  version?: number;
+  sources?: SourcingLink[];
+  targets?: Record<string, SourcingTarget>;
+  error?: string;
+  unchecked?: number;
+  errors?: number;
 }
 
 export interface ModelInfo {

@@ -261,7 +261,7 @@ def repair_config(sys_config_doc: Optional[dict]) -> Optional[RepairConfig]:
     The extensions default to on: turning the check on gives the configuration
     measured on the KB accuracy eval (2026-11-03 to 11-16).
 
-    Keys: ``answer_repair_enabled`` (default False),
+    Keys: ``answer_repair_enabled`` (default True; live since 2026-11-03),
     ``answer_repair_checker_model`` (default qwen3.5-122b),
     ``answer_repair_second_checker_model`` (default kimi-k3; empty for none),
     ``answer_repair_model`` (default: the first checker),
