@@ -54,6 +54,57 @@ def test_both_texts_are_asked_for_at_once_and_an_empty_one_is_dropped(monkeypatc
     assert asyncio.run(H.hypotheticals(Q, None)) == []
 
 
+def test_a_failed_call_is_not_cached_and_the_next_turn_asks_again(monkeypatch):
+    """A timeout used to be cached as "no hypotheticals" for that question."""
+    from types import SimpleNamespace
+
+    import app.services.kb_validation_service as kvs
+    import app.services.llm_service as llm
+
+    passage = "Gratuities from contractors are prohibited by the standards of conduct for procurement."
+    state = {"fail": True, "calls": 0}
+
+    class Agent:
+        async def run(self, prompt):
+            state["calls"] += 1
+            if state["fail"]:
+                raise asyncio.TimeoutError()
+            return SimpleNamespace(output=passage)
+
+    monkeypatch.setattr(kvs, "_get_or_build_agent", lambda *a, **k: Agent())
+    monkeypatch.setattr(llm, "build_thinking_model_settings", lambda *a, **k: {})
+    monkeypatch.setattr(kb_empty_check, "_system_config_doc", lambda: ON)
+    H._CACHE.clear()
+    try:
+        assert asyncio.run(H.hypotheticals(Q, "m")) == []
+        assert (("m", Q.strip())) not in H._CACHE
+        state["fail"] = False
+        assert asyncio.run(H.hypotheticals(Q, "m")) == [passage] * len(H.KINDS)
+        assert state["calls"] == 2 * len(H.KINDS)
+        assert asyncio.run(H.hypotheticals(Q, "m")) == [passage] * len(H.KINDS)
+        assert state["calls"] == 2 * len(H.KINDS)  # the success is cached
+    finally:
+        H._CACHE.clear()
+
+
+def test_one_failed_kind_hands_over_the_other_but_caches_nothing(monkeypatch):
+    calls = []
+
+    async def fake_ask(kind, prompt, question, model_name):
+        calls.append(kind)
+        return None if kind == "lines" else "Gratuities from contractors are prohibited by the standards of conduct."
+
+    monkeypatch.setattr(H, "_ask", fake_ask)
+    H._CACHE.clear()
+    try:
+        assert asyncio.run(H.hypotheticals(Q, "m")) == ["Gratuities from contractors are prohibited by the standards of conduct."]
+        assert not H._CACHE
+        asyncio.run(H.hypotheticals(Q, "m"))
+        assert len(calls) == 2 * len(H.KINDS)  # asked again
+    finally:
+        H._CACHE.clear()
+
+
 # ------------------------------------------------------------------ the checked pool
 
 def _rows(ids, scores):

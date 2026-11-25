@@ -10,9 +10,10 @@ import io
 import logging
 import os
 import re
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Collection
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, IO, NoReturn
+from typing import TYPE_CHECKING, IO, Any, NoReturn
 
 from markitdown import MarkItDown
 
@@ -179,7 +180,247 @@ def _is_numeric_cell(text: str) -> bool:
     return bool(_NUMERIC_CELL.fullmatch(text.strip()))
 
 
-def _page_text_with_table_rows(page: Page) -> str:
+# A value a form fills in: an amount, a date, or an identifier with digits in
+# it (L24AC00293-00, 0051049525-00010, C8WLYVK4EYL1).
+_FORM_DATE = re.compile(r"\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}")
+_FORM_ID = re.compile(r"(?=(?:\D*\d){2})[A-Za-z0-9][A-Za-z0-9\-.]{2,30}")
+# What sits between a form label and its value: leader dots, a currency sign.
+_FORM_CONNECTOR = re.compile(r"[\s.…·•:$€£_*\-–—]*")
+_FORM_LABEL = re.compile(r"[^\W\d_]{2}")
+# A label this many lines or more from its value in the content stream was
+# written in another pass over the page, not beside it.
+_STRANDED_DISTANCE = 5
+
+
+# A page's drawn rules: vertical {x: [[y0, y1], ...]}, horizontal {y: [[x0, x1], ...]}.
+_Rules = tuple[dict[float, list[list[float]]], dict[float, list[list[float]]]]
+
+
+def _is_form_value(text: str) -> bool:
+    text = text.strip()
+    return bool(
+        _NUMERIC_CELL.fullmatch(text) or _FORM_DATE.fullmatch(text) or _FORM_ID.fullmatch(text)
+    )
+
+
+def _page_lines(page: Page) -> list[dict]:
+    """The page's text lines in content-stream order, with their boxes."""
+    import pymupdf
+
+    lines: list[dict] = []
+    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT).get("blocks", []):
+        for line in block.get("lines", []):
+            text = "".join(span.get("text", "") for span in line.get("spans", []))
+            if not text.strip():
+                continue
+            x0, y0, x1, y1 = line["bbox"]
+            lines.append({
+                "text": text, "x0": x0, "x1": x1, "y0": y0, "y1": y1,
+                "yc": (y0 + y1) / 2, "h": max(y1 - y0, 1.0),
+            })
+    return lines
+
+
+def _bands(lines: list[dict], ids: list[int] | None = None) -> list[list[int]]:
+    """Indices of ``lines`` (or of the subset ``ids``) grouped into visual
+    rows by vertical centre, top to bottom."""
+    bands: list[list[int]] = []
+    order = range(len(lines)) if ids is None else ids
+    for idx in sorted(order, key=lambda i: lines[i]["yc"]):
+        ln = lines[idx]
+        if bands:
+            ref = lines[bands[-1][0]]
+            if abs(ln["yc"] - ref["yc"]) <= 0.5 * min(ln["h"], ref["h"]):
+                bands[-1].append(idx)
+                continue
+        bands.append([idx])
+    return bands
+
+
+def _same_row(a: dict, b: dict) -> bool:
+    overlap: float = min(a["y1"], b["y1"]) - max(a["y0"], b["y0"])
+    least: float = min(a["h"], b["h"])
+    return overlap >= 0.5 * least
+
+
+def _value_links(lines: list[dict]) -> list[tuple[int, int, bool]]:
+    """(left, value, left is a label) line indices: each value with the
+    nearest text to its left on its row, past leader dots and currency
+    signs — its label, the row's item letter, or the number before it."""
+    links: list[tuple[int, int, bool]] = []
+    for idx, ln in enumerate(lines):
+        if not _is_form_value(ln["text"]):
+            continue
+        left = [
+            i for i, other in enumerate(lines)
+            if i != idx and other["x1"] <= ln["x0"] + 1 and _same_row(other, ln)
+        ]
+        for i in sorted(left, key=lambda i: -lines[i]["x1"]):
+            text = lines[i]["text"]
+            if _FORM_CONNECTOR.fullmatch(text):
+                continue
+            links.append((i, idx, bool(_FORM_LABEL.search(text)) and not _is_form_value(text)))
+            break
+    return links
+
+
+def _drawn_rules(page: Page) -> _Rules:
+    """The page's drawn vertical and horizontal rules — form cell borders —
+    as {x: [[y0, y1], …]} and {y: [[x0, x1], …]}, collinear pieces merged."""
+    vertical: list[tuple[float, float, float]] = []
+    horizontal: list[tuple[float, float, float]] = []
+
+    def add_rect(r: Any) -> None:
+        # Rules are often drawn as runs of thin filled slivers.
+        if r.width <= 2 and r.height > r.width:
+            vertical.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+        elif r.height <= 2 and r.width > r.height:
+            horizontal.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
+        elif r.width > 2 and r.height > 2:
+            vertical.extend([(r.x0, r.y0, r.y1), (r.x1, r.y0, r.y1)])
+            horizontal.extend([(r.y0, r.x0, r.x1), (r.y1, r.x0, r.x1)])
+
+    for path in page.get_drawings():
+        for item in path.get("items", []):
+            if item[0] == "l":
+                p, q = item[1], item[2]
+                if abs(p.x - q.x) <= 1 and abs(p.y - q.y) >= 3:
+                    vertical.append(((p.x + q.x) / 2, min(p.y, q.y), max(p.y, q.y)))
+                elif abs(p.y - q.y) <= 1 and abs(p.x - q.x) >= 3:
+                    horizontal.append(((p.y + q.y) / 2, min(p.x, q.x), max(p.x, q.x)))
+            elif item[0] == "re":
+                add_rect(item[1])
+            elif item[0] == "qu":
+                add_rect(item[1].rect)
+
+    def merge(segments: list[tuple[float, float, float]]) -> dict[float, list[list[float]]]:
+        groups: dict[float, list[tuple[float, float]]] = {}
+        for at, lo, hi in sorted(segments):
+            key = next((k for k in groups if abs(k - at) <= 1), at)
+            groups.setdefault(key, []).append((lo, hi))
+        merged: dict[float, list[list[float]]] = {}
+        for key, pieces in groups.items():
+            spans: list[list[float]] = []
+            for lo, hi in sorted(pieces):
+                if spans and lo <= spans[-1][1] + 2:
+                    spans[-1][1] = max(spans[-1][1], hi)
+                else:
+                    spans.append([lo, hi])
+            merged[key] = spans
+        return merged
+
+    return merge(vertical), merge(horizontal)
+
+
+def _rule_spans(spans: list[list[float]], lo: float, hi: float) -> bool:
+    return any(a <= lo + 2 and b >= hi - 2 for a, b in spans)
+
+
+def _visual_reading(
+    lines: list[dict], links: list[tuple[int, int, bool]], rules: _Rules, ids: list[int], out: list[str],
+    depth: int = 0,
+) -> None:
+    """Append the lines ``ids`` to ``out`` in visual order: split at drawn
+    rules that run the full width (sections, table rows) or height (columns)
+    of the region, then at blank rows; a row's cells go left to right,
+    tab-separated. A rule between a value and what stands to its left — its
+    label, its row's item letter, the figure before it — is not a column
+    boundary: the label box and the value box of one form row are one row."""
+    vertical, horizontal = rules
+    if len(ids) > 1 and depth < 50 and len(_bands(lines, ids)) > 1:
+        x0 = min(lines[i]["x0"] for i in ids)
+        x1 = max(lines[i]["x1"] for i in ids)
+        y0 = min(lines[i]["y0"] for i in ids)
+        y1 = max(lines[i]["y1"] for i in ids)
+        inside = set(ids)
+
+        def column_cut(x: float) -> bool:
+            return (
+                x0 < x < x1
+                and _rule_spans(vertical[x], y0, y1)
+                and not any(lines[i]["x0"] < x - 1 and lines[i]["x1"] > x + 1 for i in ids)
+                and not any(
+                    left in inside and val in inside
+                    and lines[left]["x1"] <= x + 1 and lines[val]["x0"] >= x - 1
+                    for left, val, _ in links
+                )
+            )
+
+        def section_cut(y: float) -> bool:
+            return (
+                y0 < y < y1
+                and _rule_spans(horizontal[y], x0, x1)
+                and not any(lines[i]["y0"] < y - 1 and lines[i]["y1"] > y + 1 for i in ids)
+            )
+
+        for cuts, centre in (
+            (sorted(y for y in horizontal if section_cut(y)), lambda i: lines[i]["yc"]),
+            (sorted(x for x in vertical if column_cut(x)), lambda i: (lines[i]["x0"] + lines[i]["x1"]) / 2),
+        ):
+            if not cuts:
+                continue
+            groups: list[list[int]] = [[] for _ in range(len(cuts) + 1)]
+            for i in ids:
+                groups[sum(centre(i) > c for c in cuts)].append(i)
+            groups = [g for g in groups if g]
+            if len(groups) > 1:
+                for g in groups:
+                    _visual_reading(lines, links, rules, g, out, depth + 1)
+                return
+
+        # Blank rows between lines.
+        rows: list[list[int]] = []
+        bottom: float | None = None
+        for i in sorted(ids, key=lambda i: lines[i]["y0"]):
+            if bottom is None or lines[i]["y0"] > bottom - 0.5:
+                rows.append([])
+                bottom = lines[i]["y1"]
+            rows[-1].append(i)
+            bottom = max(bottom, lines[i]["y1"])
+        if len(rows) > 1:
+            for r in rows:
+                _visual_reading(lines, links, rules, r, out, depth + 1)
+            return
+
+    for band in _bands(lines, ids):
+        cells = sorted(band, key=lambda i: lines[i]["x0"])
+        out.append("\t".join(lines[i]["text"].strip() for i in cells))
+
+
+def _form_page_reading(page: Page, lines: list[dict] | None = None) -> tuple[str, list[tuple[str, str]]] | None:
+    """A form page's text in visual order, with its (label, value) texts.
+
+    Forms such as a federal Notice of Award are often written in passes —
+    every label, then every figure — so the text layer, PyMuPDF's and
+    pdf-inspector's alike, lists "Supplies" and "Travel" in one block and
+    "1,000.00" and "3,566.00" in another, out of order: extraction swapped
+    Travel and Supplies on every run, and read Total Direct Costs from the
+    award total. On such a page the reading is rebuilt from where the text
+    sits instead, so each label and its value share a line. None — the page
+    is left as read — unless at least three values, and at least half of
+    those beside a label, are that far from their label in the stream.
+    """
+    if lines is None:
+        lines = _page_lines(page)
+    if not lines:
+        return None
+    links = _value_links(lines)
+    pairs = [(lab, val) for lab, val, is_label in links if is_label]
+    stranded = sum(1 for lab, val in pairs if abs(lab - val) >= _STRANDED_DISTANCE)
+    if stranded < 3 or stranded * 2 < len(pairs):
+        return None
+    try:
+        rules = _drawn_rules(page)
+    except Exception as e:  # noqa: BLE001 — without rules the rows still hold
+        logger.warning("Could not read the drawings of page %s: %s", getattr(page, "number", "?"), e)
+        rules = ({}, {})
+    out: list[str] = []
+    _visual_reading(lines, links, rules, list(range(len(lines))), out)
+    texts = [(lines[lab]["text"].strip(), lines[val]["text"].strip()) for lab, val in pairs]
+    return "\n".join(out) + "\n", texts
+
+
+def _page_text_with_table_rows(page: Page, lines: list[dict] | None = None) -> str:
     """PyMuPDF's page text, with each table row kept on one line.
 
     ``get_text("text")`` emits a borderless table one cell per line, so the
@@ -199,32 +440,19 @@ def _page_text_with_table_rows(page: Page) -> str:
     collapse whitespace: a quote copied from the old one-cell-per-line text
     still matches. A page with fewer than two such rows is returned exactly as
     ``get_text("text")`` gives it, so prose and multi-column articles are
-    untouched.
+    untouched — unless it is a form whose labels and values the stream keeps
+    apart, which is read in visual order instead (``_form_page_reading``).
     """
-    import pymupdf
-
     plain: str = page.get_text("text")
-    lines: list[dict] = []
-    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT).get("blocks", []):
-        for line in block.get("lines", []):
-            text = "".join(span.get("text", "") for span in line.get("spans", []))
-            if not text.strip():
-                continue
-            x0, y0, x1, y1 = line["bbox"]
-            lines.append({"text": text, "x0": x0, "yc": (y0 + y1) / 2, "h": max(y1 - y0, 1.0)})
+    if lines is None:
+        lines = _page_lines(page)
     if not lines:
         return plain
+    form = _form_page_reading(page, lines)
+    if form is not None:
+        return form[0]
 
-    # Group lines into visual rows by vertical centre.
-    bands: list[list[int]] = []
-    for idx in sorted(range(len(lines)), key=lambda i: lines[i]["yc"]):
-        ln = lines[idx]
-        if bands:
-            ref = lines[bands[-1][0]]
-            if abs(ln["yc"] - ref["yc"]) <= 0.5 * min(ln["h"], ref["h"]):
-                bands[-1].append(idx)
-                continue
-        bands.append([idx])
+    bands = _bands(lines)
 
     def cells(band: list[int]) -> list[dict]:
         return sorted((lines[i] for i in band), key=lambda ln: ln["x0"])
@@ -268,9 +496,10 @@ def _page_text_with_table_rows(page: Page) -> str:
     return "\n".join(out) + "\n"
 
 
-def _pymupdf_page_text(page: Page) -> str:
-    """One page's text layer via PyMuPDF, with any filled form fields."""
-    page_text = _page_text_with_table_rows(page)
+def _pymupdf_page_text(page: Page, lines: list[dict] | None = None) -> str:
+    """One page's text layer via PyMuPDF, with any filled form fields.
+    ``lines``, when given, are the page's ``_page_lines``."""
+    page_text = _page_text_with_table_rows(page, lines)
     field_lines: list[str] = []
     for widget in page.widgets() or []:
         value = (widget.field_value or "").strip()
@@ -1510,6 +1739,216 @@ def _fast_path_parse(pdf_path: str, classification: PdfClassification | None) ->
     return result, problem
 
 
+def _pairs_kept(text: str, pairs: list[tuple[str, str]]) -> float:
+    """Share of (label, value) pairs whose value follows its label on one
+    line of ``text``, Markdown emphasis and table pipes aside."""
+    if not pairs:
+        return 1.0
+
+    def norm(s: str) -> str:
+        return " ".join(re.sub(r"[*_|`]+", " ", s).split()).lower()
+
+    lines = [norm(line) for line in text.splitlines()]
+    kept = 0
+    for label, value in pairs:
+        lab, val = norm(label), norm(value)
+        if any(lab in line and val in line[line.find(lab) + len(lab):] for line in lines):
+            kept += 1
+    return kept / len(pairs)
+
+
+# A fast-path line that suggests a form's labels and values were parted: a
+# label ending in a currency sign or leader dots with no figure after it.
+_LABEL_AWAITING_RE = re.compile(r"(?:[$€£]|\.{4,}|…{2,})\s*$")
+
+
+def _may_be_scattered(markdown: str) -> bool:
+    """Whether a fast-path page's Markdown has three or more lines that are
+    a label waiting for its figure, or nothing but figures — or a table cell
+    holding a whole column of figures ("4 4 4 4 1 1", a quote's quantities).
+    Only such a page is checked against its layout: opening a page in
+    PyMuPDF can cost a third of a second, and the fast path reads most
+    documents in milliseconds."""
+    hits = 0
+    for line in markdown.splitlines():
+        if "|" in line and any(
+            len(cell.split()) >= 3 and all(_is_form_value(t) for t in cell.split())
+            for cell in line.split("|")
+        ):
+            return True
+        line = re.sub(r"[*_|`#>]+", " ", line).strip()
+        if line and (
+            _LABEL_AWAITING_RE.search(line)
+            or all(_is_form_value(t) or _FORM_CONNECTOR.fullmatch(t) for t in line.split())
+        ):
+            hits += 1
+            if hits >= 3:
+                return True
+    return False
+
+
+_LETTER_WORD_RE = re.compile(r"[^\W\d_]{3,}")
+
+
+def _reads_the_same_words(markdown: str, reading: str) -> bool:
+    """Whether PyMuPDF's reading of a page has nine in ten of the distinct
+    words pdf-inspector's Markdown has. A font PyMuPDF decodes to glyph IDs —
+    a subaward's ")'3&RVW5HLPEXUVHPHQW" for "FDP Cost Reimbursement" — reads
+    as gibberish there, and the Markdown must stand. Distinct words, not
+    counts: Markdown that prints a block twice, as an NSF notice's personnel
+    rows came out once as prose and again as a table, holds more of each
+    word than the page does."""
+    md = {w.lower() for w in _LETTER_WORD_RE.findall(markdown)}
+    rd = {w.lower() for w in _LETTER_WORD_RE.findall(reading)}
+    return bool(md) and len(md & rd) >= 0.9 * len(md)
+
+
+# A Markdown table row, and a field name the way pdf-inspector writes a form's.
+_MD_TABLE_ROW_RE = re.compile(r"^\|", re.MULTILINE)
+_MD_BOLD_LABEL_RE = re.compile(r"\*\*[^*\n]{1,60}:\*\*")
+# Markup around the words of a fast-path page: a link's target, which repeats
+# its text, and HTML tags such as <u> (not an address in angle brackets).
+_MD_LINK_TARGET_RE = re.compile(r"\]\([^)]*\)")
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>")
+# A page whose Markdown keeps at most _MARKDOWN_MAX_BONDS_KEPT of its layout
+# bonds (_layout_bonds), where PyMuPDF's reading keeps at least
+# _READING_MIN_BONDS_KEPT, is read by PyMuPDF. With fewer than
+# _MIN_LAYOUT_BONDS bonds the share says too little about the page.
+_MIN_LAYOUT_BONDS = 15
+_MARKDOWN_MAX_BONDS_KEPT = 0.75
+_READING_MIN_BONDS_KEPT = 0.95
+# Letters and digits a reading may hold between a label and its figure and
+# still keep them together: the last line of a wrapped label ("Count").
+_PAIR_GAP = 12
+
+
+def _may_read_across(markdown: str) -> bool:
+    """Whether a fast-path page's Markdown looks like a form's: a table, or
+    two or more bold "Label:" fields. pdf-inspector reads such a page in
+    rows, and where the page stacks its fields in columns instead the rows
+    it makes cut across them. Only such a page is checked against its layout
+    (see ``_may_be_scattered`` on the cost)."""
+    return bool(_MD_TABLE_ROW_RE.search(markdown)) or len(_MD_BOLD_LABEL_RE.findall(markdown)) >= 2
+
+
+def _letters_and_digits(text: str, *, markdown: bool = False) -> str:
+    """``text`` as its NFKC-folded letters and digits alone. Emphasis, table
+    pipes, line breaks, a hyphen at a line's end and a superscript footnote
+    mark (¹⁰ for 10) differ between Markdown and PyMuPDF's text without the
+    reading differing."""
+    if markdown:
+        text = _HTML_TAG_RE.sub(" ", _MD_LINK_TARGET_RE.sub("]", text))
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
+
+
+def _layout_bonds(lines: list[dict]) -> list[tuple[str, str, int]]:
+    """What a page shows together, as (first, second, gap): two lines the
+    content stream writes one after the other, one right under the other in
+    one column — a wrapped label, a contact's name over their email — and
+    each figure with the label beside it on its row (``_value_links``). A
+    reading keeps a bond when the second text follows the first with at
+    most ``gap`` letters and digits between. A column of figures is a
+    table's, read across its rows, so figures stacked on figures are not
+    bonds."""
+    bonds: list[tuple[str, str, int]] = []
+    for above, below in zip(lines, lines[1:]):
+        if _is_form_value(above["text"]) or _is_form_value(below["text"]):
+            continue
+        h = min(above["h"], below["h"])
+        if not above["y1"] - 0.3 * h <= below["y0"] <= above["y1"] + 0.8 * h:
+            continue
+        if min(above["x1"], below["x1"]) <= max(above["x0"], below["x0"]):
+            continue
+        bonds.append((above["text"], below["text"], 0))
+    bonds.extend(
+        (lines[lab]["text"], lines[val]["text"], _PAIR_GAP)
+        for lab, val, is_label in _value_links(lines) if is_label
+    )
+    return bonds
+
+
+def _bonds_kept(text: str, bonds: list[tuple[str, str, int]], *, markdown: bool = False) -> float | None:
+    """Share of ``bonds`` that ``text`` keeps; None for fewer than
+    _MIN_LAYOUT_BONDS of them with letters or digits in both texts."""
+    flat = _letters_and_digits(text, markdown=markdown)
+    counted = kept = 0
+    for first, second, gap in bonds:
+        a, b = _letters_and_digits(first), _letters_and_digits(second)
+        if not a or not b:
+            continue
+        counted += 1
+        at = flat.find(a)
+        while at != -1:
+            end = at + len(a)
+            if flat.find(b, end, end + gap + len(b)) != -1:
+                kept += 1
+                break
+            at = flat.find(a, at + 1)
+    if counted < _MIN_LAYOUT_BONDS:
+        return None
+    return kept / counted
+
+
+def _fast_path_page_texts(
+    pdf_path: str, result: PagesExtractionResult, skip: Collection[int] = (),
+) -> dict[int, str]:
+    """0-indexed page -> pdf-inspector's Markdown for it, but a form page
+    whose Markdown parts what the page shows together is read by PyMuPDF
+    instead, when that reading has the Markdown's words:
+
+    - one whose Markdown parts most of its labels from their values while
+      the content stream does too (see ``_form_page_reading``) is read in
+      visual order: on the BLM Notice of Award the Markdown listed budget
+      lines a–n with no figures;
+    - one whose Markdown breaks a quarter or more of the bonds its layout
+      shows (``_layout_bonds``) while PyMuPDF's reading keeps them is read
+      as the stream writes it. On NSF award notices the Markdown printed the
+      contact table's phone numbers below it in reverse column order, listed
+      every budget label and then every figure, ran three budget lines and
+      their figures into one row, and split a collaborative table's names
+      from their institutions; the stream wrote each contact, each budget
+      line and each table row whole.
+
+    Pages in ``skip`` are left out. Never raises; on any error the Markdown
+    stands."""
+    texts = {p.page: p.markdown or "" for p in result.pages if p.page not in skip}
+    suspects = [
+        n for n, markdown in texts.items() if _may_be_scattered(markdown) or _may_read_across(markdown)
+    ]
+    if not suspects:
+        return texts
+    try:
+        import pymupdf
+
+        with pymupdf.open(pdf_path) as doc:
+            for n in suspects:
+                markdown, page = texts[n], doc[n]
+                lines = _page_lines(page)
+                form = _form_page_reading(page, lines)
+                if form is not None:
+                    if _pairs_kept(markdown, form[1]) >= 0.5:
+                        continue
+                    reading, how = _pymupdf_page_text(page, lines), "separates labels from values"
+                else:
+                    bonds = _layout_bonds(lines)
+                    share = _bonds_kept(markdown, bonds, markdown=True)
+                    if share is None or share > _MARKDOWN_MAX_BONDS_KEPT:
+                        continue
+                    reading = _pymupdf_page_text(page, lines)
+                    if (_bonds_kept(reading, bonds) or 0.0) < _READING_MIN_BONDS_KEPT:
+                        continue
+                    how = f"keeps {share:.0%} of what its layout shows together"
+                if _reads_the_same_words(markdown, reading):
+                    logger.info(
+                        "Page %d of %s is a form whose Markdown %s; reading it with PyMuPDF",
+                        n + 1, pdf_path, how,
+                    )
+                    texts[n] = reading
+    except Exception as e:  # noqa: BLE001 — the fast path's own reading stands
+        logger.warning("Could not check %s for scattered form pages: %s", pdf_path, e)
+    return texts
+
+
 def _checked_markdown_pages(
     pdf_path: str, result: PagesExtractionResult, problem: list[int],
 ) -> dict[int, str]:
@@ -1521,7 +1960,9 @@ def _checked_markdown_pages(
     """
     import pymupdf
 
-    pages = {p.page + 1: p.markdown or "" for p in result.pages if p.page not in problem}
+    # Form pages whose Markdown parts what the page shows together are
+    # already read by PyMuPDF (_fast_path_page_texts).
+    pages = {n + 1: t for n, t in _fast_path_page_texts(pdf_path, result, skip=problem).items()}
     try:
         with pymupdf.open(pdf_path) as doc:
             for number, markdown in pages.items():

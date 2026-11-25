@@ -131,10 +131,11 @@ _CACHE: "OrderedDict[tuple[str, str], list[str]]" = OrderedDict()
 _PENDING: dict[tuple[str, str], asyncio.Future] = {}
 
 
-async def _ask(kind: str, prompt: str, question: str, model_name: str) -> str:
+async def _ask(kind: str, prompt: str, question: str, model_name: str) -> Optional[str]:
     """One text of *kind* for ``question`` from ``model_name`` at temperature
-    0 with thinking off, cleaned by :func:`clean`; "" when the call fails or
-    is late."""
+    0 with thinking off, cleaned by :func:`clean` ("" when the model answered
+    with too little); None when the call fails or is late and no fallback
+    model answered, so the caller does not cache a failure as "no text"."""
     try:
         from app.services.kb_empty_check import _system_config_doc
         from app.services.kb_validation_service import _get_or_build_agent
@@ -152,14 +153,17 @@ async def _ask(kind: str, prompt: str, question: str, model_name: str) -> str:
         from app.services.kb_retrieval_helper import fallback
 
         backup = fallback(model_name)
-        return await _ask(kind, prompt, question, backup) if backup else ""
+        return await _ask(kind, prompt, question, backup) if backup else None
 
 
 async def hypotheticals(question: str, model_name: Optional[str]) -> list[str]:
     """The texts ``model_name`` expects the base to hold for ``question``
     (:data:`KINDS`, asked at once), cleaned, the empty ones dropped; [] without
     a model. One set per (model, question): the knowledge bases of a turn
-    share it."""
+    share it. A set is cached only when every call answered: a failed or late
+    call hands this turn what the others wrote, and a later turn asks again
+    (a timeout once cached [] and turned the search off for that question
+    until eviction or restart)."""
     question = (question or "").strip()
     if not question or not model_name:
         return []
@@ -176,9 +180,10 @@ async def hypotheticals(question: str, model_name: Optional[str]) -> list[str]:
     try:
         found = await asyncio.gather(*[_ask(kind, prompt, question, model_name) for kind, prompt in KINDS])
         texts = [t for t in found if t]
-        _CACHE[key] = texts
-        while len(_CACHE) > CACHE_SIZE:
-            _CACHE.popitem(last=False)
+        if all(t is not None for t in found):
+            _CACHE[key] = texts
+            while len(_CACHE) > CACHE_SIZE:
+                _CACHE.popitem(last=False)
     finally:
         _PENDING.pop(key, None)
         future.set_result(texts)

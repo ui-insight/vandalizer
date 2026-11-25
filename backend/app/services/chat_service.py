@@ -2950,13 +2950,20 @@ async def chat_stream(
     preparing_page = page_requested
 
     def _completed_work() -> dict:
-        """What a turn that ends early finished, for _save_failed_assistant_turn."""
+        """What a turn that ends early finished, for _save_failed_assistant_turn.
+
+        The answer is held until the checks are done, so a turn cut short
+        while they read it keeps no draft. One cut short after the checked
+        answer was shown (during the claim check, say) keeps that answer with
+        its check record, so a corrected answer still says so (review 11-23,
+        C1)."""
         return {
             **_completed_tool_work(
                 streamed_tool_calls, streamed_tool_results, streamed_segments,
             ),
             "citations": streamed_citations or None,
             "plan_state": deps.plan_state if deps is not None else None,
+            "answer_check": answer_check if full_response else None,
         }
 
     # Meter every token this chat consumes (see app/services/metering.py). Manual
@@ -5721,6 +5728,7 @@ async def _save_failed_assistant_turn(
     segments: Optional[list[dict]] = None,
     citations: Optional[list[dict]] = None,
     plan_state: Optional[list[dict]] = None,
+    answer_check: Optional[dict] = None,
 ) -> None:
     """Persist a placeholder assistant turn after a failure or cancellation.
 
@@ -5749,6 +5757,7 @@ async def _save_failed_assistant_turn(
         segments=segments,
         citations=citations,
         interruption=interruption,
+        answer_check=answer_check,
     )
     if plan_state is not None:
         conversation.active_plan = plan_state
