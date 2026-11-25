@@ -2795,6 +2795,7 @@ async def chat_stream(
     # plus any search_knowledge_base tool calls (agentic path).
     streamed_citations: list[dict] = list(kb_sources)
     answer_check: Optional[dict] = None
+    page_citations: Optional[dict] = None
     page_requested = requests_page(message)
     preparing_page = page_requested
 
@@ -3037,6 +3038,19 @@ async def chat_stream(
                     streamed_tool_results, bool(documents or attachment_segments),
                     previous_messages, model_name, sys_config_doc,
                 )
+                # An attached-document answer's page references pointed at
+                # the pages that hold what they cite, and its uncited claims
+                # given theirs (doc_page_citations; on unless chat_config
+                # turns it off). Only where the document chips are derived:
+                # with KB or web sources in play an inline "p. 3" may be one
+                # of theirs. Read in the citation form the answer is stored
+                # in, and kept only when it changed something.
+                if not streamed_citations and documents:
+                    paged, page_citations = _repair_page_citations(
+                        normalize_citation_markup(answer), documents, sys_config_doc,
+                    )
+                    if page_citations and page_citations.get("changed"):
+                        answer = paged
                 # The model was sent back once for yearly figures that don't
                 # match the spreadsheet's own row and year, or years that don't
                 # add up to the total beside them. If the reply still has them,
@@ -3286,6 +3300,7 @@ async def chat_stream(
                     unconfirmed_web_facts=unconfirmed_web or None,
                     calculated_figures=calculated_figures or None,
                     answer_check=answer_check,
+                    page_citations=page_citations,
                 )
                 # Which approval cards are still waiting, so the client keeps
                 # exactly those clickable after this turn.
@@ -5016,6 +5031,28 @@ def _completed_tool_work(
     }
 
 
+def _repair_page_citations(
+    answer: str,
+    documents: list,
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` with its page references pointed at the pages that hold
+    what they cite and its uncited claims given theirs
+    (``doc_page_citations``): the answer to keep, and the record of what was
+    done. The record is None when ``chat_config`` leaves the step off. Never
+    raises: a failure keeps the answer."""
+    from app.services import doc_page_citations
+
+    config = doc_page_citations.repair_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    try:
+        return doc_page_citations.repair_page_citations(answer, documents, attach=config["attach"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Page citations not repaired: %s", e)
+        return answer, None
+
+
 async def _repair_answer(
     answer: str,
     question: str,
@@ -5830,6 +5867,7 @@ async def _finalize(
     unconfirmed_web_facts: Optional[list[str]] = None,
     calculated_figures: Optional[list[dict]] = None,
     answer_check: Optional[dict] = None,
+    page_citations: Optional[dict] = None,
 ) -> None:
     """Save assistant message and update activity metrics."""
     await conversation.add_message(
@@ -5847,6 +5885,7 @@ async def _finalize(
         unsupported_citations=unsupported_citations,
         unconfirmed_web_facts=unconfirmed_web_facts,
         answer_check=answer_check,
+        page_citations=page_citations,
     )
 
     # Stamp the usage anchor for next turn's cheap context estimate (uplift

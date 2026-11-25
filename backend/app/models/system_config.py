@@ -222,6 +222,11 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
+    #   "doc_page_citation_repair_enabled": bool (default True) — point a
+    #       finished answer's page references at the pages of the attached
+    #       documents that hold what they cite (doc_page_citations). With it:
+    #       "doc_page_citation_attach_enabled" (default True): also give a
+    #       sentence that cites no page the one page that holds it.
     #   "answer_repair_enabled": bool (default False) — check a finished KB
     #       answer, before it is shown, against every passage the model saw,
     #       and rewrite the sentences two checkers both find contradicted
