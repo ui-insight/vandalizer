@@ -46,7 +46,7 @@ from app.services.certification_versions.tool_results import (
     ProvisionResult, ReflectionResult, certification_result,
 )
 from app.services.kb_section_context import SECTION_NOTE, SectionIndex, section_from_chunk
-from app.services.page_locator import annotate_chunk_pages, cited_pages, format_page_range
+from app.services.page_locator import annotate_chunk_pages
 
 logger = logging.getLogger(__name__)
 
@@ -792,7 +792,7 @@ async def search_knowledge_base(
     # Autovalidate-tuned knobs (k, min_similarity floor, query rewriting,
     # rerank) apply on the agentic path too. A raw top-k vector query here
     # would silently skip the relevance floor the platform advertises.
-    from app.services import kb_lead_in, kb_paraphrase, kb_retrieval
+    from app.services import kb_grounding, kb_lead_in, kb_paraphrase, kb_retrieval
     from app.services.document_manager import get_document_manager
     from app.services.kb_validation_service import (
         _ensure_system_config_loaded,
@@ -845,10 +845,12 @@ async def search_knowledge_base(
             "no_results": True,
             "note": (
                 f"No content in knowledge base \"{kb.title}\" matched this "
-                "query above its relevance threshold. Tell the user the "
-                "knowledge base had no matching content for this question. If "
-                "you answer from general knowledge instead, clearly label the "
-                "answer as NOT coming from their documents."
+                "query above its relevance threshold. You may search once "
+                "more with the source's own terms or a section number. If that "
+                "finds nothing either, tell the user nothing in the knowledge "
+                "base matched and suggest naming the section or policy. Do not "
+                "answer from general knowledge instead: a rule or figure from "
+                "memory may be out of date or wrong."
             ),
         }]
 
@@ -904,22 +906,30 @@ async def search_knowledge_base(
         #    an unbounded amount;
         #  * a chunk that crosses a page break cited by the page it *starts*
         #    on rather than the page the answering passage is actually on.
-        cited = cited_pages(meta, content, query)
-        page, page_end = cited["page"], cited["page_end"]
-        approximate = bool(cited["page_approximate"])
+        #
+        # The label is the source line workflow grounding cites, so a passage
+        # reads the same in chat and in a run; for a source with no pages (an
+        # eCFR subpart, a policy web page) it says where the passage sits —
+        # "§ 200.307 · part 2" — which a bare source name could not.
+        label, located = kb_grounding._passage_label(r, kb_title=None, query=query)
+        page, page_end = located["page"], located["page_end"]
+        approximate = bool(located["page_approximate"])
         any_approximate = any_approximate or (page is not None and approximate)
 
         # `[p. N]` markers at each internal page break, so the model can see
         # where the page changes instead of inferring it.
         annotated = annotate_chunk_pages(content, meta)
         any_spanning = any_spanning or annotated != content
-        annotated = kb_lead_in.with_lead_in(annotated, r.get("lead_in"))
+        lead = r.get("lead_in")
+        annotated = kb_lead_in.with_lead_in(annotated, lead)
 
         entry: dict = {
             # Annotated for the model, so it can see where the page turns,
             # under the lead-in of the list it opens inside.
             "content": annotated,
             "source_name": meta.get("source_name", "unknown"),
+            # What to cite: [Source: <label>].
+            "label": label,
         }
         if annotated != content:
             # Unannotated, for anything that has to match this text against the
@@ -974,13 +984,12 @@ async def search_knowledge_base(
             f"{entry.get('section') or ''}\n{content}"
         )
         source_name = meta.get("source_name", "Unknown")
-        locator = (
-            format_page_range(page, page_end, approximate) if isinstance(page, int)
-            else (sheet if isinstance(sheet, str) and sheet else None)
-        )
         citations.append({
             "ref": context.deps.kb_snippet_ref,
-            "cite_label": f"{source_name}, {locator}" if locator else source_name,
+            "cite_label": label,
+            "label": label,
+            "content": content[:kb_grounding.CITATION_CONTENT_CHARS],
+            "lead_in": lead,
             "document_id": sid or None,
             "document_title": source_name,
             "page": page if isinstance(page, int) else None,

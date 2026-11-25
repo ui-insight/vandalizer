@@ -34,16 +34,37 @@ def with_model(model: str, answer_model: str, system_config_doc: Optional[dict])
     return {**doc, "available_models": [*models, {**entry, "name": model}]}
 
 
+def reachable(model: str, answer_model: str, system_config_doc: Optional[dict]) -> bool:
+    """Whether ``model`` can be called: it is the answering model, it is in
+    System Config, or the answering model has an endpoint to call it on."""
+    if model == answer_model:
+        return True
+    models = (system_config_doc or {}).get("available_models") or []
+    if any(m.get("name") == model for m in models):
+        return True
+    base = next((m for m in models if m.get("name") == answer_model), None)
+    return base is not None and bool(str(base.get("endpoint") or "").strip())
+
+
+class ModelUnavailable(RuntimeError):
+    """A step's model is neither configured nor reachable on the answering
+    model's endpoint; the step fails at once instead of waiting out its time
+    limit, and the turn goes on without it."""
+
+
 def model_ask(answer_model: str, system_config_doc: Optional[dict]) -> Ask:
     """One temperature-0 call with thinking off, awaited on the chat's event
     loop (and metered with the chat's tokens); a model not in System Config
-    is called on ``answer_model``'s endpoint."""
+    is called on ``answer_model``'s endpoint, and one that cannot be reached
+    either raises :class:`ModelUnavailable` without a call."""
     async def ask(model: str, instructions: str, prompt: str, max_tokens: int) -> str:
         from pydantic_ai import Agent
         from pydantic_ai.settings import ModelSettings
 
         from app.services.llm_service import build_thinking_model_settings, get_agent_model
 
+        if not reachable(model, answer_model, system_config_doc):
+            raise ModelUnavailable(f"{model} is not in System Config and {answer_model} has no endpoint")
         doc = with_model(model, answer_model, system_config_doc)
         agent_model = get_agent_model(model, thinking_override=False, system_config_doc=doc)
         settings: dict[str, Any] = dict(build_thinking_model_settings(model, False, doc) or {})

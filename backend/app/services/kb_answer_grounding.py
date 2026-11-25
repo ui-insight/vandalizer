@@ -534,6 +534,8 @@ def used_snippet_refs(
     the model saying it used the file. An answer that cites nothing used
     nothing — which is what "the sources don't cover this" should look like.
     """
+    from app.services.kb_grounding import _locator, _norm_citation
+
     by_ref = _by_ref(sources)
     texts = texts or {}
     used: set[int] = set()
@@ -548,10 +550,20 @@ def used_snippet_refs(
         claim_start = max((e for e in ends if e <= m.start()), default=0)
         cited = m.group(1).lower()
         pages = {int(p) for p in _CITED_PAGE_RE.findall(cited)}
-        matched = {
-            ref for ref, s in by_ref.items()
+        titled = {
+            ref: s for ref, s in by_ref.items()
             if (title := (s.get("document_title") or "").lower()) and title in cited
-            and (not pages or _covers_page(s, pages))
+        }
+        # A page-less source's passages are told apart by where they sit
+        # ("§ 200.307 · part 2", kb_grounding._passage_label): a citation
+        # naming the place one is labelled with used that passage only.
+        where = {w for one in m.group(1).split(";") if (w := _locator(_norm_citation(one)))}
+        located = {
+            ref for ref, s in titled.items()
+            if where and _locator(_norm_citation(s.get("label") or "")) in where
+        }
+        matched = located or {
+            ref for ref, s in titled.items() if not pages or _covers_page(s, pages)
         }
         known = {ref: texts[ref] for ref in matched if texts.get(ref)}
         # Citations in a row share the claim before the first of them.
@@ -591,16 +603,18 @@ def expand_snippet_refs(
     page_segments = page_segments or {}
     chosen: dict[int, set[int | None]] = {}
 
+    # In the source line form the passage was labelled in ("PAPPG.pdf ·
+    # p. 54", kb_grounding._passage_label).
     def label_for(n: int, s: dict, page: int | None) -> str:
         title = s.get("document_title") or f"S{n}"
         if n in page_segments and page is None:
             pages = [p for p, _text in page_segments[n]]
             locator = format_page_range(pages[0], pages[-1], s.get("page_approximate"))
-            return f"{title}, {locator}" if locator else title
+            return f"{title} · {locator}" if locator else title
         if page is None:
             return s.get("cite_label") or title
         locator = format_page(page, s.get("page_approximate"))
-        return f"{title}, {locator}" if locator else title
+        return f"{title} · {locator}" if locator else title
 
     def expand(m: re.Match[str]) -> str:
         labels: list[str] = []

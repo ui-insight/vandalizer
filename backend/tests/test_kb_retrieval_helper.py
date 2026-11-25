@@ -27,9 +27,15 @@ def _doc(models=(GPT, OPUS), **chat_config):
 ON = {"kb_retrieval_helper_enabled": True}
 
 
-def test_off_unless_chat_config_turns_it_on():
-    assert H.helper_model(_doc(), GPT["name"]) is None
-    assert H.helper_model(_doc(kb_retrieval_helper_model="qwen/qwen3.5-122b"), GPT["name"]) is None
+OFF = {"kb_retrieval_helper_enabled": False}
+
+
+def test_on_unless_chat_config_turns_it_off():
+    # On by default, as live on the KB accuracy eval's configuration.
+    assert H.helper_model(_doc(), GPT["name"]) == KIMI
+    assert H.helper_model(_doc(**OFF), GPT["name"]) is None
+    assert H.helper_model(_doc(**OFF, kb_retrieval_helper_model="qwen/qwen3.5-122b"), GPT["name"]) is None
+    # With no model list it cannot be called on the answering model's endpoint.
     assert H.helper_model(None, GPT["name"]) is None
 
 
@@ -107,7 +113,7 @@ async def test_on_the_search_steps_run_on_the_helper_and_the_snapshot_holds_it_o
 
 async def test_off_the_search_steps_run_on_the_turns_model(monkeypatch):
     seen = _record(monkeypatch)
-    doc = _doc()
+    doc = _doc(**OFF)
     token = _active_system_config_doc.set(doc)
     try:
         await chat_service._build_multi_kb_segment([("kb-a", "A"), ("kb-b", "B")], "q", GPT["name"])

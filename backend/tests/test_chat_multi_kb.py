@@ -61,8 +61,8 @@ class TestMultiKBSegment:
         assert [s["kb_title"] for s in sources] == ["Policies", "Awards", "Policies"]
         assert [s["kb_uuid"] for s in sources] == ["kb-a", "kb-b", "kb-a"]
         # …and the prompt text says which KB each snippet came from.
-        assert "policy.pdf — Policies" in segment.text
-        assert "award.pdf — Awards" in segment.text
+        assert "policy.pdf · part 2 — Policies" in segment.text
+        assert "award.pdf · part 1 — Awards" in segment.text
 
     @pytest.mark.asyncio
     async def test_caps_the_total_number_of_snippets(self):

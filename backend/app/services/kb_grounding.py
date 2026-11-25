@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from app.services.kb_chunking import SECTION_TITLE_START
 from app.services.kb_lead_in import attach_lead_ins
 from app.services.kb_paraphrase import RESCUED
-from app.services.page_locator import page_breaks_of
+from app.services.page_locator import cited_pages, format_page_range, locator_for_meta, page_breaks_of
 
 if TYPE_CHECKING:
     from app.services.kb_retrieval import KbIndex
@@ -1062,3 +1062,152 @@ def merge_pools(per_kb: list[list[list[dict]]], max_passages: int) -> list[dict]
     covered: set = set().union(*(r.get("_covers") or () for r in merged)) if merged else set()
     merged = [r for r in merged if r.get("chunk_id") is None or r.get("chunk_id") not in covered]
     return dedupe_passages(merged)[:max_passages]
+
+
+# ---------------------------------------------------------------------------
+# Citation labels
+# ---------------------------------------------------------------------------
+
+# How much of a passage's text a citation carries. It must hold a whole
+# section passage: the chips' popover and the checks read this text, and it
+# has to be exactly what the model saw.
+CITATION_CONTENT_CHARS = SECTION_MAX_CHARS + 1000
+
+
+def _citation_safe(label: str) -> str:
+    """A source line rides inside brackets and JSON strings, and ";" separates
+    citations in one bracket: keep it free of all of them."""
+    label = label.replace("[", "(").replace("]", ")").replace(";", ",")
+    label = label.replace('"', "'").replace("\\", "/")
+    return re.sub(r"\s+", " ", label).strip()
+
+
+_SECTION_NUMBER_RE = re.compile(r"\d{1,4}\.\d{1,4}(?:-\d{1,3})?[a-z]?")
+
+
+def section_locator(key: str) -> str:
+    """How a section key reads in a source line: a regulation section number
+    takes "§" ("§ 200.414"); any other key reads as it is ("8.1.2.4",
+    "VII.B.2.a", "Supplement No. 4 to Part 744", "ECCN 3A001", "Appendix III")."""
+    return f"§ {key}" if _SECTION_NUMBER_RE.fullmatch(key) else key
+
+
+def _chunk_locator(meta: dict, source_name: str, chunk_id: object) -> Optional[str]:
+    """Where a pageless chunk sits: "§ 200.307 · part 2" — the second chunk
+    of § 200.307 — or "§ 200.423" for a section held in one chunk, from the
+    section a structure-aware chunk records; "part N" (its position in the
+    source) for a chunk with no section, one whose source is named after
+    its section ("APM 45.13 …"), or one chunked before sections were
+    recorded."""
+    key = meta.get("section_key")
+    if (isinstance(key, str) and key and not key.startswith(("source:", "group:"))
+            and not re.search(rf"(?<![\w.]){re.escape(key)}(?!\w)", source_name)):
+        locator = section_locator(key)
+        part, parts = meta.get("section_part"), meta.get("section_parts")
+        if isinstance(part, int) and isinstance(parts, int) and parts > 1:
+            locator += f" · part {part}"
+        return locator
+    m = re.search(r"_chunk_(\d+)$", str(chunk_id or ""))
+    return f"part {int(m.group(1)) + 1}" if m else None
+
+
+def _passage_label(r: dict, *, kb_title: Optional[str], query: str) -> tuple[str, dict]:
+    """The source line a passage is cited by, and its citation entry.
+
+    A page passage reads "PAPPG.pdf · p. 54"; a section passage (``_section``)
+    is named by its section; a passage of a source with no pages by where it
+    sits ("2 CFR 200 Subpart D · § 200.307 · part 2"). The same line in chat
+    and in a workflow run, so a passage is cited the same way in both."""
+    meta = r.get("metadata") or {}
+    content = r.get("content") or ""
+    source_name = meta.get("source_name", "Unknown source")
+    sheet = meta.get("sheet")
+    section = r.get("_section")
+    locator: Optional[str]
+    if section:
+        # A section passage is named by its section, and its pages are the
+        # whole section's — not narrowed to the query, so it reads the same
+        # in every task that retrieves it.
+        page, page_end = meta.get("page"), meta.get("page_end")
+        approximate = bool(meta.get("page_approximate"))
+        locator = section_locator(str(section))
+    else:
+        cited = cited_pages(meta, content, query)
+        page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
+        locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
+    if not locator:
+        # A web page or eCFR subpart has no pages, so every passage from it
+        # would share one source line and a citation could not say which it
+        # means. Where it sits tells them apart, the same in every task that
+        # retrieves it: its section and part of it, or its position.
+        locator = _chunk_locator(meta, source_name, r.get("chunk_id"))
+    label = f"{source_name} · {locator}" if locator else source_name
+    if kb_title:
+        label = f"{kb_title} — {label}"
+    # A source line rides inside brackets and JSON strings, and ";" separates
+    # citations in one bracket: keep it free of all of them.
+    label = _citation_safe(label)
+    source = {
+        "document_id": meta.get("source_id"),
+        "document_title": source_name,
+        "page": page,
+        "page_end": page_end,
+        "page_approximate": approximate,
+        "sheet": sheet if isinstance(sheet, str) else None,
+        "chunk_id": r.get("chunk_id"),
+        "score": r.get("score"),
+        "similarity": r.get("similarity"),
+        "content_preview": content[:240],
+        # The exact source line the model was told to copy when it cites this
+        # passage, and the passage itself: the run UI turns a citation in the
+        # output into an inline chip and shows the passage on click, so a
+        # reader can check the claim against the text it rests on without
+        # opening the knowledge base. Chunks are ~1,000 characters; the cap
+        # only guards against an oversized ingest.
+        "label": label,
+        "content": content[:CITATION_CONTENT_CHARS],
+        # The sentence that says what a list is, for a passage that holds
+        # only items of it (see kb_lead_in): shown above the passage.
+        "lead_in": r.get("lead_in"),
+        "kb_uuid": r.get("kb_uuid"),
+        "kb_title": r.get("kb_title"),
+    }
+    return label, source
+
+
+# A section number as _norm_citation leaves it ("31.205-6" → "31.205 - 6").
+_NORM_SECTION = r"\d{1,4}\.\d{1,4}(?: - \d{1,3})?[a-z]?"
+# The other section keys a chunk can carry (kb_chunking), as _norm_citation
+# leaves them: NIH GPS "8.1.2.4", NSF PAPPG "vii.b.2.a" and "vii footnotes",
+# 15 CFR "supplement no. 4 to part 744" and "eccn 3a001", and a PAPPG
+# supplement's numbered revision "supplement 1 item 13" (or its "supplement 1
+# contacts"). Mirrors the run UI (CitedMarkdown.tsx).
+_NORM_KEY = (r"\d{1,2}(?:\.\d{1,3}){2,4}|[ivxlc]{1,6}(?:\.[a-z0-9]{1,3}){1,3}|[ivxlc]{1,6} (?:footnotes|exhibits)"
+             r"|supplement no\. ?\d{1,2} to part \d{1,4}|eccn \d[a-e]\d{3}"
+             r"|supplement \d{1,2} (?:item \d{1,2}|contacts)")
+# Where a pageless passage sits, at the end of a normalized source line: its
+# section ("§ 200.405", "appendix iii", "8.1.2.4", "vii.b.2.a"), part of a
+# section ("§ 200.405 · part 2"), or position in the source ("part 12").
+_LOCATOR = (r"(?:(?:§ ?" + _NORM_SECTION + r"|(?<=· )(?:appendix [ivxlc]+|" + _NORM_KEY + r"))"
+            r"(?: · part \d+)?|\bpart \d+)")
+_LOCATOR_RE = re.compile(_LOCATOR + r"\s*$")
+
+
+def _locator(normalized: str) -> Optional[str]:
+    m = _LOCATOR_RE.search(normalized)
+    return re.sub(r"§\s*", "§ ", m.group(0).strip()) if m else None
+
+
+def _norm_citation(text: str) -> str:
+    """Loose form of a citation for comparison; mirrors the run UI's matcher.
+    Chat's "Source: " prefix is not part of the label."""
+    t = re.sub(r"^\s*source\s*:\s*", "", text or "", flags=re.IGNORECASE).lower()
+    t = re.sub(r"[‐‑‒–—―]", "-", t)
+    t = re.sub(r"\s*--+\s*", " - ", t)
+    t = re.sub(r"[·•|,]", "·", t)
+    t = re.sub(r"\bpages?\s+", "p. ", t)
+    t = re.sub(r"\bpp?\.\s*~?\s*", "p. ", t)
+    t = re.sub(r"\s*·\s*", " · ", t)
+    t = re.sub(r"\s*-\s*", " - ", t)
+    t = re.sub(r"[\"'“”]", "", t)
+    return re.sub(r"\s+", " ", t).strip()

@@ -25,7 +25,10 @@ from tests.test_kb_precise_retrieval import (
 # scorer puts § 200.307's chunks at -7 and the others at -9, so the question
 # keeps nothing, and its best candidates are § 200.307's.
 QUESTION = "Whose fees are these, honestly, after helping outsiders yesterday?"
-ON = {"chat_config": {"empty_pool_check_enabled": True}}
+# The check on. The search with the text the model expects, which runs when
+# the check keeps nothing (on by default), has its own tests: off here, so
+# no turn waits on a model these tests do not have.
+ON = {"chat_config": {"empty_pool_check_enabled": True, "kb_hypothetical_search_enabled": False}}
 
 
 def _passage(prompt: str) -> str:
@@ -87,9 +90,9 @@ async def _pool(store=None, question=QUESTION, model_name="m"):
 
 
 class TestSetting:
-    def test_off_by_default(self):
-        assert ke.check_model(None) is None
-        assert ke.check_model({"chat_config": {}}) is None
+    def test_on_unless_turned_off(self):
+        # On by default, as live on the KB accuracy eval's configuration.
+        assert ke.check_model(None) == ke.check_model({"chat_config": {}}) == ke.DEFAULT_MODEL
         assert ke.check_model({"chat_config": {"empty_pool_check_enabled": False}}) is None
 
     def test_on_with_the_default_or_the_configured_model(self):
@@ -184,7 +187,8 @@ class TestBestCandidates:
 class TestCheckedPool:
     @pytest.mark.asyncio
     async def test_off_nothing_is_asked(self, check):
-        check.state["doc"] = None
+        check.state["doc"] = {"chat_config": {"empty_pool_check_enabled": False,
+                                              "kb_hypothetical_search_enabled": False}}
         check.decide = _fees_answer
         assert await _pool() == []
         assert check.calls == []

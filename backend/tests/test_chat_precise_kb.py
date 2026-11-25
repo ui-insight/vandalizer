@@ -30,6 +30,13 @@ def _section_chunk(n: int, part: int, *, section: str = "200.308", parts: int = 
 def precise_on(monkeypatch):
     monkeypatch.setattr(kb_retrieval, "enabled", lambda: True)
     monkeypatch.setattr("app.services.document_manager.get_document_manager", lambda: MagicMock())
+    # These tests are about the search. The model steps an empty pool falls
+    # back on (on by default) have their own tests: off here, so no turn waits
+    # on a model these tests do not have.
+    monkeypatch.setattr(
+        "app.services.kb_empty_check._system_config_doc",
+        lambda: {"chat_config": {"empty_pool_check_enabled": False, "kb_hypothetical_search_enabled": False}},
+    )
 
 
 def _patched(**overrides):
@@ -70,7 +77,7 @@ async def test_chat_uses_precise_retrieval_and_cites_sections(precise_on, monkey
 
     assert [s["chunk_id"] for s in sources] == ["src-d_chunk_4", "src-d_chunk_5"]
     # Each passage says the section it was cut from.
-    assert (f"**[S2] Source: {SOURCE}**\n_Section: § 200.308 Revision of budget and program plans._\n"
+    assert (f"**[S2] Source: {SOURCE} · § 200.308 · part 2**\n_Section: § 200.308 Revision of budget and program plans._\n"
             "§ 200.308 Revision of budget and program plans, part 2.") in segment.text
     # Precise retrieval stands in for the vector pool and chat's own pins.
     mocks["app.services.kb_validation_service.retrieve_kb_chunks"].assert_not_awaited()
@@ -91,7 +98,7 @@ async def test_a_question_the_base_cannot_answer_gets_no_snippets(precise_on, mo
     mocks["app.services.kb_validation_service.retrieve_kb_chunks"].assert_not_awaited()
 
 
-RESCUED_HEAD = (f"**[S1] Source: {SOURCE}**\n_Section: § 200.308 Revision of budget and program plans._\n"
+RESCUED_HEAD = (f"**[S1] Source: {SOURCE} · § 200.308 · part 1**\n_Section: § 200.308 Revision of budget and program plans._\n"
                 f"{chat_service.RESCUED_SNIPPET_MARK}\n")
 
 

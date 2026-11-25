@@ -343,10 +343,11 @@ class TestPrefetchedSnippets:
         with patch.object(chat_service, "_kb_section_indexes", AsyncMock(return_value={"src-1": index})), \
              patch("app.services.knowledge_service.resolve_openable_documents", new=AsyncMock(return_value={})):
             segment, sources = await chat_service._render_kb_segment(results, "List NIH prior approvals")
-        assert f"**[S1] Source: {NAME}**\n_Section: 8.1.2 Prior Approval Requirements > 8.1.2.5 Change in Scope_\n" in segment.text
+        assert f"**[S1] Source: {NAME} · part 41**\n_Section: 8.1.2 Prior Approval Requirements > 8.1.2.5 Change in Scope_\n" in segment.text
         assert "is where the snippet BEGINS" in segment.text
         # The citation check still finds the snippet under its source name.
-        assert "exceeding $25,000" in chat_service._cited_source_texts([segment])[NAME]
+        # Keyed by the label the snippet is cited by: a page-less chunk by where it sits.
+        assert "exceeding $25,000" in chat_service._cited_source_texts([segment])[f"{NAME} · part 41"]
         assert [s["ref"] for s in sources] == [1]
 
     @pytest.mark.asyncio

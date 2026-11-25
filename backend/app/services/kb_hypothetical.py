@@ -36,7 +36,7 @@ exception). A kept passage is marked :data:`kb_empty_check.CHECKED` and
 :data:`HYPOTHETICAL`. A turn whose first search kept something never waits
 for this; one that kept nothing pays two model calls at once for the texts
 and the check's reads, in parallel. Behind
-``chat_config["kb_hypothetical_search_enabled"]`` (default False).
+``chat_config["kb_hypothetical_search_enabled"]`` (default True).
 """
 
 from __future__ import annotations
@@ -89,9 +89,9 @@ _WS_RE = re.compile(r"\s+")
 
 
 def enabled(sys_config_doc: Optional[dict]) -> bool:
-    """Whether ``chat_config`` turns the search on (``kb_hypothetical_search_enabled``, default False)."""
+    """Whether ``chat_config`` leaves the search on (``kb_hypothetical_search_enabled``, default True)."""
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    return bool(cfg.get("kb_hypothetical_search_enabled", False))
+    return bool(cfg.get("kb_hypothetical_search_enabled", True))
 
 
 def candidate_count(sys_config_doc: Optional[dict]) -> int:

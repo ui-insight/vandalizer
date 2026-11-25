@@ -71,7 +71,8 @@ def test_completeness_is_on_with_the_check_unless_turned_off():
     assert R.repair_config({"chat_config": {"answer_repair_enabled": True}}).completeness is True
     off = {"chat_config": {"answer_repair_enabled": True, "answer_repair_completeness_enabled": False}}
     assert R.repair_config(off).completeness is False
-    assert R.repair_config({"chat_config": {"answer_repair_completeness_enabled": True}}) is None
+    # The check itself off: nothing runs, whatever this setting says.
+    assert R.repair_config({"chat_config": {"answer_repair_enabled": False, "answer_repair_completeness_enabled": True}}) is None
 
 
 def test_the_studys_prompts_are_the_same_without_the_extension():

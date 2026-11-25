@@ -69,7 +69,8 @@ def test_the_switch_is_on_with_the_check_unless_turned_off():
     assert R.repair_config({"chat_config": {"answer_repair_enabled": True}}).unsupported is True
     off = {"chat_config": {"answer_repair_enabled": True, "answer_repair_unsupported_enabled": False}}
     assert R.repair_config(off).unsupported is False
-    assert R.repair_config({"chat_config": {"answer_repair_unsupported_enabled": True}}) is None
+    # The check itself off: nothing runs, whatever this setting says.
+    assert R.repair_config({"chat_config": {"answer_repair_enabled": False, "answer_repair_unsupported_enabled": True}}) is None
 
 
 def test_the_instructions_add_the_unsupported_task_to_each_repair():

@@ -14,7 +14,7 @@ text in the pool, 18 of them no passage at all. Replayed, its reworded
 searches reached the answer for 3 of those 18, qwen3.5-122b's for 4 and
 kimi-k3's for 10 (records runs/2026-11-13_none-in-pool-study_v534).
 
-So with ``chat_config["kb_retrieval_helper_enabled"]`` on (off by default)
+So with ``chat_config["kb_retrieval_helper_enabled"]`` on (the default)
 those steps run on ``chat_config["kb_retrieval_helper_model"]`` (default
 kimi-k3), and the turn's model still writes the answer. A helper not in
 System Config is called on the answering model's endpoint with its key and
@@ -39,7 +39,7 @@ nothing: no section pick, no reworded search. In that test's second helper
 pass, at its highest load, 29 helper steps did (19 section picks, 8 reworded
 searches, 2 follow-up rewrites; none in the first), and that pass held the
 whole rise in majority-incorrect (12 -> 18; the first pass 15 -> 14). With
-``chat_config["kb_retrieval_helper_fallback_enabled"]`` on as well (off by
+``chat_config["kb_retrieval_helper_fallback_enabled"]`` on as well (the
 default), such a step is asked once more of the answering model, with the
 step's usual time limit (:func:`fallback`). Records:
 runs/2026-11-13_helper-losses-study_v539.
@@ -63,10 +63,10 @@ def helper_model(sys_config_doc: Optional[dict], answer_model: Optional[str]) ->
     can be called neither as configured nor on the answering model's
     endpoint.
 
-    Keys of ``chat_config``: ``kb_retrieval_helper_enabled`` (default False)
+    Keys of ``chat_config``: ``kb_retrieval_helper_enabled`` (default True)
     and ``kb_retrieval_helper_model`` (default kimi-k3)."""
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    if not bool(cfg.get("kb_retrieval_helper_enabled", False)) or not answer_model:
+    if not bool(cfg.get("kb_retrieval_helper_enabled", True)) or not answer_model:
         return None
     model = str(cfg.get("kb_retrieval_helper_model") or DEFAULT_MODEL).strip()
     if not model or model == answer_model:
@@ -95,9 +95,9 @@ _TURN: ContextVar[Optional[tuple[str, str]]] = ContextVar("kb_retrieval_helper_t
 
 def fallback_enabled(sys_config_doc: Optional[dict]) -> bool:
     """Whether a failed helper step is asked of the answering model:
-    ``chat_config["kb_retrieval_helper_fallback_enabled"]`` (default False)."""
+    ``chat_config["kb_retrieval_helper_fallback_enabled"]`` (default True)."""
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    return bool(cfg.get("kb_retrieval_helper_fallback_enabled", False))
+    return bool(cfg.get("kb_retrieval_helper_fallback_enabled", True))
 
 
 def fallback(model_name: Optional[str]) -> Optional[str]:

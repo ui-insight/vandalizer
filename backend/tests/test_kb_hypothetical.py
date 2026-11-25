@@ -30,8 +30,10 @@ def test_a_figure_the_question_holds_is_kept_and_a_short_output_is_nothing():
     assert len(H.clean(q, "word " * 400)) <= H.MAX_CHARS
 
 
-def test_the_search_is_off_unless_chat_config_turns_it_on():
-    assert H.enabled(None) is False and H.enabled({"chat_config": {}}) is False and H.enabled(ON) is True
+def test_the_search_is_on_unless_chat_config_turns_it_off():
+    # On by default, as live on the KB accuracy eval's configuration.
+    assert H.enabled(None) is True and H.enabled({"chat_config": {}}) is True and H.enabled(ON) is True
+    assert H.enabled({"chat_config": {"kb_hypothetical_search_enabled": False}}) is False
     assert H.candidate_count(ON) == H.CANDIDATES
     assert H.candidate_count({"chat_config": {"kb_hypothetical_search_candidates": "7"}}) == 7
 
@@ -95,7 +97,7 @@ def test_the_candidates_of_both_texts_are_read_once_and_the_answering_ones_kept_
 
 
 def test_off_or_without_a_text_nothing_is_searched(monkeypatch):
-    calls = _wire(monkeypatch, doc={"chat_config": {}})
+    calls = _wire(monkeypatch, doc={"chat_config": {"kb_hypothetical_search_enabled": False}})
     assert asyncio.run(H.checked_pool(None, "kb1", Q, k=5, floor=0.3, model_name="m")) == []
     assert calls["hypotheticals"] == 0
     calls = _wire(monkeypatch, texts=())

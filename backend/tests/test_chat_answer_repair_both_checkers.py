@@ -66,7 +66,8 @@ def test_the_switch_is_on_with_the_check_unless_turned_off():
     assert R.repair_config({"chat_config": {"answer_repair_enabled": True}}).both_checkers is True
     off = {"chat_config": {"answer_repair_enabled": True, "answer_repair_both_checkers_enabled": False}}
     assert R.repair_config(off).both_checkers is False
-    assert R.repair_config({"chat_config": {"answer_repair_both_checkers_enabled": True}}) is None
+    # The check itself off: nothing runs, whatever this setting says.
+    assert R.repair_config({"chat_config": {"answer_repair_enabled": False, "answer_repair_both_checkers_enabled": True}}) is None
 
 
 async def test_off_the_repair_takes_the_first_checkers_flags_and_confirmed_points():

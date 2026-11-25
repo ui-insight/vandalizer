@@ -240,7 +240,7 @@ class SystemConfig(Document):
     #       answer check ran, a sentence its first checker placed on a
     #       passage, and its second checker did not dispute, is given that
     #       passage first; the lexical test decides the rest).
-    #   "answer_repair_enabled": bool (default False) — check a finished KB
+    #   "answer_repair_enabled": bool (default True) — check a finished KB
     #       answer, before it is shown, against every passage the model saw,
     #       and rewrite the sentences two checkers both find contradicted
     #       (chat_answer_repair). With it: "answer_repair_checker_model"
@@ -284,23 +284,27 @@ class SystemConfig(Document):
     #       "kb_defined_term_pick_terms" (terms per turn; default 2). Measured
     #       to help with gpt-oss-120b answering; neutral to slightly worse
     #       with kimi-k3, so off until measured for the answering model.
-    #   "kb_retrieval_helper_enabled": bool (default False) — a KB turn's
+    #   "kb_retrieval_helper_enabled": bool (default True) — a KB turn's
     #       search steps before the answer (section pick, rewording, the
     #       follow-up rewrite) run on "kb_retrieval_helper_model" (default
     #       moonshotai/kimi-k3) instead of the answering model; one not in
     #       the model list is called on the answering model's endpoint
     #       (kb_retrieval_helper). "kb_retrieval_helper_fallback_enabled"
-    #       (default False): a helper step that fails is asked once of the
+    #       (default True): a helper step that fails is asked once of the
     #       answering model.
-    #   "empty_pool_check_enabled": bool (default False) — a KB question that
+    #   "empty_pool_check_enabled": bool (default True) — a KB question that
     #       keeps no passage, even reworded, has its best candidates read by
     #       "empty_pool_check_model" (default qwen/qwen3.5-122b), and keeps
     #       those it finds answer the question (kb_empty_check).
-    #   "kb_hypothetical_search_enabled": bool (default False) — when that
+    #   "kb_hypothetical_search_enabled": bool (default True) — when that
     #       check keeps nothing either, the base is searched with the text the
     #       model expects it to hold, and the check reads the best
     #       "kb_hypothetical_search_candidates" (default 8) of each
     #       (kb_hypothetical).
+    #   The model steps above (answer check and repair, retrieval helper,
+    #   empty-pool check, hypothetical search) default on, as on the KB
+    #   accuracy eval; their default models run on MindRouter. A site
+    #   without them names its own models here or turns the steps off.
     # Missing keys mean "use the default" so deployments never need a
     # migration to pick up new phases.
     chat_config: dict = {}

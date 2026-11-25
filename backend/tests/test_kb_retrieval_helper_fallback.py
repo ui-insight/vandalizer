@@ -63,10 +63,11 @@ def helper_turn():
     H._TURN.reset(token)
 
 
-def test_the_fallback_is_off_unless_chat_config_turns_it_on():
-    assert H.fallback_enabled(None) is False
-    assert H.fallback_enabled({"chat_config": {"kb_retrieval_helper_enabled": True}}) is False
-    assert H.fallback_enabled({"chat_config": {"kb_retrieval_helper_fallback_enabled": True}}) is True
+def test_the_fallback_is_on_unless_chat_config_turns_it_off():
+    # On by default, as live on the KB accuracy eval's configuration.
+    assert H.fallback_enabled(None) is True
+    assert H.fallback_enabled({"chat_config": {"kb_retrieval_helper_enabled": True}}) is True
+    assert H.fallback_enabled({"chat_config": {"kb_retrieval_helper_fallback_enabled": False}}) is False
 
 
 def test_only_the_helpers_failures_fall_back_and_only_in_a_helper_turn():

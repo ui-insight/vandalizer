@@ -6,8 +6,8 @@ Most wrong KB answers whose deciding passage did reach the model misread it:
 give, a conclusion is reversed (error study of 2026-10-28, records commit
 ef3a7e2). The per-claim check (``chat_claim_check``) marks such a claim's
 chip, but it reads only the passages a claim cites and changes nothing.
-Here, when ``chat_config["answer_repair_enabled"]`` is on (it is off by
-default):
+Here, unless ``chat_config["answer_repair_enabled"]`` turns it off (it is on
+by default, as live since 2026-11-03):
 
 1. Two checkers label each sentence of the answer ok / contradicted /
    unsupported against ALL the passages the model was given, at the same
@@ -274,7 +274,7 @@ def repair_config(sys_config_doc: Optional[dict]) -> Optional[RepairConfig]:
     ``answer_repair_first_fallback_enabled`` (default True) and
     ``answer_repair_second_alone_enabled`` (default True)."""
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    if not bool(cfg.get("answer_repair_enabled", False)):
+    if not bool(cfg.get("answer_repair_enabled", True)):
         return None
     checker = str(cfg.get("answer_repair_checker_model") or DEFAULT_CHECKER)
     second = cfg.get("answer_repair_second_checker_model", DEFAULT_SECOND_CHECKER)

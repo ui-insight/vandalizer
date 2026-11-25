@@ -66,10 +66,12 @@ def _asker(replies, delays=None):
 
 # ------------------------------------------------------------------ setting
 
-def test_the_step_is_off_unless_chat_config_turns_it_on():
-    assert R.repair_config(None) is None
-    assert R.repair_config({}) is None
-    assert R.repair_config({"chat_config": {"microcompact_enabled": True}}) is None
+def test_the_step_is_on_unless_chat_config_turns_it_off():
+    # On by default, as live on the KB accuracy eval's configuration.
+    on = R.repair_config({"chat_config": {"answer_repair_enabled": True}})
+    assert on is not None
+    assert R.repair_config(None) == R.repair_config({}) == on
+    assert R.repair_config({"chat_config": {"microcompact_enabled": True}}) == on
     assert R.repair_config({"chat_config": {"answer_repair_enabled": False}}) is None
 
 
@@ -456,7 +458,7 @@ async def test_chat_runs_the_step_only_when_on_and_on_a_kb_answer(monkeypatch):
         return await chat_service._repair_answer(answer, "q", prefetched, cites, {}, list(tools), docs,
                                                  _history("Earlier?"), "m", doc)
 
-    assert await run({}) == ("You must ask. [S1]", None)
+    assert await run({"chat_config": {"answer_repair_enabled": False}}) == ("You must ask. [S1]", None)
     assert await run(on, docs=True) == ("You must ask. [S1]", None)
     assert await run(on, tools=[{"tool_name": "web_search", "content": {}}]) == ("You must ask. [S1]", None)
     assert await run(on, prefetched={}) == ("You must ask. [S1]", None)

@@ -14,7 +14,7 @@ text for 147 of those turns and passages for 135 of the 183 such questions
 refused today.
 
 So when a pool and the rescue both keep nothing, and
-``chat_config["empty_pool_check_enabled"]`` is on (it is off by default),
+``chat_config["empty_pool_check_enabled"]`` is on (the default),
 the base's :data:`CANDIDATES` best candidates by cross-encoder score are each
 shown to a model at once (qwen3.5-122b with thinking off, temperature 0)
 with the question. It labels each passage answers / partial / no and copies
@@ -87,10 +87,10 @@ RETRY_NOTE = "\n\nReply with the JSON object only."
 def check_model(sys_config_doc: Optional[dict]) -> Optional[str]:
     """The model that checks an empty pool, or None when the check is off.
 
-    Keys of ``chat_config``: ``empty_pool_check_enabled`` (default False) and
+    Keys of ``chat_config``: ``empty_pool_check_enabled`` (default True) and
     ``empty_pool_check_model`` (default qwen3.5-122b)."""
     cfg = (sys_config_doc or {}).get("chat_config") or {}
-    if not bool(cfg.get("empty_pool_check_enabled", False)):
+    if not bool(cfg.get("empty_pool_check_enabled", True)):
         return None
     return str(cfg.get("empty_pool_check_model") or DEFAULT_MODEL)
 

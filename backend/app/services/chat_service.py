@@ -76,6 +76,8 @@ from app.services.chat_source_claims import attachment_sources, ground_source_ch
 from app.services.chat_spreadsheet_figures import spreadsheet_figures_note
 from app.services.chat_browser_tools import relay_fields as browser_relay_fields
 from app.services.compliance_claims import relabel_presence_checks, superseded_threshold_note
+from app.services import kb_no_evidence
+from app.services.tool_call_markup import shown_answer
 from app.services.inbox_provenance import REPLY_NOTE as INBOX_REPLY_NOTE, credits_inbox
 from app.services.web_answer_grounding import (
     correction_note,
@@ -102,9 +104,6 @@ from app.services.kb_section_context import SectionIndex, section_from_chunk
 from app.services.page_locator import (
     annotate_chunk_pages,
     chunk_page_segments,
-    cited_pages,
-    format_page_range,
-    locator_for_meta,
     with_marker_provenance,
 )
 from app.services.llm_service import (
@@ -2183,6 +2182,8 @@ async def chat_stream(
     date_context = current_date_context(client_timezone)
     reminder_blocks: list[str] = [date_context]
     kb_empty_mode = False
+    # Knowledge bases attached, searched, and nothing came back.
+    no_kb_evidence = False
 
     # Mode rules — same precedence as the pre-Phase-1 per-turn prompt swap:
     # KB retrieval hit > attached documents > empty-KB project > first-session
@@ -2219,10 +2220,11 @@ async def chat_stream(
     elif active_kbs:
         # A project/KB chat was requested but retrieval returned nothing (empty
         # KB, docs not indexed yet, or no match). Do NOT skip the rules block —
-        # that lets the model freely hallucinate document contents. Tell it the
-        # KB was empty for this query while still allowing general-knowledge
-        # answers.
+        # that lets the model freely hallucinate document contents. Its rules
+        # refuse an answer from memory, and the finished answer is checked
+        # before it is shown (kb_no_evidence).
         kb_empty_mode = True
+        no_kb_evidence = True
         reminder_blocks.append(
             build_project_kb_empty_reminder(_build_manifest_block(kb_manifest))
         )
@@ -2274,6 +2276,7 @@ async def chat_stream(
     # The attached knowledge bases' real state, whatever mode this turn is in:
     # sources ready and failed, and whether each was ever validated.
     kb_status_entries: list[dict] = []
+    kb_status_block = ""
     if active_kbs:
         try:
             kb_status_entries = await _kb_status_entries(active_kbs, manifests)
@@ -3027,6 +3030,34 @@ async def chat_stream(
                 # "Mentioned in the document" is not "compliant", and a
                 # threshold the 2024 Uniform Guidance replaced is not current.
                 answer = relabel_presence_checks(answer, streamed_tool_results)
+                # A tool call the model wrote out as text, still there when
+                # the run had no retry left, ran nothing: never shown.
+                answer = shown_answer(answer)
+                # No knowledge base returned a passage. Unless the agent's own
+                # search found some, the answer may carry over what the
+                # conversation and the tools gave it, and report what was not
+                # found, but nothing recalled from memory (kb_no_evidence).
+                if no_kb_evidence and answer and not kb_no_evidence.kb_evidence(streamed_citations):
+                    web_ok = kb_no_evidence.asks_for_web(message)
+                    carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
+                    carried += [
+                        r["content"] if isinstance(r["content"], str)
+                        else json.dumps(r["content"], default=str)
+                        for r in streamed_tool_results
+                        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
+                    ]
+                    carried += [kb_status_block, _build_manifest_block(kb_manifest)]
+                    refused, leaks = kb_no_evidence.enforce(
+                        answer, message=message, carried=carried,
+                        kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
+                    )
+                    if refused != answer:
+                        logger.info(
+                            "No-evidence KB turn answered from memory; refused instead "
+                            "(kb_uuids=%s, leaked=%r)",
+                            [u for u, _ in active_kbs], leaks[:3],
+                        )
+                        answer = refused
                 # Every sentence checked against all the passages the model
                 # was given, and rewritten where two checkers find one
                 # contradicted or a point a passage states left out
@@ -4794,6 +4825,7 @@ async def _render_kb_segment(
     if not kb_results:
         return None, []
 
+    from app.services.kb_grounding import CITATION_CONTENT_CHARS, _passage_label
     from app.services.kb_lead_in import with_lead_in
     from app.services.kb_paraphrase import RESCUED
     from app.services.kb_validation_service import AMENDMENT_INSTRUCTION, amendment_label
@@ -4812,18 +4844,24 @@ async def _render_kb_segment(
         meta = r.get("metadata") or {}
         content = r.get("content") or ""
         src = meta.get("source_name", "Unknown")
-        pages_in_chunk = chunk_page_segments(content, meta)
-        if len(pages_in_chunk) > 1:
-            page_segments[ref] = pages_in_chunk
         sheet = meta.get("sheet")
-        # A chunk that crosses a page break is cited by the page of the
-        # passage that matches the question, or as a range when that is
-        # ambiguous — never by the page it merely starts on.
-        cited = cited_pages(meta, content, message)
-        page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
-        locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
-        label = f"{src} ({locator})" if locator else src
-        label = f"{label}{amendment_label(r)}"
+        # The source line workflow grounding cites, so a passage reads the
+        # same in chat and in a run: "PAPPG.pdf · p. 54", a section passage by
+        # its section, and for a source with no pages (an eCFR subpart, a
+        # policy web page) where it sits — "§ 200.307 · part 2" — which a bare
+        # source name could not tell apart. A chunk that crosses a page break
+        # is cited by the page of the passage that matches the question, or as
+        # a range when that is ambiguous — never by the page it merely starts
+        # on.
+        cite_label, located = _passage_label(r, kb_title=None, query=message)
+        page, page_end, approximate = located["page"], located["page_end"], located["page_approximate"]
+        # A page passage that crosses a page break is re-pointed, citation by
+        # citation, at the page that holds the claim (expand_snippet_refs); a
+        # section passage keeps its section's name.
+        pages_in_chunk = chunk_page_segments(content, meta)
+        if len(pages_in_chunk) > 1 and not r.get("_section"):
+            page_segments[ref] = pages_in_chunk
+        label = f"{cite_label}{amendment_label(r)}"
         any_amendment = any_amendment or bool(r.get("amends") or r.get("amended_by"))
         kb_title = r.get("kb_title")
         if kb_title:
@@ -4856,7 +4894,15 @@ async def _render_kb_segment(
             "ref": ref,
             # What [S{ref}] reads as in the answer the user sees and the one
             # stored.
-            "cite_label": f"{src}, {locator}" if locator else src,
+            "cite_label": cite_label,
+            # The source line and the passage itself, as a workflow run's
+            # sources carry them: the chip names the section, and its popover
+            # shows the text the claim rests on.
+            "label": cite_label,
+            "content": content[:CITATION_CONTENT_CHARS],
+            # The lead-in of the list the passage's items belong to, which
+            # the model read above it and the popover shows above it.
+            "lead_in": r.get("lead_in"),
             "document_id": meta.get("source_id"),
             "document_title": src,
             "page": page,
