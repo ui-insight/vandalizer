@@ -417,6 +417,29 @@ async def test_a_turn_with_no_passage_cancels_the_section_pick(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_retrieval_cancels_the_section_pick(monkeypatch):
+    cancelled = []
+
+    async def retrieve(kb_uuid, message, model_name, **kw):
+        await asyncio.sleep(0)
+        raise RuntimeError("chroma unavailable")
+
+    async def pick_section(kbs, message, model_name, history=None, effort=None):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append((len(kbs), effort))
+            raise
+
+    with pytest.raises(Exception):
+        await _multi([("kb-a", "A")], monkeypatch, retrieve=retrieve, pick_section=pick_section)
+    with pytest.raises(chat_service.KBRetrievalFailed):
+        await _multi([("kb-a", "A"), ("kb-b", "B")], monkeypatch, retrieve=retrieve, pick_section=pick_section)
+    await asyncio.sleep(0)
+    assert cancelled == [(1, None), (1, "low"), (2, None), (2, "low")]
+
+
+@pytest.mark.asyncio
 async def test_the_snippets_stand_when_the_picked_section_cannot_be_added(monkeypatch):
     pools = _two_pools()
 
