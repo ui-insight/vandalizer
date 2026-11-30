@@ -86,7 +86,11 @@ def queue_run_sourcing(db: Database[dict], workflow_result_id: object, doc_uuids
         return
     from bson import ObjectId
 
-    oid = ObjectId(str(workflow_result_id))
+    try:
+        oid = ObjectId(str(workflow_result_id))
+    except Exception as e:  # noqa: BLE001 — never raises (see above)
+        logger.warning("Could not queue sourcing for run %s: %s", workflow_result_id, e)
+        return
     try:
         # `None` matches a missing field and the null Beanie writes when it
         # creates the run; `$exists: False` would miss every API-created run.

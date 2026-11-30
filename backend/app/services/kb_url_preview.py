@@ -233,7 +233,7 @@ async def _preview_page(
         url, verdict,
         reason="; ".join(reasons) or None,
         text=result.text,
-        chunk_count=count_chunks(result.text),
+        chunk_count=count_chunks(result.text, result.title or url),
         truncated=bool(result.truncated),
         warnings=list(result.advisories),
         review_findings=findings,

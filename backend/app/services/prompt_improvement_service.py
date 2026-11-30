@@ -106,10 +106,10 @@ async def suggest_grounding_queries(
     for kb in knowledge_bases or []:
         if not isinstance(kb, dict):
             continue
-        title = (kb.get("title") or "").strip()
+        title = str(kb.get("title") or "").strip()
         if not title:
             continue
-        description = (kb.get("description") or "").strip()
+        description = str(kb.get("description") or "").strip()
         kb_lines.append(f"- {title}" + (f": {description[:300]}" if description else ""))
     if kb_lines:
         parts.append("Knowledge bases to search:\n" + "\n".join(kb_lines))
@@ -121,10 +121,17 @@ async def suggest_grounding_queries(
     from app.services.metering import metered_async
     async with metered_async("kb_query_suggest", user_id=user_id):
         result = await agent.run("\n\n".join(parts))
-    queries = [q.strip() for q in result.output.queries if isinstance(q, str) and q.strip()]
+    # Queries and their rationale are dropped in pairs, so a blank query
+    # does not shift the bullets onto the queries after it.
+    rationale = list(result.output.rationale or [])
+    kept = [
+        (q.strip(), rationale[i] if i < len(rationale) else None)
+        for i, q in enumerate(result.output.queries)
+        if isinstance(q, str) and q.strip()
+    ][:max_queries]
     return {
-        "queries": queries[:max_queries],
-        "rationale": result.output.rationale[: len(queries[:max_queries])] or result.output.rationale,
+        "queries": [q for q, _ in kept],
+        "rationale": [r for _, r in kept if r is not None] or rationale,
     }
 
 

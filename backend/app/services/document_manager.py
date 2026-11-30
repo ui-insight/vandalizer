@@ -165,12 +165,14 @@ CHUNK_OVERLAP = 200
 KB_REVISION_KEY = "kb_revision"
 
 
-def count_chunks(text: str) -> int:
+def count_chunks(text: str, source_name: str = "") -> int:
     """How many chunks ``text`` would be indexed as in a knowledge base — the
-    same split ``DocumentManager.add_to_kb`` makes, without a Chroma client."""
+    same split ``DocumentManager.add_to_kb`` makes, without a Chroma client.
+    ``source_name`` is the name it will be added under: it keys the
+    section split, so the count matches only with the same name."""
     from app.services import kb_chunking
 
-    return len(kb_chunking.chunk_source(text, max_chars=CHUNK_SIZE))
+    return len(kb_chunking.chunk_source(text, source_name, max_chars=CHUNK_SIZE))
 
 
 def _split_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
