@@ -492,9 +492,29 @@ def build_index(kb_uuid: str, chunks: list[dict], *, embedding_function: Optiona
     return index
 
 
-_INDEXES: dict[str, KbIndex] = {}
+# Bases whose index a process keeps. Each holds up to every chunk of its base
+# plus a lexical index, so the cache is bounded: least recently used bases are
+# dropped (and rebuilt on their next query), and so are deleted bases, which
+# are never queried again.
+MAX_CACHED_INDEXES = 32
+_INDEXES: OrderedDict[str, KbIndex] = OrderedDict()
 _INDEX_LOCKS: dict[str, threading.Lock] = {}
 _INDEX_GUARD = threading.Lock()
+
+
+def _remember(kb_uuid: str, index: KbIndex) -> None:
+    with _INDEX_GUARD:
+        _INDEXES[kb_uuid] = index
+        _INDEXES.move_to_end(kb_uuid)
+        while len(_INDEXES) > MAX_CACHED_INDEXES:
+            evicted, _ = _INDEXES.popitem(last=False)
+            _INDEX_LOCKS.pop(evicted, None)
+
+
+def _touch(kb_uuid: str) -> None:
+    with _INDEX_GUARD:
+        if kb_uuid in _INDEXES:
+            _INDEXES.move_to_end(kb_uuid)
 
 
 def _settings() -> Settings:
@@ -518,6 +538,7 @@ def index_for(dm: Any, kb_uuid: str) -> Optional[KbIndex]:
         return None
     current = _INDEXES.get(kb_uuid)
     if current is not None and time.time() - current.checked_at < INDEX_CHECK_S:
+        _touch(kb_uuid)
         return current
     with _INDEX_GUARD:
         lock = _INDEX_LOCKS.setdefault(kb_uuid, threading.Lock())
@@ -532,6 +553,7 @@ def index_for(dm: Any, kb_uuid: str) -> Optional[KbIndex]:
         signature = _signature(dm, kb_uuid)
         if current is not None and signature is not None and _still_current(current, signature, now):
             current.checked_at = now
+            _touch(kb_uuid)
             return current
         try:
             chunks = dm.get_kb_all_chunks(kb_uuid)
@@ -549,7 +571,7 @@ def index_for(dm: Any, kb_uuid: str) -> Optional[KbIndex]:
             return None
         index.revision = signature[0] if signature is not None else None
         index.checked_at = now
-        _INDEXES[kb_uuid] = index
+        _remember(kb_uuid, index)
         return index
 
 

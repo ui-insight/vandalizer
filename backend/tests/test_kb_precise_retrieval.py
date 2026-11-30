@@ -685,3 +685,15 @@ class TestScorer:
         scorer.input_names = {"input_ids", "attention_mask", "token_type_ids"}
         assert scorer.scores("q", ["a b c d e f", "a", "a b c", "a b", "a b c d e"]) == [7.0, 2.0, 4.0, 3.0, 6.0]
         assert scorer.session.widths == [3, 6, 7]
+
+
+def test_the_index_cache_drops_the_least_recently_used_base(monkeypatch):
+    monkeypatch.setattr(kr, "MAX_CACHED_INDEXES", 2)
+    monkeypatch.setattr(kr, "_INDEXES", kr.OrderedDict())
+    monkeypatch.setattr(kr, "_INDEX_LOCKS", {})
+    a, b, c = object(), object(), object()
+    kr._remember("a", a)
+    kr._remember("b", b)
+    kr._touch("a")  # queried again: now the most recent
+    kr._remember("c", c)
+    assert list(kr._INDEXES) == ["a", "c"]
