@@ -2934,6 +2934,13 @@ class KnowledgeBaseQueryNode(Node):
                     "Knowledge Base Query skipped: the query template rendered "
                     "to an empty string."
                 )
+            # Augment adds passages to the previous step's output; with none
+            # to add, that output still flows on rather than being replaced
+            # by the warning text.
+            upstream = _stringify_context(inputs.get("output")) if mode == "augment" else ""
+            if upstream:
+                return self._result(upstream, inputs, warning=warning)
+            if not grounding.queries:
                 return self._result("", inputs, warning=warning)
             return self._result(f"({warning})", inputs, warning=warning)
 
