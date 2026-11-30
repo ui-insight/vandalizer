@@ -243,6 +243,10 @@ function InboxRow({ item, focused, projectScoped, canManage, onChanged, onError 
  * project's deadlines above its own). */
 export function RAInbox({ projectUuid }: { projectUuid?: string | null } = {}) {
   const { focusedObligationUuid, activeProjectRole } = useWorkspace()
+  // A null role means the project fetch hasn't resolved (or failed): keep the
+  // shared controls rather than show owners the viewer wording. The API
+  // rejects Done/Keep from viewers either way.
+  const canManage = !projectUuid || (activeProjectRole !== 'viewer' && activeProjectRole !== 'none')
   const [items, setItems] = useState<Obligation[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [hidden, setHidden] = useState(false)
@@ -394,7 +398,7 @@ export function RAInbox({ projectUuid }: { projectUuid?: string | null } = {}) {
             {group.label} <span style={{ fontWeight: 400 }}>({rows.length})</span>
           </h3>
           <ul style={{ margin: 'var(--workspace-space-4) 0 0', padding: 0 }}>
-            {rows.map(item => <InboxRow key={item.uuid} item={item} projectScoped={!!projectUuid} canManage={!projectUuid || activeProjectRole === 'owner' || activeProjectRole === 'editor'} focused={item.uuid === focusedObligationUuid} onChanged={changed} onError={setError} />)}
+            {rows.map(item => <InboxRow key={item.uuid} item={item} projectScoped={!!projectUuid} canManage={canManage} focused={item.uuid === focusedObligationUuid} onChanged={changed} onError={setError} />)}
           </ul>
         </div>
       })}

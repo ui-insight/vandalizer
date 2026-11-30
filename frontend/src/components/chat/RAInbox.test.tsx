@@ -7,7 +7,7 @@ import type { Obligation } from '../../api/obligations'
 
 const navigate = vi.fn()
 const viewDocument = vi.fn()
-const workspace = vi.hoisted(() => ({ focusedObligationUuid: null as string | null, activeProjectRole: 'owner' }))
+const workspace = vi.hoisted(() => ({ focusedObligationUuid: null as string | null, activeProjectRole: 'owner' as string | null }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
   Link: ({ children, to, hash, ...rest }: { children: React.ReactNode; to: string; hash?: string }) => <a href={`${to}${hash ? `#${hash}` : ''}`} {...rest}>{children}</a>,
@@ -348,6 +348,15 @@ describe('project workspace inbox', () => {
     view.unmount()
     render(<RAInbox />)
     expect((await screen.findAllByRole('button', { name: 'Community Resilience Pilot' }))).toHaveLength(3)
+  })
+  it('keeps shared Done and Keep while the project role is still loading', async () => {
+    workspace.activeProjectRole = null
+    api.getInbox.mockResolvedValue({ items: [DEADLINE, item({ uuid: 'deleted', source_deleted: true })], inbox_hidden: false })
+    render(<RAInbox projectUuid="proj-1" />)
+    await screen.findAllByText('Sponsor deadline')
+    expect(screen.getAllByRole('button', { name: /Mark .* done/ })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /Keep .* everyone/ })).toBeInTheDocument()
+    expect(screen.queryByText(/An editor can keep this item/)).not.toBeInTheDocument()
   })
   it('keeps personal dismiss and calendar for viewers while hiding shared mutations', async () => {
     workspace.activeProjectRole = 'viewer'

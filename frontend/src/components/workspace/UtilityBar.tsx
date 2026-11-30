@@ -12,9 +12,11 @@ const MODES: { mode: WorkspaceMode; icon: typeof MessageSquare; label: string }[
 export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomation?: boolean }) {
   const { workspaceMode, setWorkspaceMode, activeProjectRole, activeProjectUuid, deactivateProject } = useWorkspace()
   const [showLabels, setShowLabels] = useState(false)
-  // Project identity is independent of which content columns are visible.
-  const projectsActive = !!activeProjectUuid || workspaceMode === 'projects'
-  const activeMode = projectsActive ? 'projects' : workspaceMode
+  // Project identity is independent of which content columns are visible:
+  // inside a project, Projects is the current location and the mode button
+  // still shows which surface is open.
+  const inProject = !!activeProjectUuid
+  const projectsActive = inProject || workspaceMode === 'projects'
   // A shared-in viewer (e.g. a PI) gets chat only — no files/automations/knowledge.
   const modes = activeProjectRole === 'viewer' ? MODES.filter(m => m.mode === 'chat') : MODES
 
@@ -37,10 +39,11 @@ export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomatio
       <button type="button" className="workspace-utility-toggle" aria-label={showLabels ? 'Hide navigation labels' : 'Show navigation labels'} aria-expanded={showLabels} onClick={() => setShowLabels(value => !value)}>
         {showLabels ? <PanelLeftClose size={20} aria-hidden="true" /> : <PanelLeftOpen size={20} aria-hidden="true" />}
       </button>
-      {/* Projects — drops any active project scope and shows the project picker
-          (the drawer). Being scoped into a project is exclusive with the list. */}
+      {/* Projects — shows the project picker. Inside a project it is the
+          current location, so clicking it does not drop scope; Exit project
+          in the project header is the way out. */}
       <button
-        onClick={() => { deactivateProject(); setWorkspaceMode('projects') }}
+        onClick={() => { if (inProject) return; deactivateProject(); setWorkspaceMode('projects') }}
         title="Projects"
         aria-label="Projects"
         aria-current={projectsActive ? 'page' : undefined}
@@ -66,7 +69,7 @@ export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomatio
       <div style={{ width: 24, height: 1, background: '#333', margin: "var(--workspace-space-2) 0 var(--workspace-space-4)" }} />
 
       {modes.map(({ mode, icon: Icon, label }) => {
-        const active = activeMode === mode
+        const active = workspaceMode === mode
         const isAutomations = mode === 'automations'
         const showPulse = isAutomations && hasActiveAutomation && active
         const showDot = isAutomations && hasActiveAutomation && !active
@@ -76,7 +79,7 @@ export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomatio
             onClick={() => setWorkspaceMode(mode)}
             title={label}
             aria-label={label}
-            aria-current={active ? 'page' : undefined}
+            aria-current={active ? (inProject ? 'true' : 'page') : undefined}
             style={{
               position: 'relative',
               width: 80,
