@@ -53,6 +53,8 @@ export interface CatalogEvaluation {
   progress_note: string
   conversation_uuid: string
   used_own_documents: boolean
+  /** Why the item couldn't run for them; empty when it ran. */
+  item_problem: string
   report: EvaluationReport
 }
 

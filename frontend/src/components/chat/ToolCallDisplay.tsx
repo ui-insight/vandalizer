@@ -12,6 +12,8 @@ import type { ApprovalRecord } from './approvalHistory'
 import { approvalStep, cardActionLabel, useApprovalQueue } from './approvalSteps'
 import { certificationPayloadIssue } from '../../lib/certificationPayload'
 import { useEffect, useRef, useState } from 'react'
+import { EvaluationReportBody } from '../library/EvaluationReportBody'
+import type { EvaluationReport } from '../../api/catalogEvaluations'
 import { AutomationSettings } from './AutomationSettings'
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, ClipboardCopy, Download, ExternalLink, FileText, Loader2, Search, BookOpen, Globe, ScanText, Hammer, Workflow } from 'lucide-react'
@@ -1626,6 +1628,11 @@ export function ToolStatusLine({
             </details>)}
           {name === 'propose_obligations' && obj?.obligation_review && typeof obj.obligation_review === 'object'
             ? <ObligationReview review={obj.obligation_review as Record<string, unknown>} />
+            // The whole report, exactly as it will be filed: approving a chat
+            // summary that differed from the saved report filed text the
+            // evaluator had corrected (live QA).
+            : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
+            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" /></div>
             : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

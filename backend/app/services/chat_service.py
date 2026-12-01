@@ -2306,7 +2306,7 @@ async def chat_stream(
 
             evaluation = await evaluation_svc.evaluation_for_conversation(conversation)
             if evaluation is not None:
-                reminder_blocks.append(evaluation_block(await evaluation_svc.chat_context(evaluation, conversation)))
+                reminder_blocks.append(evaluation_block(await evaluation_svc.chat_context(evaluation, conversation), message))
         except Exception as e:  # never let evaluation context break a turn
             logger.warning("Catalog evaluation block failed: %s", e)
 

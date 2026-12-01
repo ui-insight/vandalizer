@@ -161,6 +161,9 @@ async def test_chat_saves_progress_and_files_the_report_only_after_approval(mong
 
     card = await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 4))
     assert card["needs_confirmation"] is True and card["approval_label"] == "Submit feedback"
+    # The card carries the whole saved report, so what they approve is what is filed.
+    assert card["evaluation_report"]["what_worked"]["text"] == "Award number was right"
+    assert card["evaluation_report"]["verdict"] == "useful"
     # Chat confirming in the same turn it previewed is not the person's approval.
     same_turn = await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 4), confirmed=True)
     assert same_turn["status"] == "awaiting_user_confirmation"
@@ -296,3 +299,68 @@ async def test_a_skill_evaluation_opens_with_the_skill_already_active(mongo_clie
     assert conversation.active_skill is not None
     assert conversation.active_skill.uuid == skill.uuid
     assert conversation.active_skill.instructions == "List every prior-approval term."
+
+
+async def test_an_item_that_cannot_run_is_not_sent_or_opened(mongo_client):
+    from app.models.knowledge import KnowledgeBase
+    from app.models.library import LibraryItem, LibraryItemKind
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)  # sent while the item worked
+    kb = KnowledgeBase(uuid="kb-broken", title="NIH GPS", user_id="admin", status="error", sources_ready=0)
+    await kb.insert()
+    lib = await seed_catalog.get_or_create_verified_library()
+    await LibraryItem(item_id=kb.id, kind=LibraryItemKind.KNOWLEDGE_BASE, verified=True, added_by_user_id="admin").insert()
+    with pytest.raises(HTTPException) as exc:
+        with patch("app.services.catalog_evaluation_service.send_invite_email", AsyncMock(return_value=True)):
+            await svc.create_invite(user=admin, settings=SETTINGS, item_kind="knowledge_base", item_id=str(kb.id),
+                                    invitee_email="ra@other.test", document_uuids=["admin-doc"])
+    assert exc.value.status_code == 409 and "none of its sources are ready" in exc.value.detail
+    assert lib is not None
+
+    # The extraction loses its fields after the invite went out: the link explains, and nothing is copied.
+    from app.models.search_set import SearchSetItem
+
+    await SearchSetItem.find({"searchset": ss.uuid}).delete()
+    with pytest.raises(HTTPException) as exc:
+        await _open(invite, evaluator)
+    assert exc.value.status_code == 409 and "isn't working right now" in exc.value.detail
+    assert await SmartDocument.find({"user_id": "ra"}).count() == 0
+
+
+async def test_chat_learns_the_item_broke_and_admins_see_it(mongo_client):
+    from app.models.search_set import SearchSetItem
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    assert (await svc.chat_context(evaluation, conversation))["item_problem"] is None
+
+    # A failure only the run shows is recorded by chat.
+    await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(),
+                                         item_problem="run_extraction returned an error")
+    [row] = await svc.list_invites(admin, SETTINGS, item_kind="search_set", item_ref=ss.uuid)
+    assert row["evaluations"][0]["item_problem"] == "run_extraction returned an error"
+
+    # One the check can see is found and recorded on the next turn.
+    await SearchSetItem.find({"searchset": ss.uuid}).delete()
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    context = await svc.chat_context(evaluation, conversation)
+    assert context["item_problem"] == "The extraction has no fields."
+    assert (await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})).item_problem == "The extraction has no fields."
+
+
+async def test_a_save_after_the_card_says_the_card_is_out_of_date(mongo_client):
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    first = await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(
+        verdict="useful", what_worked=ReportSection(text="Dates", source="evaluator")))
+    assert "card_out_of_date" not in first
+    await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 2))
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    later = await tools.save_evaluation_progress(_ctx(conversation, evaluator, 3), EvaluationReportUpdate(verdict="needs_fixes"))
+    assert "submit_catalog_evaluation now" in later["card_out_of_date"]

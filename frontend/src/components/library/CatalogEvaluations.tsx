@@ -9,8 +9,8 @@ import { useConfirm } from '../shared/useConfirm'
 import {
   createEvaluationInvite, listEvaluationInvites, resendEvaluationInvite, revokeEvaluationInvite,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
-  type EvaluationReport, type ReportSection,
 } from '../../api/catalogEvaluations'
+import { EvaluationReportBody, VERDICT_LABELS } from './EvaluationReportBody'
 import type { VerifiedCatalogItem } from '../../types/library'
 
 /** How an invite and its results refer to a catalog row. */
@@ -32,11 +32,6 @@ const STATUS_STYLES: Record<EvaluationInviteStatus, string> = {
   in_progress: 'bg-blue-50 text-blue-700 border-blue-200', submitted: 'bg-green-50 text-green-700 border-green-200',
   expired: 'bg-gray-50 text-gray-500 border-gray-200', revoked: 'bg-gray-50 text-gray-500 border-gray-200',
 }
-const VERDICT_LABELS: Record<string, string> = { useful: 'Useful', needs_fixes: 'Useful with fixes', not_useful: 'Not useful' }
-const SECTION_LABELS: [keyof EvaluationReport, string][] = [
-  ['current_practice', 'How they do this today'], ['what_worked', 'What worked'], ['what_was_wrong', 'What was wrong'],
-  ['what_is_missing', 'What is missing'], ['verdict_reason', 'Why that verdict'],
-]
 
 function Modal({ label, onClose, busy = false, children, wide = false }: {
   label: string; onClose: () => void; busy?: boolean; children: React.ReactNode; wide?: boolean
@@ -155,48 +150,15 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
   )
 }
 
-function Section({ label, section }: { label: string; section: ReportSection | null }) {
-  if (!section?.text) return null
-  return (
-    <div>
-      <p className="text-xs font-semibold text-gray-700">
-        {label}{section.source === 'drafted' && <span className="ml-1.5 font-normal text-amber-700">(drafted by the assistant, not confirmed)</span>}
-      </p>
-      <p className="whitespace-pre-wrap text-sm text-gray-800">{section.text}</p>
-    </div>
-  )
-}
-
 export function EvaluationReportView({ evaluation }: { evaluation: CatalogEvaluation }) {
-  const r = evaluation.report
   return (
     <div className="space-y-3">
-      <p className="text-sm">
-        <strong>{r.verdict ? VERDICT_LABELS[r.verdict] : 'No verdict yet'}</strong>
-        {r.task_frequency && <span className="text-gray-600"> · Task comes up: {r.task_frequency}</span>}
-      </p>
-      {SECTION_LABELS.map(([key, label]) => <Section key={key} label={label} section={r[key] as ReportSection | null} />)}
-      {r.corrections.length > 0 && (
-        <div>
-          <p className="text-xs font-semibold text-gray-700">Corrected values</p>
-          <table className="mt-1 w-full text-left text-xs">
-            <thead><tr className="text-gray-500"><th className="pr-2 font-medium">Field</th><th className="pr-2 font-medium">It produced</th><th className="font-medium">Correct</th></tr></thead>
-            <tbody>{r.corrections.map((c, i) => <tr key={i} className="align-top"><td className="pr-2">{c.field}</td><td className="pr-2 text-gray-600">{c.produced}</td><td>{c.correct}</td></tr>)}</tbody>
-          </table>
-        </div>
+      {evaluation.item_problem && (
+        <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          The item didn't run for them: {evaluation.item_problem}
+        </p>
       )}
-      {r.suggested_changes.length > 0 && (
-        <div>
-          <p className="text-xs font-semibold text-gray-700">Suggested changes</p>
-          <ul className="mt-1 space-y-0.5 text-sm">{r.suggested_changes.map((c, i) => <li key={i}><span className="mr-1.5 rounded bg-gray-100 px-1 text-xs uppercase text-gray-600">{c.tag}</span>{c.text}</li>)}</ul>
-        </div>
-      )}
-      {r.open_questions.length > 0 && (
-        <div>
-          <p className="text-xs font-semibold text-gray-700">Open questions</p>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-sm">{r.open_questions.map((q, i) => <li key={i}>{q.text}{q.owner && <span className="text-gray-500"> ({q.owner})</span>}</li>)}</ol>
-        </div>
-      )}
+      <EvaluationReportBody report={evaluation.report} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
         <p className="text-xs text-gray-500">Not submitted yet. Next step: {evaluation.progress_note}</p>
       )}
@@ -270,6 +232,7 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false }: {
                   <span className="text-xs text-gray-500">{evaluation.status === 'submitted' ? `Submitted ${new Date(evaluation.submitted_at!).toLocaleDateString()}` : 'In progress'}</span>
                   {evaluation.report.verdict && <span className="text-xs">{VERDICT_LABELS[evaluation.report.verdict]}</span>}
                   {evaluation.used_own_documents && <span className="text-xs text-gray-500">· also tried their own document</span>}
+                  {evaluation.item_problem && <span className="text-xs text-amber-700">· item didn't run</span>}
                   <span className="ml-auto text-xs underline">{open === evaluation.uuid ? 'Hide report' : 'Show report'}</span>
                 </button>
                 {open === evaluation.uuid && <div className="mt-3"><EvaluationReportView evaluation={evaluation} /></div>}

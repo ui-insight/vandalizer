@@ -3252,8 +3252,16 @@ async def get_workflow_status(
         # Return the output but cap size
         if isinstance(final, dict) and "output" in final:
             output = final["output"]
-            if isinstance(output, str) and len(output) > 5000:
-                output = output[:5000] + "\n\n[Output truncated...]"
+            # An evaluator judges what the output includes, so an evaluation
+            # chat gets far more of it; a cut is marked as the chat's, not the
+            # workflow's (live QA: chat told an evaluator the workflow cut its
+            # own report off, a defect the workflow didn't have).
+            cap = 30000 if getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None) else 5000
+            if isinstance(output, str) and len(output) > cap:
+                output = output[:cap] + (
+                    f"\n\n[Shortened by the chat at {cap} characters: the workflow's full output is longer and "
+                    "shows on the run card. This cut is not part of the workflow's output.]"
+                )
             result["output"] = output
         else:
             result["output"] = final

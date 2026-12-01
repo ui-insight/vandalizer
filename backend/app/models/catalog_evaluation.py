@@ -157,6 +157,9 @@ class CatalogEvaluation(Document):
     status: Literal["in_progress", "submitted"] = "in_progress"
     report: EvaluationReport = Field(default_factory=EvaluationReport)
     progress_note: str = Field(default="", max_length=500)
+    # Why the item couldn't be run for them (missing, not ready, or failed in
+    # the chat). The report is then about the breakage, so admins see this first.
+    item_problem: str = Field(default="", max_length=500)
     started_at: datetime.datetime = Field(default_factory=_now)
     updated_at: datetime.datetime = Field(default_factory=_now)
     submitted_at: Optional[datetime.datetime] = None

@@ -797,6 +797,10 @@ _KIND_LABELS = {
 }
 
 
+def _article(word: str) -> str:
+    return "an" if word[:1].lower() in "aeiou" else "a"
+
+
 def catalog_evaluation_invite_email(
     inviter_name: str,
     invitee_name: str,
@@ -831,7 +835,7 @@ def catalog_evaluation_invite_email(
     html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
     <div class="container"><div class="card">
       <div class="logo">Vandalizer</div>
-      <h1>Try a {safe_kind} and tell us how it went</h1>
+      <h1>Try {_article(item_kind_label)} {safe_kind} and tell us how it went</h1>
       {greeting}
       <p><span class="highlight">{safe_inviter}</span> would like your feedback on the {safe_kind}
          <span class="highlight">{safe_item}</span>.</p>
@@ -839,7 +843,7 @@ def catalog_evaluation_invite_email(
          what it got wrong and what's missing. It takes about 15 minutes, and you can stop and come back with the same link.</p>
       {note_block}
       <p style="margin-top:24px"><a class="btn" href="{accept_url}">Start the evaluation</a></p>
-      <p style="font-size:12px;color:#9ca3af;">Anyone with this link can open the evaluation and its documents, so please don't forward it.</p>
+      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open the evaluation and its documents.</p>
       <div class="footer">Vandalizer</div>
     </div></div></body></html>"""
     return subject, html

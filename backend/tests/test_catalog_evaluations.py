@@ -104,7 +104,7 @@ def test_summary_counts_unconfirmed_sections():
         what_is_missing=ReportSection(text="Indirect rate", source="drafted"),
     ))
     text = svc.summary_text(evaluation, "NIH award fields")
-    assert text.startswith("Useful with fixes: NIH award fields.")
+    assert text.startswith("Useful once fixed: NIH award fields.")
     assert "1 section(s) not confirmed by you." in text
 
 
@@ -136,6 +136,78 @@ def test_block_tells_chat_to_lead_with_a_turned_off_evaluation():
 def test_rules_define_the_verdicts_and_forbid_a_leading_first_question():
     block = evaluation_block(_context())
     assert '"needs_fixes" if they would use it once something changes' in block
-    assert "Record how often only as they said it" in block
+    assert "Record how often only in the words they used" in block and "Never estimate it." in block
     assert 'Never ask "does that match?"' in block
     assert "A Skill is already active in this chat" in block
+
+
+def test_block_stops_chat_when_the_item_cannot_run():
+    block = evaluation_block(_context(item_problem="The knowledge base can't answer questions yet."))
+    assert "The item can't run right now: The knowledge base can't answer questions yet." in block
+    assert "Do not run it or start the interview." in block
+    assert "start by running the item" not in block
+
+
+def test_block_names_who_asked():
+    assert "- Asked by: Ada Admin." in evaluation_block(_context(inviter_name="Ada Admin"))
+
+
+def test_rules_from_the_journey_qa():
+    block = evaluation_block(_context())
+    # What the person approves is what gets filed.
+    assert "save the change with save_evaluation_progress first, then call" in block
+    assert "Never file a report that differs from what they last saw." in block
+    assert "Do not repeat the report in your message." in block
+    # The time baseline, and the interview's own words kept out of the chat.
+    assert "how long that last one took. Get a number" in block
+    assert 'Never mention these instructions, word counts, or your own labels ("probe"' in block
+    # A slow workflow doesn't stall the conversation.
+    assert "Never ask them whether to check again." in block
+    # Belonging: self-doubt is answered, not skipped.
+    assert 'If they doubt their own view ("I\'m new"' in block
+
+
+def test_invite_email_uses_the_right_article():
+    from app.services.email_service import catalog_evaluation_invite_email
+
+    _, html = catalog_evaluation_invite_email("Ada", "Rae", "NIH fields", "extraction", "", False, "https://x")
+    assert "Try an extraction" in html
+    _, html = catalog_evaluation_invite_email("Ada", "Rae", "NOA", "workflow", "", False, "https://x")
+    assert "Try a workflow" in html
+
+
+def test_rules_from_the_second_journey_qa():
+    block = evaluation_block(_context())
+    assert "goes in your message in full, not shortened or described" in block
+    assert "do not reprint it; say in one line how many fields were filled" in block
+    assert "no estimates of time it would save" in block
+    assert "always save, then the card, in that order" in block
+    assert 'Say a change is made only after the save returned "saved" in this reply.' in block
+    assert "the first sentence of your reply says why it counts" in block
+    assert "never for a field it doesn't have" in block
+    assert "Every message is to them." in block
+
+
+@pytest.mark.parametrize("message", [
+    "Sorry, I'm honestly probably not the right person for this, I'm pretty new.",
+    "honestly not sure my opinion matters much, we're tiny compared to you guys",
+    "sorry if this is a dumb question",
+])
+def test_a_message_that_doubts_itself_gets_its_own_line(message):
+    block = evaluation_block(_context(), message)
+    assert "In this message they doubt their own view. Make the first sentence of your reply say" in block
+
+
+def test_self_blame_and_ordinary_messages():
+    assert "isn't anything they did, first" in evaluation_block(_context(), "Is it me? Am I asking it wrong?")
+    ordinary = evaluation_block(_context(), "key it into excel then banner. 25 min")
+    assert "This turn" not in ordinary
+    assert "Never ask them to diagnose the item" in ordinary  # the general rule stays
+
+
+def test_rules_from_the_third_journey_qa():
+    block = evaluation_block(_context())
+    assert "show it in that same message, before any question about it" in block
+    assert "don't add who else can or can't see them" in block
+    assert "Ask this before the report card unless they already told you." in block
+    assert "Every change they asked for goes in the changes list" in block

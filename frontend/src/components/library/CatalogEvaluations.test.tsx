@@ -63,11 +63,23 @@ describe('catalog evaluations', () => {
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
   })
 
+  it('says when the item did not run for the evaluator', () => {
+    render(<EvaluationInviteList onChanged={vi.fn()} invites={[invite({ evaluations: [{
+      uuid: 'ev-2', evaluator_email: 'ra@other.test', evaluator_name: '', status: 'in_progress',
+      started_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', submitted_at: null,
+      progress_note: '', conversation_uuid: 'c2', used_own_documents: false,
+      item_problem: 'The knowledge base can\'t answer questions yet.',
+      report: { current_practice: null, what_worked: null, what_was_wrong: null, corrections: [], what_is_missing: null,
+        verdict: null, verdict_reason: null, task_frequency: '', suggested_changes: [], open_questions: [] },
+    }] })]} />)
+    expect(screen.getByText("· item didn't run")).toBeInTheDocument()
+  })
+
   it('shows a report, marks what the assistant drafted, and flags a forwarded link', () => {
     render(<EvaluationInviteList onChanged={vi.fn()} invites={[invite({ evaluations: [{
       uuid: 'ev-1', evaluator_email: 'someone@else.test', evaluator_name: 'Sam', status: 'submitted',
       started_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', submitted_at: '2026-12-02T00:00:00Z',
-      progress_note: '', conversation_uuid: 'c1', used_own_documents: false,
+      progress_note: '', conversation_uuid: 'c1', used_own_documents: false, item_problem: '',
       report: {
         current_practice: { text: 'A spreadsheet', source: 'evaluator' }, what_worked: null,
         what_was_wrong: { text: 'Missed the sponsor', source: 'drafted' }, corrections: [{ field: 'Sponsor', produced: 'NSF', correct: 'NIH' }],
@@ -79,7 +91,7 @@ describe('catalog evaluations', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show report/ }))
     const wrong = screen.getByText('What was wrong').closest('div')!
     expect(within(wrong).getByText('(drafted by the assistant, not confirmed)')).toBeInTheDocument()
-    expect(screen.getAllByText('Useful with fixes')).toHaveLength(2) // row summary and report
+    expect(screen.getAllByText('Useful once fixed')).toHaveLength(2) // row summary and report
     expect(screen.getByText('NIH')).toBeInTheDocument()
     expect(screen.getByText('Read the sponsor from the header')).toBeInTheDocument()
   })

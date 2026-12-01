@@ -31,7 +31,7 @@ from app.models.chat import ChatConversation
 from app.models.document import SmartDocument
 from app.models.knowledge import KnowledgeBase
 from app.models.library import LibraryItem, LibraryItemKind
-from app.models.search_set import SearchSet
+from app.models.search_set import SearchSet, SearchSetItem
 from app.models.user import User
 from app.models.verification import VerifiedItemMetadata
 from app.models.workflow import Workflow
@@ -121,6 +121,34 @@ async def _resolve_object(library_kind: LibraryItemKind, oid: PydanticObjectId, 
             "item_version": updated.isoformat() if updated else None}
 
 
+async def item_problem(item_kind: Optional[str], item_ref: str) -> Optional[str]:
+    """Why this item can't be run right now, in words for the evaluator; None when it can.
+
+    An evaluation of an item that can't run tells the catalog team nothing
+    and wastes the evaluator's time (a knowledge base whose sources all
+    failed to index was evaluated in QA: the report was about the outage).
+    """
+    if item_kind == "workflow":
+        wf = await Workflow.get(PydanticObjectId(item_ref)) if PydanticObjectId.is_valid(item_ref) else None
+        if wf is None:
+            return "The workflow no longer exists."
+        if not wf.steps:
+            return "The workflow has no steps."
+    elif item_kind in ("search_set", "skill"):
+        ss = await SearchSet.find_one({"uuid": item_ref})
+        if ss is None:
+            return "The extraction no longer exists." if item_kind == "search_set" else "The Skill no longer exists."
+        if item_kind == "search_set" and not await SearchSetItem.find({"searchset": item_ref}).count():
+            return "The extraction has no fields."
+    elif item_kind == "knowledge_base":
+        kb = await KnowledgeBase.find_one({"uuid": item_ref})
+        if kb is None:
+            return "The knowledge base no longer exists."
+        if kb.status != "ready" and not kb.sources_ready:
+            return f"The knowledge base can't answer questions yet: none of its sources are ready (status: {kb.status})."
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Invites
 # ---------------------------------------------------------------------------
@@ -133,6 +161,9 @@ async def create_invite(
 ) -> CatalogEvaluationInvite:
     require_manager(user)
     item = await resolve_catalog_item(item_kind, item_id, user)
+    problem = await item_problem(item["item_kind"], item["item_ref"])
+    if problem:
+        raise HTTPException(status_code=409, detail=f"This item can't be evaluated right now. {problem}")
 
     doc_uuids = list(dict.fromkeys(document_uuids or []))
     if document_mode == "upload":
@@ -268,6 +299,13 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
             status_code=403,
             detail=f'"{invite.item_name}" is only available to certain organizations, and your account isn\'t in one. '
                    "Ask the person who invited you.",
+        )
+    problem = await item_problem(invite.item_kind, invite.item_ref)
+    if problem:
+        raise HTTPException(
+            status_code=409,
+            detail=f'"{invite.item_name}" isn\'t working right now, so there\'s nothing to evaluate yet. '
+                   "Let the person who invited you know; this link will work once it's fixed.",
         )
     sources = []
     for doc_uuid in invite.document_uuids:
@@ -421,6 +459,13 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
     doc_uuids = provided + evaluation.uploaded_document_uuids
     found = {d.uuid: d for d in await SmartDocument.find({"uuid": {"$in": doc_uuids}, "user_id": evaluation.user_id}).to_list()} if doc_uuids else {}
     synthetic = bool(invite and invite.document_mode == "synthetic")
+    inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
+    problem = None
+    if invite and evaluation.status != "submitted":
+        problem = await item_problem(invite.item_kind, invite.item_ref)
+        if problem and problem != evaluation.item_problem:
+            evaluation.item_problem = problem[:500]
+            await evaluation.save()
     return {
         "item_kind": invite.item_kind if invite else None,
         "item_name": invite.item_name if invite else "",
@@ -428,11 +473,15 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
         "item_ref_label": "workflow_id" if invite and invite.item_kind == "workflow" else "uuid",
         "document_mode": invite.document_mode if invite else None,
         "note": invite.note if invite else "",
+        "inviter_name": ((inviter.name or "").strip() if inviter else ""),
         "documents": [
             {"uuid": u, "title": found[u].title, "synthetic": synthetic and u in provided}
             for u in doc_uuids if u in found and not found[u].soft_deleted
         ],
         "revoked": bool(invite and invite.revoked_at is not None),
+        # Only what's wrong now: an earlier problem stays on the record for
+        # admins, but a fixed item can be evaluated.
+        "item_problem": problem,
         "status": evaluation.status,
         "progress_note": evaluation.progress_note,
         "has_progress": evaluation.report.has_content(),
@@ -443,7 +492,9 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
 _LIST_FIELDS = ("corrections", "suggested_changes", "open_questions")
 
 
-async def save_progress(evaluation: CatalogEvaluation, updates: dict[str, Any], progress_note: str = "") -> CatalogEvaluation:
+async def save_progress(
+    evaluation: CatalogEvaluation, updates: dict[str, Any], progress_note: str = "", problem: str = "",
+) -> CatalogEvaluation:
     """Merge chat's update into the saved report. Sections replace; lists replace when given."""
     if evaluation.status == "submitted":
         raise HTTPException(status_code=409, detail="This evaluation was already submitted.")
@@ -456,6 +507,8 @@ async def save_progress(evaluation: CatalogEvaluation, updates: dict[str, Any], 
     evaluation.report = EvaluationReport.model_validate(merged)
     if progress_note:
         evaluation.progress_note = progress_note.strip()[:500]
+    if problem.strip():
+        evaluation.item_problem = problem.strip()[:500]
     evaluation.updated_at = _now()
     await evaluation.save()
     return evaluation
@@ -472,7 +525,7 @@ def missing_for_submit(report: EvaluationReport) -> list[str]:
 
 def summary_text(evaluation: CatalogEvaluation, item_name: str) -> str:
     report = evaluation.report
-    verdict = {"useful": "Useful", "needs_fixes": "Useful with fixes", "not_useful": "Not useful"}.get(report.verdict or "", "No verdict")
+    verdict = {"useful": "Useful as it is", "needs_fixes": "Useful once fixed", "not_useful": "Not useful"}.get(report.verdict or "", "No verdict")
     parts = [f"{verdict}: {item_name}."]
     if report.suggested_changes:
         parts.append(f"{len(report.suggested_changes)} suggested change(s).")
@@ -533,6 +586,7 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "progress_note": evaluation.progress_note,
         "conversation_uuid": evaluation.conversation_uuid,
         "used_own_documents": bool(evaluation.uploaded_document_uuids),
+        "item_problem": evaluation.item_problem,
         "report": evaluation.report.model_dump(),
     }
 
