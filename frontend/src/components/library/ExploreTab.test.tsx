@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { ExploreTab } from './ExploreTab'
 import type { VerifiedCatalogItem } from '../../types/library'
 
@@ -287,4 +287,11 @@ it('identifies a formatter as a formatter on its card and in its details', async
   expect(within(title.closest('article')!).getByText('Formatter')).toBeInTheDocument()
   fireEvent.click(title)
   expect(within(await screen.findByRole('dialog')).getByText('Shared Formatter')).toBeInTheDocument()
+})
+
+it('lists Skills under their own filter, apart from extractions', async () => {
+  vi.mocked(listVerifiedItems).mockResolvedValue({ items: [makeItem()], total: 1 })
+  render(<ExploreTab />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Skills' }))
+  await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'skill' })))
 })

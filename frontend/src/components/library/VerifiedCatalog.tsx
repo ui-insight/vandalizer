@@ -14,7 +14,7 @@ import type { VerifiedCatalogItem, VerifiedCollection } from '../../types/librar
 import { listOrganizationsFlat } from '../../api/organizations'
 import { useConfirm } from '../shared/useConfirm'
 
-type KindFilter = '' | 'workflow' | 'search_set' | 'knowledge_base'
+type KindFilter = '' | 'workflow' | 'search_set' | 'skill' | 'knowledge_base'
 function KindBadge({ kind }: { kind: string }) {
   if (kind === 'workflow') {
     return (
@@ -345,7 +345,7 @@ export function VerifiedCatalog() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {([['', 'All'], ['workflow', 'Workflows'], ['search_set', 'Extractions'], ['knowledge_base', 'Knowledge Bases']] as [KindFilter, string][]).map(([val, label]) => (
+          {([['', 'All'], ['workflow', 'Workflows'], ['search_set', 'Extractions'], ['skill', 'Skills'], ['knowledge_base', 'Knowledge Bases']] as [KindFilter, string][]).map(([val, label]) => (
             <button
               key={val}
               aria-pressed={kindFilter === val}

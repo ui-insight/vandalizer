@@ -11,7 +11,7 @@ import type { VerifiedCatalogItem, VerifiedCollection } from '../../types/librar
  * "Top Rated" split — lives here once.
  */
 
-export type KindFilter = '' | 'workflow' | 'search_set' | 'knowledge_base'
+export type KindFilter = '' | 'workflow' | 'search_set' | 'skill' | 'knowledge_base'
 export type SortOption = '' | 'quality' | 'name' | 'adoption' | 'validations'
 // Keyed on the tiers compute_quality_tier emits — the only vocabulary a
 // measured item can carry.

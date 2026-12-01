@@ -631,6 +631,7 @@ export function ExploreTab() {
     ['', 'All'],
     ['workflow', 'Workflows'],
     ['search_set', 'Extractions & text tools'],
+    ['skill', 'Skills'],
     ['knowledge_base', 'Knowledge Bases'],
   ]
 
