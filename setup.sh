@@ -621,6 +621,13 @@ configure_env() {
     echo "WEB_PORT=${WEB_PORT}" >> "$root_env"
   fi
   echo -e "  ${SYM_CHECK}  Web server will listen on port ${BOLD}${WEB_PORT}${RESET}"
+  # Persist COMPOSE_FILE too, so later plain `docker compose` commands on this
+  # server (restart, logs, up) skip compose.override.yaml's dev ports as well.
+  if grep -q "^COMPOSE_FILE=" "$root_env" 2>/dev/null; then
+    sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml|" "$root_env" && rm -f "${root_env}.bak"
+  else
+    echo "COMPOSE_FILE=compose.yaml" >> "$root_env"
+  fi
 
   # --- Email (optional) ---
   echo ""

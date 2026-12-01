@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+- **Dev ports in `compose.override.yaml` are reachable only from the machine itself.** The override published Redis (6379), Mongo (27018), ChromaDB (8000) and the API (8001) on every network interface. Redis, Mongo and ChromaDB run without authentication, and ChromaDB through 1.5.9 has unpatched advisories (GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr). Production skips the override only while `setup.sh` runs or through `upgrade.sh`, so a plain `docker compose up` or `restart` on a server opened all four to the network. They are now bound to `127.0.0.1`, and `setup.sh` writes `COMPOSE_FILE=compose.yaml` to the root `.env` so plain `docker compose` commands on a server leave the override out. Local development is unchanged.
+
 ### Fixed
 - **A knowledge base link says so when the knowledge base isn't shared with you.** Opening a link to one knowledge base, document or folder you can't see opened an ordinary chat with no message, so it looked attached and the answers that followed quietly didn't use it. The chat now says "The knowledge base in this link isn't shared with you, so this chat won't use it", and the message stays until dismissed. A link that couldn't be checked (offline, server error) says that instead of blaming sharing. A knowledge base that was attached and is no longer available on your next visit is also reported rather than silently removed.
 - **A link opened before signing in survives university single sign-on.** A signed-out visitor who opened a link, such as a knowledge base link from another site, and signed in with SSO or Microsoft landed on the home page without it; only password sign-in followed the link. The link is now kept for that tab for ten minutes and opened after sign-in.

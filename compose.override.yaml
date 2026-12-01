@@ -1,19 +1,23 @@
-# Development overrides — exposes service ports to the host for local
+# Development overrides — exposes service ports to this machine for local
 # development (e.g. running the backend outside Docker with uvicorn).
 #
 # Docker Compose loads this automatically alongside compose.yaml.
-# Production deployments (setup.sh) set COMPOSE_FILE=compose.yaml to
-# skip this file, keeping all ports internal to the Docker network.
+# Production deployments skip it: setup.sh writes COMPOSE_FILE=compose.yaml
+# to the root .env, and upgrade.sh passes -f compose.yaml -f compose.prod.yaml.
+#
+# Every port is bound to 127.0.0.1. Redis, Mongo and ChromaDB run without
+# authentication, so they must never be reachable from other machines, even
+# if this file is loaded on a server by mistake.
 services:
   redis:
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
   mongo:
     ports:
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"
   chromadb:
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
   api:
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
