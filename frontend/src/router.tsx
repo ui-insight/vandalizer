@@ -32,6 +32,7 @@ const InviteAccept = lazy(() => import('./pages/InviteAccept'))
 const JoinLinkAccept = lazy(() => import('./pages/JoinLinkAccept'))
 const JoinProjectAccept = lazy(() => import('./pages/JoinProjectAccept'))
 const SharedItemAccept = lazy(() => import('./pages/SharedItemAccept'))
+const EvaluationAccept = lazy(() => import('./pages/EvaluationAccept'))
 const Organizations = lazy(() => import('./pages/Organizations'))
 const Credentials = lazy(() => import('./pages/Credentials'))
 const Reviews = lazy(() => import('./pages/Reviews'))
@@ -93,6 +94,7 @@ const ROUTE_TITLES: Array<[string, string]> = [
   ['/register', 'Create account'],
   ['/reset-password', 'Reset password'],
   ['/invite', 'Accept invitation'],
+  ['/evaluate', 'Evaluation'],
   ['/demo', 'Demo'],
 ]
 
@@ -183,6 +185,16 @@ const joinProjectRoute = createRoute({
     token: (search.token as string) || undefined,
   }),
   component: JoinProjectAccept,
+})
+
+// A catalog evaluation invite (sent from the shared catalog).
+const evaluateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/evaluate',
+  validateSearch: (search: Record<string, unknown>) => ({
+    token: search.token == null ? undefined : String(search.token),
+  }),
+  component: EvaluationAccept,
 })
 
 // A Skill's share link ("Copy share link").
@@ -546,6 +558,7 @@ const routeTree = rootRoute.addChildren([
   joinRoute,
   joinProjectRoute,
   sharedItemRoute,
+  evaluateRoute,
   indexRoute,
   teamsRoute,
   workflowsRoute,

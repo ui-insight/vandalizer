@@ -1,20 +1,22 @@
 import { SectionPage } from '../components/layout/SectionPage'
 import { useState } from 'react'
 import { useSearch } from '@tanstack/react-router'
-import { ShieldCheck, BookOpen, FolderOpen, Users, Pin } from 'lucide-react'
+import { ShieldCheck, BookOpen, FolderOpen, Users, Pin, ClipboardCheck } from 'lucide-react'
 import { PageLayout } from '../components/layout/PageLayout'
 import { VerificationQueue } from '../components/library/VerificationQueue'
 import { VerifiedCatalog } from '../components/library/VerifiedCatalog'
+import { CatalogEvaluationsTab } from '../components/library/CatalogEvaluations'
 import { CollectionsManager } from '../components/library/CollectionsManager'
 import { ExaminerManager } from '../components/library/ExaminerManager'
 import { CatalogCoverageTab } from '../components/library/CatalogCoverageTab'
 import { useAuth } from '../hooks/useAuth'
 
-type Tab = 'queue' | 'catalog' | 'coverage' | 'collections' | 'examiners'
+type Tab = 'queue' | 'catalog' | 'evaluations' | 'coverage' | 'collections' | 'examiners'
 
 const TABS: { key: Tab; label: string; icon: typeof ShieldCheck; adminOnly?: boolean }[] = [
   { key: 'queue', label: 'Requests', icon: ShieldCheck },
   { key: 'catalog', label: 'Catalog', icon: BookOpen },
+  { key: 'evaluations', label: 'Evaluations', icon: ClipboardCheck },
   { key: 'coverage', label: 'Coverage', icon: Pin },
   { key: 'collections', label: 'Collections', icon: FolderOpen },
   { key: 'examiners', label: 'Examiners', icon: Users, adminOnly: true },
@@ -47,6 +49,7 @@ export default function Verification() {
       <SectionPage title="Shared items" icon={ShieldCheck} label="Shared item sections" sections={visibleTabs} active={activeTab} onSelect={setActiveTab}>
           {activeTab === 'queue' && <VerificationQueue focusRequestUuid={search.request} />}
           {activeTab === 'catalog' && <VerifiedCatalog />}
+          {activeTab === 'evaluations' && <CatalogEvaluationsTab />}
           {activeTab === 'coverage' && <CatalogCoverageTab />}
           {activeTab === 'collections' && <CollectionsManager />}
           {activeTab === 'examiners' && isAdmin && <ExaminerManager />}

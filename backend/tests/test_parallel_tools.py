@@ -35,12 +35,16 @@ WRITE_TOOLS = {
     # XP / mutates CertificationProgress, submit stores assessment answers.
     "provision_certification_lab", "complete_certification_module",
     "submit_certification_assessment", "save_certification_position",
+    # Catalog evaluation: saves the report, files it.
+    "save_evaluation_progress", "submit_catalog_evaluation",
 }
 
 # Page reads already use the conservative sequential default and are excluded
 # from compaction. Classify them without changing their runtime behavior.
 SEQUENTIAL_READ_TOOLS = {"get_html_artifact", "find_pages", "compare_page_versions", "find_page_templates", "get_page_template"}
 # Browser tools only read, but drive one tab, so they must run in order.
+# Reads the evaluation the saves above change, so it stays in order with them.
+SEQUENTIAL_READ_TOOLS |= {"get_catalog_evaluation"}
 SEQUENTIAL_READ_TOOLS |= {"browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_finish", "record_value"}
 
 

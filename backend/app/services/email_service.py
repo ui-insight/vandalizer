@@ -797,6 +797,54 @@ _KIND_LABELS = {
 }
 
 
+def catalog_evaluation_invite_email(
+    inviter_name: str,
+    invitee_name: str,
+    item_name: str,
+    item_kind_label: str,
+    note: str,
+    upload_own: bool,
+    accept_url: str,
+) -> tuple[str, str]:
+    """Returns (subject, html_body) inviting someone to evaluate a catalog item."""
+    import html as html_lib
+
+    safe_inviter = html_lib.escape(inviter_name)
+    safe_item = html_lib.escape(item_name)
+    safe_kind = html_lib.escape(item_kind_label)
+    greeting = f"<p>Hi {html_lib.escape(invitee_name)},</p>" if invitee_name else ""
+    subject = f'{inviter_name} asked for your feedback on "{item_name}"'
+
+    note_block = ""
+    if note:
+        safe_note = html_lib.escape(note).replace("\n", "<br/>")
+        note_block = f"""
+      <div style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.05);border-left:3px solid #f1b300;border-radius:4px;">
+        <p style="margin:0;font-size:14px;color:#d1d5db;"><strong style="color:#fff;">Note from {safe_inviter}:</strong><br/>{safe_note}</p>
+      </div>"""
+    document_line = (
+        "You'll be asked to upload one of your own documents to try it on."
+        if upload_own else
+        "A document to try it on is ready for you."
+    )
+
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>Try a {safe_kind} and tell us how it went</h1>
+      {greeting}
+      <p><span class="highlight">{safe_inviter}</span> would like your feedback on the {safe_kind}
+         <span class="highlight">{safe_item}</span>.</p>
+      <p>{document_line} The assistant runs it for you, then asks a few short questions about what it got right,
+         what it got wrong and what's missing. It takes about 15 minutes, and you can stop and come back with the same link.</p>
+      {note_block}
+      <p style="margin-top:24px"><a class="btn" href="{accept_url}">Start the evaluation</a></p>
+      <p style="font-size:12px;color:#9ca3af;">Anyone with this link can open the evaluation and its documents, so please don't forward it.</p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
 def team_share_email(
     sharer_name: str,
     item_kind: str,

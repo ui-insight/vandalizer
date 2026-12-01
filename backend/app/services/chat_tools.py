@@ -38,6 +38,11 @@ from app.services.chat_deps import AgenticChatDeps
 from app.services.chat_page_templates import find_page_templates, get_page_template
 from app.services.chat_artifact_tools import compare_page_versions, create_html_artifact, find_pages, get_html_artifact, revise_html_artifact
 from app.services.chat_skill_tools import get_skill, list_skills, select_skill, use_core_skill
+from app.services.chat_evaluation_tools import (
+    get_catalog_evaluation,
+    save_evaluation_progress,
+    submit_catalog_evaluation,
+)
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
 from app.services.certification_versions.runtime import course_operation
@@ -359,6 +364,7 @@ _APPROVE_BUTTON_LABELS = {
     "run_workflow": "Run workflow",
     "run_validation": "Run validation",
     "complete_certification_module": "Complete module",
+    "submit_catalog_evaluation": "Submit feedback",
     "move_documents_to_project": "Move files",
     "approve_workflow_step": "Approve and continue",
     # Without an entry this was "Approve reject workflow step": the user had
@@ -7526,6 +7532,11 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     check_certification_module,
     complete_certification_module,
     submit_certification_assessment,
+    # Catalog evaluations: offered only in a chat opened from an evaluation
+    # invite (assistant_capabilities.gate).
+    get_catalog_evaluation,
+    save_evaluation_progress,
+    submit_catalog_evaluation,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,
