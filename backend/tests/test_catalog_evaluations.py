@@ -126,3 +126,16 @@ def test_only_admins_and_examiners_manage_evaluations():
     assert svc.can_manage_evaluations(SimpleNamespace(is_admin=True, is_examiner=False))
     assert svc.can_manage_evaluations(SimpleNamespace(is_admin=False, is_examiner=True))
     assert not svc.can_manage_evaluations(SimpleNamespace(is_admin=False, is_examiner=False))
+
+
+def test_block_tells_chat_to_lead_with_a_turned_off_evaluation():
+    block = evaluation_block(_context(revoked=True))
+    assert "Tell them this first" in block and "Do not run the item" in block
+
+
+def test_rules_define_the_verdicts_and_forbid_a_leading_first_question():
+    block = evaluation_block(_context())
+    assert '"needs_fixes" if they would use it once something changes' in block
+    assert "Record how often only as they said it" in block
+    assert 'Never ask "does that match?"' in block
+    assert "A Skill is already active in this chat" in block

@@ -310,6 +310,16 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
             catalog_evaluation_uuid=evaluation.uuid,
             scope_document_uuids=copies or None,
         )
+        if invite.item_kind == "skill":
+            # The Skill under evaluation is active from the start, as if they
+            # had chosen it: opening the link is that choice, and a catalog
+            # Skill was checked by an examiner. Otherwise chat would apply its
+            # text from an unapproved selection card, which isn't the Skill as
+            # people really use it.
+            from app.services import skill_service
+
+            conversation.active_skill = await skill_service.snapshot_skill(invite.item_ref, user)
+            await skill_service.accept_skill(user, conversation.active_skill)
         await conversation.insert()
         activity = await activity_service.activity_start(
             type=ActivityType.CONVERSATION,

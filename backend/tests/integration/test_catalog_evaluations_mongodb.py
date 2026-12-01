@@ -276,3 +276,23 @@ async def test_a_second_tab_waits_while_the_first_is_still_setting_up(mongo_clie
     with pytest.raises(HTTPException) as exc:
         await _open(invite, evaluator)
     assert exc.value.status_code == 409
+
+
+async def test_a_skill_evaluation_opens_with_the_skill_already_active(mongo_client):
+    admin, evaluator, _, _ = await _setup()
+    skill_seed = {
+        "_seed_meta": {"seed_id": "skill-eval-terms", "display_name": "Award terms review"},
+        "items": [{"title": "Award terms review", "set_type": "prompt", "items": [{"searchphrase": "List every prior-approval term."}]}],
+    }
+    lib = await seed_catalog.get_or_create_verified_library()
+    await seed_catalog.seed_search_set(skill_seed, skill_seed["_seed_meta"], lib, {})
+    skill = await SearchSet.find_one({"extraction_config.seed_id": "skill-eval-terms"})
+    with patch("app.services.catalog_evaluation_service.send_invite_email", AsyncMock(return_value=True)):
+        invite = await svc.create_invite(user=admin, settings=SETTINGS, item_kind="search_set", item_id=str(skill.id),
+                                         invitee_email="ra@other.test", document_uuids=["admin-doc"])
+    assert invite.item_kind == "skill"
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    assert conversation.active_skill is not None
+    assert conversation.active_skill.uuid == skill.uuid
+    assert conversation.active_skill.instructions == "List every prior-approval term."
