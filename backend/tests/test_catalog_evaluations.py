@@ -211,3 +211,17 @@ def test_rules_from_the_third_journey_qa():
     assert "don't add who else can or can't see them" in block
     assert "Ask this before the report card unless they already told you." in block
     assert "Every change they asked for goes in the changes list" in block
+
+
+def test_submitted_email_says_who_and_the_verdict():
+    from app.services.email_service import catalog_evaluation_submitted_email
+
+    subject, html = catalog_evaluation_submitted_email("Ada", "Rae <RA>", "NIH fields", "Useful once fixed", 1, "https://x/r")
+    assert subject == 'Rae <RA> evaluated "NIH fields"'
+    assert "Rae &lt;RA&gt;" in html and "Useful once fixed" in html and "1 change." in html and 'href="https://x/r"' in html
+
+
+def test_without_a_data_statement_chat_says_it_has_no_policy():
+    block = evaluation_block(_context())
+    assert "What this Vandalizer tells evaluators about their data" not in block.split("This evaluation")[1]
+    assert "you don't have that policy here" in block

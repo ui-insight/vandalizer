@@ -112,6 +112,12 @@ export default function EvaluationAccept() {
           {info.note && (
             <p className="mt-4 rounded border-l-2 border-highlight-on-dark bg-white/5 px-3 py-2 text-left text-sm text-gray-300">{info.note}</p>
           )}
+          {info.data_statement && (
+            <div className="mt-4 text-left text-sm text-gray-300">
+              <p className="font-medium text-gray-200">About your documents</p>
+              <p className="mt-1 whitespace-pre-wrap">{info.data_statement}</p>
+            </div>
+          )}
         </div>
         <div className="mt-8">
           <EvaluationAuth info={info} token={token} authConfig={authConfig} onLogin={login} onRegister={register} />

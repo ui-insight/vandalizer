@@ -139,6 +139,16 @@ class CatalogEvaluationInvite(Document):
         return expires > (now or _now())
 
 
+class EvaluationReply(BaseModel):
+    """A message from the catalog team back to the evaluator: thanks, or what changed because of them."""
+
+    text: str = Field(max_length=2000)
+    by_user_id: str
+    by_name: str = ""
+    sent_at: datetime.datetime = Field(default_factory=_now)
+    emailed: bool = False
+
+
 class CatalogEvaluation(Document):
     """One person's evaluation, opened from an invite link."""
 
@@ -160,6 +170,7 @@ class CatalogEvaluation(Document):
     # Why the item couldn't be run for them (missing, not ready, or failed in
     # the chat). The report is then about the breakage, so admins see this first.
     item_problem: str = Field(default="", max_length=500)
+    replies: list[EvaluationReply] = Field(default_factory=list)
     started_at: datetime.datetime = Field(default_factory=_now)
     updated_at: datetime.datetime = Field(default_factory=_now)
     submitted_at: Optional[datetime.datetime] = None

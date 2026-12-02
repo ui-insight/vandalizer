@@ -346,8 +346,11 @@ const verificationRoute = createRoute({
   // ?request=<uuid> deep-links a notification to the submission it is about,
   // the way ?ticket= does on /support. Anything unrecognized falls back to the
   // plain queue.
-  validateSearch: (search: Record<string, unknown>): { request?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { request?: string; tab?: string; evaluation?: string } => ({
     request: (typeof search.request === 'string' && search.request) || undefined,
+    // ?tab=evaluations&evaluation=<uuid>: a submitted-evaluation notification opens that report.
+    tab: (typeof search.tab === 'string' && search.tab) || undefined,
+    evaluation: (typeof search.evaluation === 'string' && search.evaluation) || undefined,
   }),
   component: () => (
     <ProtectedRoute>

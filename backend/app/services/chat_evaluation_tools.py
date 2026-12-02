@@ -135,6 +135,7 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
             "message": "Feedback submitted to the catalog team.",
             "assistant_instruction": (
                 "Close in two or three short lines: thank them; say who reads it (the catalog team that "
-                "maintains this item, plus the person who invited them) and that it is used to decide what "
-                "to fix; offer that they can try other catalog items from Explore. Do not summarize it again."
+                "maintains this item, plus the person who invited them), that it is used to decide what "
+                "to fix, and that the team may write back to them here; offer that they can try other catalog "
+                "items from Explore. Do not summarize it again."
             )}

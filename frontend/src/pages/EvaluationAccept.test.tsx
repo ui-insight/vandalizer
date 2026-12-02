@@ -15,7 +15,7 @@ import { takeEvaluationKickoff } from '../lib/evaluationKickoff'
 
 const INFO = {
   item_name: 'NIH award fields', item_kind: 'search_set', item_kind_label: 'extraction', inviter_name: 'Ada',
-  invitee_email: 'ra@other.test', invitee_name: 'Rae', note: 'Try it on a recent award.', document_mode: 'provided', document_count: 1,
+  invitee_email: 'ra@other.test', invitee_name: 'Rae', note: 'Try it on a recent award.', document_mode: 'provided', document_count: 1, data_statement: '',
 }
 const OPENED = {
   evaluation_uuid: 'ev-1', conversation_uuid: 'conv-1', created: true, started: false, status: 'in_progress',
@@ -66,4 +66,13 @@ it('says so when the link is no longer valid', async () => {
   render(<EvaluationAccept />)
   expect(await screen.findByRole('alert')).toHaveTextContent('expired or was turned off')
   expect(api.open).not.toHaveBeenCalled()
+})
+
+
+it('tells a signed-out visitor what happens to their documents, before they sign up', async () => {
+  auth = { ...auth, user: null }
+  api.info.mockResolvedValue({ ...INFO, data_statement: 'Uploads stay in your own files. Our model host does not train on them.' })
+  render(<EvaluationAccept />)
+  expect(await screen.findByText('About your documents')).toBeInTheDocument()
+  expect(screen.getByText('Uploads stay in your own files. Our model host does not train on them.')).toBeInTheDocument()
 })

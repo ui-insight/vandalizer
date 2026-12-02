@@ -27,6 +27,21 @@ class CreateInviteRequest(BaseModel):
     send_email: bool = True
 
 
+class DataStatementRequest(BaseModel):
+    data_statement: str = Field(default="", max_length=svc.DATA_STATEMENT_MAX)
+
+
+@router.get("/settings", response_model=None)
+async def get_evaluation_settings(user: User = Depends(get_current_user)) -> dict:
+    svc.require_manager(user)
+    return {"data_statement": await svc.get_data_statement(), "can_edit": bool(user.is_admin)}
+
+
+@router.put("/settings", response_model=None)
+async def put_evaluation_settings(body: DataStatementRequest, user: User = Depends(get_current_user)) -> dict:
+    return {"data_statement": await svc.set_data_statement(user, body.data_statement), "can_edit": True}
+
+
 @router.get("/invite/{token}", response_model=None)
 @limiter.limit("30/minute")
 async def invite_info(request: Request, token: str) -> dict:
@@ -95,6 +110,22 @@ async def resend_invite(
         raise HTTPException(status_code=410, detail="This invite has expired or was turned off.")
     sent = await svc.send_invite_email(invite, user, settings)
     return {"sent": sent, "email_error": invite.email_error}
+
+
+class ReplyRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=svc.REPLY_MAX)
+
+
+@router.post("/evaluations/{evaluation_uuid}/reply", response_model=None)
+@limiter.limit("20/minute")
+async def reply_to_evaluator(
+    request: Request,
+    evaluation_uuid: str,
+    body: ReplyRequest,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return await svc.reply_to_evaluator(evaluation_uuid, user, body.text, settings)
 
 
 @router.post("/invites/{invite_uuid}/revoke", response_model=None)

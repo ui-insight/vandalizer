@@ -23,6 +23,7 @@ from pymongo.errors import DuplicateKeyError
 from app.config import Settings
 from app.models.activity import ActivityStatus, ActivityType
 from app.models.catalog_evaluation import (
+    EvaluationReply,
     CatalogEvaluation,
     CatalogEvaluationInvite,
     EvaluationReport,
@@ -119,6 +120,30 @@ async def _resolve_object(library_kind: LibraryItemKind, oid: PydanticObjectId, 
     updated = getattr(kb, "updated_at", None)
     return {"item_kind": "knowledge_base", "item_ref": kb.uuid, "item_name": display or kb.title,
             "item_version": updated.isoformat() if updated else None}
+
+
+DATA_STATEMENT_MAX = 2000
+
+
+async def get_data_statement() -> str:
+    """What this deployment tells evaluators about their documents; empty until an admin writes it."""
+    from app.models.system_config import SystemConfig
+
+    config = await SystemConfig.get_config()
+    return str((config.catalog_evaluation_config or {}).get("data_statement") or "").strip()
+
+
+async def set_data_statement(user: User, text: str) -> str:
+    """Only admins: it is a statement of this deployment's data policy."""
+    from app.models.system_config import SystemConfig
+
+    if not getattr(user, "is_admin", False):
+        raise HTTPException(status_code=403, detail="Only admins can change what evaluators are told about their data.")
+    config = await SystemConfig.get_config()
+    statement = (text or "").strip()[:DATA_STATEMENT_MAX]
+    config.catalog_evaluation_config = {**(config.catalog_evaluation_config or {}), "data_statement": statement}
+    await config.save()
+    return statement
 
 
 async def item_problem(item_kind: Optional[str], item_ref: str) -> Optional[str]:
@@ -267,6 +292,7 @@ async def public_invite_info(token: str) -> dict[str, Any]:
         "note": invite.note,
         "document_mode": invite.document_mode,
         "document_count": len(invite.document_uuids),
+        "data_statement": await get_data_statement(),
     }
 
 
@@ -474,6 +500,7 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
         "document_mode": invite.document_mode if invite else None,
         "note": invite.note if invite else "",
         "inviter_name": ((inviter.name or "").strip() if inviter else ""),
+        "data_statement": await get_data_statement(),
         "documents": [
             {"uuid": u, "title": found[u].title, "synthetic": synthetic and u in provided}
             for u in doc_uuids if u in found and not found[u].soft_deleted
@@ -482,6 +509,7 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
         # Only what's wrong now: an earlier problem stays on the record for
         # admins, but a fixed item can be evaluated.
         "item_problem": problem,
+        "replies": [{"by": r.by_name, "text": r.text} for r in evaluation.replies],
         "status": evaluation.status,
         "progress_note": evaluation.progress_note,
         "has_progress": evaluation.report.has_content(),
@@ -523,9 +551,12 @@ def missing_for_submit(report: EvaluationReport) -> list[str]:
     return missing
 
 
+VERDICT_LABELS = {"useful": "Useful as it is", "needs_fixes": "Useful once fixed", "not_useful": "Not useful"}
+
+
 def summary_text(evaluation: CatalogEvaluation, item_name: str) -> str:
     report = evaluation.report
-    verdict = {"useful": "Useful as it is", "needs_fixes": "Useful once fixed", "not_useful": "Not useful"}.get(report.verdict or "", "No verdict")
+    verdict = VERDICT_LABELS.get(report.verdict or "", "No verdict")
     parts = [f"{verdict}: {item_name}."]
     if report.suggested_changes:
         parts.append(f"{len(report.suggested_changes)} suggested change(s).")
@@ -555,7 +586,47 @@ async def submit(evaluation: CatalogEvaluation) -> CatalogEvaluation:
     evaluation.submitted_at = evaluation.updated_at = _now()
     evaluation.progress_note = ""
     await evaluation.save()
+    await _tell_inviter(evaluation)
     return evaluation
+
+
+async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
+    """The person who sent the invite hears about the report: in the app, and by email when it's set up.
+
+    Best effort: the report is filed whether or not either goes out.
+    """
+    from app.dependencies import get_settings
+    from app.services import notification_service
+    from app.services.email_service import catalog_evaluation_submitted_email, send_email
+
+    try:
+        invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+        inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
+        if invite is None or inviter is None:
+            return
+        who = evaluation.evaluator_name or evaluation.evaluator_email or "Someone"
+        verdict = VERDICT_LABELS.get(evaluation.report.verdict or "", "no verdict")
+        link = f"/verification?tab=evaluations&evaluation={evaluation.uuid}"
+        await notification_service.create_notification(
+            user_id=inviter.user_id,
+            kind="catalog_evaluation_submitted",
+            title=f"{who} evaluated {invite.item_name}",
+            body=f"Verdict: {verdict}. Open the report to see what they'd change.",
+            link=link,
+            item_kind="catalog_evaluation",
+            item_id=evaluation.uuid,
+            item_name=invite.item_name,
+        )
+        if inviter.email:
+            settings = get_settings()
+            subject, html = catalog_evaluation_submitted_email(
+                inviter_name=inviter.name or "", evaluator=who, item_name=invite.item_name, verdict_label=verdict,
+                changes=len(evaluation.report.suggested_changes),
+                report_url=f"{settings.frontend_url.rstrip('/')}{link}",
+            )
+            await send_email(inviter.email, subject, html, settings=settings, email_type="catalog_evaluation_submitted")
+    except Exception:
+        logger.exception("Could not tell the inviter about evaluation %s", evaluation.uuid)
 
 
 # ---------------------------------------------------------------------------
@@ -587,6 +658,7 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "conversation_uuid": evaluation.conversation_uuid,
         "used_own_documents": bool(evaluation.uploaded_document_uuids),
         "item_problem": evaluation.item_problem,
+        "replies": [r.model_dump(mode="json", exclude={"by_user_id"}) for r in evaluation.replies],
         "report": evaluation.report.model_dump(),
     }
 
@@ -615,6 +687,49 @@ def serialize_invite(invite: CatalogEvaluationInvite, evaluations: list[CatalogE
     if settings is not None and invite.usable():
         out["url"] = invite_url(invite, settings)
     return out
+
+
+REPLY_MAX = 2000
+
+
+async def reply_to_evaluator(evaluation_uuid: str, user: User, text: str, settings: Settings) -> dict[str, Any]:
+    """Send the evaluator a message about their report, in the app and by email."""
+    from app.services import notification_service
+    from app.services.email_service import catalog_evaluation_reply_email, send_email
+
+    require_manager(user)
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Write a message first.")
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid})
+    if evaluation is None or evaluation.status != "submitted":
+        raise HTTPException(status_code=404, detail="Only a submitted evaluation can be replied to.")
+    invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+    item_name = invite.item_name if invite else "the catalog item"
+    sender = user.name or user.email or "The catalog team"
+    reply = EvaluationReply(text=text[:REPLY_MAX], by_user_id=user.user_id, by_name=sender)
+    link = f"/?mode=chat&conversation={evaluation.conversation_uuid}"
+    try:
+        await notification_service.create_notification(
+            user_id=evaluation.user_id, kind="catalog_evaluation_reply",
+            title=f"{sender} replied to your feedback on {item_name}", body=reply.text[:300], link=link,
+            item_kind="catalog_evaluation", item_id=evaluation.uuid, item_name=item_name,
+        )
+    except Exception:
+        logger.exception("Could not notify evaluator for %s", evaluation.uuid)
+    if evaluation.evaluator_email:
+        subject, html = catalog_evaluation_reply_email(
+            sender=sender, item_name=item_name, text=reply.text,
+            chat_url=f"{settings.frontend_url.rstrip('/')}{link}",
+        )
+        try:
+            reply.emailed = await send_email(evaluation.evaluator_email, subject, html, settings=settings,
+                                             email_type="catalog_evaluation_reply")
+        except Exception:
+            logger.exception("Could not email evaluator for %s", evaluation.uuid)
+    evaluation.replies = [*evaluation.replies, reply]
+    await evaluation.save()
+    return serialize_evaluation(evaluation)
 
 
 async def list_invites(user: User, settings: Settings, *, item_kind: Optional[str] = None, item_ref: Optional[str] = None) -> list[dict[str, Any]]:

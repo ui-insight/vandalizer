@@ -1,10 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ create: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn() }))
+const api = vi.hoisted(() => ({
+  reply: vi.fn(), create: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
+}))
 vi.mock('../../api/catalogEvaluations', () => ({
   createEvaluationInvite: api.create, listEvaluationInvites: api.list,
   resendEvaluationInvite: api.resend, revokeEvaluationInvite: api.revoke,
+  getEvaluationSettings: api.settings, saveEvaluationSettings: api.saveSettings, replyToEvaluator: api.reply,
 }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ toast: api.toast }) }))
 vi.mock('../shared/useConfirm', () => ({ useConfirm: () => () => Promise.resolve(true) }))
@@ -15,7 +18,7 @@ vi.mock('../shared/DocumentPickerDialog', () => ({
   ),
 }))
 
-import { EvaluationInviteList, ItemEvaluationsDialog, evaluationTarget } from './CatalogEvaluations'
+import { CatalogEvaluationsTab, EvaluationInviteList, ItemEvaluationsDialog, evaluationTarget } from './CatalogEvaluations'
 import type { EvaluationInvite } from '../../api/catalogEvaluations'
 import type { VerifiedCatalogItem } from '../../types/library'
 
@@ -34,6 +37,7 @@ function invite(overrides: Partial<EvaluationInvite> = {}): EvaluationInvite {
 beforeEach(() => {
   vi.clearAllMocks()
   api.list.mockResolvedValue([])
+  api.settings.mockResolvedValue({ data_statement: '', can_edit: true })
 })
 
 describe('catalog evaluations', () => {
@@ -68,7 +72,7 @@ describe('catalog evaluations', () => {
       uuid: 'ev-2', evaluator_email: 'ra@other.test', evaluator_name: '', status: 'in_progress',
       started_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', submitted_at: null,
       progress_note: '', conversation_uuid: 'c2', used_own_documents: false,
-      item_problem: 'The knowledge base can\'t answer questions yet.',
+      item_problem: 'The knowledge base can\'t answer questions yet.', replies: [],
       report: { current_practice: null, what_worked: null, what_was_wrong: null, corrections: [], what_is_missing: null,
         verdict: null, verdict_reason: null, task_frequency: '', suggested_changes: [], open_questions: [] },
     }] })]} />)
@@ -79,7 +83,7 @@ describe('catalog evaluations', () => {
     render(<EvaluationInviteList onChanged={vi.fn()} invites={[invite({ evaluations: [{
       uuid: 'ev-1', evaluator_email: 'someone@else.test', evaluator_name: 'Sam', status: 'submitted',
       started_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', submitted_at: '2026-12-02T00:00:00Z',
-      progress_note: '', conversation_uuid: 'c1', used_own_documents: false, item_problem: '',
+      progress_note: '', conversation_uuid: 'c1', used_own_documents: false, item_problem: '', replies: [],
       report: {
         current_practice: { text: 'A spreadsheet', source: 'evaluator' }, what_worked: null,
         what_was_wrong: { text: 'Missed the sponsor', source: 'drafted' }, corrections: [{ field: 'Sponsor', produced: 'NSF', correct: 'NIH' }],
@@ -104,4 +108,41 @@ describe('catalog evaluations', () => {
     await waitFor(() => expect(api.revoke).toHaveBeenCalledWith('inv-1'))
     expect(onChanged).toHaveBeenCalled()
   })
+})
+
+
+describe('what evaluators are told about their documents', () => {
+  it('an admin writes it once on the Evaluations tab', async () => {
+    api.saveSettings.mockResolvedValue({ data_statement: 'Uploads stay private.', can_edit: true })
+    render(<CatalogEvaluationsTab />)
+    expect(await screen.findByText('(not written yet)')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('What evaluators are told about their documents'), { target: { value: 'Uploads stay private.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith('Uploads stay private.'))
+  })
+
+  it('an examiner reads it but cannot change it', async () => {
+    api.settings.mockResolvedValue({ data_statement: 'Uploads stay private.', can_edit: false })
+    render(<CatalogEvaluationsTab />)
+    expect(await screen.findByText('Uploads stay private.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+  })
+})
+
+
+it('the catalog team writes back to the evaluator from the report', async () => {
+  const evaluation = {
+    uuid: 'ev-9', evaluator_email: 'ra@other.test', evaluator_name: 'Rae', status: 'submitted' as const,
+    started_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', submitted_at: '2026-12-02T00:00:00Z',
+    progress_note: '', conversation_uuid: 'c9', used_own_documents: false, item_problem: '', replies: [],
+    report: { current_practice: null, what_worked: null, what_was_wrong: null, corrections: [], what_is_missing: null,
+      verdict: 'needs_fixes' as const, verdict_reason: null, task_frequency: '', suggested_changes: [], open_questions: [] },
+  }
+  api.reply.mockResolvedValue({ ...evaluation, replies: [{ text: 'We added the F&A rate field.', by_name: 'Ada', sent_at: '2026-12-03T00:00:00Z', emailed: true }] })
+  render(<EvaluationInviteList onChanged={vi.fn()} invites={[invite({ evaluations: [evaluation] })]} focusEvaluation="ev-9" />)
+  fireEvent.change(screen.getByLabelText('Write back to Rae'), { target: { value: 'We added the F&A rate field.' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(api.reply).toHaveBeenCalledWith('ev-9', 'We added the F&A rate field.'))
+  expect(await screen.findByText('We added the F&A rate field.')).toBeInTheDocument()
+  expect(api.toast).toHaveBeenCalledWith('Sent. They got it by email and in Vandalizer.', 'success')
 })

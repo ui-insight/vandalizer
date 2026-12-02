@@ -13,6 +13,8 @@ export interface EvaluationInviteInfo {
   note: string
   document_mode: EvaluationDocumentMode
   document_count: number
+  /** What this deployment tells evaluators about their documents; empty when not written. */
+  data_statement: string
 }
 
 export interface OpenedEvaluation {
@@ -55,6 +57,8 @@ export interface CatalogEvaluation {
   used_own_documents: boolean
   /** Why the item couldn't run for them; empty when it ran. */
   item_problem: string
+  /** Messages the catalog team sent the evaluator about this report. */
+  replies: { text: string; by_name: string; sent_at: string; emailed: boolean }[]
   report: EvaluationReport
 }
 
@@ -123,6 +127,20 @@ export function createEvaluationInvite(body: CreateEvaluationInviteRequest) {
 
 export function resendEvaluationInvite(inviteUuid: string) {
   return apiFetch<{ sent: boolean; email_error: string | null }>(`/api/catalog-evaluations/invites/${encodeURIComponent(inviteUuid)}/resend`, { method: 'POST' })
+}
+
+export interface EvaluationSettings { data_statement: string; can_edit: boolean }
+
+export function getEvaluationSettings() {
+  return apiFetch<EvaluationSettings>('/api/catalog-evaluations/settings')
+}
+
+export function saveEvaluationSettings(dataStatement: string) {
+  return apiFetch<EvaluationSettings>('/api/catalog-evaluations/settings', { method: 'PUT', body: JSON.stringify({ data_statement: dataStatement }) })
+}
+
+export function replyToEvaluator(evaluationUuid: string, text: string) {
+  return apiFetch<CatalogEvaluation>(`/api/catalog-evaluations/evaluations/${encodeURIComponent(evaluationUuid)}/reply`, { method: 'POST', body: JSON.stringify({ text }) })
 }
 
 export function revokeEvaluationInvite(inviteUuid: string) {

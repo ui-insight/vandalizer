@@ -849,6 +849,54 @@ def catalog_evaluation_invite_email(
     return subject, html
 
 
+def catalog_evaluation_submitted_email(
+    inviter_name: str, evaluator: str, item_name: str, verdict_label: str, changes: int, report_url: str,
+) -> tuple[str, str]:
+    """Returns (subject, html_body) telling an inviter their evaluation request was answered."""
+    import html as html_lib
+
+    safe_item = html_lib.escape(item_name)
+    safe_who = html_lib.escape(evaluator)
+    greeting = f"<p>Hi {html_lib.escape(inviter_name)},</p>" if inviter_name else ""
+    subject = f"{evaluator} evaluated \"{item_name}\""
+    change_line = (
+        f"They suggested {changes} change{'s' if changes != 1 else ''}." if changes else "They didn't suggest specific changes."
+    )
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>Feedback on {safe_item}</h1>
+      {greeting}
+      <p><span class="highlight">{safe_who}</span> finished evaluating <span class="highlight">{safe_item}</span>.
+         Their verdict: <strong>{html_lib.escape(verdict_label)}</strong>. {change_line}</p>
+      <p style="margin-top:24px"><a class="btn" href="{report_url}">Read the report</a></p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
+def catalog_evaluation_reply_email(sender: str, item_name: str, text: str, chat_url: str) -> tuple[str, str]:
+    """Returns (subject, html_body) carrying the catalog team's reply to an evaluator."""
+    import html as html_lib
+
+    safe_sender = html_lib.escape(sender)
+    safe_item = html_lib.escape(item_name)
+    safe_text = html_lib.escape(text).replace("\n", "<br/>")
+    subject = f"{sender} replied to your feedback on \"{item_name}\""
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>About your feedback on {safe_item}</h1>
+      <p><span class="highlight">{safe_sender}</span> wrote:</p>
+      <div style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.05);border-left:3px solid #f1b300;border-radius:4px;">
+        <p style="margin:0;font-size:14px;color:#d1d5db;">{safe_text}</p>
+      </div>
+      <p style="margin-top:24px"><a class="btn" href="{chat_url}">Open your evaluation</a></p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
 def team_share_email(
     sharer_name: str,
     item_kind: str,

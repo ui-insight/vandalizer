@@ -24,10 +24,10 @@ const TABS: { key: Tab; label: string; icon: typeof ShieldCheck; adminOnly?: boo
 
 export default function Verification() {
   const { user } = useAuth()
-  const search = useSearch({ strict: false }) as { request?: string }
+  const search = useSearch({ strict: false }) as { request?: string; tab?: string; evaluation?: string }
   // A notification links to the submission it is about, so open on the queue
   // with that row in view rather than making the reviewer find it.
-  const [activeTab, setActiveTab] = useState<Tab>('queue')
+  const [activeTab, setActiveTab] = useState<Tab>(TABS.some(t => t.key === search.tab && !t.adminOnly) ? search.tab as Tab : 'queue')
 
   if (!user?.is_examiner) {
     return (
@@ -49,7 +49,7 @@ export default function Verification() {
       <SectionPage title="Shared items" icon={ShieldCheck} label="Shared item sections" sections={visibleTabs} active={activeTab} onSelect={setActiveTab}>
           {activeTab === 'queue' && <VerificationQueue focusRequestUuid={search.request} />}
           {activeTab === 'catalog' && <VerifiedCatalog />}
-          {activeTab === 'evaluations' && <CatalogEvaluationsTab />}
+          {activeTab === 'evaluations' && <CatalogEvaluationsTab focusEvaluation={search.evaluation} />}
           {activeTab === 'coverage' && <CatalogCoverageTab />}
           {activeTab === 'collections' && <CollectionsManager />}
           {activeTab === 'examiners' && isAdmin && <ExaminerManager />}

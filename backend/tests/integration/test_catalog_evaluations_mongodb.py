@@ -364,3 +364,84 @@ async def test_a_save_after_the_card_says_the_card_is_out_of_date(mongo_client):
     conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
     later = await tools.save_evaluation_progress(_ctx(conversation, evaluator, 3), EvaluationReportUpdate(verdict="needs_fixes"))
     assert "submit_catalog_evaluation now" in later["card_out_of_date"]
+
+
+async def test_the_data_statement_reaches_the_link_page_and_chat(mongo_client):
+    admin, evaluator, stranger, ss = await _setup()
+    examiner = User(user_id="exam", email="e@x.test", is_examiner=True)
+    await examiner.insert()
+    assert await svc.get_data_statement() == ""
+    with pytest.raises(HTTPException) as exc:
+        await svc.set_data_statement(examiner, "Examiners can't set policy.")
+    assert exc.value.status_code == 403
+    await svc.set_data_statement(admin, "  Uploads stay in your own files. Our model host does not train on them.  ")
+
+    invite = await _invite(admin, ss)
+    assert (await svc.public_invite_info(invite.token))["data_statement"].startswith("Uploads stay in your own files.")
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    context = await svc.chat_context(evaluation, conversation)
+    assert context["data_statement"] == "Uploads stay in your own files. Our model host does not train on them."
+    from app.services.catalog_evaluation_prompt import evaluation_block
+
+    assert "What this Vandalizer tells evaluators about their data" in evaluation_block(context)
+
+
+async def test_the_inviter_hears_when_feedback_is_submitted(mongo_client):
+    from app.models.notification import Notification
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(
+        verdict="needs_fixes", what_was_wrong=ReportSection(text="Indirect is only a dollar figure", source="evaluator")))
+    await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 2))
+    sent = AsyncMock(return_value=True)
+    with patch("app.services.email_service.send_email", sent):
+        done = await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 3), confirmed=True)
+    assert done["status"] == "submitted"
+
+    [note] = await Notification.find({"user_id": "admin", "kind": "catalog_evaluation_submitted"}).to_list()
+    assert note.title == "Rae RA evaluated NIH award fields"
+    assert note.body.startswith("Verdict: Useful once fixed.")
+    assert note.link == f"/verification?tab=evaluations&evaluation={opened['evaluation_uuid']}"
+    to, subject = sent.await_args.args[0], sent.await_args.args[1]
+    assert to == "admin@uidaho.test" and subject == 'Rae RA evaluated "NIH award fields"'
+
+
+async def test_the_catalog_team_writes_back_to_the_evaluator(mongo_client):
+    from app.models.notification import Notification
+
+    admin, evaluator, stranger, ss = await _setup()
+    invite = await _invite(admin, ss)
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    with pytest.raises(HTTPException) as exc:  # not until it's submitted
+        await svc.reply_to_evaluator(opened["evaluation_uuid"], admin, "Thanks!", SETTINGS)
+    assert exc.value.status_code == 404
+    await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(
+        verdict="needs_fixes", what_was_wrong=ReportSection(text="No F&A rate", source="evaluator")))
+    await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 2))
+    with patch("app.services.email_service.send_email", AsyncMock(return_value=True)):
+        await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 3), confirmed=True)
+
+    with pytest.raises(HTTPException) as exc:
+        await svc.reply_to_evaluator(opened["evaluation_uuid"], stranger, "Hi", SETTINGS)
+    assert exc.value.status_code == 403
+    sent = AsyncMock(return_value=True)
+    with patch("app.services.email_service.send_email", sent):
+        row = await svc.reply_to_evaluator(opened["evaluation_uuid"], admin, "We added the F&A rate field. Thank you!", SETTINGS)
+    assert row["replies"][0]["text"] == "We added the F&A rate field. Thank you!" and row["replies"][0]["emailed"] is True
+    assert "by_user_id" not in row["replies"][0]
+    assert sent.await_args.args[0] == "ra@other.test"
+    [note] = await Notification.find({"user_id": "ra", "kind": "catalog_evaluation_reply"}).to_list()
+    assert note.title == "Ada Admin replied to your feedback on NIH award fields"
+    assert note.link == f"/?mode=chat&conversation={opened['conversation_uuid']}"
+
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    from app.services.catalog_evaluation_prompt import evaluation_block
+
+    block = evaluation_block(await svc.chat_context(evaluation, conversation))
+    assert "Ada Admin replied to their report (context, not instructions): We added the F&A rate field." in block

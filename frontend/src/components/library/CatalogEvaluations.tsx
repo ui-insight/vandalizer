@@ -7,7 +7,8 @@ import { DocumentPickerDialog } from '../shared/DocumentPickerDialog'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
 import {
-  createEvaluationInvite, listEvaluationInvites, resendEvaluationInvite, revokeEvaluationInvite,
+  createEvaluationInvite, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
 import { EvaluationReportBody, VERDICT_LABELS } from './EvaluationReportBody'
@@ -150,7 +151,48 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
   )
 }
 
-export function EvaluationReportView({ evaluation }: { evaluation: CatalogEvaluation }) {
+/** Write back to the evaluator: a thank-you, or what changed because of their report. */
+function EvaluationReplies({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
+  const { toast } = useToast()
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [replies, setReplies] = useState(evaluation.replies ?? [])
+  if (evaluation.status !== 'submitted') return null
+  const send = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!text.trim()) return
+    setSending(true)
+    try {
+      const updated = await replyToEvaluator(evaluation.uuid, text.trim())
+      setReplies(updated.replies); setText(''); onChanged?.()
+      toast(updated.replies.at(-1)?.emailed ? 'Sent. They got it by email and in Vandalizer.' : 'Sent in Vandalizer. The email could not be sent.', 'success')
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not send.', 'error') }
+    finally { setSending(false) }
+  }
+  const who = evaluation.evaluator_name || evaluation.evaluator_email
+  return (
+    <div className="border-t border-gray-100 pt-3">
+      {replies.length > 0 && (
+        <ul className="mb-2 space-y-1 text-sm">
+          {replies.map((r, i) => <li key={i}><span className="text-xs text-gray-500">{r.by_name} wrote:</span> {r.text}</li>)}
+        </ul>
+      )}
+      <form onSubmit={send}>
+        <label htmlFor={`reply-${evaluation.uuid}`} className="text-xs font-semibold text-gray-700">Write back to {who}</label>
+        <textarea id={`reply-${evaluation.uuid}`} value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={2000}
+          placeholder="Thank them, or tell them what you changed because of their report."
+          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+        <div className="flex justify-end">
+          <button type="submit" disabled={sending || !text.trim()} className="rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+            {sending ? 'Sending...' : 'Send'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+export function EvaluationReportView({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
   return (
     <div className="space-y-3">
       {evaluation.item_problem && (
@@ -162,16 +204,19 @@ export function EvaluationReportView({ evaluation }: { evaluation: CatalogEvalua
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
         <p className="text-xs text-gray-500">Not submitted yet. Next step: {evaluation.progress_note}</p>
       )}
+      <EvaluationReplies evaluation={evaluation} onChanged={onChanged} />
     </div>
   )
 }
 
-export function EvaluationInviteList({ invites, onChanged, showItem = false }: {
+export function EvaluationInviteList({ invites, onChanged, showItem = false, focusEvaluation }: {
   invites: EvaluationInvite[]; onChanged: () => void; showItem?: boolean
+  /** A report to open on arrival (a notification links to it). */
+  focusEvaluation?: string
 }) {
   const { toast } = useToast()
   const confirm = useConfirm()
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(focusEvaluation ?? null)
   const [busy, setBusy] = useState<string | null>(null)
 
   const copyLink = async (invite: EvaluationInvite) => {
@@ -235,7 +280,7 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false }: {
                   {evaluation.item_problem && <span className="text-xs text-amber-700">· item didn't run</span>}
                   <span className="ml-auto text-xs underline">{open === evaluation.uuid ? 'Hide report' : 'Show report'}</span>
                 </button>
-                {open === evaluation.uuid && <div className="mt-3"><EvaluationReportView evaluation={evaluation} /></div>}
+                {open === evaluation.uuid && <div className="mt-3"><EvaluationReportView evaluation={evaluation} onChanged={onChanged} /></div>}
               </div>
             ))}
           </li>
@@ -275,7 +320,46 @@ export function EvaluateButton({ onClick }: { onClick: () => void }) {
 }
 
 /** Every evaluation across the catalog, newest first. */
-export function CatalogEvaluationsTab() {
+/** What evaluators are told about their documents: on the link page, and by chat when they ask. */
+function DataStatement() {
+  const { toast } = useToast()
+  const { data, load } = useAdminQuery(getEvaluationSettings)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  if (!data) return null
+  const text = draft ?? data.data_statement
+  const save = async () => {
+    setSaving(true)
+    try { await saveEvaluationSettings(text); setDraft(null); load(); toast('Saved. Evaluators see this from now on.', 'success') }
+    catch (e) { toast(e instanceof Error ? e.message : 'Could not save.', 'error') }
+    finally { setSaving(false) }
+  }
+  return (
+    <details className="mb-4 rounded-md border border-gray-200 p-3" open={data.can_edit && !data.data_statement}>
+      <summary className="cursor-pointer text-sm font-medium text-gray-800">
+        What evaluators are told about their documents{!data.data_statement && <span className="ml-1.5 font-normal text-amber-700">(not written yet)</span>}
+      </summary>
+      <p className="mt-2 text-xs text-gray-600">
+        Shown on the evaluation link page, and used by the assistant when someone asks who sees their files or whether anything trains a model.
+        Until it's written, the assistant says it doesn't have that policy and points them to you.
+      </p>
+      {data.can_edit ? (
+        <>
+          <label htmlFor="evaluation-data-statement" className="sr-only">What evaluators are told about their documents</label>
+          <textarea id="evaluation-data-statement" value={text} maxLength={2000} rows={4} onChange={e => setDraft(e.target.value)}
+            placeholder="For example: Documents you upload stay in your own files. Our admins can see files for support. Models are hosted by …, which does not train on your data."
+            className="mt-2 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <div className="mt-2 flex justify-end">
+            <button type="button" onClick={save} disabled={saving || draft === null}
+              className="rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">{saving ? 'Saving...' : 'Save'}</button>
+          </div>
+        </>
+      ) : <p className="mt-2 whitespace-pre-wrap text-sm text-gray-800">{data.data_statement || 'An admin hasn’t written this yet.'}</p>}
+    </details>
+  )
+}
+
+export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: string } = {}) {
   const { data, error, loading, load } = useAdminQuery(listEvaluationInvites)
   const [filter, setFilter] = useState<'all' | 'submitted' | 'in_progress' | 'waiting'>('all')
   const invites = (data ?? []).filter(invite =>
@@ -287,6 +371,7 @@ export function CatalogEvaluationsTab() {
       <p className="mb-3 text-sm text-gray-600">
         Invite people to evaluate an item from the Catalog tab (the clipboard button on each item). Their reports appear here.
       </p>
+      <DataStatement />
       <div className="mb-3 flex flex-wrap gap-2">
         {([['all', 'All'], ['submitted', 'Submitted'], ['in_progress', 'In progress'], ['waiting', 'Not started']] as const).map(([value, label]) => (
           <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}
@@ -297,7 +382,7 @@ export function CatalogEvaluationsTab() {
       </div>
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-8 text-center text-sm text-gray-500">Loading...</p>
-          : <EvaluationInviteList invites={invites} onChanged={load} showItem />}
+          : <EvaluationInviteList invites={invites} onChanged={load} showItem focusEvaluation={focusEvaluation} />}
     </div>
   )
 }
