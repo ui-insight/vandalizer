@@ -216,3 +216,21 @@ class TestImportRebinding:
         )
         assert result["kb_grounding"]["knowledge_bases"] == []
         assert "do not exist here" in result["_import_note"]
+
+    @pytest.mark.asyncio
+    async def test_a_lookups_bare_uuids_from_an_old_export_are_cleared(self):
+        result = await _reconstruct_task_references(
+            {"kb_uuid": "exp-1", "knowledge_bases": ["exp-1", "exp-2"]},
+            "KnowledgeBaseQuery", "user-1", None,
+        )
+        assert result["knowledge_bases"] == []
+        assert result["kb_uuid"] == ""
+        assert "do not exist here" in result["_import_note"]
+
+    @pytest.mark.asyncio
+    async def test_a_single_base_lookup_without_a_list_is_left_as_before(self):
+        result = await _reconstruct_task_references(
+            {"kb_uuid": "exp-1"}, "KnowledgeBaseQuery", "user-1", None,
+        )
+        assert result["kb_uuid"] == "exp-1"
+        assert "_import_note" not in result
