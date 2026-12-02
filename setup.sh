@@ -394,6 +394,7 @@ show_versions() {
 # Phase 0: Pre-flight checks
 # ---------------------------------------------------------------------------
 preflight() {
+  persist_compose_file
   section "0" "Pre-Flight Diagnostics"
 
   # Container engine (Docker, or Podman — possibly behind the docker wrapper)
@@ -452,6 +453,30 @@ preflight() {
 # ---------------------------------------------------------------------------
 # Set or add a key=value in the backend .env file
 # ---------------------------------------------------------------------------
+# On a production or staging server, write COMPOSE_FILE=compose.yaml to the
+# root .env so later plain `docker compose` commands (restart, logs, up) leave
+# out compose.override.yaml's dev ports, as this script's own commands do.
+# Docker Compose reads COMPOSE_FILE from that .env; podman-compose does not.
+# On a development install, remove that exact line again so the dev ports work.
+# Runs on every path (preflight, launch_services, do_redeploy), so servers
+# deployed before this existed pick it up on their next --upgrade or --repair.
+persist_compose_file() {
+  local root_env=".env"
+  if grep -qE "^ENVIRONMENT=(production|staging)$" "$ENV_FILE" 2>/dev/null; then
+    if grep -q "^COMPOSE_FILE=" "$root_env" 2>/dev/null; then
+      sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml|" "$root_env" && rm -f "${root_env}.bak"
+    else
+      # A root .env without a final newline would glue this onto its last line.
+      if [ -s "$root_env" ] && [ -n "$(tail -c 1 "$root_env")" ]; then
+        echo "" >> "$root_env"
+      fi
+      echo "COMPOSE_FILE=compose.yaml" >> "$root_env"
+    fi
+  elif grep -qx "COMPOSE_FILE=compose.yaml" "$root_env" 2>/dev/null; then
+    sed -i.bak "/^COMPOSE_FILE=compose\.yaml$/d" "$root_env" && rm -f "${root_env}.bak"
+  fi
+}
+
 set_env() {
   local key="$1" value="$2"
   if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
@@ -717,6 +742,7 @@ build_image() {
 }
 
 launch_services() {
+  persist_compose_file
   section "2" "Launching Services"
 
   # --- Build phase: show streaming progress ---
@@ -1978,6 +2004,7 @@ configure_telemetry() {
 
 # Shared rebuild+restart logic used by upgrade and redeploy
 do_redeploy() {
+  persist_compose_file
   echo ""
   echo -e "  ${SYM_NEURAL}  ${BOLD}Rebuilding images...${RESET}"
   echo ""
