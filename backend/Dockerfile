@@ -81,12 +81,20 @@ RUN case "$INSTALL_BROWSER" in \
         chmod -R a+rx /opt/ms-playwright; \
     fi
 
-COPY app ./app
 # The knowledge-base reranker's pinned, hash-verified model files
 # (app/services/cross_encoder.py), so the first KB search does not fetch
 # 90 MB. A build without network still succeeds: the files are then fetched
 # and verified on first use, and until then retrieval keeps its vector ranking.
-RUN python -m app.services.cross_encoder || echo "KB reranker model not baked; it is fetched on first use"
+# Only that module is copied in first, so this layer stays cached across app
+# changes. ensure_model() with an explicit directory needs nothing outside the
+# stdlib and httpx; the directory is model_dir()'s default (KB_RERANKER_DIR
+# unset) and must stay in step with it.
+COPY app/services/cross_encoder.py /tmp/kb_reranker/cross_encoder.py
+RUN python -c "import sys; sys.path.insert(0, '/tmp/kb_reranker'); from pathlib import Path; import cross_encoder; print(cross_encoder.ensure_model(Path('/app/models/ms-marco-MiniLM-L-6-v2')))" \
+      || echo "KB reranker model not baked; it is fetched on first use"; \
+    rm -rf /tmp/kb_reranker
+
+COPY app ./app
 COPY certification-data ./certification-data
 COPY scripts ./scripts
 COPY seeds ./seeds
