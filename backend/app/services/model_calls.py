@@ -1,9 +1,11 @@
 """Small model calls made beside a chat turn: a retrieval helper's or a
 checker's, run on a model the turn may not answer with.
 
-A model named here need not be in System Config: it is then called on the
-answering model's endpoint, with that model's key and protocol
-(:func:`with_model`). Calls are made at temperature 0 with thinking off
+A model named here need not be in System Config. One an admin named in
+``chat_config`` is then called on the answering model's endpoint, with that
+model's key and protocol (:func:`with_model`); a built-in default nobody
+configured is replaced by the answering model (:func:`effective_model`), so
+a deployment is never billed for, or kept waiting on, a model it didn't set up. Calls are made at temperature 0 with thinking off
 (:func:`model_ask`), and their JSON replies read past any think block or code
 fence (:func:`parse_json`). :func:`norm_text` is the normalisation a quote is
 matched against passage text with.
@@ -34,14 +36,42 @@ def with_model(model: str, answer_model: str, system_config_doc: Optional[dict])
     return {**doc, "available_models": [*models, {**entry, "name": model}]}
 
 
+def configured(model: str, system_config_doc: Optional[dict]) -> bool:
+    """Whether ``model`` is in System Config's model list."""
+    models = (system_config_doc or {}).get("available_models") or []
+    return any(isinstance(m, dict) and m.get("name") == model for m in models)
+
+
+def admin_named(model: str, system_config_doc: Optional[dict]) -> bool:
+    """Whether an admin chose ``model`` for a step: some ``chat_config`` value names it."""
+    cfg = (system_config_doc or {}).get("chat_config") or {}
+    return any(isinstance(v, str) and v.strip() == model for v in cfg.values())
+
+
+def effective_model(model: str, answer_model: str, system_config_doc: Optional[dict]) -> str:
+    """The model a step's call goes to.
+
+    ``model`` itself when it is the answering model, is in System Config, or
+    an admin named it in ``chat_config``; otherwise it is one of the built-in
+    defaults (tuned on one deployment) that this deployment never set up, and
+    the answering model makes the call instead.
+    """
+    if model == answer_model or configured(model, system_config_doc) or admin_named(model, system_config_doc):
+        return model
+    return answer_model
+
+
 def reachable(model: str, answer_model: str, system_config_doc: Optional[dict]) -> bool:
     """Whether ``model`` can be called: it is the answering model, it is in
-    System Config, or the answering model has an endpoint to call it on."""
+    System Config, or an admin named it and the answering model has an
+    endpoint to call it on."""
     if model == answer_model:
         return True
-    models = (system_config_doc or {}).get("available_models") or []
-    if any(m.get("name") == model for m in models):
+    if configured(model, system_config_doc):
         return True
+    if not admin_named(model, system_config_doc):
+        return False
+    models = (system_config_doc or {}).get("available_models") or []
     base = next((m for m in models if m.get("name") == answer_model), None)
     return base is not None and bool(str(base.get("endpoint") or "").strip())
 
@@ -63,6 +93,7 @@ def model_ask(answer_model: str, system_config_doc: Optional[dict]) -> Ask:
 
         from app.services.llm_service import build_thinking_model_settings, get_agent_model
 
+        model = effective_model(model, answer_model, system_config_doc)
         if not reachable(model, answer_model, system_config_doc):
             raise ModelUnavailable(f"{model} is not in System Config and {answer_model} has no endpoint")
         doc = with_model(model, answer_model, system_config_doc)

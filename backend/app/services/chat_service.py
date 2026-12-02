@@ -4553,65 +4553,68 @@ async def _search_kbs(
     # The section the chat model names from the bases' table of contents is
     # asked for, both ways at once, while they are searched (kb_sections).
     picking = _SectionPicks(kbs, message, model_name, history)
-    if len(kbs) == 1:
-        # One KB reads exactly as it always has: naming it on every snippet
-        # and citation would relabel every existing chat, where there is no
-        # other KB to tell it apart from. The uuid still rides along for
-        # callers that want to know which KB answered.
-        kb_uuid, _kb_title = kbs[0]
-        results = await _retrieve_kb_results(
-            kb_uuid, message, model_name,
-            manifest=(manifests or {}).get(kb_uuid), history=history,
-        )
-        if not results:
-            picking.cancel()
+    # Cancelled on every way out — an error or a cancelled turn included —
+    # so neither pick keeps spending tokens once nothing will read it
+    # (a no-op once result() has taken one).
+    try:
+        if len(kbs) == 1:
+            # One KB reads exactly as it always has: naming it on every snippet
+            # and citation would relabel every existing chat, where there is no
+            # other KB to tell it apart from. The uuid still rides along for
+            # callers that want to know which KB answered.
+            kb_uuid, _kb_title = kbs[0]
+            results = await _retrieve_kb_results(
+                kb_uuid, message, model_name,
+                manifest=(manifests or {}).get(kb_uuid), history=history,
+            )
+            if not results:
+                return None, []
+            for r in results:
+                r["kb_uuid"] = kb_uuid
+            results = await _with_section(await _with_adjacent(results), picking, message)
+            # The long-section pick was measured on one-KB turns only, so only
+            # they hand over the question it scores against.
+            results = await _with_complete_sections(results, message, history)
+            return await _render_kb_segment(results, message, user_id=user_id)
+
+        pools = await asyncio.gather(*[
+            _retrieve_kb_results(
+                kb_uuid, message, model_name,
+                manifest=(manifests or {}).get(kb_uuid), history=history,
+            )
+            for kb_uuid, _ in kbs
+        ], return_exceptions=True)
+
+        tagged: list[list[dict]] = []
+        failed: list[str] = []
+        for (kb_uuid, kb_title), pool in zip(kbs, pools):
+            if isinstance(pool, BaseException):
+                logger.error("KB retrieval failed for kb_uuid=%s: %s", kb_uuid, pool)
+                failed.append(kb_title or kb_uuid)
+                continue
+            for r in pool:
+                r["kb_title"] = kb_title
+                r["kb_uuid"] = kb_uuid
+            tagged.append(pool)
+        if failed_kbs is not None:
+            failed_kbs.extend(failed)
+
+        merged = _round_robin_merge(tagged)[:MULTI_KB_SNIPPET_BUDGET]
+        if failed and not merged:
+            raise KBRetrievalFailed(
+                f"retrieval failed for {len(failed)} of {len(kbs)} knowledge bases "
+                "and the rest returned nothing"
+            )
+        if not merged:
+            logger.warning(
+                "KB query returned no results across %d knowledge bases", len(kbs),
+            )
             return None, []
-        for r in results:
-            r["kb_uuid"] = kb_uuid
-        results = await _with_section(await _with_adjacent(results), picking, message)
-        # The long-section pick was measured on one-KB turns only, so only
-        # they hand over the question it scores against.
-        results = await _with_complete_sections(results, message, history)
-        return await _render_kb_segment(results, message, user_id=user_id)
-
-    pools = await asyncio.gather(*[
-        _retrieve_kb_results(
-            kb_uuid, message, model_name,
-            manifest=(manifests or {}).get(kb_uuid), history=history,
-        )
-        for kb_uuid, _ in kbs
-    ], return_exceptions=True)
-
-    tagged: list[list[dict]] = []
-    failed: list[str] = []
-    for (kb_uuid, kb_title), pool in zip(kbs, pools):
-        if isinstance(pool, BaseException):
-            logger.error("KB retrieval failed for kb_uuid=%s: %s", kb_uuid, pool)
-            failed.append(kb_title or kb_uuid)
-            continue
-        for r in pool:
-            r["kb_title"] = kb_title
-            r["kb_uuid"] = kb_uuid
-        tagged.append(pool)
-    if failed_kbs is not None:
-        failed_kbs.extend(failed)
-
-    merged = _round_robin_merge(tagged)[:MULTI_KB_SNIPPET_BUDGET]
-    if not merged:
+        merged = await _with_section(await _with_adjacent(merged), picking, message, titles=dict(kbs))
+        merged = await _with_complete_sections(merged)
+        return await _render_kb_segment(merged, message, user_id=user_id)
+    finally:
         picking.cancel()
-    if failed and not merged:
-        raise KBRetrievalFailed(
-            f"retrieval failed for {len(failed)} of {len(kbs)} knowledge bases "
-            "and the rest returned nothing"
-        )
-    if not merged:
-        logger.warning(
-            "KB query returned no results across %d knowledge bases", len(kbs),
-        )
-        return None, []
-    merged = await _with_section(await _with_adjacent(merged), picking, message, titles=dict(kbs))
-    merged = await _with_complete_sections(merged)
-    return await _render_kb_segment(merged, message, user_id=user_id)
 
 
 class _SectionPicks:

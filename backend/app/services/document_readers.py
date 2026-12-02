@@ -247,13 +247,23 @@ def _value_links(lines: list[dict]) -> list[tuple[int, int, bool]]:
     """(left, value, left is a label) line indices: each value with the
     nearest text to its left on its row, past leader dots and currency
     signs — its label, the row's item letter, or the number before it."""
+    from bisect import bisect_left, bisect_right
+
     links: list[tuple[int, int, bool]] = []
+    # Only lines whose vertical extent overlaps a value's can share its row
+    # (_same_row needs a positive overlap), so each value looks at the lines
+    # starting within the page's tallest line above it rather than at every
+    # line: a dense numeric page has thousands of value cells.
+    by_top = sorted(range(len(lines)), key=lambda i: lines[i]["y0"])
+    tops = [lines[i]["y0"] for i in by_top]
+    tallest = max((ln["y1"] - ln["y0"] for ln in lines), default=0.0)
     for idx, ln in enumerate(lines):
         if not _is_form_value(ln["text"]):
             continue
+        near = by_top[bisect_left(tops, ln["y0"] - tallest):bisect_right(tops, ln["y1"])]
         left = [
-            i for i, other in enumerate(lines)
-            if i != idx and other["x1"] <= ln["x0"] + 1 and _same_row(other, ln)
+            i for i in sorted(near)
+            if i != idx and lines[i]["x1"] <= ln["x0"] + 1 and _same_row(lines[i], ln)
         ]
         for i in sorted(left, key=lambda i: -lines[i]["x1"]):
             text = lines[i]["text"]

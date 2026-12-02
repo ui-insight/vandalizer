@@ -381,7 +381,7 @@ class TestAddToKb:
         with patch.object(DocumentManager, "get_kb_collection", return_value=collection):
             n = dm.add_to_kb("kb", "src", "Subpart E—Cost Principles", SUBPART_E)
         chunks = _chunks(SUBPART_E)
-        assert n == len(chunks) == count_chunks(SUBPART_E)
+        assert n == len(chunks) == count_chunks(SUBPART_E, "Subpart E—Cost Principles")
         [call] = collection.add.call_args_list
         docs, metas = call.kwargs["documents"], call.kwargs["metadatas"]
         assert call.kwargs["ids"] == [f"src_chunk_{i}" for i in range(n)]

@@ -309,6 +309,25 @@ class TestKnowledgeBaseQueryNodeMultiple:
         assert "ug says: cost share" in out
 
     @patch("app.services.document_manager.get_document_manager")
+    def test_augment_mode_passes_the_previous_output_on_when_nothing_matches(self, mock_dm_cls):
+        dm = self._dm()
+        dm.query_kb.side_effect = None
+        dm.query_kb.return_value = []
+        mock_dm_cls.return_value = dm
+        node = KnowledgeBaseQueryNode({"kb_uuid": "ug", "query": "cost share", "mode": "augment"})
+        result = node.process({"output": "upstream findings", "step_name": "Extraction"})
+        assert result["output"] == "upstream findings"
+        assert result.get("warning")
+
+    @patch("app.services.document_manager.get_document_manager")
+    def test_augment_mode_passes_the_previous_output_on_when_the_query_is_blank(self, mock_dm_cls):
+        mock_dm_cls.return_value = self._dm()
+        node = KnowledgeBaseQueryNode({"kb_uuid": "ug", "query": "{{ note }}", "mode": "augment"})
+        result = node.process({"output": "upstream findings", "note": "  ", "step_name": "Extraction"})
+        assert result["output"] == "upstream findings"
+        assert "rendered to an empty string" in result["warning"]
+
+    @patch("app.services.document_manager.get_document_manager")
     def test_answer_mode_asks_every_query(self, mock_dm_cls):
         mock_dm_cls.return_value = self._dm()
         with patch("app.services.workflow_engine.llm_chat_model", return_value="ans") as mock_llm:
