@@ -8,6 +8,7 @@ import type { VerificationSession } from '../api/verificationSessions'
 import { useTeams } from '../hooks/useTeams'
 import { useToast } from './ToastContext'
 import { parseIdList } from '../lib/shareLink'
+import { takeEvaluationKickoff } from '../lib/evaluationKickoff'
 import { describeLinkFailure, describePartialLink, isAccessRefusal } from '../lib/chatLinkAccess'
 import type { CrossFieldRunReport, ExtractionSourceMap, DocumentWarning } from '../api/extractions'
 
@@ -99,6 +100,9 @@ export interface PendingChatMessage {
   /** Draft only: detach these (e.g. the file version documentUuids replaces). */
   detachDocumentUuids?: string[]
   folderUuids?: string[]
+  /** Send only once this conversation is loaded (an evaluation's kickoff),
+   * never into whatever chat happens to be open. */
+  conversationUuid?: string
 }
 
 interface ChatStateContextValue {
@@ -123,7 +127,7 @@ interface ChatStateContextValue {
   pendingChatMessage: PendingChatMessage | null
   sendChatMessage: (
     message: string,
-    options?: { documentUuids?: string[]; documentNames?: Record<string, string>; detachDocumentUuids?: string[]; folderUuids?: string[]; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean },
+    options?: { documentUuids?: string[]; documentNames?: Record<string, string>; detachDocumentUuids?: string[]; folderUuids?: string[]; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean; conversationUuid?: string },
   ) => void
   clearPendingChatMessage: () => void
   // Knowledge bases attached to the chat. Several can be attached at once;
@@ -629,7 +633,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const sendChatMessage = useCallback((
     message: string,
-    options?: { documentUuids?: string[]; documentNames?: Record<string, string>; detachDocumentUuids?: string[]; folderUuids?: string[]; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean },
+    options?: { documentUuids?: string[]; documentNames?: Record<string, string>; detachDocumentUuids?: string[]; folderUuids?: string[]; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean; conversationUuid?: string },
   ) => {
     updateSearch((prev) => ({ ...prev, workflow: undefined, extraction: undefined, automation: undefined, tab: undefined }))
     setPendingChatMessage({
@@ -641,6 +645,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       documentNames: options?.documentNames,
       detachDocumentUuids: options?.detachDocumentUuids,
       folderUuids: options?.folderUuids,
+      conversationUuid: options?.conversationUuid,
     })
   }, [updateSearch])
 
@@ -1075,7 +1080,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const identity = `${search.project ?? ''}:${search.conversation ?? ''}:${search.skill ?? ''}:${search.editPage ?? ''}`
     if ((!search.conversation && !search.skill && !search.editPage) || handledResourceLink.current === identity) return
     handledResourceLink.current = identity
-    if (search.conversation) setLoadConversationId(search.conversation)
+    if (search.conversation) {
+      setLoadConversationId(search.conversation)
+      // An evaluation link parks its kickoff here: the chat runs the item as
+      // soon as the evaluation's conversation has loaded.
+      const kickoff = takeEvaluationKickoff(search.conversation)
+      if (kickoff) {
+        sendChatMessage(kickoff.message, { conversationUuid: search.conversation, documentUuids: kickoff.documentUuids, documentNames: kickoff.documentNames })
+      }
+    }
     if (search.skill) sendChatMessage('', { skillUuid: search.skill, skillSelectionOnly: true })
     if (search.editPage) {
       let request = ''

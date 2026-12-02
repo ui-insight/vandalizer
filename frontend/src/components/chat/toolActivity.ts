@@ -80,6 +80,9 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   complete_certification_module:   { label: 'Completing certification module', category: 'write' },
   submit_certification_assessment: { label: 'Saving self-assessment',          category: 'write' },
   save_certification_position:     { label: 'Saving lesson position',          category: 'write' },
+  get_catalog_evaluation:          { label: 'Reading the evaluation',          category: 'read' },
+  save_evaluation_progress:        { label: 'Saving your feedback so far',     category: 'write' },
+  submit_catalog_evaluation:       { label: 'Submitting feedback',             category: 'write' },
 }
 
 export function getToolMeta(name: string) {

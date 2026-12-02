@@ -13,6 +13,7 @@ import type { CatalogPreviewItem } from '../../api/library'
 import type { VerifiedCatalogItem, VerifiedCollection } from '../../types/library'
 import { listOrganizationsFlat } from '../../api/organizations'
 import { useConfirm } from '../shared/useConfirm'
+import { EvaluateButton, ItemEvaluationsDialog } from './CatalogEvaluations'
 
 type KindFilter = '' | 'workflow' | 'search_set' | 'skill' | 'knowledge_base'
 function KindBadge({ kind }: { kind: string }) {
@@ -283,6 +284,7 @@ export function VerifiedCatalog() {
   const [kindFilter, setKindFilter] = useState<KindFilter>('')
   const [qualityFilter, setQualityFilter] = useState<QualityFilter>('')
   const [editingItem, setEditingItem] = useState<VerifiedCatalogItem | null>(null)
+  const [evaluatingItem, setEvaluatingItem] = useState<VerifiedCatalogItem | null>(null)
   const [orgMap, setOrgMap] = useState<Record<string, string>>({})
   const { data: collectionData, error: collectionError, load: refreshCollections } = useAdminQuery(listCollections)
   const collections = collectionData?.collections ?? []
@@ -490,6 +492,7 @@ export function VerifiedCatalog() {
                     unavailable={!!collectionError}
                     onAdded={refreshCollections}
                   />
+                  <EvaluateButton onClick={() => setEvaluatingItem(item)} />
                   <button
                     onClick={() => setEditingItem(item)}
                     className="p-1.5 rounded hover:bg-gray-100 text-gray-500"
@@ -518,6 +521,10 @@ export function VerifiedCatalog() {
           onClose={() => setEditingItem(null)}
           onSaved={refresh}
         />
+      )}
+
+      {evaluatingItem && (
+        <ItemEvaluationsDialog item={evaluatingItem} onClose={() => setEvaluatingItem(null)} />
       )}
 
       {importPreview && importFile && (

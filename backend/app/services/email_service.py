@@ -797,6 +797,106 @@ _KIND_LABELS = {
 }
 
 
+def _article(word: str) -> str:
+    return "an" if word[:1].lower() in "aeiou" else "a"
+
+
+def catalog_evaluation_invite_email(
+    inviter_name: str,
+    invitee_name: str,
+    item_name: str,
+    item_kind_label: str,
+    note: str,
+    upload_own: bool,
+    accept_url: str,
+) -> tuple[str, str]:
+    """Returns (subject, html_body) inviting someone to evaluate a catalog item."""
+    import html as html_lib
+
+    safe_inviter = html_lib.escape(inviter_name)
+    safe_item = html_lib.escape(item_name)
+    safe_kind = html_lib.escape(item_kind_label)
+    greeting = f"<p>Hi {html_lib.escape(invitee_name)},</p>" if invitee_name else ""
+    subject = f'{inviter_name} asked for your feedback on "{item_name}"'
+
+    note_block = ""
+    if note:
+        safe_note = html_lib.escape(note).replace("\n", "<br/>")
+        note_block = f"""
+      <div style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.05);border-left:3px solid #f1b300;border-radius:4px;">
+        <p style="margin:0;font-size:14px;color:#d1d5db;"><strong style="color:#fff;">Note from {safe_inviter}:</strong><br/>{safe_note}</p>
+      </div>"""
+    document_line = (
+        "You'll be asked to upload one of your own documents to try it on."
+        if upload_own else
+        "A document to try it on is ready for you."
+    )
+
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>Try {_article(item_kind_label)} {safe_kind} and tell us how it went</h1>
+      {greeting}
+      <p><span class="highlight">{safe_inviter}</span> would like your feedback on the {safe_kind}
+         <span class="highlight">{safe_item}</span>.</p>
+      <p>{document_line} The assistant runs it for you, then asks a few short questions about what it got right,
+         what it got wrong and what's missing. It takes about 15 minutes, and you can stop and come back with the same link.</p>
+      {note_block}
+      <p style="margin-top:24px"><a class="btn" href="{accept_url}">Start the evaluation</a></p>
+      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open the evaluation and its documents.</p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
+def catalog_evaluation_submitted_email(
+    inviter_name: str, evaluator: str, item_name: str, verdict_label: str, changes: int, report_url: str,
+) -> tuple[str, str]:
+    """Returns (subject, html_body) telling an inviter their evaluation request was answered."""
+    import html as html_lib
+
+    safe_item = html_lib.escape(item_name)
+    safe_who = html_lib.escape(evaluator)
+    greeting = f"<p>Hi {html_lib.escape(inviter_name)},</p>" if inviter_name else ""
+    subject = f"{evaluator} evaluated \"{item_name}\""
+    change_line = (
+        f"They suggested {changes} change{'s' if changes != 1 else ''}." if changes else "They didn't suggest specific changes."
+    )
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>Feedback on {safe_item}</h1>
+      {greeting}
+      <p><span class="highlight">{safe_who}</span> finished evaluating <span class="highlight">{safe_item}</span>.
+         Their verdict: <strong>{html_lib.escape(verdict_label)}</strong>. {change_line}</p>
+      <p style="margin-top:24px"><a class="btn" href="{report_url}">Read the report</a></p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
+def catalog_evaluation_reply_email(sender: str, item_name: str, text: str, chat_url: str) -> tuple[str, str]:
+    """Returns (subject, html_body) carrying the catalog team's reply to an evaluator."""
+    import html as html_lib
+
+    safe_sender = html_lib.escape(sender)
+    safe_item = html_lib.escape(item_name)
+    safe_text = html_lib.escape(text).replace("\n", "<br/>")
+    subject = f"{sender} replied to your feedback on \"{item_name}\""
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>About your feedback on {safe_item}</h1>
+      <p><span class="highlight">{safe_sender}</span> wrote:</p>
+      <div style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.05);border-left:3px solid #f1b300;border-radius:4px;">
+        <p style="margin:0;font-size:14px;color:#d1d5db;">{safe_text}</p>
+      </div>
+      <p style="margin-top:24px"><a class="btn" href="{chat_url}">Open your evaluation</a></p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
 def team_share_email(
     sharer_name: str,
     item_kind: str,
