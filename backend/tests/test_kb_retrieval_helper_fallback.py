@@ -202,7 +202,8 @@ async def test_a_helper_turn_sets_the_fallback_when_on_and_only_while_it_searche
     monkeypatch.setattr(chat_service, "_search_kbs", search)
     monkeypatch.setattr("app.services.kb_validation_service._ensure_system_config_loaded", AsyncMock())
     doc = {"available_models": [{"name": GPT, "endpoint": "https://router.example/v1", "api_key": "k"}],
-           "chat_config": {"kb_retrieval_helper_enabled": True, "kb_retrieval_helper_fallback_enabled": on}}
+           "chat_config": {"kb_retrieval_helper_enabled": True, "kb_retrieval_helper_model": KIMI,
+                           "kb_retrieval_helper_fallback_enabled": on}}
     token = _active_system_config_doc.set(doc)
     try:
         assert await chat_service._build_multi_kb_segment([("kb-a", "A")], "q", GPT) == (None, [])
