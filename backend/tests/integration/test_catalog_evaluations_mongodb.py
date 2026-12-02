@@ -3,6 +3,8 @@
     INTEGRATION_MONGODB=1 uv run pytest tests/integration/test_catalog_evaluations_mongodb.py
 """
 
+import asyncio
+import datetime
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -11,11 +13,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.activity import ActivityEvent
-from app.models.catalog_evaluation import CatalogEvaluation, EvaluationReportUpdate, ReportSection
+from app.models.catalog_evaluation import CatalogEvaluation, CatalogEvaluationInvite, EvaluationReportUpdate, ReportSection
 from app.models.chat import ChatConversation
 from app.models.document import SmartDocument
 from app.models.search_set import SearchSet
 from app.models.user import User
+from app.models.verification import VerifiedItemMetadata
 from app.services import catalog_evaluation_service as svc
 from app.services import chat_evaluation_tools as tools
 from scripts import seed_catalog
@@ -532,6 +535,13 @@ async def test_a_request_is_on_everyones_home_and_each_person_gets_their_own_eva
 
     [listed] = await svc.list_invites(admin, SETTINGS)
     assert listed["audience"] == "everyone" and listed["status"] == "open" and len(listed["evaluations"]) == 2
+    assert "url" not in listed
+    with pytest.raises(HTTPException) as exc:
+        await svc.public_invite_info(request.token)
+    assert exc.value.status_code == 404
+    with pytest.raises(HTTPException) as exc:
+        await svc.open_evaluation(request.token, stranger, SETTINGS)
+    assert exc.value.status_code == 404
 
 
 async def test_one_request_per_item_and_an_invite_still_needs_an_address(mongo_client):
@@ -546,6 +556,30 @@ async def test_one_request_per_item_and_an_invite_still_needs_an_address(mongo_c
             document_uuids=["admin-doc"],
         )
     assert exc.value.status_code == 422
+
+
+async def test_simultaneous_posts_only_create_one_active_request(mongo_client):
+    admin, _, _, ss = await _setup()
+    barrier = asyncio.Barrier(2)
+    insert = CatalogEvaluationInvite.insert
+
+    async def simultaneous_insert(invite):
+        await barrier.wait()
+        return await insert(invite)
+
+    with patch.object(CatalogEvaluationInvite, "insert", simultaneous_insert):
+        results = await asyncio.wait_for(
+            asyncio.gather(_request(admin, ss), _request(admin, ss), return_exceptions=True), timeout=10,
+        )
+    [request] = [result for result in results if isinstance(result, CatalogEvaluationInvite)]
+    [rejected] = [result for result in results if isinstance(result, HTTPException)]
+    assert rejected.status_code == 409
+
+    # Emailed invites can coexist, and a request can be posted again after removal.
+    await _invite(admin, ss)
+    await svc.revoke_invite(request.uuid, admin)
+    replacement = await _request(admin, ss)
+    assert replacement.uuid != request.uuid
 
 
 async def test_taking_a_request_down_stops_new_starts_but_lets_people_finish(mongo_client):
@@ -571,8 +605,6 @@ async def test_taking_a_request_down_stops_new_starts_but_lets_people_finish(mon
 
 
 async def test_a_request_for_an_item_limited_to_other_organizations_is_not_offered(mongo_client):
-    from app.models.verification import VerifiedItemMetadata
-
     admin, evaluator, _, ss = await _setup()
     meta = await VerifiedItemMetadata.find_one({"item_kind": "search_set", "item_id": str(ss.id)})
     meta.description = "Pulls the award number and dates from an NIH notice of award."
@@ -584,3 +616,51 @@ async def test_a_request_for_an_item_limited_to_other_organizations_is_not_offer
     await meta.save()
     with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["other-u"])):
         assert await svc.requests_for_home(evaluator) == []
+
+
+async def test_removing_a_catalog_item_hides_its_request_for_new_evaluators(mongo_client):
+    from app.services.verification_service import unverify_item
+
+    admin, evaluator, stranger, ss = await _setup()
+    request = await _request(admin, ss)
+    opened = await _open_request(request, evaluator)
+    await unverify_item(str(ss.id), "search_set")
+
+    assert await svc.requests_for_home(stranger) == []
+    with pytest.raises(HTTPException) as exc:
+        await _open_request(request, stranger)
+    assert exc.value.status_code == 409
+    assert await SmartDocument.find({"user_id": stranger.user_id}).count() == 0
+
+    [row] = await svc.requests_for_home(evaluator)
+    assert row["status"] == "in_progress"
+    assert (await _open_request(request, evaluator))["conversation_uuid"] == opened["conversation_uuid"]
+
+
+async def test_home_request_limit_excludes_completed_and_ineligible_requests(mongo_client):
+    admin, evaluator, _, ss = await _setup()
+    eligible = await _request(admin, ss)
+    lib = await seed_catalog.get_or_create_verified_library()
+    for seed_id in ("ext-restricted", "ext-completed"):
+        meta = {"seed_id": seed_id, "display_name": seed_id}
+        seed = {"_seed_meta": meta, "items": [{**EXTRACTION["items"][0], "title": seed_id}]}
+        await seed_catalog.seed_search_set(seed, meta, lib, {})
+        newer_item = await SearchSet.find_one({"extraction_config.seed_id": seed_id})
+        newer = await _request(admin, newer_item)
+        newer.created_at = eligible.created_at + datetime.timedelta(seconds=1)
+        await newer.save()
+        if seed_id == "ext-restricted":
+            catalog_meta = await VerifiedItemMetadata.find_one({"item_kind": "search_set", "item_id": str(newer_item.id)})
+            catalog_meta.organization_ids = ["another-org"]
+            await catalog_meta.save()
+        else:
+            await CatalogEvaluation(
+                invite_uuid=newer.uuid, user_id=evaluator.user_id, status="submitted", conversation_uuid="completed-chat",
+            ).insert()
+
+    with (
+        patch.object(svc, "MAX_HOME_REQUESTS", 1),
+        patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["home-org"])),
+    ):
+        [row] = await svc.requests_for_home(evaluator)
+    assert row["uuid"] == eligible.uuid

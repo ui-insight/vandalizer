@@ -167,6 +167,8 @@ export interface HomeEvaluationRequest {
   conversation_uuid: string | null
 }
 
+export const HOME_EVALUATION_REQUESTS_KEY = ['home-evaluation-requests'] as const
+
 export interface CreateEvaluationRequestBody {
   item_kind: 'workflow' | 'search_set' | 'knowledge_base'
   item_id: string

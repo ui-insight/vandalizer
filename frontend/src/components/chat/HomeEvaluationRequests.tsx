@@ -2,22 +2,23 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { BookOpen, FileSearch, Workflow } from 'lucide-react'
-import { listHomeEvaluationRequests, openEvaluationRequest, type HomeEvaluationRequest } from '../../api/catalogEvaluations'
+import { HOME_EVALUATION_REQUESTS_KEY, listHomeEvaluationRequests, openEvaluationRequest, type HomeEvaluationRequest } from '../../api/catalogEvaluations'
+import { useAuth } from '../../hooks/useAuth'
 import { parkEvaluationKickoff } from '../../lib/evaluationKickoff'
 
 const HIDDEN_KEY = 'home:evaluationRequests:hidden'
 const SHOWN = 3
 const ITEM_ICONS = { workflow: Workflow, search_set: FileSearch, skill: FileSearch, knowledge_base: BookOpen }
 
-function readHidden(): string[] {
+function readHidden(key: string): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]')
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]')
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
   } catch { return [] }
 }
 
-function writeHidden(uuids: string[]) {
-  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(uuids)) } catch { /* Hiding lasts for this visit only. */ }
+function writeHidden(key: string, uuids: string[]) {
+  try { localStorage.setItem(key, JSON.stringify(uuids)) } catch { /* Hiding lasts for this visit only. */ }
 }
 
 /**
@@ -28,15 +29,23 @@ function writeHidden(uuids: string[]) {
  * left to try.
  */
 export function HomeEvaluationRequests({ disabled }: { disabled?: boolean }) {
+  const { user } = useAuth()
+  return user ? <EvaluationRequests key={user.id} userId={user.id} disabled={disabled} /> : null
+}
+
+function EvaluationRequests({ userId, disabled }: { userId: string; disabled?: boolean }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [hidden, setHidden] = useState(readHidden)
+  const hiddenKey = `${HIDDEN_KEY}:${userId}`
+  const queryKey = [...HOME_EVALUATION_REQUESTS_KEY, userId]
+  const [hidden, setHidden] = useState(() => readHidden(hiddenKey))
   const [opening, setOpening] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { data: requests = [] } = useQuery<HomeEvaluationRequest[]>({
-    queryKey: ['home-evaluation-requests'],
+    queryKey,
     queryFn: listHomeEvaluationRequests,
     staleTime: 60_000,
+    refetchOnMount: 'always',
   })
 
   // Started ones first, so "Continue" is never buried; finished ones drop off.
@@ -50,10 +59,10 @@ export function HomeEvaluationRequests({ disabled }: { disabled?: boolean }) {
 
   const hide = (uuid: string) => {
     const next = [...hidden, uuid]
-    writeHidden(next)
+    writeHidden(hiddenKey, next)
     setHidden(next)
   }
-  const showHidden = () => { writeHidden([]); setHidden([]) }
+  const showHidden = () => { writeHidden(hiddenKey, []); setHidden([]) }
 
   const start = async (request: HomeEvaluationRequest) => {
     if (opening) return
@@ -62,7 +71,7 @@ export function HomeEvaluationRequests({ disabled }: { disabled?: boolean }) {
     try {
       const opened = await openEvaluationRequest(request.uuid)
       if (!opened.started) parkEvaluationKickoff(opened.conversation_uuid, opened.documents)
-      void queryClient.invalidateQueries({ queryKey: ['home-evaluation-requests'] })
+      void queryClient.invalidateQueries({ queryKey })
       try { localStorage.setItem('workspace:mode', 'chat') } catch { /* URL navigation remains available. */ }
       navigate({
         to: '/',

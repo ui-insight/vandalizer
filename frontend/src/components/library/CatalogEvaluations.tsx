@@ -6,8 +6,9 @@ import { useAdminQuery } from '../admin/shared/useAdminQuery'
 import { DocumentPickerDialog } from '../shared/DocumentPickerDialog'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
+import { queryClient } from '../../lib/queryClient'
 import {
-  createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  HOME_EVALUATION_REQUESTS_KEY, createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
   revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
@@ -95,7 +96,8 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
           item_kind: target.inviteKind, item_id: item.item_id, note: note.trim(), document_mode: mode,
           document_uuids: needsDocs ? docs.map(d => d.uuid) : [],
         })
-        toast('Added to the evaluation requests. Everyone can see it on Home now.', 'success')
+        toast('Added to the evaluation requests on Home.', 'success')
+        void queryClient.invalidateQueries({ queryKey: HOME_EVALUATION_REQUESTS_KEY })
         setNote(''); setDocs([])
         onInvited(request)
         return
@@ -264,6 +266,7 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
         toast(result.sent ? `Invite emailed to ${invite.invitee_email}.` : (result.email_error || 'The email was not sent.'), result.sent ? 'success' : 'error')
       } else {
         await revokeEvaluationInvite(invite.uuid)
+        if (isRequest) void queryClient.invalidateQueries({ queryKey: HOME_EVALUATION_REQUESTS_KEY })
       }
       onChanged()
     } catch (reason) {
@@ -376,7 +379,7 @@ export function ItemEvaluationsDialog({ item, onClose }: { item: VerifiedCatalog
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h4 className="text-sm font-semibold text-gray-900">Evaluations of this item</h4>
         {activeRequest && <section aria-label="Ask everyone to try it" className="text-xs text-slate-600">
-          Anyone can try this item from Home.
+          People with access can try this item from Home.
         </section>}
       </div>
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
@@ -396,7 +399,7 @@ export function ItemEvaluationsDialog({ item, onClose }: { item: VerifiedCatalog
               <House className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
               Ask everyone to try it
             </h4>
-            <p className="mt-1 text-sm text-gray-600">Post this item on Home so anyone can choose to try it.</p>
+            <p className="mt-1 text-sm text-gray-600">Post this item on Home so people with access can choose to try it.</p>
           </div>
           <InviteForm item={item} audience="everyone" onInvited={() => load()} />
         </section>}

@@ -4,9 +4,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { HomeEvaluationRequest } from '../../api/catalogEvaluations'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), navigate: vi.fn() }))
-vi.mock('../../api/catalogEvaluations', () => ({ listHomeEvaluationRequests: api.list, openEvaluationRequest: api.open }))
+const api = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), navigate: vi.fn(), userId: 'reader' }))
+vi.mock('../../api/catalogEvaluations', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/catalogEvaluations')>(),
+  listHomeEvaluationRequests: api.list,
+  openEvaluationRequest: api.open,
+}))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => api.navigate }))
+vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: api.userId } }) }))
 
 import { HomeEvaluationRequests } from './HomeEvaluationRequests'
 import { takeEvaluationKickoff } from '../../lib/evaluationKickoff'
@@ -19,14 +24,15 @@ function request(overrides: Partial<HomeEvaluationRequest> = {}): HomeEvaluation
   }
 }
 
-function renderHome(): void {
+function renderHome() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  render(<HomeEvaluationRequests />, { wrapper })
+  return render(<HomeEvaluationRequests />, { wrapper })
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  api.userId = 'reader'
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -67,9 +73,22 @@ it('"Not now" sets one aside for good, and the section goes away when nothing is
   fireEvent.click(await screen.findByRole('button', { name: 'Not now: NIH award fields' }))
   expect(screen.queryByText('NIH award fields')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Show the one you set aside' })).toBeInTheDocument()
-  expect(JSON.parse(localStorage.getItem('home:evaluationRequests:hidden') || '[]')).toEqual(['req-1'])
+  expect(JSON.parse(localStorage.getItem('home:evaluationRequests:hidden:reader') || '[]')).toEqual(['req-1'])
   fireEvent.click(screen.getByRole('button', { name: 'Not now: Budget review' }))
   expect(screen.queryByRole('region', { name: 'Help us test new tools' })).not.toBeInTheDocument()
+})
+
+it('loads each account’s requests and remembers its dismissals separately', async () => {
+  api.list.mockResolvedValueOnce([request(), request({ uuid: 'req-2', item_name: 'Restricted workflow' })])
+    .mockResolvedValueOnce([request()])
+  const { rerender } = renderHome()
+  fireEvent.click(await screen.findByRole('button', { name: 'Not now: NIH award fields' }))
+  expect(screen.getByText('Restricted workflow')).toBeInTheDocument()
+
+  api.userId = 'another-reader'
+  rerender(<HomeEvaluationRequests />)
+  expect(screen.queryByText('Restricted workflow')).not.toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Try it: NIH award fields' })).toBeInTheDocument()
 })
 
 it('shows nothing when there are no requests, or only ones already submitted', async () => {

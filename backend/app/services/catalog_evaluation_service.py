@@ -18,11 +18,13 @@ from typing import Any, Optional
 
 from beanie import PydanticObjectId
 from fastapi import HTTPException
+from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
 from app.config import Settings
 from app.models.activity import ActivityStatus, ActivityType
 from app.models.catalog_evaluation import (
+    Audience,
     EvaluationReply,
     CatalogEvaluation,
     CatalogEvaluationInvite,
@@ -182,7 +184,7 @@ async def create_invite(
     *, user: User, settings: Settings, item_kind: str, item_id: str, invitee_email: str,
     invitee_name: str = "", note: str = "", document_mode: str = "provided",
     document_uuids: Optional[list[str]] = None, expires_in_days: Optional[int] = DEFAULT_EXPIRY_DAYS,
-    send_email: bool = True, audience: str = "person",
+    send_email: bool = True, audience: Audience = "person",
 ) -> CatalogEvaluationInvite:
     require_manager(user)
     item = await resolve_catalog_item(item_kind, item_id, user)
@@ -190,12 +192,6 @@ async def create_invite(
     if problem:
         raise HTTPException(status_code=409, detail=f"This item can't be evaluated right now. {problem}")
     if audience == "everyone":
-        # A request stays on Home until it is taken down: no email, no expiry.
-        # One per item at a time, so Home never lists the same item twice.
-        if await CatalogEvaluationInvite.find_one({
-            "audience": "everyone", "item_kind": item["item_kind"], "item_ref": item["item_ref"], "revoked_at": None,
-        }):
-            raise HTTPException(status_code=409, detail="This item is already on the evaluation requests.")
         invitee_email, invitee_name, send_email, expires_in_days = "", "", False, None
     elif not invitee_email.strip():
         raise HTTPException(status_code=422, detail="Enter the email address to invite.")
@@ -234,7 +230,12 @@ async def create_invite(
         audience=audience,
         **item,
     )
-    await invite.insert()
+    try:
+        await invite.insert()
+    except DuplicateKeyError as exc:
+        if (exc.details or {}).get("keyPattern") == {"audience": 1, "item_kind": 1, "item_ref": 1}:
+            raise HTTPException(status_code=409, detail="This item is already on the evaluation requests.") from exc
+        raise
     if send_email:
         await send_invite_email(invite, user, settings)
     return invite
@@ -288,7 +289,7 @@ async def public_invite_info(token: str) -> dict[str, Any]:
     the page needs the link's details to sign them in. A link that was
     turned off answers 410.
     """
-    invite = await CatalogEvaluationInvite.find_one({"token": token}) if token else None
+    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$ne": "everyone"}}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
     if invite.revoked_at is not None:
@@ -320,7 +321,7 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
     chats or two sets of copies; its documents are copied into the
     evaluator's own files and its chat is created after that.
     """
-    invite = await CatalogEvaluationInvite.find_one({"token": token}) if token else None
+    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$ne": "everyone"}}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
     return await _open_invite(invite, user, settings)
@@ -359,7 +360,13 @@ async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Se
 
     from app.services import organization_service
 
-    organization_ids = await _current_organization_ids(invite)
+    if invite.audience == "everyone":
+        catalog = await _home_catalog_details(invite)
+        if catalog is None:
+            raise HTTPException(status_code=409, detail="This item is no longer in the shared catalog.")
+        organization_ids, _ = catalog
+    else:
+        organization_ids = await _current_organization_ids(invite)
     if not access_control._org_scope_allows(organization_ids, await organization_service.get_user_org_ancestry(user)):
         raise HTTPException(
             status_code=403,
@@ -454,20 +461,30 @@ async def _current_organization_ids(invite: CatalogEvaluationInvite) -> list[str
     outside evaluator in only to fail mid-chat. Falls back to the invite's
     copy when the item can't be found (``item_problem`` then refuses it).
     """
-    item_id: Optional[str] = None
-    kind = "search_set" if invite.item_kind == "skill" else invite.item_kind
-    if invite.item_kind == "workflow":
-        item_id = invite.item_ref
-    elif invite.item_kind in ("search_set", "skill"):
-        ss = await SearchSet.find_one({"uuid": invite.item_ref})
-        item_id = str(ss.id) if ss is not None else None
-    else:
-        kb = await KnowledgeBase.find_one({"uuid": invite.item_ref})
-        item_id = str(kb.id) if kb is not None else None
+    item_id = await _catalog_item_id(invite)
     if item_id is None:
         return list(invite.organization_ids)
-    meta = await VerifiedItemMetadata.find_one({"item_kind": kind, "item_id": item_id})
+    meta = await _catalog_metadata(invite, item_id)
     return list((meta.organization_ids if meta else None) or [])
+
+
+def _catalog_kind(invite: CatalogEvaluationInvite) -> str:
+    return "search_set" if invite.item_kind == "skill" else invite.item_kind
+
+
+async def _catalog_item_id(invite: CatalogEvaluationInvite) -> Optional[PydanticObjectId]:
+    if invite.item_kind == "workflow":
+        return PydanticObjectId(invite.item_ref) if PydanticObjectId.is_valid(invite.item_ref) else None
+    item = (
+        await SearchSet.find_one({"uuid": invite.item_ref})
+        if invite.item_kind in ("search_set", "skill")
+        else await KnowledgeBase.find_one({"uuid": invite.item_ref})
+    )
+    return item.id if item is not None else None
+
+
+async def _catalog_metadata(invite: CatalogEvaluationInvite, item_id: PydanticObjectId) -> Optional[VerifiedItemMetadata]:
+    return await VerifiedItemMetadata.find_one({"item_kind": _catalog_kind(invite), "item_id": str(item_id)})
 
 
 async def _undo_open(evaluation: CatalogEvaluation, copies: list[str], settings: Settings) -> None:
@@ -762,7 +779,7 @@ def serialize_invite(invite: CatalogEvaluationInvite, evaluations: list[CatalogE
         "status": _invite_status(invite, evaluations),
         "evaluations": [serialize_evaluation(e) for e in evaluations],
     }
-    if settings is not None and invite.usable():
+    if settings is not None and invite.audience == "person" and invite.usable():
         out["url"] = invite_url(invite, settings)
     return out
 
@@ -832,70 +849,74 @@ async def list_invites(user: User, settings: Settings, *, item_kind: Optional[st
 MAX_HOME_REQUESTS = 20
 
 
-async def _catalog_description(invite: CatalogEvaluationInvite) -> str:
-    """The item's catalog description, as the catalog shows it."""
-    item_id: Optional[str] = None
-    kind = "search_set" if invite.item_kind == "skill" else invite.item_kind
-    if invite.item_kind == "workflow":
-        item_id = invite.item_ref
-    elif invite.item_kind in ("search_set", "skill"):
-        ss = await SearchSet.find_one({"uuid": invite.item_ref})
-        item_id = str(ss.id) if ss is not None else None
-    else:
-        kb = await KnowledgeBase.find_one({"uuid": invite.item_ref})
-        item_id = str(kb.id) if kb is not None else None
-    if item_id is None:
-        return ""
-    meta = await VerifiedItemMetadata.find_one({"item_kind": kind, "item_id": item_id})
-    return ((meta.description if meta else None) or "").strip()
+class _HomeEvaluationState(BaseModel):
+    invite_uuid: str
+    conversation_uuid: str
+    status: str
+
+
+async def _home_catalog_details(invite: CatalogEvaluationInvite) -> Optional[tuple[list[str], str]]:
+    """Current visibility and description, if the item is still in the catalog."""
+    item_id = await _catalog_item_id(invite)
+    if item_id is None or not await LibraryItem.find_one({
+        "item_id": item_id, "kind": _catalog_kind(invite), "verified": True,
+    }):
+        return None
+    meta = await _catalog_metadata(invite, item_id)
+    if meta is None:
+        return [], ""
+    return list(meta.organization_ids or []), (meta.description or "").strip()[:400]
+
+
+def _home_request_row(
+    invite: CatalogEvaluationInvite, description: str, evaluation: Optional[_HomeEvaluationState] = None,
+) -> dict[str, Any]:
+    return {
+        "uuid": invite.uuid,
+        "item_name": invite.item_name,
+        "item_kind": invite.item_kind,
+        "item_kind_label": KIND_LABELS.get(invite.item_kind, "item"),
+        "description": description,
+        "note": invite.note,
+        "document_mode": invite.document_mode,
+        "created_at": invite.created_at,
+        "status": evaluation.status if evaluation else "not_started",
+        "conversation_uuid": evaluation.conversation_uuid if evaluation else None,
+    }
 
 
 async def requests_for_home(user: User) -> list[dict[str, Any]]:
-    """The evaluation requests this person can try, newest first, with where they are on each.
+    """Unfinished evaluations, followed by the newest requests this person can start.
 
-    Left out: requests taken down, items limited to organizations they are
-    not in, and items that can't run right now (unless they already started
-    one, so they can still get back to it).
+    The limit applies to requests the person can still start. Started evaluations
+    stay visible until submitted, even if the request is taken down.
     """
     from app.services import organization_service
 
-    invites = await CatalogEvaluationInvite.find(
-        {"audience": "everyone", "revoked_at": None},
-    ).sort("-created_at").limit(MAX_HOME_REQUESTS).to_list()
-    # A request taken down stays on Home for someone still partway through it.
-    unfinished = await CatalogEvaluation.find({"user_id": user.user_id, "status": "in_progress"}).to_list()
-    listed = {i.uuid for i in invites}
-    extra = [u for u in {e.invite_uuid for e in unfinished} if u not in listed]
-    if extra:
-        invites += await CatalogEvaluationInvite.find(
-            {"uuid": {"$in": extra}, "audience": "everyone"},
-        ).sort("-created_at").to_list()
-    if not invites:
-        return []
     mine = {
-        e.invite_uuid: e for e in await CatalogEvaluation.find(
-            {"invite_uuid": {"$in": [i.uuid for i in invites]}, "user_id": user.user_id},
-        ).to_list()
+        e.invite_uuid: e for e in await CatalogEvaluation.find({"user_id": user.user_id}).project(_HomeEvaluationState).to_list()
     }
-    ancestry = await organization_service.get_user_org_ancestry(user)
     out: list[dict[str, Any]] = []
-    for invite in invites:
-        evaluation = mine.get(invite.uuid)
-        if evaluation is None:
-            if not access_control._org_scope_allows(await _current_organization_ids(invite), ancestry):
-                continue
-            if await item_problem(invite.item_kind, invite.item_ref):
-                continue
-        out.append({
-            "uuid": invite.uuid,
-            "item_name": invite.item_name,
-            "item_kind": invite.item_kind,
-            "item_kind_label": KIND_LABELS.get(invite.item_kind, "item"),
-            "description": (await _catalog_description(invite))[:400],
-            "note": invite.note,
-            "document_mode": invite.document_mode,
-            "created_at": invite.created_at,
-            "status": evaluation.status if evaluation else "not_started",
-            "conversation_uuid": evaluation.conversation_uuid if evaluation else None,
-        })
+    unfinished = [uuid for uuid, evaluation in mine.items() if evaluation.status == "in_progress"]
+    if unfinished:
+        async for invite in CatalogEvaluationInvite.find({"uuid": {"$in": unfinished}, "audience": "everyone"}).sort("-created_at"):
+            catalog = await _home_catalog_details(invite)
+            out.append(_home_request_row(invite, catalog[1] if catalog is not None else "", mine[invite.uuid]))
+
+    ceiling = len(out) + MAX_HOME_REQUESTS
+    ancestry = await organization_service.get_user_org_ancestry(user)
+    async for invite in CatalogEvaluationInvite.find({
+        "audience": "everyone", "revoked_at": None, "uuid": {"$nin": list(mine)},
+    }).sort("-created_at"):
+        catalog = await _home_catalog_details(invite)
+        if catalog is None:
+            continue
+        organization_ids, description = catalog
+        if not access_control._org_scope_allows(organization_ids, ancestry):
+            continue
+        if await item_problem(invite.item_kind, invite.item_ref):
+            continue
+        out.append(_home_request_row(invite, description))
+        if len(out) >= ceiling:
+            break
     return out

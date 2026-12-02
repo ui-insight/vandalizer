@@ -133,6 +133,13 @@ class CatalogEvaluationInvite(Document):
             IndexModel([("token", 1)], unique=True),
             IndexModel([("uuid", 1)], unique=True),
             IndexModel([("item_kind", 1), ("item_ref", 1)]),
+            IndexModel([("audience", 1), ("revoked_at", 1), ("created_at", -1)]),
+            IndexModel(
+                [("audience", 1), ("item_kind", 1), ("item_ref", 1)],
+                name="one_active_evaluation_request_per_item",
+                unique=True,
+                partialFilterExpression={"audience": "everyone", "revoked_at": None},
+            ),
         ]
 
     def usable(self, now: Optional[datetime.datetime] = None) -> bool:
@@ -186,4 +193,5 @@ class CatalogEvaluation(Document):
             IndexModel([("uuid", 1)], unique=True),
             IndexModel([("conversation_uuid", 1)], unique=True),
             IndexModel([("invite_uuid", 1), ("user_id", 1)], unique=True),
+            IndexModel([("user_id", 1)]),
         ]

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({
   reply: vi.fn(), create: vi.fn(), createRequest: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
 }))
-vi.mock('../../api/catalogEvaluations', () => ({
+vi.mock('../../api/catalogEvaluations', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/catalogEvaluations')>(),
   createEvaluationInvite: api.create, createEvaluationRequest: api.createRequest, listEvaluationInvites: api.list,
   resendEvaluationInvite: api.resend, revokeEvaluationInvite: api.revoke,
   getEvaluationSettings: api.settings, saveEvaluationSettings: api.saveSettings, replyToEvaluator: api.reply,
@@ -89,7 +90,7 @@ describe('catalog evaluations', () => {
     render(<ItemEvaluationsDialog item={skill} onClose={vi.fn()} />)
     await screen.findByText('On Home')
     const everyone = within(screen.getByRole('region', { name: 'Ask everyone to try it' }))
-    expect(everyone.getByText('Anyone can try this item from Home.')).toBeInTheDocument()
+    expect(everyone.getByText('People with access can try this item from Home.')).toBeInTheDocument()
     expect(everyone.queryByRole('button', { name: 'Add to evaluation requests' })).not.toBeInTheDocument()
     expect(screen.getByText(/2 people tried it/)).toBeInTheDocument()
     const evaluators = within(screen.getByRole('list', { name: 'Evaluators for the Home request' }))
