@@ -222,6 +222,55 @@ async def test_an_item_limited_to_other_organizations_says_so_before_copying_any
     assert await CatalogEvaluation.find({}).count() == 0
 
 
+async def test_an_organization_limit_added_after_the_invite_is_checked_on_open(mongo_client):
+    from app.models.verification import VerifiedItemMetadata
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    assert invite.organization_ids == []
+    meta = await VerifiedItemMetadata.find_one({"item_kind": "search_set", "item_id": str(ss.id)})
+    meta.organization_ids = ["uidaho"]
+    await meta.save()
+    with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["other-u"])):
+        with pytest.raises(HTTPException) as exc:
+            await _open(invite, evaluator)
+    assert exc.value.status_code == 403
+    assert await SmartDocument.find({"user_id": "ra"}).count() == 0
+
+
+async def test_an_expired_link_still_describes_itself_so_a_started_evaluation_can_resume(mongo_client):
+    import datetime
+
+    admin, _, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    assert (await svc.public_invite_info(invite.token))["expired"] is False
+    invite.expires_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+    await invite.save()
+    info = await svc.public_invite_info(invite.token)
+    assert info["expired"] is True and info["item_name"]
+    await svc.revoke_invite(invite.uuid, admin)
+    with pytest.raises(HTTPException) as exc:
+        await svc.public_invite_info(invite.token)
+    assert exc.value.status_code == 410
+
+
+async def test_undoing_a_failed_open_removes_the_copies_search_chunks(mongo_client):
+    from unittest.mock import MagicMock
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    dm = MagicMock()
+    storage = MagicMock(delete=AsyncMock())
+    with patch("app.services.document_manager.get_document_manager", return_value=dm), \
+            patch("app.services.storage.get_storage", return_value=storage), \
+            patch("app.services.activity_service.activity_start", AsyncMock(side_effect=RuntimeError("boom"))):
+        with pytest.raises(RuntimeError):
+            await _open(invite, evaluator)
+    dm.delete_document.assert_called_once_with("ra", "copy-admin-doc-ra")
+    assert await SmartDocument.find({"user_id": "ra"}).count() == 0
+    assert await CatalogEvaluation.find({}).count() == 0
+
+
 async def test_a_document_still_being_read_is_not_packaged(mongo_client):
     admin, _, _, ss = await _setup()
     reading = SmartDocument(title="Scan.pdf", path="s", downloadpath="s", uuid="reading", user_id="admin", processing=True)

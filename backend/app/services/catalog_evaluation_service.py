@@ -269,18 +269,19 @@ async def revoke_invite(invite_uuid: str, user: User) -> CatalogEvaluationInvite
     return invite
 
 
-async def usable_invite(token: str) -> CatalogEvaluationInvite:
+async def public_invite_info(token: str) -> dict[str, Any]:
+    """What the link page shows before sign-in. No document content.
+
+    An expired link still answers, marked ``expired``: someone who already
+    started can come back and resume (``open_evaluation`` allows that), and
+    the page needs the link's details to sign them in. A link that was
+    turned off answers 410.
+    """
     invite = await CatalogEvaluationInvite.find_one({"token": token}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
-    if not invite.usable():
-        raise HTTPException(status_code=410, detail="This evaluation link has expired or was turned off.")
-    return invite
-
-
-async def public_invite_info(token: str) -> dict[str, Any]:
-    """What the link page shows before sign-in. No document content."""
-    invite = await usable_invite(token)
+    if invite.revoked_at is not None:
+        raise HTTPException(status_code=410, detail="This evaluation link was turned off.")
     inviter = await User.find_one({"user_id": invite.created_by_user_id})
     return {
         "item_name": invite.item_name,
@@ -293,6 +294,7 @@ async def public_invite_info(token: str) -> dict[str, Any]:
         "document_mode": invite.document_mode,
         "document_count": len(invite.document_uuids),
         "data_statement": await get_data_statement(),
+        "expired": not invite.usable(),
     }
 
 
@@ -320,7 +322,8 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
 
     from app.services import organization_service
 
-    if not access_control._org_scope_allows(invite.organization_ids, await organization_service.get_user_org_ancestry(user)):
+    organization_ids = await _current_organization_ids(invite)
+    if not access_control._org_scope_allows(organization_ids, await organization_service.get_user_org_ancestry(user)):
         raise HTTPException(
             status_code=403,
             detail=f'"{invite.item_name}" is only available to certain organizations, and your account isn\'t in one. '
@@ -406,7 +409,34 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
     return await _opened(evaluation, invite, created=True, copies=copies)
 
 
+async def _current_organization_ids(invite: CatalogEvaluationInvite) -> list[str]:
+    """The item's organization limits now, not as they were when invited.
+
+    An admin can limit an item after the invite went out; the run tools
+    enforce the current limits, so checking the invite's copy would let an
+    outside evaluator in only to fail mid-chat. Falls back to the invite's
+    copy when the item can't be found (``item_problem`` then refuses it).
+    """
+    item_id: Optional[str] = None
+    kind = "search_set" if invite.item_kind == "skill" else invite.item_kind
+    if invite.item_kind == "workflow":
+        item_id = invite.item_ref
+    elif invite.item_kind in ("search_set", "skill"):
+        ss = await SearchSet.find_one({"uuid": invite.item_ref})
+        item_id = str(ss.id) if ss is not None else None
+    else:
+        kb = await KnowledgeBase.find_one({"uuid": invite.item_ref})
+        item_id = str(kb.id) if kb is not None else None
+    if item_id is None:
+        return list(invite.organization_ids)
+    meta = await VerifiedItemMetadata.find_one({"item_kind": kind, "item_id": item_id})
+    return list((meta.organization_ids if meta else None) or [])
+
+
 async def _undo_open(evaluation: CatalogEvaluation, copies: list[str], settings: Settings) -> None:
+    import asyncio
+
+    from app.services.document_manager import get_document_manager
     from app.services.storage import get_storage
 
     storage = get_storage(settings)
@@ -418,6 +448,13 @@ async def _undo_open(evaluation: CatalogEvaluation, copies: list[str], settings:
                 await storage.delete(doc.path)
         except Exception:
             logger.exception("Could not remove evaluation copy %s", doc_uuid)
+        # Each copy's indexing was queued as it was made; a worker may
+        # already have indexed it. Indexing a copy whose row is gone stops
+        # on its own, so only chunks written before now are left to remove.
+        try:
+            await asyncio.to_thread(get_document_manager().delete_document, evaluation.user_id, doc_uuid)
+        except Exception:
+            logger.exception("Could not remove search chunks of evaluation copy %s", doc_uuid)
     try:
         conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
         if conversation is not None:
