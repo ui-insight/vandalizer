@@ -167,20 +167,24 @@ describe('ItemPickerModal catalog tab', () => {
 
   it.each([
     ['prompt', 'skill', ['Award summary skill']],
-    ['extraction', 'search_set', ['Award fields', 'Legacy fields']],
-  ] as const)('a %s picker asks the catalog for %s and shows only its own type', async (kind, catalogKind, shown) => {
+    ['extraction', 'extraction', ['Award fields', 'Legacy fields']],
+  ] as const)('a %s picker asks the catalog for %s and shows what it returns', async (kind, catalogKind, shown) => {
     listItems.mockReset().mockResolvedValue([])
     const { listVerifiedItems } = await import('../../api/library')
-    vi.mocked(listVerifiedItems).mockReset().mockResolvedValue({
-      items: [catalogRow('Award fields', 'extraction'), catalogRow('Legacy fields', null), catalogRow('Memo format', 'formatter'), catalogRow('Award summary skill', 'prompt')],
-      total: 4,
-    } as never)
+    // The catalog narrows search sets server-side, before its limit, so a
+    // page of 50 is 50 of the picker's own type.
+    const byKind: Record<string, ReturnType<typeof catalogRow>[]> = {
+      skill: [catalogRow('Award summary skill', 'prompt')],
+      extraction: [catalogRow('Award fields', 'extraction'), catalogRow('Legacy fields', null)],
+    }
+    vi.mocked(listVerifiedItems).mockReset().mockImplementation(async params => {
+      const items = byKind[params?.kind ?? ''] ?? []
+      return { items, total: items.length } as never
+    })
     render(<ItemPickerModal kind={kind} onSelect={vi.fn()} onClose={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: /Explore/ }))
-    await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: catalogKind })))
+    await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: catalogKind, limit: 50 })))
     for (const name of shown) expect(await screen.findByText(name)).toBeInTheDocument()
-    if (kind !== 'prompt') expect(screen.queryByText('Award summary skill')).not.toBeInTheDocument()
-    if (kind === 'extraction') expect(screen.queryByText('Memo format')).not.toBeInTheDocument()
   })
 
   it('offers no catalog tab to a formatter picker', async () => {

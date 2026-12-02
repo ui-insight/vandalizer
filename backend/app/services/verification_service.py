@@ -674,13 +674,26 @@ def _quality_sort_key(entry: _CatalogEntry) -> tuple[int, int, float]:
     return (_TIER_ORDER.get(tier, 99), 1 if score is None else 0, -(score or 0))
 
 
-# Catalog filter value for Skills. A Skill is stored as a search set with
-# set_type "prompt", so it is not a LibraryItemKind of its own.
+# Catalog filter values for Skills and extractions. Both are stored as search
+# sets (set_type "prompt" / "extraction"), so neither is a LibraryItemKind of
+# its own. Legacy sets with no set_type count as extractions.
 SKILL_KIND_FILTER = "skill"
+EXTRACTION_KIND_FILTER = "extraction"
+_SEARCH_SET_FILTERS = (SKILL_KIND_FILTER, EXTRACTION_KIND_FILTER, LibraryItemKind.SEARCH_SET.value)
 
 
 def _is_skill(search_set: SearchSet | None) -> bool:
     return search_set is not None and search_set.set_type == "prompt"
+
+
+def _search_set_matches(search_set: SearchSet | None, kind_filter: str) -> bool:
+    """Whether a search-set row belongs under a search-set catalog filter:
+    "skill" keeps Skills, "extraction" extractions, "search_set" all but Skills."""
+    if kind_filter == SKILL_KIND_FILTER:
+        return _is_skill(search_set)
+    if kind_filter == EXTRACTION_KIND_FILTER:
+        return search_set is not None and search_set.set_type in ("extraction", None)
+    return not _is_skill(search_set)
 
 
 async def list_verified_items(
@@ -708,7 +721,7 @@ async def list_verified_items(
             return {"items": [], "total": 0}
 
     query: dict = {"verified": True}
-    if kind_filter == SKILL_KIND_FILTER:
+    if kind_filter in (SKILL_KIND_FILTER, EXTRACTION_KIND_FILTER):
         query["kind"] = LibraryItemKind.SEARCH_SET.value
     elif kind_filter:
         query["kind"] = kind_filter
@@ -769,10 +782,10 @@ async def list_verified_items(
                 starter_ids.add(str(ss.id))
             if ss.user_id:
                 creator_map[(LibraryItemKind.SEARCH_SET.value, str(ss.id))] = ss.user_id
-    if kind_filter in (SKILL_KIND_FILTER, LibraryItemKind.SEARCH_SET.value):
-        # A Skill is stored as a search set, so these two filters split one kind.
-        want_skills = kind_filter == SKILL_KIND_FILTER
-        items = [i for i in items if _is_skill(ss_map.get(str(i.item_id))) == want_skills]
+    if kind_filter in _SEARCH_SET_FILTERS:
+        # Skills and extractions are stored as search sets, so these filters
+        # split one kind — here, before pagination, so a page comes back full.
+        items = [i for i in items if _search_set_matches(ss_map.get(str(i.item_id)), kind_filter)]
     if kb_ids:
         kbs = await KnowledgeBase.find({"_id": {"$in": kb_ids}}).to_list()
         for kb in kbs:

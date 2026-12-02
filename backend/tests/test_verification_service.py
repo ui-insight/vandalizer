@@ -1558,3 +1558,17 @@ def test_catalog_row_keeps_its_own_newer_result():
     assert with_measured_quality(catalog, older) is catalog
     assert with_measured_quality(catalog, None) is catalog
     assert with_measured_quality(None, older) is older
+
+
+def test_search_set_catalog_filters_split_skills_extractions_and_formatters():
+    from types import SimpleNamespace
+
+    from app.services.verification_service import _search_set_matches
+
+    sets = {t: SimpleNamespace(set_type=t) for t in ("extraction", None, "formatter", "prompt")}
+    keep = {f: [t for t, ss in sets.items() if _search_set_matches(ss, f)] for f in ("extraction", "skill", "search_set")}
+    assert keep == {
+        "extraction": ["extraction", None],
+        "skill": ["prompt"],
+        "search_set": ["extraction", None, "formatter"],
+    }
