@@ -1601,10 +1601,22 @@ def test_a_role_check_that_fails_links_nothing():
 
 def test_a_deadline_that_passes_before_the_role_check_links_nothing():
     judge = Judge(("Southern Utah", "Recipient:", "Recipient: Southern Utah University"))
+    reads = []
+
+    def clock():
+        # The scheduler reads the clock once before it sends the judge's call
+        # and once to size its wait for the answer, so time runs out from the
+        # third reading: after the answer is in, before the role check goes
+        # out. (Keyed on the judge being asked, this raced: the call runs on a
+        # worker thread, and when it began before the second reading, the
+        # wait was zero and the judge's own answer was cut off.)
+        reads.append(None)
+        return 10.0 if len(reads) > 2 else 0.0
+
     # The judge starts in time; the role check does not.
     result = trace_sources(
         {"final": {"recipient": "Southern Utah University"}}, [NOA], [], ask=judge,
-        workers=1, deadline=5.0, clock=lambda: 10.0 if judge.asked else 0.0,
+        workers=1, deadline=5.0, clock=clock,
     )
     assert judge.asked and not judge.role_asked
     assert _links(result, "final") == []
