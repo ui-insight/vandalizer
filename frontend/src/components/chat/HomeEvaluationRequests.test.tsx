@@ -1,0 +1,88 @@
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { HomeEvaluationRequest } from '../../api/catalogEvaluations'
+
+const api = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), navigate: vi.fn() }))
+vi.mock('../../api/catalogEvaluations', () => ({ listHomeEvaluationRequests: api.list, openEvaluationRequest: api.open }))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => api.navigate }))
+
+import { HomeEvaluationRequests } from './HomeEvaluationRequests'
+import { takeEvaluationKickoff } from '../../lib/evaluationKickoff'
+
+function request(overrides: Partial<HomeEvaluationRequest> = {}): HomeEvaluationRequest {
+  return {
+    uuid: 'req-1', item_name: 'NIH award fields', item_kind: 'search_set', item_kind_label: 'extraction',
+    description: 'Pulls the award number and dates from an NIH notice of award.', note: '', document_mode: 'provided',
+    created_at: '2026-12-01T00:00:00Z', status: 'not_started', conversation_uuid: null, ...overrides,
+  }
+}
+
+function renderHome(): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  render(<HomeEvaluationRequests />, { wrapper })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+it('offers each request in plain words and opens the evaluation chat on "Try it"', async () => {
+  api.list.mockResolvedValue([request({ note: 'Try it on a recent award.' })])
+  api.open.mockResolvedValue({ evaluation_uuid: 'ev-1', conversation_uuid: 'conv-1', created: true, started: false, documents: [{ uuid: 'd1', title: 'Award.pdf' }] })
+  renderHome()
+  const section = await screen.findByRole('region', { name: 'Help us test new tools' })
+  expect(within(section).getByText(/About 15 minutes, and you can stop and come back anytime/)).toBeInTheDocument()
+  expect(within(section).getByText(/Pulls the award number/)).toHaveTextContent('A sample document is ready for you.')
+  expect(within(section).getByText('“Try it on a recent award.”')).toBeInTheDocument()
+
+  fireEvent.click(within(section).getByRole('button', { name: 'Try it: NIH award fields' }))
+  await waitFor(() => expect(api.navigate).toHaveBeenCalled())
+  expect(api.open).toHaveBeenCalledWith('req-1')
+  expect(api.navigate.mock.calls[0][0].search).toMatchObject({ mode: 'chat', conversation: 'conv-1' })
+  // The chat starts itself, as it does from an emailed link.
+  expect(takeEvaluationKickoff('conv-1')?.documentUuids).toEqual(['d1'])
+})
+
+it('puts one already started first, as "Continue", without starting the chat over', async () => {
+  api.list.mockResolvedValue([request({ uuid: 'req-2', item_name: 'Budget review' }), request({ status: 'in_progress', conversation_uuid: 'conv-1' })])
+  api.open.mockResolvedValue({ evaluation_uuid: 'ev-1', conversation_uuid: 'conv-1', created: false, started: true, documents: [] })
+  renderHome()
+  const rows = await screen.findAllByRole('listitem')
+  expect(rows[0]).toHaveTextContent('You started this one. Pick up where you left off.')
+  expect(within(rows[0]).queryByRole('button', { name: /Not now/ })).not.toBeInTheDocument()
+  fireEvent.click(within(rows[0]).getByRole('button', { name: 'Continue: NIH award fields' }))
+  await waitFor(() => expect(api.navigate).toHaveBeenCalled())
+  expect(takeEvaluationKickoff('conv-1')).toBeNull()
+})
+
+it('"Not now" sets one aside for good, and the section goes away when nothing is left', async () => {
+  api.list.mockResolvedValue([request(), request({ uuid: 'req-2', item_name: 'Budget review' })])
+  renderHome()
+  fireEvent.click(await screen.findByRole('button', { name: 'Not now: NIH award fields' }))
+  expect(screen.queryByText('NIH award fields')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Show the one you set aside' })).toBeInTheDocument()
+  expect(JSON.parse(localStorage.getItem('home:evaluationRequests:hidden') || '[]')).toEqual(['req-1'])
+  fireEvent.click(screen.getByRole('button', { name: 'Not now: Budget review' }))
+  expect(screen.queryByRole('region', { name: 'Help us test new tools' })).not.toBeInTheDocument()
+})
+
+it('shows nothing when there are no requests, or only ones already submitted', async () => {
+  api.list.mockResolvedValue([request({ status: 'submitted' })])
+  renderHome()
+  await waitFor(() => expect(api.list).toHaveBeenCalled())
+  expect(screen.queryByRole('region', { name: 'Help us test new tools' })).not.toBeInTheDocument()
+})
+
+it('says so when a request can no longer be opened', async () => {
+  api.list.mockResolvedValue([request()])
+  api.open.mockRejectedValue(new Error('That evaluation request was taken down.'))
+  renderHome()
+  fireEvent.click(await screen.findByRole('button', { name: 'Try it: NIH award fields' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('taken down')
+  expect(api.navigate).not.toHaveBeenCalled()
+})

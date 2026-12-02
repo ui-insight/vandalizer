@@ -119,3 +119,8 @@
   .home-activity li > div, .home-approvals li > div, .home-sources li > span { flex: 1 1 calc(100% - 32px); }
   .chat-pane--home .chat-composer button[aria-label="Send message"] { margin-left: auto; }
 }
+/* Evaluation requests: a quiet card, so it reads as an invitation rather than a task. */
+.home-evaluation-requests { border: 1px solid #dce1e5; border-radius: 12px; padding: 16px; background: #fafbfc; }
+.home-evaluation-requests > .home-meta { margin: 0 0 4px; }
+.home-evaluation-requests li:last-child { border-bottom: none; }
+.home-request-actions { display: flex; flex-shrink: 0; gap: 12px; align-items: center; }

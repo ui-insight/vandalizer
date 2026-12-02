@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
-import { ClipboardCheck, Copy, FileText, Mail, X } from 'lucide-react'
+import { ClipboardCheck, Copy, FileText, House, Mail, X } from 'lucide-react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { usePanelEffect } from '../shared/usePanelEffect'
 import { useAdminQuery } from '../admin/shared/useAdminQuery'
@@ -7,7 +7,7 @@ import { DocumentPickerDialog } from '../shared/DocumentPickerDialog'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
 import {
-  createEvaluationInvite, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
   revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
@@ -27,11 +27,13 @@ export function evaluationTarget(item: VerifiedCatalogItem) {
 
 const STATUS_LABELS: Record<EvaluationInviteStatus, string> = {
   created: 'Not emailed', sent: 'Sent', in_progress: 'In progress', submitted: 'Submitted', expired: 'Expired', revoked: 'Turned off',
+  open: 'On Home',
 }
 const STATUS_STYLES: Record<EvaluationInviteStatus, string> = {
   created: 'bg-amber-50 text-amber-800 border-amber-200', sent: 'bg-gray-50 text-gray-700 border-gray-200',
   in_progress: 'bg-blue-50 text-blue-700 border-blue-200', submitted: 'bg-green-50 text-green-700 border-green-200',
   expired: 'bg-gray-50 text-gray-500 border-gray-200', revoked: 'bg-gray-50 text-gray-500 border-gray-200',
+  open: 'bg-blue-50 text-blue-700 border-blue-200',
 }
 
 function Modal({ label, onClose, busy = false, children, wide = false }: {
@@ -61,7 +63,12 @@ function Modal({ label, onClose, busy = false, children, wide = false }: {
   )
 }
 
-function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited: (invite: EvaluationInvite) => void }) {
+function InviteForm({ item, onInvited, audience = 'person' }: {
+  item: VerifiedCatalogItem; onInvited: (invite: EvaluationInvite) => void
+  /** 'everyone': add the item to the evaluation requests on Home instead of emailing one person. */
+  audience?: 'person' | 'everyone'
+}) {
+  const forEveryone = audience === 'everyone'
   const { toast } = useToast()
   const target = evaluationTarget(item)
   const [email, setEmail] = useState('')
@@ -78,9 +85,19 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (pending.current) return
-    if (needsDocs && docs.length === 0) { setError('Choose a document, or ask them to upload their own.'); return }
+    if (needsDocs && docs.length === 0) { setError(forEveryone ? 'Choose a document, or let people use their own.' : 'Choose a document, or ask them to upload their own.'); return }
     pending.current = true; setSending(true); setError(null)
     try {
+      if (forEveryone) {
+        const request = await createEvaluationRequest({
+          item_kind: target.inviteKind, item_id: item.item_id, note: note.trim(), document_mode: mode,
+          document_uuids: needsDocs ? docs.map(d => d.uuid) : [],
+        })
+        toast('Added to the evaluation requests. Everyone can see it on Home now.', 'success')
+        setNote(''); setDocs([])
+        onInvited(request)
+        return
+      }
       const invite = await createEvaluationInvite({
         item_kind: target.inviteKind, item_id: item.item_id, invitee_email: email.trim(), invitee_name: name.trim(),
         note: note.trim(), document_mode: mode, document_uuids: needsDocs ? docs.map(d => d.uuid) : [],
@@ -97,19 +114,19 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
   return (
     <form onSubmit={submit} className="space-y-3">
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
-      <div className="grid gap-3 sm:grid-cols-2">
+      {!forEveryone && <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm text-gray-700">Email
           <input type="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={sending} className={`${field} mt-1`} />
         </label>
         <label className="text-sm text-gray-700">Name (optional)
           <input type="text" value={name} onChange={e => setName(e.target.value)} disabled={sending} className={`${field} mt-1`} />
         </label>
-      </div>
+      </div>}
       <fieldset className="text-sm text-gray-700" disabled={sending}>
         <legend className="mb-1">Document to try it on</legend>
-        {([['upload', 'They upload their own'], ['provided', 'A document I choose'], ['synthetic', 'A synthetic document I choose']] as [EvaluationDocumentMode, string][]).map(([value, label]) => (
+        {([['upload', forEveryone ? 'People use their own' : 'They upload their own'], ['provided', 'A document I choose'], ['synthetic', 'A synthetic document I choose']] as [EvaluationDocumentMode, string][]).map(([value, label]) => (
           <label key={value} className="mr-4 inline-flex items-center gap-1.5">
-            <input type="radio" name="evaluation-document-mode" value={value} checked={mode === value} onChange={() => setMode(value)} />
+            <input type="radio" name={`evaluation-document-mode-${audience}`} value={value} checked={mode === value} onChange={() => setMode(value)} />
             {label}
           </label>
         ))}
@@ -127,15 +144,19 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
             </ul>
           )}
           <button type="button" className="mt-2 text-sm underline" onClick={() => setPicking(true)} disabled={sending}>Choose documents</button>
-          <p className="mt-2 text-xs text-gray-500">Anyone with the link can open the evaluation and read these documents. The evaluator gets their own copy.</p>
+          <p className="mt-2 text-xs text-gray-500">{forEveryone
+            ? 'Everyone who can see the request can open these documents. Each person who tries it gets their own copy.'
+            : 'Anyone with the link can open the evaluation and read these documents. The evaluator gets their own copy.'}</p>
         </div>
       )}
-      <label className="block text-sm text-gray-700">Note to them (optional)
+      <label className="block text-sm text-gray-700">{forEveryone ? 'Note shown with the request (optional)' : 'Note to them (optional)'}
         <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={2000} disabled={sending} className={`${field} mt-1 resize-none`} />
       </label>
       <div className="flex justify-end">
         <button type="submit" disabled={sending} className="inline-flex items-center gap-1.5 rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-          <Mail className="h-4 w-4" />{sending ? 'Sending...' : 'Send invite'}
+          {forEveryone
+            ? <><House className="h-4 w-4" />{sending ? 'Adding...' : 'Add to evaluation requests'}</>
+            : <><Mail className="h-4 w-4" />{sending ? 'Sending...' : 'Send invite'}</>}
         </button>
       </div>
       {picking && (
@@ -226,7 +247,11 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
   }
   const act = async (invite: EvaluationInvite, action: 'resend' | 'revoke') => {
     if (busy) return
-    if (action === 'revoke' && !await confirm({
+    const isRequest = invite.audience === 'everyone'
+    if (action === 'revoke' && !await confirm(isRequest ? {
+      title: 'Take this request off Home?', message: <>Nobody new will be able to start it. People partway through can still finish, and reports already submitted are kept.</>,
+      confirmLabel: 'Take off Home', destructive: true,
+    } : {
       title: 'Turn off this link?', message: <>Nobody will be able to start or resume this evaluation from it. Reports already submitted are kept.</>,
       confirmLabel: 'Turn off', destructive: true,
     })) return
@@ -249,17 +274,20 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
     <ul className="divide-y divide-gray-100">
       {invites.map(invite => {
         const usable = invite.status !== 'expired' && invite.status !== 'revoked'
+        const isRequest = invite.audience === 'everyone'
         return (
           <li key={invite.uuid} className="py-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className={`rounded border px-1.5 py-0.5 text-xs ${STATUS_STYLES[invite.status]}`}>{STATUS_LABELS[invite.status]}</span>
               {showItem && <span className="text-sm font-medium text-gray-900">{invite.item_name}</span>}
-              <span className="text-sm text-gray-700">{invite.invitee_name || invite.invitee_email}</span>
+              <span className="text-sm text-gray-700">{isRequest
+                ? `Evaluation request on Home · ${invite.evaluations.length === 1 ? '1 person' : `${invite.evaluations.length} people`} tried it`
+                : invite.invitee_name || invite.invitee_email}</span>
               <span className="text-xs text-gray-500">{new Date(invite.created_at).toLocaleDateString()}</span>
               <span className="ml-auto flex items-center gap-2 text-xs">
-                {invite.url && <button type="button" className="inline-flex items-center gap-1 underline" onClick={() => copyLink(invite)}><Copy className="h-3 w-3" />Copy link</button>}
-                {usable && invite.evaluations.length === 0 && <button type="button" disabled={busy !== null} className="underline" onClick={() => act(invite, 'resend')}>Resend</button>}
-                {usable && <button type="button" disabled={busy !== null} className="text-red-700 underline" onClick={() => act(invite, 'revoke')}>Turn off</button>}
+                {invite.url && !isRequest && <button type="button" className="inline-flex items-center gap-1 underline" onClick={() => copyLink(invite)}><Copy className="h-3 w-3" />Copy link</button>}
+                {usable && !isRequest && invite.evaluations.length === 0 && <button type="button" disabled={busy !== null} className="underline" onClick={() => act(invite, 'resend')}>Resend</button>}
+                {usable && <button type="button" disabled={busy !== null} className="text-red-700 underline" onClick={() => act(invite, 'revoke')}>{isRequest ? 'Take off Home' : 'Turn off'}</button>}
               </span>
             </div>
             {invite.email_error && <p className="mt-1 text-xs text-amber-700">{invite.email_error}</p>}
@@ -271,7 +299,7 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
                 <button type="button" aria-expanded={open === evaluation.uuid} className="flex w-full flex-wrap items-center gap-2 text-left text-sm"
                   onClick={() => setOpen(prev => prev === evaluation.uuid ? null : evaluation.uuid)}>
                   <span className="font-medium">{evaluation.evaluator_name || evaluation.evaluator_email}</span>
-                  {evaluation.evaluator_email && evaluation.evaluator_email.toLowerCase() !== invite.invitee_email.toLowerCase() && (
+                  {!isRequest && evaluation.evaluator_email && evaluation.evaluator_email.toLowerCase() !== invite.invitee_email.toLowerCase() && (
                     <span className="text-xs text-amber-700">(not the invitee: the link was forwarded)</span>
                   )}
                   <span className="text-xs text-gray-500">{evaluation.status === 'submitted' ? `Submitted ${new Date(evaluation.submitted_at!).toLocaleDateString()}` : 'In progress'}</span>
@@ -295,14 +323,35 @@ export function ItemEvaluationsDialog({ item, onClose }: { item: VerifiedCatalog
   const target = evaluationTarget(item)
   const request = useCallback(() => listEvaluationInvites({ item_kind: target.evaluationKind, item_ref: target.ref }), [target.evaluationKind, target.ref])
   const { data, error, loading, load } = useAdminQuery(request)
+  const activeRequest = (data ?? []).find(invite => invite.audience === 'everyone' && invite.status === 'open')
   return (
     <Modal label={`Evaluate ${item.display_name || item.name}`} onClose={onClose} wide>
-      <h4 className="mb-2 text-sm font-semibold text-gray-900">Invite someone to try it</h4>
+      <section aria-label="Ask everyone to try it">
+      <h4 className="mb-2 text-sm font-semibold text-gray-900">Ask everyone to try it</h4>
+      {activeRequest ? (
+        <p className="mb-6 text-sm text-gray-700">
+          This is on the evaluation requests on everyone&apos;s Home
+          {' '}({activeRequest.evaluations.length === 1 ? '1 person has' : `${activeRequest.evaluations.length} people have`} tried it).
+          {' '}You can take it off Home from the list below.
+        </p>
+      ) : (
+        <div className="mb-6">
+          <p className="mb-3 text-xs text-gray-600">
+            Adds this item to the evaluation requests on Home, where anyone can choose to try it. The assistant runs it
+            on the document, asks how well it worked, and files their report here. Nobody is emailed.
+          </p>
+          <InviteForm item={item} audience="everyone" onInvited={() => load()} />
+        </div>
+      )}
+      </section>
+      <section aria-label="Invite someone by email">
+      <h4 className="mb-2 text-sm font-semibold text-gray-900">Invite someone by email</h4>
       <p className="mb-3 text-xs text-gray-600">
         They get an email with a link. The assistant runs this item on the document, interviews them about how well it worked,
         and files a report here once they approve it. People without an account can create one from the link.
       </p>
       <InviteForm item={item} onInvited={() => load()} />
+      </section>
       <h4 className="mb-1 mt-6 text-sm font-semibold text-gray-900">Evaluations of this item</h4>
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-4 text-sm text-gray-500">Loading...</p>

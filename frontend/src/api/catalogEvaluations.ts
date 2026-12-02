@@ -64,7 +64,9 @@ export interface CatalogEvaluation {
   report: EvaluationReport
 }
 
-export type EvaluationInviteStatus = 'created' | 'sent' | 'in_progress' | 'submitted' | 'expired' | 'revoked'
+export type EvaluationInviteStatus = 'created' | 'sent' | 'in_progress' | 'submitted' | 'expired' | 'revoked' | 'open'
+/** 'person': emailed to one address. 'everyone': an evaluation request on everyone's Home. */
+export type EvaluationAudience = 'person' | 'everyone'
 
 export interface EvaluationInvite {
   uuid: string
@@ -74,6 +76,7 @@ export interface EvaluationInvite {
   item_version: string | null
   document_mode: EvaluationDocumentMode
   document_count: number
+  audience: EvaluationAudience
   invitee_email: string
   invitee_name: string
   note: string
@@ -147,4 +150,39 @@ export function replyToEvaluator(evaluationUuid: string, text: string) {
 
 export function revokeEvaluationInvite(inviteUuid: string) {
   return apiFetch<EvaluationInvite>(`/api/catalog-evaluations/invites/${encodeURIComponent(inviteUuid)}/revoke`, { method: 'POST' })
+}
+
+/** A catalog item offered on Home for anyone to try and give feedback on. */
+export interface HomeEvaluationRequest {
+  uuid: string
+  item_name: string
+  item_kind: EvaluationItemKind
+  item_kind_label: string
+  description: string
+  note: string
+  document_mode: EvaluationDocumentMode
+  created_at: string
+  /** Where the signed-in person is on it. */
+  status: 'not_started' | 'in_progress' | 'submitted'
+  conversation_uuid: string | null
+}
+
+export interface CreateEvaluationRequestBody {
+  item_kind: 'workflow' | 'search_set' | 'knowledge_base'
+  item_id: string
+  note?: string
+  document_mode: EvaluationDocumentMode
+  document_uuids?: string[]
+}
+
+export function createEvaluationRequest(body: CreateEvaluationRequestBody) {
+  return apiFetch<EvaluationInvite>('/api/catalog-evaluations/requests', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function listHomeEvaluationRequests() {
+  return apiFetch<HomeEvaluationRequest[]>('/api/catalog-evaluations/requests/home')
+}
+
+export function openEvaluationRequest(requestUuid: string) {
+  return apiFetch<OpenedEvaluation>(`/api/catalog-evaluations/requests/${encodeURIComponent(requestUuid)}/open`, { method: 'POST', timeoutMs: 120_000 })
 }
