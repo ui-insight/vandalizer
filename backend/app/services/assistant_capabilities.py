@@ -50,10 +50,12 @@ ALWAYS_ON: tuple[Capability, ...] = (
     Capability(
         "guidance", "Plans, help and certification",
         "Keeps a checklist for multi-step requests, answers how-to questions about the app, and runs the "
-        "certification course. The course's exercises also need “Extractions and compliance checks” and “Workflows” turned on.",
+        "certification course and catalog evaluations. The course's exercises also need “Extractions and compliance checks” and “Workflows” turned on.",
         ("update_plan", "get_app_help", "get_certification_progress", "get_certification_module",
          "get_certification_lesson", "save_certification_position", "provision_certification_lab",
-         "check_certification_module", "complete_certification_module", "submit_certification_assessment"),
+         "check_certification_module", "complete_certification_module", "submit_certification_assessment",
+         # Only offered in a chat opened from a catalog evaluation invite.
+         "get_catalog_evaluation", "save_evaluation_progress", "submit_catalog_evaluation"),
     ),
 )
 
@@ -173,9 +175,19 @@ def tool_is_off(tool_name: str, off: frozenset[str] | None) -> bool:
     return any(capability in off for capability in needed)
 
 
+_EVALUATION_TOOLS = frozenset({
+    "get_catalog_evaluation", "save_evaluation_progress", "submit_catalog_evaluation",
+})
+
+
 async def gate(context: RunContext[Any], tool_def: ToolDefinition) -> ToolDefinition | None:
     """Withhold a tool whose capability is off for this request."""
     if tool_is_off(tool_def.name, getattr(context.deps, "capabilities_off", None)):
+        return None
+    # Evaluation tools exist only in a chat opened from an evaluation invite.
+    if tool_def.name in _EVALUATION_TOOLS and not getattr(
+        getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None,
+    ):
         return None
     # The browser tools need the extension on the chat page this turn.
     if _CAPABILITY_OF.get(tool_def.name) == "browser" and not getattr(context.deps, "browser_available", False):

@@ -674,6 +674,15 @@ def _quality_sort_key(entry: _CatalogEntry) -> tuple[int, int, float]:
     return (_TIER_ORDER.get(tier, 99), 1 if score is None else 0, -(score or 0))
 
 
+# Catalog filter value for Skills. A Skill is stored as a search set with
+# set_type "prompt", so it is not a LibraryItemKind of its own.
+SKILL_KIND_FILTER = "skill"
+
+
+def _is_skill(search_set: SearchSet | None) -> bool:
+    return search_set is not None and search_set.set_type == "prompt"
+
+
 async def list_verified_items(
     kind_filter: str | None = None,
     search: str | None = None,
@@ -699,7 +708,9 @@ async def list_verified_items(
             return {"items": [], "total": 0}
 
     query: dict = {"verified": True}
-    if kind_filter:
+    if kind_filter == SKILL_KIND_FILTER:
+        query["kind"] = LibraryItemKind.SEARCH_SET.value
+    elif kind_filter:
         query["kind"] = kind_filter
     if tag:
         query["tags"] = tag
@@ -758,6 +769,10 @@ async def list_verified_items(
                 starter_ids.add(str(ss.id))
             if ss.user_id:
                 creator_map[(LibraryItemKind.SEARCH_SET.value, str(ss.id))] = ss.user_id
+    if kind_filter in (SKILL_KIND_FILTER, LibraryItemKind.SEARCH_SET.value):
+        # A Skill is stored as a search set, so these two filters split one kind.
+        want_skills = kind_filter == SKILL_KIND_FILTER
+        items = [i for i in items if _is_skill(ss_map.get(str(i.item_id))) == want_skills]
     if kb_ids:
         kbs = await KnowledgeBase.find({"_id": {"$in": kb_ids}}).to_list()
         for kb in kbs:

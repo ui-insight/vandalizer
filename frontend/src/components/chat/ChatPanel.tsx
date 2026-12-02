@@ -471,7 +471,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
 
   const pendingHandled = useRef<PendingChatMessage | null>(null)
   useEffect(() => {
-    if (pendingMessage && pendingMessage !== pendingHandled.current && (!projectSkillBlocked || !!pendingMessage.skillUuid) && !isStreaming && !isLoadingHistory && !isSelectingSkill) {
+    // A message bound to a conversation waits until that conversation is the
+    // loaded one (its activity id arrives with its history).
+    const boundReady = !pendingMessage?.conversationUuid || (pendingMessage.conversationUuid === conversationUuid && !!activityId)
+    if (pendingMessage && pendingMessage !== pendingHandled.current && boundReady && (!projectSkillBlocked || !!pendingMessage.skillUuid) && !isStreaming && !isLoadingHistory && !isSelectingSkill) {
       pendingHandled.current = pendingMessage
       const docs = pendingMessage.documentUuids ?? selectedDocUuids
       const folders = pendingMessage.folderUuids ?? selectedFolderUuids
@@ -495,7 +498,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       }
       onPendingMessageConsumed?.()
     }
-  }, [pendingMessage, projectSkillBlocked, isStreaming, isLoadingHistory, isSelectingSkill, focusChat, send, selectSkill, onPendingMessageConsumed, selectedDocUuids, selectedFolderUuids, selectedModel, activeKBs, activeProjectUuid, applyDraftAttach])
+  }, [pendingMessage, projectSkillBlocked, isStreaming, isLoadingHistory, isSelectingSkill, focusChat, send, selectSkill, onPendingMessageConsumed, selectedDocUuids, selectedFolderUuids, selectedModel, activeKBs, activeProjectUuid, applyDraftAttach, conversationUuid, activityId])
 
   const hasDocContext = fileAttachments.length > 0 || urlAttachments.length > 0 || selectedDocUuids.length > 0 || selectedFolderUuids.length > 0
 

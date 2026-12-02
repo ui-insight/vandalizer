@@ -534,7 +534,21 @@ async def duplicate_document(doc_uuid: str, settings: Settings, *, user: User) -
     while _copy_title(doc.title, n, doc.extension) in taken:
         n += 1
     title = _copy_title(doc.title, n, doc.extension)
+    return await copy_document_into(doc, settings, user=user, team_id=team_id, folder=target_folder, title=title)
 
+
+async def copy_document_into(
+    doc: SmartDocument, settings: Settings, *, user: User,
+    team_id: str | None, folder: str, title: str,
+) -> dict:
+    """Make ``user`` an independent copy of ``doc`` in ``folder``; the caller authorizes.
+
+    The copy gets its own stored file and carries the original's extracted
+    text, so it is not read again; it then runs the steps an upload runs after
+    reading (folder watch automations, search indexing). Raises ValueError when
+    the original's file can't be read, and DuplicateNotQueuedError when its
+    processing could not be queued (nothing is left behind).
+    """
     from app.services.storage import get_storage
 
     storage = get_storage(settings)
@@ -560,7 +574,7 @@ async def duplicate_document(doc_uuid: str, settings: Settings, *, user: User) -
         uuid=uid,
         user_id=user.user_id,
         team_id=team_id,
-        folder=target_folder,
+        folder=folder,
         raw_text=doc.raw_text,
         text_markers=list(doc.text_markers or []),
         token_count=doc.token_count,

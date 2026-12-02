@@ -109,13 +109,18 @@ export function ItemPickerModal({ kind, onSelect, onClose, currentId, inline }: 
 
         if (scope === 'explore') {
           // Use the verified catalog API
-          const filterKind = kind === 'workflow' ? 'workflow' : 'search_set'
+          // The catalog lists Skills apart from other search sets; formatters
+          // share 'search_set' with extractions, so they're filtered out here.
+          const filterKind = kind === 'workflow' ? 'workflow' : kind === 'prompt' ? 'skill' : 'search_set'
           const data = await listVerifiedItems({
             kind: filterKind,
             search: debouncedSearch || undefined,
             limit: 50,
           })
-          result = data.items.map(item => ({
+          const catalogItems = kind === 'extraction'
+            ? data.items.filter(item => item.set_type === 'extraction' || item.set_type == null)
+            : data.items
+          result = catalogItems.map(item => ({
             // source_uuid has the correct ID for navigation: uuid for search sets, _id for workflows
             id: item.source_uuid || item.item_id,
             name: item.display_name || item.name,
@@ -189,12 +194,12 @@ export function ItemPickerModal({ kind, onSelect, onClose, currentId, inline }: 
     : kind === 'formatter' ? 'formatters'
     : 'extractions'
 
-  // The verified catalog has no set_type, so it can't distinguish prompts /
-  // formatters from extractions — only offer Explore for the kinds it serves.
+  // The catalog lists Skills under their own filter; formatters have none,
+  // so a formatter picker doesn't offer Explore.
   const SCOPE_TABS: { value: ScopeTab; label: string; icon: typeof Workflow }[] = [
     { value: 'mine', label: 'Mine', icon: FileText },
     { value: 'team', label: 'Team', icon: Users },
-    ...(kind === 'prompt' || kind === 'formatter'
+    ...(kind === 'formatter'
       ? []
       : [{ value: 'explore' as const, label: 'Explore', icon: Compass }]),
   ]

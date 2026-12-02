@@ -19,7 +19,7 @@ from app.routers import artifacts, page_templates
 from app.rate_limit import limiter
 from app.routers import award_snapshots, page_feedback
 from app.routers import assistant
-from app.routers import activity, admin, audit, auth, automations, browser_automation, certification, chat, config, contact, credentials, demo, documents, extractions, feedback, feedback_admin, feedback_prompt, files, folders, graph_webhooks, knowledge, library, mgmt, notifications, obligations, office, optimizer_inbox, organizations, projects, reviews, spaces, support, teams, telemetry, verification, verification_sessions, workflows
+from app.routers import activity, admin, audit, auth, automations, browser_automation, catalog_evaluations, certification, chat, config, contact, credentials, demo, documents, extractions, feedback, feedback_admin, feedback_prompt, files, folders, graph_webhooks, knowledge, library, mgmt, notifications, obligations, office, optimizer_inbox, organizations, projects, reviews, spaces, support, teams, telemetry, verification, verification_sessions, workflows
 
 
 @lru_cache
@@ -267,6 +267,7 @@ app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 app.include_router(feedback_admin.router, prefix="/api/feedback/admin", tags=["feedback-admin"])
 app.include_router(verification.router, prefix="/api/verification", tags=["verification"])
 app.include_router(verification_sessions.router, prefix="/api/verification-sessions", tags=["verification-sessions"])
+app.include_router(catalog_evaluations.router, prefix="/api/catalog-evaluations", tags=["catalog-evaluations"])
 app.include_router(office.router, prefix="/api/office", tags=["office"])
 app.include_router(automations.router, prefix="/api/automations", tags=["automations"])
 app.include_router(credentials.router, prefix="/api/credentials", tags=["credentials"])
