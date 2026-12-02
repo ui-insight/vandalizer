@@ -697,3 +697,16 @@ def test_the_index_cache_drops_the_least_recently_used_base(monkeypatch):
     kr._touch("a")  # queried again: now the most recent
     kr._remember("c", c)
     assert list(kr._INDEXES) == ["a", "c"]
+
+
+def test_evicting_a_base_keeps_a_lock_another_thread_holds(monkeypatch):
+    monkeypatch.setattr(kr, "MAX_CACHED_INDEXES", 1)
+    monkeypatch.setattr(kr, "_INDEXES", kr.OrderedDict())
+    held, idle = kr.threading.Lock(), kr.threading.Lock()
+    monkeypatch.setattr(kr, "_INDEX_LOCKS", {"a": held, "b": idle})
+    kr._remember("a", object())
+    with held:  # another thread is rebuilding "a"
+        kr._remember("b", object())
+        assert kr._INDEX_LOCKS.get("a") is held
+    kr._remember("c", object())  # "b" evicted while its lock is free
+    assert "b" not in kr._INDEX_LOCKS
