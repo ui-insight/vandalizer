@@ -49,7 +49,7 @@ def test_every_shipped_skill_seed_is_installable():
 
 
 def _installed(text, *, owner=None):
-    item = SimpleNamespace(searchphrase=text, save=AsyncMock())
+    item = SimpleNamespace(searchphrase=text, save=AsyncMock(), delete=AsyncMock())
     return SimpleNamespace(user_id=owner), item
 
 
@@ -85,3 +85,33 @@ async def test_nothing_changes_without_superseded_hashes():
     ss, item = _installed(OLD)
     assert await _patch(ss, item, meta={}) == 0
     item.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_duplicated_instructions_item_left_by_an_old_seeder_is_removed():
+    ss, old = _installed(OLD)
+    _, appended = _installed(NEW)
+    assert await seed_catalog._patch_superseded_skill(ss, _skill_seed(NEW), META, [old, appended]) == 1
+    old.delete.assert_awaited_once()
+    appended.delete.assert_not_awaited()
+    assert appended.searchphrase == NEW
+
+
+@pytest.mark.asyncio
+async def test_two_superseded_items_become_one_current_one():
+    ss, first = _installed(OLD)
+    _, second = _installed(OLD)
+    assert await seed_catalog._patch_superseded_skill(ss, _skill_seed(NEW), META, [first, second]) == 2
+    assert first.searchphrase == NEW
+    first.save.assert_awaited_once()
+    second.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_skill_with_edited_text_beside_a_superseded_item_is_left_alone():
+    ss, edited = _installed(OLD + " Use our local terms.")
+    _, old = _installed(OLD)
+    assert await seed_catalog._patch_superseded_skill(ss, _skill_seed(NEW), META, [edited, old]) == 0
+    old.save.assert_not_awaited()
+    old.delete.assert_not_awaited()
+    edited.delete.assert_not_awaited()
