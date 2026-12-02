@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ClipboardCheck } from 'lucide-react'
+import { BookOpen, FileSearch, Workflow } from 'lucide-react'
 import { listHomeEvaluationRequests, openEvaluationRequest, type HomeEvaluationRequest } from '../../api/catalogEvaluations'
 import { parkEvaluationKickoff } from '../../lib/evaluationKickoff'
 
 const HIDDEN_KEY = 'home:evaluationRequests:hidden'
 const SHOWN = 3
+const ITEM_ICONS = { workflow: Workflow, search_set: FileSearch, skill: FileSearch, knowledge_base: BookOpen }
 
 function readHidden(): string[] {
   try {
@@ -79,29 +80,39 @@ export function HomeEvaluationRequests({ disabled }: { disabled?: boolean }) {
 
   const row = (request: HomeEvaluationRequest) => {
     const started = request.status === 'in_progress'
+    const ItemIcon = ITEM_ICONS[request.item_kind]
     return (
       <li key={request.uuid}>
-        <ClipboardCheck size={18} aria-hidden="true" />
-        <div>
+        <span className="home-request-icon"><ItemIcon size={18} aria-hidden="true" /></span>
+        <div className="home-request-copy">
           <strong>{request.item_name}</strong>
-          <p>
-            {started ? 'You started this one. Pick up where you left off.' : request.description || `A ${request.item_kind_label} to try.`}
-            {!started && (request.document_mode === 'upload' ? ' You’ll try it on one of your own documents.' : ' A sample document is ready for you.')}
-          </p>
-          {request.note && !started && <p className="home-meta">“{request.note}”</p>}
+          {started ? (
+            <p className="home-request-progress">In progress <span>· Pick up where you left off.</span></p>
+          ) : (
+            <>
+              <p>{request.description || `A ${request.item_kind_label} to try.`}</p>
+              <p className="home-request-document">{request.document_mode === 'upload' ? 'Uses your document' : 'Sample document ready'}</p>
+              {request.note && (
+                <figure className="home-request-note">
+                  <figcaption>Note from the catalog team</figcaption>
+                  <blockquote>“{request.note}”</blockquote>
+                </figure>
+              )}
+            </>
+          )}
         </div>
-        <span className="home-request-actions">
+        <div className="home-request-actions">
           {!started && (
-            <button type="button" className="home-text-action" disabled={disabled || opening !== null} onClick={() => hide(request.uuid)}
+            <button type="button" className="home-text-action home-request-dismiss" disabled={disabled || opening !== null} onClick={() => hide(request.uuid)}
               aria-label={`Not now: ${request.item_name}`}>
               Not now
             </button>
           )}
-          <button type="button" className="home-text-action" disabled={disabled || opening !== null} onClick={() => start(request)}
+          <button type="button" className="home-text-action home-request-start" disabled={disabled || opening !== null} onClick={() => start(request)}
             aria-label={`${started ? 'Continue' : 'Try it'}: ${request.item_name}`}>
             {opening === request.uuid ? 'Opening…' : started ? 'Continue' : 'Try it'}
           </button>
-        </span>
+        </div>
       </li>
     )
   }
@@ -110,10 +121,9 @@ export function HomeEvaluationRequests({ disabled }: { disabled?: boolean }) {
     <section className="home-activity home-evaluation-requests" aria-label="Help us test new tools">
       <h3>Help us test new tools</h3>
       <p className="home-meta">
-        We’re trying out new tools for research administration and would value your take. Pick one that fits work you do,
-        and the assistant will walk you through it and ask a few quick questions about how it went. About 15 minutes,
-        and you can stop and come back anytime.
+        Pick a tool that fits your work. The assistant will walk you through it and ask a few quick questions about how it went.
       </p>
+      <p className="home-meta home-request-time">About 15 minutes, and you can stop and come back anytime.</p>
       {error && <p role="alert" className="home-meta">{error}</p>}
       <ul>{visible.slice(0, SHOWN).map(row)}</ul>
       {visible.length > SHOWN && (

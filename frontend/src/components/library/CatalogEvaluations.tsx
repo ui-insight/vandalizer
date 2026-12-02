@@ -36,6 +36,8 @@ const STATUS_STYLES: Record<EvaluationInviteStatus, string> = {
   open: 'bg-blue-50 text-blue-700 border-blue-200',
 }
 
+const AUDIENCE_CARD = 'flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white'
+
 function Modal({ label, onClose, busy = false, children, wide = false }: {
   label: string; onClose: () => void; busy?: boolean; children: React.ReactNode; wide?: boolean
 }) {
@@ -110,29 +112,30 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
     } finally { pending.current = false; setSending(false) }
   }
 
-  const field = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-gray-400'
+  const field = 'w-full min-w-0 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-slate-600'
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="flex flex-1 flex-col gap-3 p-4">
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
-      {!forEveryone && <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm text-gray-700">Email
-          <input type="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={sending} className={`${field} mt-1`} />
+      {!forEveryone && <div className="grid gap-2 min-[400px]:grid-cols-[3fr_2fr]">
+        <label className="min-w-0 text-sm text-gray-700">Email
+          <input type="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={sending} className={`${field} mt-1 block`} />
         </label>
-        <label className="text-sm text-gray-700">Name (optional)
-          <input type="text" value={name} onChange={e => setName(e.target.value)} disabled={sending} className={`${field} mt-1`} />
+        <label className="min-w-0 text-sm text-gray-700">Name (optional)
+          <input type="text" value={name} onChange={e => setName(e.target.value)} disabled={sending} className={`${field} mt-1 block`} />
         </label>
       </div>}
       <fieldset className="text-sm text-gray-700" disabled={sending}>
-        <legend className="mb-1">Document to try it on</legend>
+        <legend className="mb-1 font-medium text-gray-900">Document to try it on</legend>
         {([['upload', forEveryone ? 'People use their own' : 'They upload their own'], ['provided', 'A document I choose'], ['synthetic', 'A synthetic document I choose']] as [EvaluationDocumentMode, string][]).map(([value, label]) => (
-          <label key={value} className="mr-4 inline-flex items-center gap-1.5">
-            <input type="radio" name={`evaluation-document-mode-${audience}`} value={value} checked={mode === value} onChange={() => setMode(value)} />
+          <label key={value} className="flex items-start gap-2 py-0.5">
+            <input type="radio" name={`evaluation-document-mode-${audience}`} value={value} checked={mode === value} onChange={() => setMode(value)}
+              className="mt-0.5 shrink-0 accent-slate-700" />
             {label}
           </label>
         ))}
       </fieldset>
       {needsDocs && (
-        <div className="rounded border border-gray-200 p-3 text-sm">
+        <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm">
           {docs.length === 0 ? <p className="text-gray-500">No document chosen.</p> : (
             <ul className="space-y-1">
               {docs.map(d => (
@@ -150,13 +153,12 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
         </div>
       )}
       <label className="block text-sm text-gray-700">{forEveryone ? 'Note shown with the request (optional)' : 'Note to them (optional)'}
-        <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={2000} disabled={sending} className={`${field} mt-1 resize-none`} />
+        <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={2000} disabled={sending} className={`${field} mt-1 block resize-none`} />
       </label>
-      <div className="flex justify-end">
-        <button type="submit" disabled={sending} className="inline-flex items-center gap-1.5 rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-          {forEveryone
-            ? <><House className="h-4 w-4" />{sending ? 'Adding...' : 'Add to evaluation requests'}</>
-            : <><Mail className="h-4 w-4" />{sending ? 'Sending...' : 'Send invite'}</>}
+      <div className="mt-auto">
+        <button type="submit" disabled={sending}
+          className="rounded-md bg-gray-900 px-3 py-2 text-left text-sm font-medium text-white enabled:hover:bg-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600 disabled:opacity-50">
+          {sending ? (forEveryone ? 'Adding...' : 'Sending...') : (forEveryone ? 'Add to evaluation requests' : 'Send invite')}
         </button>
       </div>
       {picking && (
@@ -275,42 +277,75 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
       {invites.map(invite => {
         const usable = invite.status !== 'expired' && invite.status !== 'revoked'
         const isRequest = invite.audience === 'everyone'
+        const status = <span className={`rounded border px-1.5 py-0.5 text-xs ${STATUS_STYLES[invite.status]}`}>{STATUS_LABELS[invite.status]}</span>
+        const created = new Date(invite.created_at).toLocaleDateString()
         return (
           <li key={invite.uuid} className="py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded border px-1.5 py-0.5 text-xs ${STATUS_STYLES[invite.status]}`}>{STATUS_LABELS[invite.status]}</span>
-              {showItem && <span className="text-sm font-medium text-gray-900">{invite.item_name}</span>}
-              <span className="text-sm text-gray-700">{isRequest
-                ? `Evaluation request on Home · ${invite.evaluations.length === 1 ? '1 person' : `${invite.evaluations.length} people`} tried it`
-                : invite.invitee_name || invite.invitee_email}</span>
-              <span className="text-xs text-gray-500">{new Date(invite.created_at).toLocaleDateString()}</span>
-              <span className="ml-auto flex items-center gap-2 text-xs">
-                {invite.url && !isRequest && <button type="button" className="inline-flex items-center gap-1 underline" onClick={() => copyLink(invite)}><Copy className="h-3 w-3" />Copy link</button>}
-                {usable && !isRequest && invite.evaluations.length === 0 && <button type="button" disabled={busy !== null} className="underline" onClick={() => act(invite, 'resend')}>Resend</button>}
-                {usable && <button type="button" disabled={busy !== null} className="text-red-700 underline" onClick={() => act(invite, 'revoke')}>{isRequest ? 'Take off Home' : 'Turn off'}</button>}
-              </span>
-            </div>
-            {invite.email_error && <p className="mt-1 text-xs text-amber-700">{invite.email_error}</p>}
-            {invite.organization_limited && invite.evaluations.length === 0 && (
-              <p className="mt-1 text-xs text-amber-700">This item is limited to certain organizations; someone outside them can&apos;t open the evaluation.</p>
-            )}
-            {invite.evaluations.map(evaluation => (
-              <div key={evaluation.uuid} className="mt-2 rounded border border-gray-200 p-3">
-                <button type="button" aria-expanded={open === evaluation.uuid} className="flex w-full flex-wrap items-center gap-2 text-left text-sm"
-                  onClick={() => setOpen(prev => prev === evaluation.uuid ? null : evaluation.uuid)}>
-                  <span className="font-medium">{evaluation.evaluator_name || evaluation.evaluator_email}</span>
-                  {!isRequest && evaluation.evaluator_email && evaluation.evaluator_email.toLowerCase() !== invite.invitee_email.toLowerCase() && (
-                    <span className="text-xs text-amber-700">(not the invitee: the link was forwarded)</span>
+            <div className={isRequest ? 'rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4' : undefined}>
+              {isRequest ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex w-full min-w-0 items-start gap-3 sm:w-auto sm:flex-1">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-slate-600">
+                      <House className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 wrap-anywhere">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm font-semibold text-gray-900">{showItem ? invite.item_name : 'Evaluation request'}</span>
+                        <span className="text-xs font-medium text-slate-600">{STATUS_LABELS[invite.status]}</span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {invite.evaluations.length === 1 ? '1 person' : `${invite.evaluations.length} people`} tried it · {created}
+                      </p>
+                    </div>
+                  </div>
+                  {usable && (
+                    <button type="button" disabled={busy !== null} onClick={() => act(invite, 'revoke')}
+                      className="ml-12 shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 enabled:hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600 disabled:opacity-50 sm:ml-0">
+                      Take off Home
+                    </button>
                   )}
-                  <span className="text-xs text-gray-500">{evaluation.status === 'submitted' ? `Submitted ${new Date(evaluation.submitted_at!).toLocaleDateString()}` : 'In progress'}</span>
-                  {evaluation.report.verdict && <span className="text-xs">{VERDICT_LABELS[evaluation.report.verdict]}</span>}
-                  {evaluation.used_own_documents && <span className="text-xs text-gray-500">· also tried their own document</span>}
-                  {evaluation.item_problem && <span className="text-xs text-amber-700">· item didn't run</span>}
-                  <span className="ml-auto text-xs underline">{open === evaluation.uuid ? 'Hide report' : 'Show report'}</span>
-                </button>
-                {open === evaluation.uuid && <div className="mt-3"><EvaluationReportView evaluation={evaluation} onChanged={onChanged} /></div>}
-              </div>
-            ))}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {status}
+                  {showItem && <span className="text-sm font-medium text-gray-900">{invite.item_name}</span>}
+                  <span className="text-sm text-gray-700">{invite.invitee_name || invite.invitee_email}</span>
+                  <span className="text-xs text-gray-500">{created}</span>
+                  <span className="ml-auto flex items-center gap-2 text-xs">
+                    {invite.url && <button type="button" className="inline-flex items-center gap-1 underline" onClick={() => copyLink(invite)}><Copy className="h-3 w-3" />Copy link</button>}
+                    {usable && invite.evaluations.length === 0 && <button type="button" disabled={busy !== null} className="underline" onClick={() => act(invite, 'resend')}>Resend</button>}
+                    {usable && <button type="button" disabled={busy !== null} className="text-red-700 underline" onClick={() => act(invite, 'revoke')}>Turn off</button>}
+                  </span>
+                </div>
+              )}
+              {invite.email_error && <p className="mt-1 text-xs text-amber-700">{invite.email_error}</p>}
+              {invite.organization_limited && invite.evaluations.length === 0 && (
+                <p className="mt-1 text-xs text-amber-700">This item is limited to certain organizations; someone outside them can&apos;t open the evaluation.</p>
+              )}
+              {invite.evaluations.length > 0 && (
+                <ul aria-label={isRequest ? 'Evaluators for the Home request' : undefined}
+                  className={isRequest ? 'mt-3 divide-y divide-slate-200 rounded-md border border-slate-200 bg-white' : undefined}>
+                  {invite.evaluations.map(evaluation => (
+                    <li key={evaluation.uuid} className={isRequest ? 'p-3' : 'mt-2 rounded border border-gray-200 p-3'}>
+                      <button type="button" aria-expanded={open === evaluation.uuid}
+                        className="flex w-full flex-wrap items-center gap-2 rounded-sm text-left text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600"
+                        onClick={() => setOpen(prev => prev === evaluation.uuid ? null : evaluation.uuid)}>
+                        <span className="font-medium">{evaluation.evaluator_name || evaluation.evaluator_email}</span>
+                        {!isRequest && evaluation.evaluator_email && evaluation.evaluator_email.toLowerCase() !== invite.invitee_email.toLowerCase() && (
+                          <span className="text-xs text-amber-700">(not the invitee: the link was forwarded)</span>
+                        )}
+                        <span className="text-xs text-gray-500">{evaluation.status === 'submitted' ? `Submitted ${new Date(evaluation.submitted_at!).toLocaleDateString()}` : 'In progress'}</span>
+                        {evaluation.report.verdict && <span className="text-xs">{VERDICT_LABELS[evaluation.report.verdict]}</span>}
+                        {evaluation.used_own_documents && <span className="text-xs text-gray-500">· also tried their own document</span>}
+                        {evaluation.item_problem && <span className="text-xs text-amber-700">· item didn't run</span>}
+                        <span className="ml-auto text-xs underline">{open === evaluation.uuid ? 'Hide report' : 'Show report'}</span>
+                      </button>
+                      {open === evaluation.uuid && <div className="mt-3"><EvaluationReportView evaluation={evaluation} onChanged={onChanged} /></div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </li>
         )
       })}
@@ -318,44 +353,55 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
   )
 }
 
-/** Per catalog item: invite someone, and see what earlier evaluators said. */
+/** Invite evaluators and see their reports for a catalog item. */
 export function ItemEvaluationsDialog({ item, onClose }: { item: VerifiedCatalogItem; onClose: () => void }) {
   const target = evaluationTarget(item)
   const request = useCallback(() => listEvaluationInvites({ item_kind: target.evaluationKind, item_ref: target.ref }), [target.evaluationKind, target.ref])
   const { data, error, loading, load } = useAdminQuery(request)
   const activeRequest = (data ?? []).find(invite => invite.audience === 'everyone' && invite.status === 'open')
-  return (
-    <Modal label={`Evaluate ${item.display_name || item.name}`} onClose={onClose} wide>
-      <section aria-label="Ask everyone to try it">
-      <h4 className="mb-2 text-sm font-semibold text-gray-900">Ask everyone to try it</h4>
-      {activeRequest ? (
-        <p className="mb-6 text-sm text-gray-700">
-          This is on the evaluation requests on everyone&apos;s Home
-          {' '}({activeRequest.evaluations.length === 1 ? '1 person has' : `${activeRequest.evaluations.length} people have`} tried it).
-          {' '}You can take it off Home from the list below.
-        </p>
-      ) : (
-        <div className="mb-6">
-          <p className="mb-3 text-xs text-gray-600">
-            Adds this item to the evaluation requests on Home, where anyone can choose to try it. The assistant runs it
-            on the document, asks how well it worked, and files their report here. Nobody is emailed.
-          </p>
-          <InviteForm item={item} audience="everyone" onInvited={() => load()} />
-        </div>
-      )}
-      </section>
-      <section aria-label="Invite someone by email">
-      <h4 className="mb-2 text-sm font-semibold text-gray-900">Invite someone by email</h4>
-      <p className="mb-3 text-xs text-gray-600">
-        They get an email with a link. The assistant runs this item on the document, interviews them about how well it worked,
-        and files a report here once they approve it. People without an account can create one from the link.
-      </p>
+  const byEmail = (
+    <section key="email" aria-label="Invite someone by email" className={AUDIENCE_CARD}>
+      <div className="rounded-t-lg border-b border-gray-200 bg-gray-50 p-4">
+        <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+          <Mail className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
+          Invite someone by email
+        </h4>
+        <p className="mt-1 text-sm text-gray-600">Send one person a link. They can create an account from it.</p>
+      </div>
       <InviteForm item={item} onInvited={() => load()} />
-      </section>
-      <h4 className="mb-1 mt-6 text-sm font-semibold text-gray-900">Evaluations of this item</h4>
+    </section>
+  )
+  const evaluations = (
+    <section key="evaluations" className={activeRequest ? undefined : 'mt-2 border-t border-gray-200 pt-4 sm:col-span-2'} aria-label="Evaluations of this item">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h4 className="text-sm font-semibold text-gray-900">Evaluations of this item</h4>
+        {activeRequest && <section aria-label="Ask everyone to try it" className="text-xs text-slate-600">
+          Anyone can try this item from Home.
+        </section>}
+      </div>
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-4 text-sm text-gray-500">Loading...</p>
           : <EvaluationInviteList invites={data ?? []} onChanged={load} />}
+    </section>
+  )
+  return (
+    <Modal label={`Evaluate ${item.display_name || item.name}`} onClose={onClose} wide>
+      <p className="mb-4 max-w-prose text-sm text-gray-600">
+        The assistant runs the tool on a document, asks how well it worked, and files a report here after the evaluator approves it.
+      </p>
+      <div className={activeRequest ? 'grid gap-4' : 'grid gap-3 sm:grid-cols-2'}>
+        {!activeRequest && <section aria-label="Ask everyone to try it" className={AUDIENCE_CARD}>
+          <div className="rounded-t-lg border-b border-gray-200 bg-gray-50 p-4">
+            <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+              <House className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
+              Ask everyone to try it
+            </h4>
+            <p className="mt-1 text-sm text-gray-600">Post this item on Home so anyone can choose to try it.</p>
+          </div>
+          <InviteForm item={item} audience="everyone" onInvited={() => load()} />
+        </section>}
+        {activeRequest ? [evaluations, byEmail] : [byEmail, evaluations]}
+      </div>
     </Modal>
   )
 }

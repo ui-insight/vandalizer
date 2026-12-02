@@ -37,7 +37,8 @@ it('offers each request in plain words and opens the evaluation chat on "Try it"
   renderHome()
   const section = await screen.findByRole('region', { name: 'Help us test new tools' })
   expect(within(section).getByText(/About 15 minutes, and you can stop and come back anytime/)).toBeInTheDocument()
-  expect(within(section).getByText(/Pulls the award number/)).toHaveTextContent('A sample document is ready for you.')
+  expect(within(section).getByText(/Pulls the award number/)).toBeInTheDocument()
+  expect(within(section).getByText('Sample document ready')).toBeInTheDocument()
   expect(within(section).getByText('“Try it on a recent award.”')).toBeInTheDocument()
 
   fireEvent.click(within(section).getByRole('button', { name: 'Try it: NIH award fields' }))
@@ -53,7 +54,7 @@ it('puts one already started first, as "Continue", without starting the chat ove
   api.open.mockResolvedValue({ evaluation_uuid: 'ev-1', conversation_uuid: 'conv-1', created: false, started: true, documents: [] })
   renderHome()
   const rows = await screen.findAllByRole('listitem')
-  expect(rows[0]).toHaveTextContent('You started this one. Pick up where you left off.')
+  expect(rows[0]).toHaveTextContent('In progress · Pick up where you left off.')
   expect(within(rows[0]).queryByRole('button', { name: /Not now/ })).not.toBeInTheDocument()
   fireEvent.click(within(rows[0]).getByRole('button', { name: 'Continue: NIH award fields' }))
   await waitFor(() => expect(api.navigate).toHaveBeenCalled())
