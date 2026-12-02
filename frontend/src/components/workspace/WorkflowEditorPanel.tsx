@@ -36,7 +36,7 @@ import {
   proposeTestCases, synthesizeTestCase, acceptTestCases,
   getExpectedOutputs, deleteExpectedOutput,
   exportWorkflowUrl, importIntoWorkflow, getWorkflowHistory, duplicateWorkflow,
-  improvePrompt,
+  improvePrompt, suggestKbQueries,
 } from '../../api/workflows'
 import { RunHistoryTab } from './RunHistoryTab'
 import { WorkflowVersionsTab } from './WorkflowVersionsTab'
@@ -44,7 +44,7 @@ import { useOnWorkflowEdited } from '../../lib/workflowEdits'
 import { StalePlanBanner } from './StalePlanBanner'
 import { WorkflowAutovalidatePanel } from './WorkflowAutovalidatePanel'
 import { isTaskDraft, newTaskDraft, saveTaskEdit, type TaskEdit } from './taskDraft'
-import type { ValidationCheck, ValidationCheckDefinition, ValidationInputDefinition, QualityHistoryRun, BatchStatus, WorkflowQualityStatus, PromptImprovement } from '../../api/workflows'
+import type { ValidationCheck, ValidationCheckDefinition, ValidationInputDefinition, QualityHistoryRun, BatchStatus, WorkflowQualityStatus, PromptImprovement, KbQuerySuggestion } from '../../api/workflows'
 import { ItemPickerModal } from './ItemPickerModal'
 import { getFeatureFlags, getModels } from '../../api/config'
 import { searchDocuments, pollStatus as pollDocumentStatus } from '../../api/documents'
@@ -65,12 +65,16 @@ import { ApiError } from '../../api/client'
 import { MAX_NAME_LENGTH, normalizeName } from '../../utils/nameValidation'
 import { computeReorderedIds } from '../../utils/reorder'
 import { formatPageLocator } from '../../utils/pageLocator'
-import type { Workflow, WorkflowStep, WorkflowTask, WorkflowStatus, WorkflowCitation, ModelInfo, SearchSetItem } from '../../types/workflow'
+import type { Workflow, WorkflowStep, WorkflowTask, WorkflowStatus, WorkflowCitation, ModelInfo, SearchSetItem, KbGroundingConfig, WorkflowSourcing } from '../../types/workflow'
 import { describeUnfinishedSteps, findUnfinishedSteps, promptTaskIsEmpty } from './workflowStepIssues'
 import { DocumentPickerDialog } from '../shared/DocumentPickerDialog'
 import { CollapsibleSection } from '../shared/CollapsibleSection'
 import { FixedDocumentsZone, stripFixedDocumentFlags, type FixedDocument } from './FixedDocumentsZone'
 import { StepInputSources } from './StepInputSources'
+import { CitedMarkdown, citationLocator, useCitationPopover } from './CitedMarkdown'
+import { DocumentCitationChip, citationFromFieldSource, citationFromFillReport } from './DocumentCitation'
+import { SourcedJson, structuredLeafSpan, textLeafSpan, useSourcing } from './Sourcing'
+import { fieldSupportState, type ExtractionFieldSource } from '../../api/extractions'
 import {
   DEFAULT_STEP_INPUT, deriveStepInput, INPUT_SOURCE_LABELS, inputValuePatch,
   readInputValue, taskOverridesStepInput, TASK_INPUT_OVERRIDE_KEY,
@@ -102,6 +106,11 @@ import { assertedTierNote } from '../../lib/qualityLabels'
 
 type Tab = 'design' | 'input' | 'validate' | 'advanced' | 'versions' | 'history'
 type TaskCategory = 'all' | 'text' | 'files' | 'web' | 'output' | 'workspace'
+// Task types that can be grounded in knowledge bases (`kb_grounding`), a
+// per-task setting independent of the step's input (backend: every node that
+// builds its context through _build_combined_context or the extraction
+// engine's reference context).
+const GROUNDABLE_TASKS = ['Prompt', 'Extraction', 'Formatter', 'Format', 'ResearchNode', 'FormFiller']
 
 interface TaskTypeDef {
   name: string
@@ -292,6 +301,7 @@ export function WorkflowEditorPanel() {
   const lastRun = useLastWorkflowRun(openWorkflowId, openWorkflowShareToken ?? undefined)
   const lastRunStepsOutput = (lastRun.status?.steps_output ?? null) as Record<string, unknown> | null
   const lastRunMeta = lastRun.lastRun ? { finishedAt: lastRun.lastRun.finished_at, status: lastRun.lastRun.status } : null
+  const lastRunSourcing = lastRun.sourcing
   const runTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const descInputRef = useRef<HTMLTextAreaElement>(null)
@@ -339,6 +349,9 @@ export function WorkflowEditorPanel() {
   const effectiveRunMeta = hasLiveStepsOutput
     ? { finishedAt: null, status: runner.status?.status ?? 'running' }
     : ranThisVersion(lastRun.status) ? lastRunMeta : null
+  const effectiveSourcing = hasLiveStepsOutput
+    ? (runner.status?.sourcing ?? null)
+    : ranThisVersion(lastRun.status) ? lastRunSourcing : null
 
   // --- data fetching ---
 
@@ -1190,6 +1203,7 @@ export function WorkflowEditorPanel() {
         {activeTab === 'history' && openWorkflowId && (
           <RunHistoryTab
             fetchHistory={() => getWorkflowHistory(openWorkflowId)}
+            historyKey={openWorkflowId}
             type="workflow"
           />
         )}
@@ -1413,6 +1427,7 @@ export function WorkflowEditorPanel() {
           onCloseTaskPicker={() => setShowTaskPicker(false)}
           canManage={canManage}
           stepsOutput={effectiveStepsOutput}
+          sourcing={effectiveSourcing}
           lastRunMeta={effectiveRunMeta}
           workflowId={openWorkflowId}
           workflowInputConfig={workflow?.input_config as Record<string, unknown> | undefined}
@@ -1950,9 +1965,10 @@ function sanitizeStepName(name: string): string {
   return s || 'step'
 }
 
-function StepLastRunOutput({ step, stepsOutput, lastRunMeta }: {
+function StepLastRunOutput({ step, stepsOutput, sourcing, lastRunMeta }: {
   step: WorkflowStep
   stepsOutput?: Record<string, unknown> | null
+  sourcing?: WorkflowSourcing | null
   lastRunMeta?: { finishedAt: string | null; status: string } | null
 }) {
   const { user } = useAuth()
@@ -1960,20 +1976,27 @@ function StepLastRunOutput({ step, stepsOutput, lastRunMeta }: {
   const [expanded, setExpanded] = useState(true)
 
   // Find this step's entry: match on the original step_name stored in the
-  // payload, falling back to the sanitized key used in steps_output.
+  // payload, falling back to the sanitized key used in steps_output. The key
+  // names the step's sourcing target.
   let entry: Record<string, unknown> | null = null
+  let entryKey: string | null = null
   if (stepsOutput) {
-    for (const val of Object.values(stepsOutput)) {
+    for (const [key, val] of Object.entries(stepsOutput)) {
       if (val && typeof val === 'object' && (val as Record<string, unknown>).step_name === step.name) {
         entry = val as Record<string, unknown>
+        entryKey = key
         break
       }
     }
     if (!entry) {
       const byKey = stepsOutput[sanitizeStepName(step.name)]
-      if (byKey && typeof byKey === 'object') entry = byKey as Record<string, unknown>
+      if (byKey && typeof byKey === 'object') {
+        entry = byKey as Record<string, unknown>
+        entryKey = sanitizeStepName(step.name)
+      }
     }
   }
+  const src = useSourcing(sourcing, `step:${entryKey ?? ''}`)
 
   // The combined/aggregated value across this step's parallel tasks
   // (mirror backend _step_output_value: formatted_output || output).
@@ -1982,6 +2005,7 @@ function StepLastRunOutput({ step, stepsOutput, lastRunMeta }: {
   // see the System Config remedy for an output-cap cut-off.
   const warning = entry && typeof entry.warning === 'string' ? withAdminRemedy(entry.warning as string, isAdmin) : null
   const fillReport = entry && Array.isArray(entry.fill_report) ? (entry.fill_report as FillReportField[]) : null
+  const traced = entry ? tracedValueRows(entry.output, entry.field_sources) : []
   const hasValue = value !== undefined && value !== null && value !== ''
   const taskCount = step.tasks.length
 
@@ -2023,20 +2047,29 @@ function StepLastRunOutput({ step, stepsOutput, lastRunMeta }: {
             </div>
           )}
 
+          {hasValue && !isFileDownloadPayload(value) && src.summary}
           {hasValue ? (
             isFileDownloadPayload(value) ? (
               <FileOutputChip payload={value} />
             ) : typeof value === 'string' ? (
-              <div
+              <CitedMarkdown
+                markdown={value}
+                sources={entry && Array.isArray(entry.retrieved_sources) ? (entry.retrieved_sources as WorkflowCitation[]) : []}
                 style={{ fontSize: 'var(--workspace-font-control)', color: '#202124', lineHeight: 1.6, wordBreak: 'break-word' }}
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(value) as string) }}
+                sourcing={src.text}
+              />
+            ) : src.target?.format === 'json' ? (
+              <SourcedJson
+                value={value}
+                rows={src.target.statements}
+                sources={src.sources}
+                showUntraced={src.showUntraced}
+                onOpen={src.open}
+                leafSpan={structuredLeafSpan}
+                style={LAST_RUN_JSON_STYLE}
               />
             ) : (
-              <pre style={{
-                margin: 0, fontSize: 'var(--workspace-font-meta)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                color: '#202124', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                maxHeight: 320, overflowY: 'auto',
-              }}>
+              <pre style={LAST_RUN_JSON_STYLE}>
                 {JSON.stringify(value, null, 2)}
               </pre>
             )
@@ -2048,10 +2081,18 @@ function StepLastRunOutput({ step, stepsOutput, lastRunMeta }: {
             </div>
           )}
           {fillReport && fillReport.length > 0 && <FillReportTable fields={fillReport} />}
+          <TracedValuesTable rows={traced} />
+          {src.popover}
         </div>
       )}
     </div>
   )
+}
+
+const LAST_RUN_JSON_STYLE: CSSProperties = {
+  margin: 0, fontSize: 'var(--workspace-font-meta)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  color: '#202124', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+  maxHeight: 320, overflowY: 'auto',
 }
 
 // ---------------------------------------------------------------------------
@@ -2071,7 +2112,7 @@ function EditStepOverlay({
   onStepNameSave, onToggleOutput, onStepInputSave,
   showTaskPicker, taskPickerCategory, setTaskPickerCategory,
   onSelectTaskType, onCloseTaskPicker,
-  canManage, stepsOutput, lastRunMeta,
+  canManage, stepsOutput, sourcing, lastRunMeta,
   workflowId, workflowInputConfig, onRefreshWorkflow,
 }: {
   step: WorkflowStep
@@ -2090,6 +2131,7 @@ function EditStepOverlay({
   onCloseTaskPicker: () => void
   canManage: boolean
   stepsOutput?: Record<string, unknown> | null
+  sourcing?: WorkflowSourcing | null
   lastRunMeta?: { finishedAt: string | null; status: string } | null
   workflowId: string | null
   workflowInputConfig: Record<string, unknown> | undefined
@@ -2293,6 +2335,7 @@ function EditStepOverlay({
                         <Trash2 style={{ width: 14, height: 14 }} />
                       </button>
                     )}
+                    <KnowledgeBaseBadge count={taskKnowledgeBaseCount(task.name, task.data)} />
                   </div>
                 )
               })}
@@ -2412,7 +2455,7 @@ function EditStepOverlay({
             </label>
 
             {/* Read-only output this step produced on the most recent run */}
-            <StepLastRunOutput step={step} stepsOutput={stepsOutput} lastRunMeta={lastRunMeta} />
+            <StepLastRunOutput step={step} stepsOutput={stepsOutput} sourcing={sourcing} lastRunMeta={lastRunMeta} />
           </>
         )}
       </div>
@@ -2831,6 +2874,135 @@ export function unlinkSavedItem(
 }
 
 
+/** One knowledge base in the grounding editor: its queries are kept as the
+ *  textarea's text (one per line) until save. */
+export interface GroundingTargetDraft {
+  kb_uuid: string
+  queries: string
+}
+
+export interface GroundingDraft {
+  targets: GroundingTargetDraft[]
+  k: string
+  max_passages: string
+  min_similarity: string
+}
+
+/** Non-empty, trimmed lines of a queries textarea. */
+export function splitLines(text: string): string[] {
+  return text.split('\n').map(s => s.trim()).filter(Boolean)
+}
+
+/** Read a saved `kb_grounding` block into editor state. Reads the per-base
+ *  form (`knowledge_bases: [{kb_uuid, queries}]`), the older flat form
+ *  (`knowledge_bases: string[]` plus one shared `queries`, which every base
+ *  then gets), and a legacy single `kb_uuid` / `query`. */
+export function readGroundingDraft(raw: unknown): GroundingDraft {
+  const empty: GroundingDraft = { targets: [], k: '4', max_passages: '8', min_similarity: '0' }
+  if (!raw || typeof raw !== 'object') return empty
+  const data = raw as Record<string, unknown>
+  const lines = (value: unknown): string[] => {
+    if (Array.isArray(value)) return value.filter((s): s is string => typeof s === 'string').map(s => s.trim()).filter(Boolean)
+    return typeof value === 'string' ? splitLines(value) : []
+  }
+  const shared = lines(data.queries).length > 0 ? lines(data.queries) : lines(data.query)
+  const entries: unknown[] = Array.isArray(data.knowledge_bases)
+    ? data.knowledge_bases
+    : (typeof data.kb_uuid === 'string' && data.kb_uuid ? [data.kb_uuid] : [])
+  const targets: GroundingTargetDraft[] = []
+  for (const entry of entries) {
+    let uuid = ''
+    let queries: string[] = []
+    if (entry && typeof entry === 'object') {
+      const e = entry as Record<string, unknown>
+      uuid = typeof e.kb_uuid === 'string' ? e.kb_uuid : (typeof e.uuid === 'string' ? e.uuid : '')
+      queries = lines(e.queries).length > 0 ? lines(e.queries) : shared
+    } else if (typeof entry === 'string') {
+      uuid = entry
+      queries = shared
+    }
+    uuid = uuid.trim()
+    if (!uuid || targets.some(t => t.kb_uuid === uuid)) continue
+    targets.push({ kb_uuid: uuid, queries: queries.join('\n') })
+  }
+  const num = (value: unknown, fallback: string) =>
+    (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.trim() !== '')
+      ? String(value) : fallback
+  return {
+    targets,
+    k: num(data.k, '4'),
+    max_passages: num(data.max_passages, '8'),
+    min_similarity: num(data.min_similarity, '0'),
+  }
+}
+
+/** A Knowledge Base Query task's bases and queries (one per line): its own
+ *  lists, else the legacy single `kb_uuid` / `query`. */
+export function readKbQueryDraft(data: Record<string, unknown>): { kbs: string[]; queries: string } {
+  const kbs = Array.isArray(data.knowledge_bases)
+    ? data.knowledge_bases.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    : []
+  const queries = Array.isArray(data.queries)
+    ? data.queries.filter((s): s is string => typeof s === 'string')
+    : []
+  return {
+    kbs: kbs.length > 0 ? kbs : (typeof data.kb_uuid === 'string' && data.kb_uuid.trim() !== '' ? [data.kb_uuid] : []),
+    queries: queries.length > 0 ? queries.join('\n') : (typeof data.query === 'string' ? data.query : ''),
+  }
+}
+
+/** How many knowledge bases a saved task reads: a Knowledge Base Query's own
+ *  list (or legacy single `kb_uuid`), or a grounded task's `kb_grounding`.
+ *  Drives the step card's KB badge. */
+export function taskKnowledgeBaseCount(taskName: string, data: Record<string, unknown>): number {
+  if (taskName === 'KnowledgeBaseQuery') return readKbQueryDraft(data).kbs.length
+  if (!GROUNDABLE_TASKS.includes(taskName)) return 0
+  return readGroundingDraft(data.kb_grounding).targets.length
+}
+
+/** The step card's "n KB" badge, so a grounded task reads as one at a glance. */
+function KnowledgeBaseBadge({ count }: { count: number }) {
+  if (count <= 0) return null
+  return (
+    <span
+      title={`Reads passages from ${count} knowledge base${count === 1 ? '' : 's'}`}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 3,
+        fontSize: 10, fontWeight: 700, letterSpacing: '0.03em',
+        padding: '1px 6px', borderRadius: 4,
+        color: '#075985', backgroundColor: '#e0f2fe',
+      }}
+    >
+      <Sparkles style={{ width: 10, height: 10 }} />
+      {count} KB
+    </span>
+  )
+}
+
+/** What an import could not rebind, shown beside the picker that fixes it. */
+function ImportNote({ text }: { text: string }) {
+  return (
+    <div role="note" style={{
+      padding: '8px 12px', backgroundColor: '#fffbeb', border: '1px solid #fde68a',
+      borderRadius: 6, fontSize: 12, color: '#92400e', marginBottom: 8, lineHeight: 1.5,
+    }}>
+      {text}
+    </div>
+  )
+}
+
+/** `text` re-indented when it is a JSON object or array, else null. */
+export function prettyJson(text: string): string | null {
+  const t = text.trim()
+  if (!t.startsWith('{') && !t.startsWith('[')) return null
+  try {
+    const parsed: unknown = JSON.parse(t)
+    return parsed && typeof parsed === 'object' ? JSON.stringify(parsed, null, 2) : null
+  } catch {
+    return null
+  }
+}
+
 export function requiredFieldMessage(taskName: string, data: Record<string, unknown>): string | null {
   const text = (key: string) => (typeof data[key] === 'string' ? (data[key] as string) : '').trim()
   if (taskName === 'AddWebsite' && !text('url')) {
@@ -2944,6 +3116,9 @@ function FillReportTable({ fields }: { fields: FillReportField[] }) {
               const style = FILL_STATUS_STYLE[f.status] ?? FILL_STATUS_STYLE.missing
               const locator = formatPageLocator(f.page, f.page_approximate)
               const source = f.document_title ? (locator ? `${f.document_title} · ${locator}` : f.document_title) : ''
+              // A value found in a document opens there; one found only in
+              // the previous step's output has no document to open.
+              const cite = citationFromFillReport(f)
               const check = f.status === 'not_written' && f.reason ? `${style.label} — ${f.reason}` : style.label
               return (
                 <tr key={f.name} style={{ borderTop: '1px solid #f3f4f6', verticalAlign: 'top' }}>
@@ -2955,8 +3130,8 @@ function FillReportTable({ fields }: { fields: FillReportField[] }) {
                     {f.status === 'missing' ? <span style={{ color: '#9ca3af' }}>—</span> : fillValueText(f.value)}
                   </td>
                   {hasSource && (
-                    <td style={{ padding: "var(--workspace-space-6) var(--workspace-space-12)", color: '#374151', whiteSpace: 'nowrap' }} title={f.quote || undefined}>
-                      {source || <span style={{ color: '#9ca3af' }}>—</span>}
+                    <td style={{ padding: "var(--workspace-space-6) var(--workspace-space-12)", color: '#374151', whiteSpace: 'nowrap' }} title={cite ? undefined : f.quote || undefined}>
+                      {cite ? <DocumentCitationChip citation={cite} maxWidth={170} /> : source || <span style={{ color: '#9ca3af' }}>—</span>}
                     </td>
                   )}
                   <td style={{ padding: "var(--workspace-space-6) var(--workspace-space-12)" }}>
@@ -2966,6 +3141,103 @@ function FillReportTable({ fields }: { fields: FillReportField[] }) {
                     }}>
                       {check}
                     </span>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Extraction: where each value came from
+// ---------------------------------------------------------------------------
+
+/** One extracted value with the source the engine traced for it. */
+export interface TracedValueRow {
+  /** 1-based position of the record (entity) the value belongs to. */
+  record: number
+  field: string
+  value: unknown
+  source: ExtractionFieldSource
+}
+
+/**
+ * The traced values of a step, from its output and the `field_sources`
+ * sidecar beside it (backend ExtractionNode / MultiTaskNode): index i holds
+ * the sources for output i, and a step with one output stores it unwrapped.
+ */
+export function tracedValueRows(output: unknown, fieldSources: unknown): TracedValueRow[] {
+  if (!Array.isArray(fieldSources)) return []
+  const outputs = Array.isArray(output) ? output : [output]
+  const rows: TracedValueRow[] = []
+  fieldSources.forEach((sources, i) => {
+    if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return
+    const entity = outputs[i]
+    const record = entity && typeof entity === 'object' && !Array.isArray(entity) ? entity as Record<string, unknown> : null
+    for (const [field, source] of Object.entries(sources as Record<string, unknown>)) {
+      if (!source || typeof source !== 'object') continue
+      rows.push({ record: i + 1, field, value: record?.[field], source: source as ExtractionFieldSource })
+    }
+  })
+  return rows
+}
+
+export function tracedValuesSummary(rows: TracedValueRow[]): string {
+  const traced = rows.filter(r => citationFromFieldSource(r.source, r.value) !== null).length
+  return `${traced} of ${rows.length} value${rows.length !== 1 ? 's' : ''} traced to a passage in a document`
+}
+
+/** What a value without a chip shows instead — the extraction panel's states,
+ *  with an unmatched value presented as unconfirmed, as it is there. */
+function UntracedSource({ source }: { source: ExtractionFieldSource }) {
+  const state = fieldSupportState(source) === 'unverified'
+    ? { label: 'No source found', title: "This value couldn't be traced back to the document — double-check it before relying on it", color: '#92400e' }
+    : { label: 'Not confirmed', title: 'A passage was located, but this value could not be automatically confirmed against it', color: '#526071' }
+  return <span title={state.title} style={{ fontSize: 11, color: state.color }}>{state.label}</span>
+}
+
+/**
+ * Per-field table for an Extraction step: each value and where in the
+ * documents it came from. A value whose quoted passage was found in a
+ * document and contains it gets a chip that opens the document there.
+ */
+function TracedValuesTable({ rows }: { rows: TracedValueRow[] }) {
+  if (!rows.length) return null
+  const manyRecords = rows.some(r => r.record > 1)
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 12, color: '#526071', marginBottom: 6 }}>{tracedValuesSummary(rows)}</div>
+      <div style={{ overflowX: 'auto', border: '1px solid #e5e7eb', borderRadius: 6, backgroundColor: '#fff' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead>
+            <tr style={{ backgroundColor: '#f9fafb', color: '#526071', textAlign: 'left' }}>
+              {manyRecords && <th style={{ padding: '6px 10px', fontWeight: 600 }}>#</th>}
+              <th style={{ padding: '6px 10px', fontWeight: 600 }}>Field</th>
+              <th style={{ padding: '6px 10px', fontWeight: 600 }}>Value</th>
+              <th style={{ padding: '6px 10px', fontWeight: 600 }}>Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => {
+              const cite = citationFromFieldSource(r.source, r.value)
+              return (
+                <tr key={`${r.record}:${r.field}`} style={{ borderTop: '1px solid #f3f4f6', verticalAlign: 'top' }}>
+                  {manyRecords && <td style={{ padding: '6px 10px', color: '#526071' }}>{r.record}</td>}
+                  {/* A saved set's field can be a whole sentence ("Funding
+                      Opportunity Number / ID (e.g., …)"): it wraps, so the
+                      values keep room to read. */}
+                  <td style={{ padding: '6px 10px', color: '#111827', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', wordBreak: 'break-word', minWidth: 100, maxWidth: 220 }}>
+                    {r.field}
+                  </td>
+                  <td style={{ padding: '6px 10px', color: '#374151', wordBreak: 'break-word', minWidth: 100, maxWidth: 320 }}>
+                    {fillValueText(r.value) || <span style={{ color: '#9ca3af' }}>—</span>}
+                  </td>
+                  <td style={{ padding: '6px 10px', whiteSpace: 'nowrap' }}>
+                    {cite ? <DocumentCitationChip citation={cite} maxWidth={170} /> : <UntracedSource source={r.source} />}
                   </td>
                 </tr>
               )
@@ -3123,6 +3395,69 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
   const fixedDocUuids = fixedDocuments.map(d => d.uuid)
   const { selectedDocNames } = useWorkspace()
 
+  // Knowledge-base grounding: a property of this task, independent of the
+  // step's data sources above. Each selected base carries its own retrieval
+  // queries (one per line), persisted as `kb_grounding`.
+  const [initialGrounding] = useState(() => readGroundingDraft(task.data.kb_grounding))
+  const [groundingEnabled, setGroundingEnabled] = useState<boolean>(initialGrounding.targets.length > 0)
+  const [groundingTargets, setGroundingTargets] = useState<GroundingTargetDraft[]>(initialGrounding.targets)
+  const [groundingK, setGroundingK] = useState<string>(initialGrounding.k)
+  const [groundingMax, setGroundingMax] = useState<string>(initialGrounding.max_passages)
+  const [groundingMin, setGroundingMin] = useState<string>(initialGrounding.min_similarity)
+  const [groundingAdvanced, setGroundingAdvanced] = useState(false)
+  // Which base a Suggest request is running for, if any.
+  const [suggestingFor, setSuggestingFor] = useState<string | null>(null)
+  const [suggestQueriesError, setSuggestQueriesError] = useState<string | null>(null)
+  const [querySuggestion, setQuerySuggestion] = useState<{ kb_uuid: string; suggestion: KbQuerySuggestion } | null>(null)
+  const toggleGroundingKb = (uuid: string) => {
+    // A suggestion drafted for a base that is now unticked must not come back
+    // when it is ticked again.
+    if (querySuggestion?.kb_uuid === uuid) setQuerySuggestion(null)
+    setSuggestQueriesError(null)
+    setGroundingTargets(prev => (
+      prev.some(t => t.kb_uuid === uuid)
+        ? prev.filter(t => t.kb_uuid !== uuid)
+        : [...prev, { kb_uuid: uuid, queries: '' }]
+    ))
+  }
+  const setTargetQueries = (uuid: string, queries: string) => {
+    setGroundingTargets(prev => prev.map(t => (t.kb_uuid === uuid ? { ...t, queries } : t)))
+  }
+  const groundingConfigDraft = (): KbGroundingConfig => {
+    const k = parseInt(groundingK, 10)
+    const maxPassages = parseInt(groundingMax, 10)
+    const minSim = parseFloat(groundingMin)
+    return {
+      knowledge_bases: groundingTargets.map(t => ({ kb_uuid: t.kb_uuid, queries: splitLines(t.queries) })),
+      k: Number.isFinite(k) && k > 0 ? k : 4,
+      max_passages: Number.isFinite(maxPassages) && maxPassages > 0 ? maxPassages : 8,
+      min_similarity: Number.isFinite(minSim) && minSim > 0 ? minSim : 0,
+    }
+  }
+
+  // Knowledge Base Query task: several bases and several queries per step.
+  // `kb_uuid` / `query` stay populated with the first of each for older
+  // readers of the saved config.
+  const [kbQueryKbs, setKbQueryKbs] = useState<string[]>(() => readKbQueryDraft(task.data).kbs)
+  const [kbQueryQueries, setKbQueryQueries] = useState<string>(() => readKbQueryDraft(task.data).queries)
+  const toggleKbQueryKb = (uuid: string) => {
+    setKbQueryKbs(prev => (prev.includes(uuid) ? prev.filter(u => u !== uuid) : [...prev, uuid]))
+  }
+  const importNote = typeof task.data._import_note === 'string' ? task.data._import_note : null
+
+  // The knowledge-base fields as the editor shows them: what Save writes and
+  // what Test Step runs, so a test never uses a stale saved choice.
+  const kbDraftPatch = (): Record<string, unknown> => {
+    if (GROUNDABLE_TASKS.includes(task.name)) {
+      return { kb_grounding: groundingEnabled ? groundingConfigDraft() : undefined }
+    }
+    if (task.name === 'KnowledgeBaseQuery') {
+      const list = splitLines(kbQueryQueries)
+      return { knowledge_bases: kbQueryKbs, kb_uuid: kbQueryKbs[0] || '', queries: list, query: list[0] || '' }
+    }
+    return {}
+  }
+
   // Credentials (API Node auth_strategy picker)
   const credentialRequest = useCallback(() => task.name === 'APINode' ? listCredentials() : Promise.resolve([]), [task.name])
   const { data: credentials, error: credentialError, loading: credentialsLoading, load: reloadCredentials } = useAdminQuery(credentialRequest)
@@ -3218,8 +3553,10 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
   const LLM_TASKS = ['Extraction', 'Prompt', 'Formatter', 'DescribeImage', 'ResearchNode', 'FormFiller', 'Browser']
   const [models, setModels] = useState<ModelInfo[]>([])
 
-  // Knowledge base list for KnowledgeBaseQuery tasks
+  // Knowledge base list for KnowledgeBaseQuery and groundable tasks
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
+  // Until the list arrives, a selected base is not "missing".
+  const [knowledgeBasesLoaded, setKnowledgeBasesLoaded] = useState(false)
 
   // Test step
   const [testing, setTesting] = useState(false)
@@ -3231,10 +3568,22 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
   // Picked under "Test against"; the document the shown result came from.
   const [testDocUuid, setTestDocUuid] = useState<string | null>(null)
   const [testedDocTitle, setTestedDocTitle] = useState<string | null>(null)
+  // Passages a Knowledge Base Query or a grounded task retrieved during the
+  // test, shown as citation chips under the output.
+  const [testSources, setTestSources] = useState<WorkflowCitation[]>([])
+  // Where each value came from in the documents: a Form Filler's fill report
+  // and an Extraction's traced values, shown as in the run view.
+  const [testFillReport, setTestFillReport] = useState<FillReportField[]>([])
+  const [testTraced, setTestTraced] = useState<TracedValueRow[]>([])
+  // Where each statement of the test output came from, traced by a separate
+  // task after the test returns (target "test").
+  const [testSourcing, setTestSourcing] = useState<WorkflowSourcing | null>(null)
+  const testSrc = useSourcing(testSourcing, 'test')
   // Set by handleUpdate when a required field is blank; cleared on the next save attempt.
   const [saveError, setSaveError] = useState<string | null>(null)
   const testIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const testMsgRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const testTraceRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const color = getTaskColor(task.name)
   const taskIcon = getTaskIcon(task.name)
@@ -3258,10 +3607,11 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     return () => { cancelled = true }
   }, [task.name])
 
-  // Load knowledge bases for KnowledgeBaseQuery tasks
+  // Load knowledge bases for KnowledgeBaseQuery tasks and for any task that
+  // can be grounded in one.
   useEffect(() => {
-    if (task.name === 'KnowledgeBaseQuery') {
-      listKnowledgeBases().then(setKnowledgeBases).catch(() => {})
+    if (task.name === 'KnowledgeBaseQuery' || GROUNDABLE_TASKS.includes(task.name)) {
+      listKnowledgeBases().then(setKnowledgeBases).catch(() => {}).finally(() => setKnowledgeBasesLoaded(true))
     }
   }, [task.name])
 
@@ -3270,8 +3620,31 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     return () => {
       if (testIntervalRef.current) clearInterval(testIntervalRef.current)
       if (testMsgRef.current) clearInterval(testMsgRef.current)
+      if (testTraceRef.current) clearInterval(testTraceRef.current)
     }
   }, [])
+
+  // Poll the task tracing the test output's sources; a trace has a
+  // ten-minute budget, so give up after that.
+  const watchTestSourcing = (taskId: string) => {
+    if (testTraceRef.current) clearInterval(testTraceRef.current)
+    setTestSourcing({ status: 'running' })
+    let polls = 0
+    testTraceRef.current = setInterval(async () => {
+      const stop = (s: WorkflowSourcing) => {
+        if (testTraceRef.current) { clearInterval(testTraceRef.current); testTraceRef.current = null }
+        setTestSourcing(s)
+      }
+      if (polls++ > 220) { stop({ status: 'failed', error: 'Sources could not be traced in time.' }); return }
+      try {
+        const res = await getTestStepStatus(taskId)
+        if (res.status === 'completed' && res.result && typeof res.result === 'object') stop(res.result as WorkflowSourcing)
+        else if (res.status === 'failed' || res.status === 'error') stop({ status: 'failed', error: 'Sources could not be traced for this test.' })
+      } catch {
+        // Keep polling
+      }
+    }, 3000)
+  }
 
   // The same condition that disables Improve. Update, Test Step and Run all
   // used to ignore it, so an empty Prompt step saved without a word and then
@@ -3306,6 +3679,31 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
       setSaveError(missing)
       return
     }
+    if (groundingEnabled && GROUNDABLE_TASKS.includes(task.name)) {
+      if (groundingTargets.length === 0) {
+        setSaveError('Knowledge Bases is on but no knowledge base is selected. Pick at least one, or turn it off.')
+        return
+      }
+      const unqueried = groundingTargets.filter(t => splitLines(t.queries).length === 0)
+      if (unqueried.length > 0) {
+        const names = unqueried
+          .map(t => knowledgeBases.find(kb => kb.uuid === t.kb_uuid)?.title || t.kb_uuid)
+          .join(', ')
+        setSaveError(`Give every selected knowledge base at least one retrieval query (missing for: ${names}).`)
+        return
+      }
+    }
+    const kbQueryList = splitLines(kbQueryQueries)
+    if (task.name === 'KnowledgeBaseQuery') {
+      if (kbQueryKbs.length === 0) {
+        setSaveError('Pick at least one knowledge base for this step to search.')
+        return
+      }
+      if (kbQueryList.length === 0) {
+        setSaveError('Enter at least one retrieval query (one per line) before saving this step.')
+        return
+      }
+    }
     setSaving(true)
     try {
       // Input keys are only written here when this task overrides its step.
@@ -3313,16 +3711,65 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
       // before input moved to the step, the task's own keys are still what the
       // engine falls back to, and clearing them would silently repoint the task
       // at the previous step's output.
-      const finalData = {
+      const finalData: Record<string, unknown> = {
         ...taskData,
         [TASK_INPUT_OVERRIDE_KEY]: inputOverride ? true : undefined,
         ...(inputOverride ? inputValuePatch(overrideInput) : {}),
         ...(postProcessEnabled ? { post_process_prompt: postProcessPrompt } : { post_process_prompt: undefined }),
+        ...kbDraftPatch(),
       }
+      // Bound now — the import note asked for exactly this.
+      const bound = GROUNDABLE_TASKS.includes(task.name)
+        ? groundingEnabled && groundingTargets.length > 0
+        : task.name === 'KnowledgeBaseQuery' && kbQueryKbs.length > 0
+      if (bound) finalData._import_note = undefined
       await onSave(task.id, finalData)
     } finally {
       setSaving(false)
     }
+  }
+
+  // Draft retrieval queries for ONE knowledge base, from this task's
+  // instructions and that base's description — so Uniform Guidance and the
+  // institution's policy base each get queries in their own vocabulary.
+  const handleSuggestQueries = async (kbUuid: string) => {
+    // An Extraction task's "instructions" are the fields it extracts; a
+    // linked saved prompt keeps its body out of the task's own data.
+    const inlineKeys = Array.isArray(taskData.searchphrases)
+      ? taskData.searchphrases.filter((s): s is string => typeof s === 'string')
+      : []
+    const extractionFields = task.name === 'Extraction'
+      ? [...linkedSetItems.map(i => i.title || i.searchphrase), ...inlineKeys].join('\n')
+      : ''
+    const instruction = getTextValue('prompt') || getTextValue('format_template')
+      || getTextValue('question') || getTextValue('template') || linkedSavedBody || extractionFields
+    if (!instruction.trim()) {
+      setSuggestQueriesError(task.name === 'Extraction'
+        ? 'Choose the fields to extract first — the queries are drafted from them.'
+        : "Write this task's instructions first — the queries are drafted from them.")
+      return
+    }
+    const kb = knowledgeBases.find(k => k.uuid === kbUuid)
+    setSuggestingFor(kbUuid)
+    setSuggestQueriesError(null)
+    setQuerySuggestion(null)
+    try {
+      const result = await suggestKbQueries({
+        prompt: instruction,
+        task_name: task.name,
+        knowledge_bases: kb ? [{ title: kb.title, description: kb.description }] : [],
+      })
+      setQuerySuggestion({ kb_uuid: kbUuid, suggestion: result })
+    } catch (err) {
+      setSuggestQueriesError(err instanceof Error ? err.message : 'Failed to suggest queries')
+    } finally {
+      setSuggestingFor(null)
+    }
+  }
+
+  const acceptQuerySuggestion = () => {
+    if (querySuggestion) setTargetQueries(querySuggestion.kb_uuid, querySuggestion.suggestion.queries.join('\n'))
+    setQuerySuggestion(null)
   }
 
   const handleTestStep = async () => {
@@ -3334,6 +3781,11 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     setTestError(null)
     // Captured now, so the label stays right if the selection changes after.
     setTestedDocTitle(testUsesDocument && testInput.docUuids[0] ? testDocTitle(testInput.docUuids[0]) : null)
+    setTestSources([])
+    setTestFillReport([])
+    setTestTraced([])
+    if (testTraceRef.current) { clearInterval(testTraceRef.current); testTraceRef.current = null }
+    setTestSourcing(null)
     setTestMessage(TEST_MESSAGES[0])
 
     // Cycle messages
@@ -3344,12 +3796,15 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     }, 3000)
 
     try {
+      // Test what the editor currently shows, including unsaved grounding
+      // and Knowledge Base Query choices — the same shape handleUpdate saves.
+      const testData: Record<string, unknown> = { ...taskData, ...kbDraftPatch() }
       const { task_id } = await testStep({
         task_name: task.name,
         // The step owns the input, so the test has to be told what it is —
         // otherwise a task whose own data predates the move would be tested
         // against a source the real run no longer uses.
-        task_data: { ...taskData, ...inputValuePatch(effectiveInput) },
+        task_data: { ...testData, ...inputValuePatch(effectiveInput) },
         document_uuids: testInput.docUuids,
         // So a step set to "Use workflow default" is tested on that default.
         workflow_id: workflow?.id,
@@ -3367,6 +3822,10 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
             if (res.status === 'completed') {
               setTestResult(res.result)
               setTestWarning(res.warning || null)
+              setTestSources(Array.isArray(res.retrieved_sources) ? res.retrieved_sources : [])
+              setTestFillReport(Array.isArray(res.fill_report) ? res.fill_report as FillReportField[] : [])
+              setTestTraced(tracedValueRows(res.field_values ?? res.result, res.field_sources))
+              if (res.sourcing_task_id) watchTestSourcing(res.sourcing_task_id)
             } else {
               setTestError(res.error || 'Test failed. Please check your configuration.')
             }
@@ -4356,31 +4815,54 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
               <div>
                 <div style={{ marginBottom: 'var(--workspace-space-16)' }}>
                   <label style={{ display: 'block', fontSize: 'var(--workspace-font-control)', fontWeight: 600, color: '#374151', marginBottom: 'var(--workspace-space-6)' }}>
-                    Knowledge Base
+                    Knowledge Bases
                   </label>
-                  <div style={{ position: 'relative' }}>
-                    <select
-                      aria-label="Knowledge base"
-                      value={getTextValue('kb_uuid')}
-                      onChange={e => setTextValue('kb_uuid', e.target.value)}
-                      style={{
-                        width: '100%', padding: "var(--workspace-space-8) var(--workspace-space-12)", fontSize: 'var(--workspace-font-control)', fontFamily: 'inherit',
-                        border: "1px solid var(--workspace-border)", borderRadius: 'var(--workspace-radius-small)', backgroundColor: '#fff',
-                        color: getTextValue('kb_uuid') ? '#374151' : '#6b7280',
-                        appearance: 'none', paddingRight: 'var(--workspace-space-32)',
-                      }}
-                    >
-                      <option value="">Select a knowledge base…</option>
+                  {importNote && <ImportNote text={importNote} />}
+                  {knowledgeBasesLoaded && knowledgeBases.length === 0 && kbQueryKbs.length === 0 ? (
+                    <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#526071' }}>
+                      No knowledge bases are available to you yet. Create one under Knowledge, or adopt one from the catalog.
+                    </div>
+                  ) : (
+                    <div style={{
+                      display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 200, overflowY: 'auto',
+                      border: '1px solid var(--workspace-border)', borderRadius: 'var(--workspace-radius-small)',
+                      padding: 'var(--workspace-space-6) var(--workspace-space-12)', backgroundColor: '#fff',
+                    }}>
                       {knowledgeBases.map(kb => (
-                        <option key={kb.uuid} value={kb.uuid}>
-                          {kb.title}{kb.status !== 'ready' ? ` (${kb.status})` : ''}
-                        </option>
+                        <label key={kb.uuid} style={{
+                          display: 'flex', alignItems: 'center', gap: 'var(--workspace-space-8)', fontSize: 'var(--workspace-font-control)',
+                          color: '#374151', padding: '3px 0', cursor: 'pointer',
+                        }}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Search ${kb.title}`}
+                            checked={kbQueryKbs.includes(kb.uuid)}
+                            onChange={() => toggleKbQueryKb(kb.uuid)}
+                          />
+                          <span>{kb.title}{kb.status !== 'ready' ? ` (${kb.status})` : ''}</span>
+                        </label>
                       ))}
-                    </select>
-                    <ChevronDown style={{
-                      position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
-                      width: 14, height: 14, color: '#526071', pointerEvents: 'none',
-                    }} />
+                      {/* A selected base that was deleted or unshared has no row
+                          of its own, yet the step still searches it. */}
+                      {knowledgeBasesLoaded && kbQueryKbs.filter(u => !knowledgeBases.some(kb => kb.uuid === u)).map(uuid => (
+                        <label key={uuid} style={{
+                          display: 'flex', alignItems: 'center', gap: 'var(--workspace-space-8)', fontSize: 'var(--workspace-font-control)',
+                          color: '#b91c1c', padding: '3px 0', cursor: 'pointer',
+                        }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Stop searching an unavailable knowledge base"
+                            checked
+                            onChange={() => toggleKbQueryKb(uuid)}
+                          />
+                          <span>Unavailable knowledge base (deleted or no longer shared) — untick to remove</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#6b7280', marginTop: 'var(--workspace-space-4)' }}>
+                    Pick one or more. Each is searched with every query below; the passages are merged
+                    and labelled by knowledge base.
                   </div>
                 </div>
                 <div style={{ marginBottom: 'var(--workspace-space-16)' }}>
@@ -4400,6 +4882,7 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                     >
                       <option value="answer">Synthesized answer: LLM answers the question, with citations</option>
                       <option value="passages">Matching passages: raw retrieved chunks for the next step</option>
+                      <option value="augment">Previous output + passages: keep the prior step's output and append the passages</option>
                     </select>
                     <ChevronDown style={{
                       position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
@@ -4413,13 +4896,13 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                 </div>
                 <div style={{ marginBottom: 'var(--workspace-space-16)' }}>
                   <label style={{ display: 'block', fontSize: 'var(--workspace-font-control)', fontWeight: 600, color: '#374151', marginBottom: 'var(--workspace-space-6)' }}>
-                    {(getTextValue('mode') || 'passages') === 'answer' ? 'Question' : 'Search Query'}
+                    {(getTextValue('mode') || 'passages') === 'answer' ? 'Questions · one per line' : 'Retrieval queries · one per line'}
                   </label>
                   <textarea
                     aria-label="Search query"
-                    value={getTextValue('query')}
-                    onChange={e => setTextValue('query', e.target.value)}
-                    placeholder="e.g., What are the eligibility requirements?"
+                    value={kbQueryQueries}
+                    onChange={e => setKbQueryQueries(e.target.value)}
+                    placeholder={'cost sharing or matching requirements\nindirect cost rate limitation and waiver'}
                     rows={3}
                     style={{
                       width: '100%', padding: "var(--workspace-space-8) var(--workspace-space-12)", fontSize: 'var(--workspace-font-control)',
@@ -4427,9 +4910,11 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                       outline: 'none', resize: 'vertical', boxSizing: 'border-box', lineHeight: 1.5,
                     }}
                   />
-                  <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#526071', marginTop: 'var(--workspace-space-4)' }}>
-                    Supports {'{{ inputs.output }}'} to query with the previous step's output,
-                    e.g. look up the sponsor name an earlier step extracted.
+                  <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#6b7280', marginTop: 'var(--workspace-space-4)' }}>
+                    Short and one topic each; every line runs as its own search. Supports{' '}
+                    {'{{ inputs.output }}'} to query with the previous step's output, e.g. the sponsor
+                    name an earlier step extracted; a long rendered value is condensed before searching
+                    rather than cut off.
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 'var(--workspace-space-16)' }}>
@@ -5039,6 +5524,238 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
               )
             })()}
 
+            {/* Knowledge-base grounding — per task, independent of the step's input */}
+            {GROUNDABLE_TASKS.includes(task.name) && (
+              <div style={{
+                marginTop: 16, border: groundingEnabled ? '2px solid var(--highlight-color, #eab308)' : '1px solid #e5e7eb',
+                borderRadius: 8, padding: 12, backgroundColor: '#fff',
+              }}>
+                {/* Outside the toggle: an import that bound none of the bases
+                    leaves grounding off, and the note is what says so. */}
+                {importNote && <ImportNote text={importNote} />}
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: canManage ? 'pointer' : 'default' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Ground this task in knowledge bases"
+                    checked={groundingEnabled}
+                    disabled={!canManage}
+                    onChange={e => setGroundingEnabled(e.target.checked)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#202124', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Sparkles style={{ width: 14, height: 14, color: '#0ea5e9' }} />
+                      Knowledge Bases
+                    </div>
+                    <div style={{ fontSize: 12, color: '#526071', marginTop: 2 }}>
+                      Ground this task in policy and guidance passages retrieved for its own questions.
+                      Each base gets its own queries, so a budget task and a red-flags task in the same
+                      step read different rules. The passages sit after the step's input as reference material.
+                    </div>
+                  </div>
+                </label>
+
+                {groundingEnabled && (
+                  <div style={{ marginTop: 12 }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: '#526071', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Knowledge bases to search
+                    </div>
+                    {knowledgeBasesLoaded && knowledgeBases.length === 0 ? (
+                      <div style={{ fontSize: 12, color: '#526071', marginBottom: 8 }}>
+                        No knowledge bases are available to you yet. Create one under Knowledge, or adopt one from the catalog.
+                      </div>
+                    ) : (
+                      <div style={{
+                        display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 176, overflowY: 'auto',
+                        border: '1px solid #e5e7eb', borderRadius: 6, padding: '6px 8px',
+                      }}>
+                        {knowledgeBases.map(kb => (
+                          <label key={kb.uuid} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#374151', padding: '3px 0', cursor: canManage ? 'pointer' : 'default' }}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Search ${kb.title}`}
+                              checked={groundingTargets.some(t => t.kb_uuid === kb.uuid)}
+                              disabled={!canManage}
+                              onChange={() => toggleGroundingKb(kb.uuid)}
+                            />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {kb.title}{kb.status !== 'ready' ? ` (${kb.status})` : ''}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    {groundingTargets.map(target => {
+                      const kb = knowledgeBases.find(k => k.uuid === target.kb_uuid)
+                      // Deleted or no longer shared: it has no row in the list
+                      // above, so this card is the only place to remove it.
+                      const missing = !kb && knowledgeBasesLoaded
+                      const title = kb?.title || (missing ? 'an unavailable knowledge base' : target.kb_uuid)
+                      const busy = suggestingFor === target.kb_uuid
+                      return (
+                        <div key={target.kb_uuid} style={{
+                          marginTop: 10, border: `1px solid ${missing ? '#fca5a5' : '#e5e7eb'}`, borderRadius: 6,
+                          padding: '8px 10px', backgroundColor: missing ? '#fef2f2' : '#f9fafb',
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              Queries for {title}
+                              <span style={{ fontWeight: 400, color: '#526071' }}> · one per line</span>
+                            </div>
+                            {missing && canManage && (
+                              <button
+                                type="button"
+                                onClick={() => toggleGroundingKb(target.kb_uuid)}
+                                title="This knowledge base was deleted or is no longer shared with you; the task fails on it until it is removed."
+                                style={{
+                                  marginLeft: 'auto', flexShrink: 0, padding: '3px 8px', fontSize: 11, fontWeight: 600,
+                                  fontFamily: 'inherit', border: '1px solid #fca5a5', borderRadius: 6,
+                                  backgroundColor: '#fff', color: '#b91c1c', cursor: 'pointer',
+                                }}
+                              >
+                                Remove
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSuggestQueries(target.kb_uuid)}
+                              disabled={suggestingFor !== null || !canManage}
+                              title={`Draft up to three short queries for ${title} from this task's instructions. You can edit them before saving.`}
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
+                                padding: '3px 8px', fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
+                                border: '1px solid #d1d5db', borderRadius: 6, backgroundColor: '#fff',
+                                color: '#374151', cursor: busy ? 'wait' : 'pointer',
+                                opacity: suggestingFor !== null && !busy ? 0.6 : 1,
+                              }}
+                            >
+                              <Sparkles style={{ width: 12, height: 12 }} />
+                              {busy ? 'Suggesting…' : 'Suggest'}
+                            </button>
+                          </div>
+                          <textarea
+                            aria-label={`Retrieval queries for ${title}`}
+                            value={target.queries}
+                            disabled={!canManage}
+                            onChange={e => setTargetQueries(target.kb_uuid, e.target.value)}
+                            placeholder={'cost sharing or matching requirements\nindirect cost rate limitation and waiver'}
+                            rows={3}
+                            style={{
+                              width: '100%', padding: '8px 12px', fontSize: 12,
+                              fontFamily: 'inherit', border: '1px solid #d1d5db', borderRadius: 6,
+                              outline: 'none', resize: 'vertical', boxSizing: 'border-box', lineHeight: 1.5,
+                              backgroundColor: '#fff',
+                            }}
+                          />
+                          {querySuggestion?.kb_uuid === target.kb_uuid && (
+                            <div style={{ marginTop: 8, padding: '8px 12px', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 6 }}>
+                              <div style={{ fontSize: 12, fontWeight: 600, color: '#0369a1', marginBottom: 6 }}>Suggested queries for {title}</div>
+                              <ul style={{ margin: '0 0 8px', paddingLeft: 18, fontSize: 12, color: '#374151', lineHeight: 1.5 }}>
+                                {querySuggestion.suggestion.queries.map((q, i) => (
+                                  <li key={i}>
+                                    <span style={{ fontFamily: 'monospace' }}>{q}</span>
+                                    {querySuggestion.suggestion.rationale[i] && (
+                                      <span style={{ color: '#526071' }}> — {querySuggestion.suggestion.rationale[i]}</span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                              <div style={{ display: 'flex', gap: 8 }}>
+                                <button
+                                  type="button"
+                                  onClick={acceptQuerySuggestion}
+                                  style={{
+                                    padding: '4px 10px', fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+                                    border: 'none', borderRadius: 6, backgroundColor: '#0369a1', color: '#fff', cursor: 'pointer',
+                                  }}
+                                >
+                                  Use these
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setQuerySuggestion(null)}
+                                  style={{
+                                    padding: '4px 10px', fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+                                    border: '1px solid #d1d5db', borderRadius: 6, backgroundColor: '#fff', color: '#374151', cursor: 'pointer',
+                                  }}
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    <div style={{ fontSize: 11, color: '#526071', marginTop: 8 }}>
+                      Short and one topic each — a query that lists several topics retrieves none of them
+                      well. Supports {'{{ inputs.output }}'} to read the previous step's output.
+                    </div>
+                    {suggestQueriesError && (
+                      <div role="alert" style={{ fontSize: 12, color: '#dc2626', marginTop: 6 }}>{suggestQueriesError}</div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setGroundingAdvanced(a => !a)}
+                      aria-expanded={groundingAdvanced}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 10, padding: 0,
+                        background: 'transparent', border: 'none', cursor: 'pointer',
+                        fontSize: 12, fontWeight: 600, color: '#374151', fontFamily: 'inherit',
+                      }}
+                    >
+                      <ChevronRight
+                        size={12}
+                        style={{ transform: groundingAdvanced ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }}
+                      />
+                      Advanced
+                    </button>
+                    {groundingAdvanced && (
+                      <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Passages per base, per query</div>
+                          <input
+                            aria-label="Passages per knowledge base per query"
+                            type="number" min={1} max={20}
+                            value={groundingK}
+                            disabled={!canManage}
+                            onChange={e => setGroundingK(e.target.value)}
+                            style={{ width: 80, padding: '6px 10px', fontSize: 12, fontFamily: 'inherit', border: '1px solid #d1d5db', borderRadius: 6, outline: 'none', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Total passages</div>
+                          <input
+                            aria-label="Total passages"
+                            type="number" min={1} max={40}
+                            value={groundingMax}
+                            disabled={!canManage}
+                            onChange={e => setGroundingMax(e.target.value)}
+                            style={{ width: 80, padding: '6px 10px', fontSize: 12, fontFamily: 'inherit', border: '1px solid #d1d5db', borderRadius: 6, outline: 'none', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4 }}>Minimum relevance</div>
+                          <input
+                            aria-label="Minimum relevance for grounding"
+                            type="number" min={0} max={1} step={0.05}
+                            value={groundingMin}
+                            disabled={!canManage}
+                            onChange={e => setGroundingMin(e.target.value)}
+                            style={{ width: 80, padding: '6px 10px', fontSize: 12, fontFamily: 'inherit', border: '1px solid #d1d5db', borderRadius: 6, outline: 'none', boxSizing: 'border-box' }}
+                          />
+                          <div style={{ fontSize: 11, color: '#526071', marginTop: 4 }}>0 uses each knowledge base's tuned floor.</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Model override for LLM tasks (KB Query only calls an LLM in answer mode) */}
             {(LLM_TASKS.includes(task.name)
               || (task.name === 'KnowledgeBaseQuery' && (getTextValue('mode') || 'passages') === 'answer'))
@@ -5112,11 +5829,89 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                     <div>{withAdminRemedy(testWarning, user?.is_admin === true)}</div>
                   </div>
                 )}
+                {!summarizeFilePayload(testResult) && testSrc.summary}
                 {(() => {
                   // A file-producing step's test result is the same payload a
                   // run ends with; show the file, not its base64.
                   const file = summarizeFilePayload(testResult)
                   if (file) return <FileOutputCard summary={file} onDownload={handleDownloadTestResult} maxHeight={200} />
+                  const traced = testSrc.target
+                  if (typeof testResult === 'string' && traced?.format === 'text') {
+                    // Sources traced: underline each statement where it is
+                    // shown. A JSON reply is shown pretty-printed, so its
+                    // statements are placed by path; text by its own spans.
+                    if (prettyJson(testResult) !== null) {
+                      return (
+                        <SourcedJson
+                          value={JSON.parse(testResult.trim())}
+                          rows={traced.statements}
+                          sources={testSrc.sources}
+                          showUntraced={testSrc.showUntraced}
+                          onOpen={testSrc.open}
+                          leafSpan={textLeafSpan}
+                          style={{
+                            margin: 0, backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                            padding: 12, fontSize: 12, fontFamily: 'monospace', whiteSpace: 'pre-wrap',
+                            maxHeight: 260, overflowY: 'auto', color: '#374151', wordBreak: 'break-word',
+                          }}
+                        />
+                      )
+                    }
+                    return testSources.length > 0 ? (
+                      <CitedMarkdown
+                        markdown={testResult}
+                        sources={testSources}
+                        className="chat-markdown"
+                        style={{
+                          backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                          padding: 12, fontSize: 12, lineHeight: 1.6,
+                          maxHeight: 260, overflowY: 'auto', color: '#374151', wordBreak: 'break-word',
+                        }}
+                        sourcing={testSrc.text}
+                      />
+                    ) : (
+                      <CitedMarkdown
+                        markdown={testResult}
+                        sources={[]}
+                        format="text"
+                        style={{
+                          backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                          padding: 12, fontSize: 12, fontFamily: 'monospace', whiteSpace: 'pre-wrap',
+                          maxHeight: 200, overflowY: 'auto', color: '#374151',
+                        }}
+                        sourcing={testSrc.text}
+                      />
+                    )
+                  }
+                  if (typeof testResult === 'string' && testSources.length > 0) {
+                    // Grounded output: render it so its citations become chips
+                    // that open the passage — the point of testing the step. A
+                    // JSON fragment stays a monospace block, as it is ungrounded.
+                    const json = prettyJson(testResult)
+                    return json !== null ? (
+                      <CitedMarkdown
+                        markdown={json}
+                        sources={testSources}
+                        format="text"
+                        style={{
+                          backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                          padding: 12, fontSize: 12, fontFamily: 'monospace', whiteSpace: 'pre-wrap',
+                          maxHeight: 260, overflowY: 'auto', color: '#374151', wordBreak: 'break-word',
+                        }}
+                      />
+                    ) : (
+                      <CitedMarkdown
+                        markdown={testResult}
+                        sources={testSources}
+                        className="chat-markdown"
+                        style={{
+                          backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                          padding: 12, fontSize: 12, lineHeight: 1.6,
+                          maxHeight: 260, overflowY: 'auto', color: '#374151', wordBreak: 'break-word',
+                        }}
+                      />
+                    )
+                  }
                   return (
                     <div style={{
                       backgroundColor: '#f9fafb', border: "1px solid var(--workspace-border)", borderRadius: 'var(--workspace-radius-small)',
@@ -5127,6 +5922,10 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                     </div>
                   )
                 })()}
+                {testSrc.popover}
+                {testFillReport.length > 0 && <FillReportTable fields={testFillReport} />}
+                <TracedValuesTable rows={testTraced} />
+                {testSources.length > 0 && <WorkflowSourcesPanel sources={testSources} />}
               </div>
             )}
 
@@ -5451,6 +6250,8 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
 
   const finalOutput = status?.final_output as Record<string, unknown> | null
   const output = finalOutput?.output ?? finalOutput
+  // Where each statement of the deliverable came from, once traced.
+  const finalSourcing = useSourcing(status?.sourcing, 'final')
   // A file-producing final step (Document Renderer, Data Export, Package
   // Builder) hands back {type: "file_download", data_b64, …}. Rendered through
   // the generic path that is a JSON block of internal fields and base64 shown
@@ -5531,6 +6332,31 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
             Filled values — {step}
           </summary>
           <FillReportTable fields={fields} />
+        </details>
+      ))}
+    </div>
+  ) : null
+
+  // An Extraction step attaches steps_output[step].field_sources: the passage
+  // each value was traced to, which opens the document there.
+  const tracedValues = Object.entries((status?.steps_output ?? {}) as Record<string, unknown>)
+    .map(([step, val]) => {
+      const entry = val && typeof val === 'object' ? val as Record<string, unknown> : null
+      const rows = entry ? tracedValueRows(entry.output, entry.field_sources) : []
+      return rows.length > 0 ? { step, rows } : null
+    })
+    .filter((x): x is { step: string; rows: TracedValueRow[] } => x !== null)
+
+  const tracedValuesPanel = tracedValues.length > 0 ? (
+    <div style={{ marginTop: 12 }}>
+      {tracedValues.map(({ step, rows }) => (
+        <details key={step} open style={{
+          border: '1px solid #e5e7eb', borderRadius: 6, padding: '8px 12px', marginBottom: 8, backgroundColor: '#fff',
+        }}>
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#374151' }}>
+            Extracted values — {step}
+          </summary>
+          <TracedValuesTable rows={rows} />
         </details>
       ))}
     </div>
@@ -5753,8 +6579,25 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
               </span>
             )}
           </div>
+          {!fileSummary && finalSourcing.summary}
           {fileSummary ? (
             <FileOutputCard summary={fileSummary} downloadHref={fileDownloadHref} />
+          ) : typeof output === 'string' ? (
+            // A citation in the text becomes a chip beside the claim; clicking
+            // it shows the knowledge-base passage the claim rests on. A
+            // statement traced to a source is underlined, and opens it.
+            <CitedMarkdown
+              markdown={output}
+              sources={status?.retrieved_sources ?? []}
+              className="chat-markdown"
+              style={{
+                backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 6,
+                padding: 12, fontSize: 13, lineHeight: 1.6,
+                maxHeight: '60vh', overflowY: 'auto', overflowX: 'auto',
+                color: '#374151', wordBreak: 'break-word',
+              }}
+              sourcing={finalSourcing.text}
+            />
           ) : (
             <div
               role="region" aria-label="Workflow output" tabIndex={0}
@@ -5768,8 +6611,10 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
               dangerouslySetInnerHTML={{ __html: renderOutput(output) }}
             />
           )}
+          {finalSourcing.popover}
           {stepWarningsPanel}
           {fillReportPanel}
+          {tracedValuesPanel}
           {apiRequestPanel}
           {!otherVersion && <>
           <div style={{ marginTop: 'var(--workspace-space-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--workspace-space-8)', alignItems: 'flex-start' }}>
@@ -5899,6 +6744,9 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
 
 export function WorkflowSourcesPanel({ sources }: { sources: WorkflowCitation[] }) {
   const [expanded, setExpanded] = useState(false)
+  // Same popover the inline chips open, so the numbered chip here and the
+  // numbered citation in the text lead to the same passage.
+  const { anchor, openAt, popover } = useCitationPopover(sources)
   return (
     <div style={{ marginTop: 'var(--workspace-space-4)', borderTop: "1px solid var(--workspace-border)", paddingTop: 'var(--workspace-space-8)' }}>
       <button
@@ -5920,35 +6768,63 @@ export function WorkflowSourcesPanel({ sources }: { sources: WorkflowCitation[] 
       {expanded && (
         <div style={{ marginTop: 'var(--workspace-space-8)', display: 'flex', flexWrap: 'wrap', gap: 'var(--workspace-space-6)' }}>
           {sources.map((c, i) => {
-            const locator = formatPageLocator(c.page, c.page_approximate, c.page_end) ?? (c.sheet || null)
-            const label = locator ? `${c.document_title} · ${locator}` : c.document_title
+            const locator = citationLocator(c)
+            const base = locator ? `${c.document_title} · ${locator}` : c.document_title
+            // Several knowledge bases in one run: say which one a passage came from.
+            const label = c.kb_title ? `${base} — ${c.kb_title}` : base
             const relevance = typeof c.similarity === 'number' ? `${Math.round(c.similarity * 100)}% match` : null
-            const tooltip = [relevance, c.content_preview || null].filter(Boolean).join(' - ')
-            const chipStyle: CSSProperties = {
-              display: 'inline-flex', alignItems: 'center', gap: 'var(--workspace-space-4)',
-              padding: "var(--workspace-space-2) var(--workspace-space-8)", fontSize: 'var(--workspace-font-meta)', fontWeight: 500,
-              backgroundColor: '#f3f4f6', color: '#374151',
-              border: "1px solid var(--workspace-border)", borderRadius: 999,
-              cursor: c.url ? 'pointer' : 'help', textDecoration: 'none',
-            }
             // A web result opens its page; a knowledge-base passage has no
-            // address of its own, so it stays a labelled chip.
+            // address of its own, so its chip opens the passage instead.
             if (c.url) {
+              const tooltip = [relevance, c.content_preview || null].filter(Boolean).join(' - ')
               return (
-                <a key={`${c.url}-${i}`} href={c.url} target="_blank" rel="noopener noreferrer" title={tooltip || c.url} style={chipStyle}>
+                <a
+                  key={`${c.url}-${i}`} href={c.url} target="_blank" rel="noopener noreferrer" title={tooltip || c.url}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 'var(--workspace-space-4)',
+                    padding: "var(--workspace-space-2) var(--workspace-space-8)", fontSize: 'var(--workspace-font-meta)', fontWeight: 500,
+                    backgroundColor: '#f3f4f6', color: '#374151',
+                    border: "1px solid var(--workspace-border)", borderRadius: 999,
+                    cursor: 'pointer', textDecoration: 'none',
+                  }}
+                >
                   <Globe size={12} aria-hidden="true" />
                   {label}
                 </a>
               )
             }
+            const open = anchor?.index === i
             return (
-              <span key={`${c.chunk_id ?? c.document_id ?? i}`} title={tooltip} style={chipStyle}>
+              <button
+                type="button"
+                key={`${i}:${c.chunk_id ?? ''}`}
+                className="kb-cite-chip"
+                aria-haspopup="dialog"
+                title={[relevance, 'Click to see the passage'].filter(Boolean).join(' — ')}
+                aria-expanded={open}
+                onClick={e => openAt(i, e.currentTarget)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 'var(--workspace-space-6)',
+                  padding: '2px 8px 2px 3px', fontSize: 'var(--workspace-font-meta)', fontWeight: 500, fontFamily: 'inherit',
+                  backgroundColor: open ? '#e0f2fe' : '#f3f4f6', color: open ? '#075985' : '#374151',
+                  border: `1px solid ${open ? '#7dd3fc' : 'var(--workspace-border)'}`, borderRadius: 999,
+                  cursor: 'pointer', textAlign: 'left',
+                }}
+              >
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  minWidth: 16, height: 16, padding: '0 4px', borderRadius: 999,
+                  backgroundColor: open ? '#0369a1' : '#526071', color: '#fff', fontSize: 10, fontWeight: 700,
+                }}>
+                  {i + 1}
+                </span>
                 {label}
-              </span>
+              </button>
             )
           })}
         </div>
       )}
+      {popover}
     </div>
   )
 }

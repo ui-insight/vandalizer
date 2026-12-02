@@ -16,7 +16,7 @@ import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Iterable
-from typing import Any, Protocol
+from typing import Any, Protocol, overload
 
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
@@ -32,11 +32,25 @@ from app.services.form_fill import (  # noqa: F401  (form_value_is_missing is re
     _FORM_FREEFORM_UNFILLED_RE,
     form_value_is_missing,
 )
+from app.services.kb_grounding import (
+    cites_any,
+    GROUNDING_SECTION_LABEL,
+    GROUNDING_SOURCE,
+    GroundingConfig,
+    GroundingConfigError,
+    GroundingResult,
+    grounding_token_budget,
+    has_grounding,
+    merge_sources,
+    parse_grounding_config,
+    resolve_passage_tags,
+    retrieve_grounding,
+    unmatched_citations,
+)
 from app.services.llm_service import create_chat_agent
 from app.services.metering import current_scope, metered_step, step_models
 from app.services import workflow_workspace_steps as _ws
 from app.services.workflow_diagnostics import inline_extraction_fields
-from app.services.page_locator import annotate_chunk_pages, cited_pages, format_page_range, locator_for_meta
 
 logger = logging.getLogger(__name__)
 
@@ -368,13 +382,20 @@ def _join_doc_texts(doc_texts: list[str]) -> str:
     return "\n\n".join(f"=== Document {i} ===\n{dt}" for i, dt in enumerate(doc_texts, 1))
 
 
-def _build_combined_context(data: dict, inputs: dict, sources: list[str]) -> object:
+def _build_combined_context(
+    data: dict, inputs: dict, sources: list[str], grounding_text: str | None = None,
+) -> object:
     """Build the data payload to feed an LLM node.
 
     For a single source, returns the raw payload (str / dict / list) so the
     downstream prompt template formats it the same as before. For multiple
     sources, returns a labeled multi-section string. Empty sources are
     skipped; if all are empty, returns "".
+
+    ``grounding_text`` is the rendered knowledge-base passage block of a task
+    with ``kb_grounding`` configured; the node retrieves it first (it needs the
+    model and the rest of the context to size the block) and hands it in here
+    so it lands in its own labeled section after the step's sources.
     """
     sections: list[tuple[str, str]] = []
     raw_single = None
@@ -406,6 +427,12 @@ def _build_combined_context(data: dict, inputs: dict, sources: list[str]) -> obj
             checks = describe_rule_checks(inputs.get("rule_checks"))
             if checks:
                 sections.append((RULE_CHECKS_LABEL, checks))
+
+    if grounding_text:
+        # The task's own passages, after whatever the step handed it, so the
+        # document under review always comes first.
+        sections.append((GROUNDING_SECTION_LABEL, grounding_text))
+        raw_single = grounding_text
 
     if not sections:
         return ""
@@ -473,6 +500,178 @@ def _build_extraction_inputs(
                     meta = metas[i] if i < len(metas) else None
                     pairs.append((dt, _normalize_doc_meta(meta)))
     return pairs
+
+
+# ---------------------------------------------------------------------------
+# Knowledge-base grounding (per task; see kb_grounding.py)
+# ---------------------------------------------------------------------------
+
+def _resolve_grounding(
+    node: "Node", inputs: dict, *, base_context: object, instruction: str = "",
+) -> tuple[GroundingResult | None, str | None]:
+    """Retrieve a task's knowledge-base passages when it has grounding set.
+
+    Grounding is a property of the task (``data.kb_grounding``), read on its
+    own rather than through the step's input sources — the step's sources
+    are shared by every task in it, while the policy each task needs differs.
+
+    Returns ``(result, error)``. ``result`` is ``None`` when the task has no
+    grounding. ``error`` is set for a configuration or lookup failure — the
+    caller fails the step with it, so the failure text never flows downstream
+    as if it were retrieved content. Soft outcomes (no passages matched, a
+    query rendered empty) ride on ``result.warnings`` instead.
+
+    ``base_context`` is the task's other input, already built, so the
+    passages can be sized to what the model has room for after it.
+    """
+    data = getattr(node, "data", None) or {}
+    if not has_grounding(data.get("kb_grounding")):
+        return None, None
+    try:
+        cfg = parse_grounding_config(data.get("kb_grounding"))
+    except GroundingConfigError as e:
+        return None, str(e)
+    model = data.get("model")
+    sys_cfg = getattr(node, "_sys_cfg", None)
+    budget = grounding_token_budget(
+        model, sys_cfg, instruction or "", _stringify_context(base_context),
+    )
+    try:
+        result = retrieve_grounding(
+            cfg, inputs,
+            kb_meta=data.get("_kb_meta"),
+            model=model,
+            system_config_doc=sys_cfg,
+            usage_acc=getattr(node, "_usage_acc", None),
+            token_budget=budget,
+            progress=node.report_progress,
+        )
+    except GroundingConfigError as e:
+        return None, str(e)
+    except Exception as e:  # noqa: BLE001 — a dead vector store must fail the step, not the worker
+        logger.error("Knowledge-base grounding failed for %s: %s", node.name, e)
+        return None, f"Knowledge base lookup failed: {e}"
+    return result, None
+
+
+def _upstream_sources(inputs: dict, sources: list[str]) -> list[dict]:
+    """The passages behind the previous step's output, when this task reads
+    that output. A grounded step's citations only mean something to a task
+    that sees the cited text; a task reading documents alone never does."""
+    if "step_input" not in sources or not isinstance(inputs, dict):
+        return []
+    carried = inputs.get("retrieved_sources")
+    carried = [s for s in carried if isinstance(s, dict)] if isinstance(carried, list) else []
+    # Only text that actually cites a passage earns the "keep the citations"
+    # rule; told to keep citations that are not there, a model invents them.
+    # A section number alone ("regulation_anchor": "2 CFR 200.404") does not
+    # count — the run UI links it on its own.
+    if carried and not cites_any(_stringify_context(inputs.get("output")), carried, sections=False):
+        return []
+    return carried
+
+
+class _GroundedContext:
+    """A task's context with its knowledge-base passages appended.
+
+    The passages are shown under short tags ([KB1]…); a reply that cites one
+    by its tag has the tag turned into the passage's source line (``resolve``)
+    so the run UI can link it. Nothing is added to the task's instruction and
+    nothing is removed from its reply: an author's prompt runs exactly as
+    written, and where each statement came from is traced after the run
+    (output_sourcing.py). ``upstream`` are the passages behind cited text the
+    task reads from the previous step; they ride along on the result while
+    the output still cites them, so those citations keep resolving.
+    """
+
+    __slots__ = ("context", "grounding", "upstream")
+
+    def __init__(self, context: object, grounding: GroundingResult | None, upstream: list[dict]) -> None:
+        self.context = context
+        self.grounding = grounding
+        self.upstream = upstream
+
+    @property
+    def own(self) -> list[dict]:
+        return self.grounding.sources if self.grounding is not None else []
+
+    @overload
+    def resolve(self, text: str) -> str: ...
+    @overload
+    def resolve(self, text: None) -> None: ...
+
+    def resolve(self, text: str | None) -> str | None:
+        # A reply that is not text (None) passes through unchanged, as
+        # resolve_passage_tags leaves it.
+        if not self.own or text is None:
+            return text
+        return resolve_passage_tags(text, self.own)
+
+    def attach(self, result: dict) -> dict:
+        return _attach_grounding(result, self.grounding, upstream=self.upstream)
+
+
+def _grounded_context(
+    node: "Node", inputs: dict, sources: list[str], instruction: str,
+) -> tuple[_GroundedContext | None, str | None]:
+    """Build a task's context with its knowledge-base passages appended
+    after the step's own input, which reaches the task exactly as the
+    previous step wrote it.
+
+    Returns ``(context, error)``; on a grounding failure the caller fails the
+    step with ``error``.
+    """
+    base_context = _build_combined_context(node.data, inputs, sources)
+    grounding, error = _resolve_grounding(
+        node, inputs, base_context=base_context, instruction=instruction,
+    )
+    if error:
+        return None, error
+    context = base_context
+    if grounding is not None and grounding.text:
+        context = _build_combined_context(node.data, inputs, sources, grounding_text=grounding.text)
+    return _GroundedContext(context, grounding, _upstream_sources(inputs, sources)), None
+
+
+def _attach_grounding(
+    result: dict, grounding: GroundingResult | None, upstream: list[dict] | None = None,
+    *, own: list[dict] | None = None, notes: list[str] | None = None,
+) -> dict:
+    """Carry citations and warnings on the task result, where ``MultiTaskNode``
+    merges them into the step and the run's Sources panel.
+
+    ``upstream`` is the previous step's passages, for a task that was told to
+    keep its input's citations: when the output still cites them they ride
+    along, so those citations resolve to passages downstream too. An output
+    that cites a source no passage matches is flagged — the run UI leaves
+    such a citation unlinked, and a reader must not take it for a verified one.
+    ``own`` replaces the grounding's passages (the citation check returns
+    them with their verified excerpts); ``notes`` are further warnings.
+    """
+    output = result.get("output")
+    carried = upstream if upstream and isinstance(output, str) and cites_any(output, upstream) else None
+    if own is None:
+        own = grounding.sources if grounding is not None else None
+    sources = merge_sources(result.get("retrieved_sources"), own, carried)
+    if sources:
+        result["retrieved_sources"] = sources
+    warnings = list(grounding.warnings) if grounding is not None else []
+    warnings.extend(notes or [])
+    known = merge_sources(sources, upstream)
+    if known and isinstance(output, str):
+        bad = unmatched_citations(output, known)
+        if bad:
+            shown = "; ".join(f"[{b}]" for b in bad[:3]) + (" …" if len(bad) > 3 else "")
+            plural = "s" if len(bad) != 1 else ""
+            warnings.append(
+                f"The output cites {len(bad)} source{plural} that were not among "
+                f"the retrieved passages, so those citations are not linked: {shown}"
+            )
+    if warnings:
+        joined = " | ".join(warnings)
+        prev = result.get("warning")
+        result["warning"] = f"{joined} | {prev}" if isinstance(prev, str) and prev else joined
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -547,12 +746,18 @@ def data_extraction_model(model: str, keys: list[str], doc_texts: list[str] | No
                           field_metadata: list[dict] | None = None,
                           capture_sources: bool = False,
                           doc_metadata: list[dict] | None = None,
+                          reference_context: str | None = None,
                           require_complete: bool = False) -> dict:
     """Run extraction and return {raw, formatted}. Sync context.
 
     ``capture_sources`` attaches the verified supporting passage and page for
     each field under ``SOURCE_KEY`` on every entity, the same provenance the
     interactive extraction run produces.
+
+    ``reference_context`` is a task's knowledge-base passage block. It rides
+    beside every document in the extraction prompt as reference material and
+    is never treated as a document itself, so it produces no entity of its
+    own and no quote from it is resolved to a document page.
     """
     engine = ExtractionEngine(system_config_doc=system_config_doc)
     output = engine.extract(
@@ -563,6 +768,7 @@ def data_extraction_model(model: str, keys: list[str], doc_texts: list[str] | No
         field_metadata=field_metadata,
         capture_sources=capture_sources,
         doc_metadata=doc_metadata,
+        reference_context=reference_context,
     )
     if usage_acc:
         usage_acc.add(engine.tokens_in, engine.tokens_out)
@@ -758,7 +964,9 @@ class MultiTaskNode(Node):
             # failed KB lookup reports a warning, a blocked API call an error).
             sources = result.get("retrieved_sources")
             if isinstance(sources, list):
-                merged_sources.extend(sources)
+                # Merged, not appended: tasks that carry the same earlier
+                # passages forward would otherwise list each one twice.
+                merged_sources[:] = merge_sources(merged_sources, sources)
             # Form Filler's per-field check/source table and the values it
             # wrote: persisted under steps_output and read by the run UI.
             report = result.get("fill_report")
@@ -861,6 +1069,20 @@ class ExtractionNode(Node):
         pairs = _build_extraction_inputs(self.data, inputs, sources)
         texts = [text for text, _ in pairs]
 
+        # Knowledge-base passages the task asked for. They go to the engine as
+        # reference context beside each document — not as another text to
+        # extract from, which would yield a bogus entity per run and resolve
+        # its quotes to the wrong pages.
+        grounding, grounding_error = _resolve_grounding(
+            self, inputs,
+            base_context="\n\n".join(texts), instruction=", ".join(str(k) for k in keys),
+        )
+        if grounding_error:
+            return {
+                "output": "", "error": grounding_error,
+                "input": inputs.get("output"), "step_name": self.name,
+            }
+
         # Use `doc_texts` whenever the user picked a doc-list source or has
         # more than one text; otherwise pass a single string via `full_text`.
         # Functionally equivalent in the engine, but preserves call-shape
@@ -870,6 +1092,8 @@ class ExtractionNode(Node):
             kwargs["doc_texts"] = texts
         elif texts:
             kwargs["full_text"] = texts[0]
+        if grounding is not None and grounding.text:
+            kwargs["reference_context"] = grounding.text
 
         # Same provenance the interactive run produces: a workflow or overnight
         # automation is the least-supervised path there is, so it is the one
@@ -942,7 +1166,7 @@ class ExtractionNode(Node):
             out["field_sources"] = field_sources
         if rule_checks:
             out["rule_checks"] = rule_checks
-        return out
+        return _attach_grounding(out, grounding)
 
 
 class PromptNode(Node):
@@ -988,15 +1212,18 @@ class PromptNode(Node):
         self.report_progress(f"Prompt: {prompt}")
 
         sources = _resolve_input_sources(self.data, prev_step_name)
-        context = _build_combined_context(self.data, inputs, sources)
+        g, grounding_error = _grounded_context(self, inputs, sources, prompt)
+        if grounding_error:
+            return {"output": "", "error": grounding_error, "input": prompt, "step_name": self.name}
+        assert g is not None   # set whenever there is no error
 
-        chat_response = llm_chat_model(
-            model=self.model, prompt=prompt, data=context,
+        chat_response = g.resolve(llm_chat_model(
+            model=self.model, prompt=prompt, data=g.context,
             include_next_step=False, system_config_doc=self._sys_cfg,
             usage_acc=self._usage_acc,
-        )
+        ))
 
-        return {"output": chat_response, "input": prompt, "step_name": self.name}
+        return g.attach({"output": chat_response, "input": prompt, "step_name": self.name})
 
 
 class FormatNode(Node):
@@ -1014,11 +1241,19 @@ class FormatNode(Node):
         self.report_progress(f"Formatter: {formatting_prompt}")
 
         sources = _resolve_input_sources(self.data, prev_step_name)
-        text = _build_combined_context(self.data, inputs, sources)
+        g, grounding_error = _grounded_context(self, inputs, sources, formatting_prompt)
+        if grounding_error:
+            return {
+                "output": "", "error": grounding_error,
+                "input": formatting_prompt, "step_name": self.name,
+            }
+        assert g is not None   # set whenever there is no error
 
-        _, output = format_model(self.model, formatting_prompt, text, system_config_doc=self._sys_cfg,
-                                 usage_acc=self._usage_acc)
-        return {"output": output, "input": formatting_prompt, "step_name": self.name}
+        output = g.resolve(format_model(
+            self.model, formatting_prompt, g.context,
+            system_config_doc=self._sys_cfg, usage_acc=self._usage_acc,
+        )[1])
+        return g.attach({"output": output, "input": formatting_prompt, "step_name": self.name})
 
 
 class WebsiteNode(Node):
@@ -1442,7 +1677,14 @@ class ResearchNode(Node):
         prev_step_name = inputs.get("step_name")
 
         sources = _resolve_input_sources(self.data, prev_step_name)
-        input_data = _build_combined_context(self.data, inputs, sources)
+        g, grounding_error = _grounded_context(self, inputs, sources, question)
+        if grounding_error:
+            return {
+                "output": "", "error": grounding_error,
+                "input": inputs.get("output"), "step_name": self.name,
+            }
+        assert g is not None   # set whenever there is no error
+        input_data = g.context
 
         # No data means nothing to analyze — stop here, before any model call.
         # Sent through anyway, the chat helper would drop into its standalone
@@ -1515,7 +1757,8 @@ class ResearchNode(Node):
             include_next_step=False, system_config_doc=self._sys_cfg,
             usage_acc=self._usage_acc,
         )
-        return {"output": report, "input": inputs.get("output"), "step_name": self.name}
+        report = g.resolve(report)
+        return g.attach({"output": report, "input": inputs.get("output"), "step_name": self.name})
 
 
 def _open_sync_db() -> Database[dict]:
@@ -2003,6 +2246,7 @@ class FormFillerNode(Node):
         """The inputs the model saw, in order, each with the metadata needed to
         say which document and page a value came from (see form_fill)."""
         out: list[dict] = []
+        grounding = getattr(self, "_grounding", None)
         for src in sources:
             if src == "step_input":
                 text = _stringify_context(inputs.get("output"))
@@ -2034,6 +2278,15 @@ class FormFillerNode(Node):
                         "uuid": meta.get("uuid"),
                         "text_markers": meta.get("text_markers") or [],
                     })
+        if grounding is not None and grounding.text:
+            # A value found only in a policy passage is supported by the
+            # knowledge base, not by a document page — tagged so the report
+            # says so rather than attributing it to a document. Last, matching
+            # where the passages sit in the context the model saw.
+            out.append({
+                "kind": GROUNDING_SOURCE, "title": GROUNDING_SECTION_LABEL,
+                "text": grounding.text,
+            })
         return out
 
     def _ask_values(self, instructions: str, prompt: str, names: list[str]) -> dict:
@@ -2062,12 +2315,25 @@ class FormFillerNode(Node):
     # -- fill --------------------------------------------------------------
 
     def process(self, inputs: dict) -> dict:
+        prev_step_name = inputs.get("step_name")
+        sources = _resolve_input_sources(self.data, prev_step_name)
+        g, grounding_error = _grounded_context(
+            self, inputs, sources, self.data.get("template", "") or "",
+        )
+        if grounding_error:
+            return {
+                "output": "", "error": grounding_error,
+                "input": inputs.get("output"), "step_name": self.name,
+            }
+        assert g is not None   # set whenever there is no error
+        # Read by _attribution_sources so a value the model took from a
+        # passage is credited to the knowledge base, not to a document.
+        self._grounding = g.grounding
+        return _attach_grounding(self._fill(inputs, sources, g.context), g.grounding)
+
+    def _fill(self, inputs: dict, sources: list[str], input_data: object) -> dict:
         template = self.data.get("template", "")
         missing_token = (self.data.get("missing_value") or "").strip() or None
-        prev_step_name = inputs.get("step_name")
-
-        sources = _resolve_input_sources(self.data, prev_step_name)
-        input_data = _build_combined_context(self.data, inputs, sources)
         context = _context_block(input_data)
 
         result = {"input": inputs.get("output"), "step_name": self.name}
@@ -2559,17 +2825,30 @@ KB_ANSWER_INSTRUCTION = (
 
 
 class KnowledgeBaseQueryNode(Node):
-    """Workflow step that queries a knowledge base via RAG.
+    """Workflow step that queries one or more knowledge bases via RAG.
 
-    Two modes, selected by ``data["mode"]``:
+    Three modes, selected by ``data["mode"]``:
 
     * ``"passages"`` (default) — returns the matching chunks as a framed
       plain-text context block for downstream steps to read losslessly.
     * ``"answer"`` — additionally runs an LLM over the retrieved passages and
       returns a grounded, citation-bearing answer.
+    * ``"augment"`` — returns the previous step's output with the passages
+      appended in a labeled section, so a lookup placed mid-chain adds
+      context without hiding what the step before it produced.
+
+    Configuration: ``knowledge_bases`` (list of uuids; the legacy single
+    ``kb_uuid`` still works) and ``queries`` (one per line or a list; legacy
+    ``query``), ``k`` passages per base per query, ``max_passages`` in total
+    (default ``k`` × number of queries) and ``min_similarity``. Retrieval,
+    merging and rendering are shared with per-task grounding
+    (:mod:`app.services.kb_grounding`): a knowledge base's tuned relevance
+    floor applies, near-duplicate passages collapse, cited section numbers
+    are pinned lexically, and a templated query that renders too long is
+    condensed rather than truncated by the embedder.
 
     The query supports ``{{ inputs.output }}`` placeholders so the lookup can
-    be driven by upstream step output. Both modes emit ``retrieved_sources``
+    be driven by upstream step output. All modes emit ``retrieved_sources``
     citations. Misconfiguration and retrieval failures set ``error`` — the
     engine halts the run naming this step, so failure text never flows
     downstream as the next step's input. Data-dependent soft outcomes (the
@@ -2592,121 +2871,113 @@ class KnowledgeBaseQueryNode(Node):
             result["retrieved_sources"] = sources
         return result
 
-    def process(self, inputs: dict) -> dict:
-        from app.services.document_manager import get_document_manager
-        from app.utils import templating
+    def _config(self) -> GroundingConfig:
+        from app.services.kb_grounding import _as_int, _as_str_list
 
-        kb_uuid = (self.data.get("kb_uuid") or "").strip()
+        queries = _as_str_list(self.data.get("queries")) or _as_str_list(self.data.get("query"))
+        k = _as_int(self.data.get("k"), 8, lo=1, hi=20)
+        raw = {
+            "knowledge_bases": (
+                _as_str_list(self.data.get("knowledge_bases"))
+                or _as_str_list(self.data.get("kb_uuid"))
+            ),
+            "queries": queries,
+            "k": k,
+            # One query used to return exactly ``k`` passages; several keep
+            # that rate per query unless the author caps the total.
+            "max_passages": self.data.get("max_passages") or k * max(1, len(queries)),
+            "min_similarity": self.data.get("min_similarity") or 0.0,
+        }
+        return parse_grounding_config(raw, what="Knowledge Base Query")
+
+    def process(self, inputs: dict) -> dict:
         mode = (self.data.get("mode") or "passages").strip().lower()
         try:
-            k = int(self.data.get("k") or 8)
-        except (TypeError, ValueError):
-            k = 8
-        try:
-            min_similarity = float(self.data.get("min_similarity") or 0.0)
-        except (TypeError, ValueError):
-            min_similarity = 0.0
-
-        if not kb_uuid:
+            cfg = self._config()
+        except GroundingConfigError as e:
             # Configuration errors halt the run (mirroring Add Website): a
             # warning here let the run finish Completed with a step that
             # queried nothing.
-            return self._result(
-                "", inputs,
-                error="Knowledge Base Query is not configured: no knowledge base selected.",
-            )
-
-        raw_query = (self.data.get("query") or "").strip()
-        if not raw_query:
-            return self._result(
-                "", inputs,
-                error="Knowledge Base Query is not configured: the query is empty.",
-            )
-
-        try:
-            query = templating.render(raw_query, inputs, json_encode=False).strip()
-        except templating.TemplateError as e:
             return self._result("", inputs, error=str(e))
-        if not query:
-            return self._result(
-                "", inputs,
-                warning="Knowledge Base Query skipped: the query template rendered to an empty string.",
-            )
 
         self.report_progress("Querying knowledge base…")
-
-        dm = get_document_manager()
         try:
-            results = dm.query_kb(kb_uuid, query, k=k)
+            grounding = retrieve_grounding(
+                cfg, inputs,
+                kb_meta=self.data.get("_kb_meta"),
+                model=self.data.get("model"),
+                system_config_doc=self._sys_cfg,
+                usage_acc=self._usage_acc,
+                header=KB_PASSAGES_HEADER,
+                # A single base reads exactly as it always has; several are
+                # told apart on every source line.
+                label_kb=len(cfg.knowledge_bases) > 1,
+                show_queries=False,
+                # The passages flow on as text: each sits under its source
+                # line, which a later step copies as its citation.
+                tagged=False,
+                progress=self.report_progress,
+            )
+        except GroundingConfigError as e:
+            return self._result("", inputs, error=str(e))
         except Exception as e:
-            logger.error("KB query failed for kb_uuid=%s: %s", kb_uuid, e)
+            logger.error("KB query failed for kb_uuids=%s: %s", cfg.knowledge_bases, e)
             # A lookup failure used to return this text as the step's OUTPUT
             # under a warning, so the halt check never fired and the error
             # message flowed downstream as the next step's input.
-            return self._result(
-                "", inputs, error=f"Knowledge base lookup failed: {e}",
-            )
+            return self._result("", inputs, error=f"Knowledge base lookup failed: {e}")
 
-        if min_similarity > 0:
-            results = [
-                r for r in results
-                if not isinstance(r.get("similarity"), (int, float))
-                or r["similarity"] >= min_similarity
-            ]
-
-        if not results:
-            self.report_progress("No matching passages found")
-            warning = f"The knowledge base returned no matching passages for the query: {query!r}."
+        warning = " | ".join(grounding.warnings) if grounding.warnings else None
+        if grounding.empty:
+            if not grounding.queries:
+                warning = (
+                    "Knowledge Base Query skipped: the query template rendered "
+                    "to an empty string."
+                )
+            # Augment adds passages to the previous step's output; with none
+            # to add, that output still flows on rather than being replaced
+            # by the warning text.
+            upstream = _stringify_context(inputs.get("output")) if mode == "augment" else ""
+            if upstream:
+                return self._result(upstream, inputs, warning=warning)
+            if not grounding.queries:
+                return self._result("", inputs, warning=warning)
             return self._result(f"({warning})", inputs, warning=warning)
 
-        # Format as plain text context block so downstream LLM steps can use it naturally
-        parts = []
-        sources: list[dict] = []
-        for i, r in enumerate(results, 1):
-            meta = r.get("metadata") or {}
-            content = r.get("content") or ""
-            source_name = meta.get("source_name", "Unknown source")
-            sheet = meta.get("sheet")
-            # Cite the page of the passage that matches the query, or the
-            # range, for a chunk that crosses a page break (see page_locator).
-            cited = cited_pages(meta, content, query)
-            page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
-            locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
-            label = f"{source_name} · {locator}" if locator else source_name
-            parts.append(f"[{i}] {label}\n{annotate_chunk_pages(content, meta)}")
-            sources.append({
-                "document_id": meta.get("source_id"),
-                "document_title": source_name,
-                "page": page,
-                "page_end": page_end,
-                "page_approximate": approximate,
-                "sheet": sheet if isinstance(sheet, str) else None,
-                "chunk_id": r.get("chunk_id"),
-                "score": r.get("score"),
-                "similarity": r.get("similarity"),
-                "content_preview": (r.get("content") or "")[:240],
-            })
+        sources = grounding.sources
+        passages = grounding.text
 
-        passages = "\n\n---\n\n".join(parts)
-        # The hedged label alone does not survive the model: an unexplained
-        # tilde gets normalised away and the estimate is restated as fact.
-        instruction = KB_ANSWER_INSTRUCTION
-        if any(src.get("page_approximate") for src in sources):
-            instruction += KB_APPROXIMATE_PAGE_RULE
+        if mode == "answer":
+            # The hedged label alone does not survive the model: an
+            # unexplained tilde gets normalised away and the estimate is
+            # restated as fact.
+            instruction = KB_ANSWER_INSTRUCTION
+            if any(src.get("page_approximate") for src in sources):
+                instruction += KB_APPROXIMATE_PAGE_RULE
+            self.report_progress("Synthesizing answer from retrieved passages…")
+            question = "\n".join(grounding.queries)
+            answer = llm_chat_model(
+                model=self.model,
+                prompt=instruction + f"QUESTION:\n{question}",
+                data=passages,
+                include_next_step=False,
+                system_config_doc=self._sys_cfg,
+                usage_acc=self._usage_acc,
+            )
+            return self._result(answer, inputs, sources=sources, warning=warning)
 
-        if mode != "answer":
-            return self._result(f"{KB_PASSAGES_HEADER}\n\n{passages}", inputs, sources=sources)
+        if mode == "augment":
+            upstream = _stringify_context(inputs.get("output"))
+            if upstream:
+                output = (
+                    f"=== {INPUT_SOURCE_LABELS['step_input']} ===\n{upstream}\n\n"
+                    f"=== {GROUNDING_SECTION_LABEL} ===\n{passages}"
+                )
+            else:
+                output = passages
+            return self._result(output, inputs, sources=sources, warning=warning)
 
-        self.report_progress("Synthesizing answer from retrieved passages…")
-        answer = llm_chat_model(
-            model=self.model,
-            prompt=instruction + f"QUESTION:\n{query}",
-            data=passages,
-            include_next_step=False,
-            system_config_doc=self._sys_cfg,
-            usage_acc=self._usage_acc,
-        )
-        return self._result(answer, inputs, sources=sources)
+        return self._result(passages, inputs, sources=sources, warning=warning)
 
 
 WEB_SEARCH_HEADER = (

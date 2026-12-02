@@ -7,6 +7,8 @@ from pydantic_ai.run import AgentRunResult
 from pydantic_ai.usage import RunUsage
 
 if TYPE_CHECKING:
+    from contextvars import ContextVar, Token
+
     from app.config import Settings
     from app.schemas.skills import SkillSnapshot
     from app.services.chat_deps import AgenticChatDeps
@@ -55,8 +57,10 @@ from app.services import document_service
 from app.services.config_service import get_llm_model_by_name, get_user_model_name
 from app.services.context_budget import (
     build_context_meter,
+    count_tokens,
     DocumentSegment,
     NativeCount,
+    ToolResultBudget,
     effective_input_window,
     estimate_input_tokens,
     estimate_next_request_tokens,
@@ -74,6 +78,8 @@ from app.services.chat_source_claims import attachment_sources, ground_source_ch
 from app.services.chat_spreadsheet_figures import spreadsheet_figures_note
 from app.services.chat_browser_tools import relay_fields as browser_relay_fields
 from app.services.compliance_claims import relabel_presence_checks, superseded_threshold_note
+from app.services import kb_no_evidence
+from app.services.tool_call_markup import shown_answer
 from app.services.inbox_provenance import REPLY_NOTE as INBOX_REPLY_NOTE, credits_inbox
 from app.services.web_answer_grounding import (
     correction_note,
@@ -96,13 +102,10 @@ from app.services.model_routing import (
     suggest_document_model,
 )
 from app.services.native_token_count import count_natively, native_count_for
-from app.services.kb_section_context import SectionIndex
+from app.services.kb_section_context import SectionIndex, section_from_chunk
 from app.services.page_locator import (
     annotate_chunk_pages,
     chunk_page_segments,
-    cited_pages,
-    format_page_range,
-    locator_for_meta,
     with_marker_provenance,
 )
 from app.services.llm_service import (
@@ -565,6 +568,7 @@ def build_document_segments(
             segments.append(DocumentSegment(
                 label=f"doc:{doc.title or doc.uuid}",
                 text=f"\n\n## Document: {doc.title}\n{page_note}{body}",
+                source_uuid=doc.uuid,
             ))
             if document_service.is_extraction_low_quality(doc):
                 low_quality.append(doc.title or doc.uuid)
@@ -574,6 +578,25 @@ def build_document_segments(
             skipped_no_text.append(doc.title or doc.uuid)
 
     return segments, skipped_no_text, errored, low_quality
+
+
+def documents_in_context(built: list[DocumentSegment], sent: list[DocumentSegment]) -> dict:
+    """What of each attached document went with the question, by uuid.
+
+    ``built`` are the segments from ``build_document_segments``, ``sent`` the
+    planner's. The document tools read it (doc_passages.DocumentContext) so
+    they never send a page the model already has.
+    """
+    from app.services.context_budget import _DOCUMENT_CUT_MARKER, _TRUNCATED_MARKER
+    from app.services.doc_passages import context_after_compaction
+
+    sent_text = {s.source_uuid: s.text for s in sent if s.source_uuid}
+    return {
+        seg.source_uuid: context_after_compaction(
+            seg.text, sent_text.get(seg.source_uuid, ""), (_DOCUMENT_CUT_MARKER, _TRUNCATED_MARKER),
+        )
+        for seg in built if seg.source_uuid
+    }
 
 
 def partially_ingested_titles(documents: list) -> list[str]:
@@ -1391,6 +1414,7 @@ def _hold_message_for_unreadable_docs(
     skipped_no_text: list[str],
     errored_docs: list[str],
     final_failures: list[str] | None = None,
+    low_quality: list[str] | None = None,
 ) -> Optional[str]:
     """Honest holding reply when attached docs aren't readable yet.
 
@@ -1401,18 +1425,35 @@ def _hold_message_for_unreadable_docs(
 
     Returns a message to stream (and persist) instead of running the agent when
     the user explicitly attached documents but none yielded readable text —
-    either extraction is still in flight (``skipped_no_text``) or it failed
-    (``errored_docs``) — and there's no other grounding (KB snippets, pasted
-    attachments). Returns ``None`` when the agent should run normally.
+    either extraction is still in flight (``skipped_no_text``), it failed
+    (``errored_docs``), or its text layer is garbled and was held back
+    (``low_quality``, with ``chat_config.doc_low_quality_hold_enabled``) —
+    and there's no other grounding (KB snippets, pasted attachments). Returns
+    ``None`` when the agent should run normally.
     """
+    low_quality = list(low_quality or [])
     if not (
         document_uuids
         and not doc_segments
         and not kb_sources
         and not attachment_segments
-        and (skipped_no_text or errored_docs)
+        and (skipped_no_text or errored_docs or low_quality)
     ):
         return None
+    garbled = ""
+    if low_quality:
+        g_names = ", ".join(low_quality[:3]) + ("…" if len(low_quality) > 3 else "")
+        g_many = len(low_quality) != 1
+        garbled = (
+            f"I can't reliably read {g_names} — the text stored for {'them' if g_many else 'it'} "
+            "is garbled (a broken text layer), so anything I said about "
+            f"{'their' if g_many else 'its'} contents would be a guess. Open "
+            f"{'each document' if g_many else 'the document'} and use \"Retry extraction\" to read "
+            f"{'their' if g_many else 'its'} pages with OCR, or upload a scanned or printed copy, "
+            "then ask again."
+        )
+        if not skipped_no_text and not errored_docs:
+            return garbled
     if skipped_no_text:
         names = ", ".join(skipped_no_text[:3]) + ("…" if len(skipped_no_text) > 3 else "")
         many = len(skipped_no_text) != 1
@@ -1420,7 +1461,7 @@ def _hold_message_for_unreadable_docs(
             f"I can't read {names} yet — {'they are' if many else 'it is'} still being "
             f"processed (text extraction/OCR). I'll analyze {'them' if many else 'it'} as "
             "soon as that finishes — ask again in a moment."
-        )
+        ) + (f" {garbled}" if garbled else "")
     final = set(final_failures or ())
     retryable = [d for d in errored_docs if d not in final]
     damaged = [d for d in errored_docs if d in final]
@@ -1431,7 +1472,7 @@ def _hold_message_for_unreadable_docs(
             f"I couldn't read {names} — text extraction failed, so there's nothing for me "
             f"to work from. Open {'each document' if many else 'the document'} and use "
             '"Retry extraction", then ask again.'
-        )
+        ) + (f" {garbled}" if garbled else "")
     damaged_names = ", ".join(damaged[:3]) + ("…" if len(damaged) > 3 else "")
     message = (
         f"I couldn't read {names} — text extraction failed, so there's nothing for me "
@@ -1442,7 +1483,92 @@ def _hold_message_for_unreadable_docs(
     )
     if retryable:
         message += ' For the others, open the document and use "Retry extraction", then ask again.'
+    if garbled:
+        message += f" {garbled}"
     return message
+
+
+def _doc_low_quality_hold_enabled(sys_config_doc: dict | None) -> bool:
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    return bool(chat_cfg.get("doc_low_quality_hold_enabled", True))
+
+
+def _doc_low_quality_hold_list_tools_enabled(sys_config_doc: dict | None) -> bool:
+    """Whether the hold also reaches the attachments list and the document
+    tools: a held-back document is listed as unreadable, without its uuid, and
+    get_document_text, search_attached_documents and analyze_documents refuse a
+    garbled one (``chat_config.doc_low_quality_hold_list_tools_enabled``, with
+    the hold itself on). Without it the list named the held-back scan with its
+    uuid and told the model to read it with get_document_text, which would hand
+    over the garbled text (live smoke 2026-11-10)."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    return _doc_low_quality_hold_enabled(sys_config_doc) and bool(
+        chat_cfg.get("doc_low_quality_hold_list_tools_enabled", True))
+
+
+def _hold_back_low_quality_documents(
+    documents: list, doc_segments: list[DocumentSegment], low_quality: list[str],
+    sys_config_doc: dict | None,
+) -> tuple[list[DocumentSegment], set[str]]:
+    """``doc_segments`` without the documents whose stored text is garbled
+    (``document_service.is_extraction_low_quality``), and those documents'
+    uuids, when ``chat_config.doc_low_quality_hold_enabled`` is on; the
+    segments as they are and no uuid otherwise.
+
+    A garbled text layer is no basis for an answer: models read it as text
+    and answer with confident, invented amounts, dates and names. Held back,
+    such a document reaches neither the prompt nor the agent's document
+    tools, and a turn left with nothing readable is held
+    (:func:`_hold_message_for_unreadable_docs`)."""
+    if not low_quality or not _doc_low_quality_hold_enabled(sys_config_doc):
+        return doc_segments, set()
+    held = {d.uuid for d in documents if d.raw_text and document_service.is_extraction_low_quality(d)}
+    return [s for s in doc_segments if s.source_uuid not in held], held
+
+
+def _documents_for_answer_check(
+    documents: list, low_quality: list[str], held_low_quality_uuids: set[str],
+    sys_config_doc: dict | None,
+) -> tuple[list, bool]:
+    """The documents the attached-document answer check reads, and whether a
+    garbled one is among them (which keeps the check off the turn).
+
+    As measured, the check stays off any turn with a garbled document: it
+    reads every page, and garbled text is no basis for judging an answer.
+    Once :func:`_hold_back_low_quality_documents` has kept those documents
+    from the model, that reason is gone, and with
+    ``chat_config.doc_answer_check_after_hold_enabled`` on the check reads
+    just the documents the model read. Without it, a garbled scan attached
+    next to a readable award left the award's answers unchecked (live smoke
+    2026-11-10: an invented start date in 2 of 6 such turns, 0 of 6 alone).
+    Otherwise as before: every attached document, and the flag for any
+    garbled one."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    if not held_low_quality_uuids or not chat_cfg.get("doc_answer_check_after_hold_enabled", True):
+        return documents, bool(low_quality)
+    kept = [d for d in documents or [] if d.uuid not in held_low_quality_uuids]
+    garbled_left = any(d.raw_text and document_service.is_extraction_low_quality(d) for d in kept)
+    return kept, garbled_left
+
+
+def _held_back_titles_for_check(
+    documents: list, held_low_quality_uuids: set[str], sys_config_doc: dict | None,
+) -> list[str]:
+    """The titles of the documents held back this turn, for the answer check
+    to name (``chat_doc_answer_check.check_and_rewrite(held_back=)``), when
+    ``chat_config.doc_answer_check_held_target_enabled`` is on with the check
+    after a hold. Asked about a held-back scan with a readable award attached,
+    the model answered with the award's figures in 5 of 6 live turns
+    (2026-11-11); named, the checker catches a question about the scan and
+    the answer becomes the can't-read reply. On the offline probe (7
+    questions about a held scan x 3 runs, 26 questions about the readable
+    award x 3) wrong-document answers fell from 8 to 3 of 21 and the label
+    never fired on the 78 readable-award turns. Empty otherwise."""
+    chat_cfg = (sys_config_doc or {}).get("chat_config") or {}
+    if not (held_low_quality_uuids and chat_cfg.get("doc_answer_check_after_hold_enabled", True)
+            and chat_cfg.get("doc_answer_check_held_target_enabled", True)):
+        return []
+    return [d.title or d.uuid for d in documents or [] if d.uuid in held_low_quality_uuids]
 
 
 REFERENCE_DOCUMENTS_BEGIN = (
@@ -1905,6 +2031,9 @@ async def chat_stream(
     doc_segments, skipped_no_text, errored_docs, low_quality_docs = (
         build_document_segments(documents)
     )
+    doc_segments, held_low_quality_uuids = _hold_back_low_quality_documents(
+        documents, doc_segments, low_quality_docs, sys_config_doc,
+    )
     partial_docs = partially_ingested_titles(documents)
     unchecked_docs = unchecked_hidden_text_titles(documents)
 
@@ -1941,13 +2070,18 @@ async def chat_stream(
         # "text", and models answer over it with fluent, confidently wrong
         # summaries — the user gets no signal unless we give one.
         joined = ", ".join(low_quality_docs[:5]) + ("…" if len(low_quality_docs) > 5 else "")
+        consequence = (
+            "so they were not sent to the model"
+            if held_low_quality_uuids else
+            "so answers about these documents are likely to be unreliable "
+            "or wrong"
+        )
         yield json.dumps({
             "kind": "context_notice",
             "content": (
                 f"Text extracted poorly from {len(low_quality_docs)} selected "
                 f"document(s): {joined}. Most of the stored text is unreadable, "
-                "so answers about these documents are likely to be unreliable "
-                "or wrong. Use \"Retry extraction\" on the document to read "
+                f"{consequence}. Use \"Retry extraction\" on the document to read "
                 "its pages again with OCR, or re-upload it as a scanned or "
                 "printed copy so OCR can produce clean text."
             ),
@@ -2050,6 +2184,7 @@ async def chat_stream(
         active_kbs = [(kb_uuid, "")]
     kb_sources: list[dict] = []
     kb_page_segments: dict[int, list[tuple[int, str]]] = {}
+    kb_passages: dict[int, dict] = {}
     kb_manifest: list[dict] = []
     kb_retrieval_failed = False
     # Titles of attached KBs that could not be searched this turn while
@@ -2087,6 +2222,7 @@ async def chat_stream(
             if kb_segment:
                 doc_segments.insert(0, kb_segment)
                 kb_page_segments = kb_segment.page_segments
+                kb_passages = kb_segment.passages
         except Exception as e:
             logger.error(
                 "KB context retrieval failed for kb_uuids=%s: %s",
@@ -2146,6 +2282,7 @@ async def chat_stream(
             d.title or d.uuid for d in documents
             if d.task_status == "error" and getattr(d, "error_retryable", None) is False
         ],
+        low_quality=low_quality_docs if held_low_quality_uuids else None,
     )
     if hold_text is not None:
         yield json.dumps({"kind": "text", "content": hold_text}) + "\n"
@@ -2179,6 +2316,8 @@ async def chat_stream(
     date_context = current_date_context(client_timezone)
     reminder_blocks: list[str] = [date_context]
     kb_empty_mode = False
+    # Knowledge bases attached, searched, and nothing came back.
+    no_kb_evidence = False
 
     # Mode rules — same precedence as the pre-Phase-1 per-turn prompt swap:
     # KB retrieval hit > attached documents > empty-KB project > first-session
@@ -2215,10 +2354,11 @@ async def chat_stream(
     elif active_kbs:
         # A project/KB chat was requested but retrieval returned nothing (empty
         # KB, docs not indexed yet, or no match). Do NOT skip the rules block —
-        # that lets the model freely hallucinate document contents. Tell it the
-        # KB was empty for this query while still allowing general-knowledge
-        # answers.
+        # that lets the model freely hallucinate document contents. Its rules
+        # refuse an answer from memory, and the finished answer is checked
+        # before it is shown (kb_no_evidence).
         kb_empty_mode = True
+        no_kb_evidence = True
         reminder_blocks.append(
             build_project_kb_empty_reminder(_build_manifest_block(kb_manifest))
         )
@@ -2270,6 +2410,7 @@ async def chat_stream(
     # The attached knowledge bases' real state, whatever mode this turn is in:
     # sources ready and failed, and whether each was ever validated.
     kb_status_entries: list[dict] = []
+    kb_status_block = ""
     if active_kbs:
         try:
             kb_status_entries = await _kb_status_entries(active_kbs, manifests)
@@ -2315,7 +2456,8 @@ async def chat_stream(
     # this, the model has to search by filename — which is both fragile and
     # expensive on large workspaces (see chat_tools.search_documents).
     open_docs_block = _build_open_documents_block(
-        documents, file_attachments, url_attachments
+        documents, file_attachments, url_attachments,
+        held_back=held_low_quality_uuids if _doc_low_quality_hold_list_tools_enabled(sys_config_doc) else None,
     )
     if open_docs_block:
         reminder_blocks.append(open_docs_block)
@@ -2728,7 +2870,9 @@ async def chat_stream(
         # Only inject the onboarding sample doc during the scripted demo.
         # Outside the demo, force-injecting it leaks a phantom NSF proposal
         # into normal agent tool calls.
-        effective_doc_uuids = list(document_uuids)
+        # A document held back for its garbled text stays out of the agent's
+        # document tools too.
+        effective_doc_uuids = [u for u in document_uuids if u not in held_low_quality_uuids]
         if run_demo and onboarding_context and onboarding_context.sample_doc_uuid:
             if onboarding_context.sample_doc_uuid not in effective_doc_uuids:
                 effective_doc_uuids.append(onboarding_context.sample_doc_uuid)
@@ -2763,6 +2907,15 @@ async def chat_stream(
             kb_snippet_ref=max(
                 (s["ref"] for s in kb_sources if isinstance(s.get("ref"), int)),
                 default=0,
+            ),
+            documents_in_context=documents_in_context(doc_segments, compacted.documents),
+            # The plan sized the first request only; tool results share
+            # what it left (see ToolResultBudget).
+            tool_result_budget=ToolResultBudget(
+                input_budget=compacted.plan.input_budget,
+                planned_tokens=compacted.plan.total_input_tokens,
+                planned_messages=len(compacted.history) + 1,
+                count=lambda text: count_tokens(text, model_name, model_config),
             ),
         )
         # One click approves one card (support ticket): decide which armed
@@ -2803,17 +2956,27 @@ async def chat_stream(
     # Citations accumulated this turn: pre-agent KB context (classic path)
     # plus any search_knowledge_base tool calls (agentic path).
     streamed_citations: list[dict] = list(kb_sources)
+    answer_check: Optional[dict] = None
+    page_citations: Optional[dict] = None
+    kb_citation_attach: Optional[dict] = None
     page_requested = requests_page(message)
     preparing_page = page_requested
 
     def _completed_work() -> dict:
-        """What a turn that ends early finished, for _save_failed_assistant_turn."""
+        """What a turn that ends early finished, for _save_failed_assistant_turn.
+
+        The answer is held until the checks are done, so a turn cut short
+        while they read it keeps no draft. One cut short after the checked
+        answer was shown (during the claim check, say) keeps that answer with
+        its check record, so a corrected answer still says so (review 11-23,
+        C1)."""
         return {
             **_completed_tool_work(
                 streamed_tool_calls, streamed_tool_results, streamed_segments,
             ),
             "citations": streamed_citations or None,
             "plan_state": deps.plan_state if deps is not None else None,
+            "answer_check": answer_check if full_response else None,
         }
 
     # Meter every token this chat consumes (see app/services/metering.py). Manual
@@ -2964,14 +3127,12 @@ async def chat_stream(
                                 # Tools embed a "quality" key in their return dict;
                                 # we strip it here so it goes to the frontend but
                                 # NOT back into the LLM context.
-                                quality = None
                                 result_content = (
                                     _retry_as_error(tool_event.result)
                                     if isinstance(tool_event.result, RetryPromptPart)
                                     else tool_event.result.content
                                 )
-                                if isinstance(result_content, dict) and "quality" in result_content:
-                                    quality = result_content.pop("quality")
+                                quality, cited_sources = _pop_ui_sidecars(result_content)
                                 # Also check the deps annotations dict (future-proof)
                                 if quality is None and deps and tool_event.tool_call_id in deps.quality_annotations:
                                     quality = deps.quality_annotations.pop(tool_event.tool_call_id)
@@ -2983,6 +3144,8 @@ async def chat_stream(
                                     "content": result_content,
                                     "quality": quality,
                                 }
+                                if cited_sources:
+                                    result_data["sources"] = cited_sources
                                 streamed_tool_results.append(result_data)
                                 streamed_segments.append({"kind": "tool_result", "result": result_data})
                                 yield json.dumps({"kind": "tool_result", **result_data}) + "\n"
@@ -3033,6 +3196,86 @@ async def chat_stream(
                 # "Mentioned in the document" is not "compliant", and a
                 # threshold the 2024 Uniform Guidance replaced is not current.
                 answer = relabel_presence_checks(answer, streamed_tool_results)
+                # A tool call the model wrote out as text, still there when
+                # the run had no retry left, ran nothing: never shown.
+                answer = shown_answer(answer)
+                # No knowledge base returned a passage. Unless the agent's own
+                # search found some, the answer may carry over what the
+                # conversation and the tools gave it, and report what was not
+                # found, but nothing recalled from memory (kb_no_evidence).
+                if no_kb_evidence and answer and not kb_no_evidence.kb_evidence(streamed_citations):
+                    web_ok = kb_no_evidence.asks_for_web(message)
+                    carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
+                    carried += [
+                        r["content"] if isinstance(r["content"], str)
+                        else json.dumps(r["content"], default=str)
+                        for r in streamed_tool_results
+                        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
+                    ]
+                    carried += [kb_status_block, _build_manifest_block(kb_manifest)]
+                    refused, leaks = kb_no_evidence.enforce(
+                        answer, message=message, carried=carried,
+                        kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
+                    )
+                    if refused != answer:
+                        logger.info(
+                            "No-evidence KB turn answered from memory; refused instead "
+                            "(kb_uuids=%s, leaked=%r)",
+                            [u for u, _ in active_kbs], leaks[:3],
+                        )
+                        answer = refused
+                # Every sentence checked against all the passages the model
+                # was given, and rewritten where two checkers find one
+                # contradicted or a point a passage states left out
+                # (chat_answer_repair; on unless chat_config turns it off).
+                # The answer is still held back, so only the checked one is
+                # shown.
+                answer, answer_check = await _repair_answer(
+                    answer, message, kb_passages, streamed_citations,
+                    deps.kb_snippet_texts if deps is not None else {},
+                    streamed_tool_results, bool(documents or attachment_segments),
+                    previous_messages, model_name, sys_config_doc,
+                )
+                # An answer from attached documents, checked for a value the
+                # documents give for something other than what was asked, and
+                # rewritten when they do (chat_doc_answer_check; on unless
+                # chat_config turns it off). Never on a KB turn, so the two
+                # steps never both run.
+                if answer_check is None:
+                    check_docs, check_low_quality = _documents_for_answer_check(
+                        documents, low_quality_docs, held_low_quality_uuids, sys_config_doc,
+                    )
+                    answer, answer_check = await _check_document_answer(
+                        answer, message, check_docs,
+                        documents_in_context(doc_segments, compacted.documents),
+                        bool(active_kbs), bool(attachment_segments), check_low_quality,
+                        streamed_tool_results, previous_messages, model_name, sys_config_doc,
+                        held_back=_held_back_titles_for_check(documents, held_low_quality_uuids, sys_config_doc),
+                    )
+                # An attached-document answer's page references pointed at
+                # the pages that hold what they cite, and its uncited claims
+                # given theirs (doc_page_citations; on unless chat_config
+                # turns it off). Only where the document chips are derived:
+                # with KB or web sources in play an inline "p. 3" may be one
+                # of theirs. Read in the citation form the answer is stored
+                # in, and kept only when it changed something.
+                if not streamed_citations and documents:
+                    paged, page_citations = _repair_page_citations(
+                        normalize_citation_markup(answer), documents, sys_config_doc,
+                    )
+                    if page_citations and page_citations.get("changed"):
+                        answer = paged
+                # A knowledge-base answer's uncited claims given the passage
+                # that holds each: the answer check's pick first, then the
+                # chips' lexical test (kb_citation_attach; on unless
+                # chat_config turns it off). The sources the new citations
+                # name are marked used below with the rest.
+                if streamed_citations:
+                    answer, kb_citation_attach = _attach_kb_citations(
+                        answer, kb_passages, streamed_citations,
+                        deps.kb_snippet_texts if deps is not None else {},
+                        answer_check, sys_config_doc,
+                    )
                 # The model was sent back once for yearly figures that don't
                 # match the spreadsheet's own row and year, or years that don't
                 # add up to the total beside them. If the reply still has them,
@@ -3254,6 +3497,20 @@ async def chat_stream(
                     streamed_tool_results, previous_messages,
                     kbs_attached=bool(active_kbs),
                 )
+                # Each cited claim, checked against the passage it cites: a
+                # claim can share every word with its passage and still say
+                # something else ("must" for "should", a prior-approval item
+                # read as allowed). The answer is already on screen; the UI
+                # marks the chips when this arrives.
+                claim_checks = await _check_cited_claims(
+                    assistant_message, message, streamed_citations, model_name, sys_config_doc,
+                )
+                if claim_checks:
+                    yield json.dumps({
+                        "kind": "claim_checks",
+                        "content": "",
+                        "claim_checks": claim_checks,
+                    }) + "\n"
                 # The checklist says how many of this reply's approval cards
                 # are still waiting, so it never reads "All steps completed"
                 # while nothing has been saved yet.
@@ -3281,6 +3538,10 @@ async def chat_stream(
                     unsupported_citations=miscited or None,
                     unconfirmed_web_facts=unconfirmed_web or None,
                     calculated_figures=calculated_figures or None,
+                    claim_checks=claim_checks,
+                    answer_check=answer_check,
+                    page_citations=page_citations,
+                    kb_citation_attach=kb_citation_attach,
                 )
                 # Which approval cards are still waiting, so the client keeps
                 # exactly those clickable after this turn.
@@ -3292,7 +3553,13 @@ async def chat_stream(
                         "content": "",
                         "call_ids": pending_call_ids(getattr(conversation, "pending_confirmations", None)),
                     }) + "\n"
-                if unsupported or silent or miscited or unconfirmed_web or calculated_figures:
+                # The answer check rides along when it rewrote the answer, so
+                # the client's "corrected after checking" note shows at once;
+                # the text that streamed is already the corrected answer.
+                repaired_check = (
+                    answer_check if answer_check and answer_check.get("outcome") == "repaired" else None
+                )
+                if unsupported or silent or miscited or unconfirmed_web or calculated_figures or repaired_check:
                     yield json.dumps({
                         "kind": "grounding_warning",
                         "content": "",
@@ -3301,6 +3568,7 @@ async def chat_stream(
                         "silence_inferences": silent,
                         "unsupported_citations": miscited,
                         "unconfirmed_web_facts": unconfirmed_web,
+                        "answer_check": repaired_check,
                     }) + "\n"
 
                 # Ground truth has just arrived. The planner's belief and what
@@ -3554,6 +3822,12 @@ def _recent_turns(
             elif isinstance(part, TextPart) and part.content:
                 turns.append(("assistant", part.content))
     return turns[-max_turns:]
+
+
+def _previous_question(recent: list[tuple[str, str]]) -> Optional[str]:
+    """The last user turn of ``recent`` (:func:`_recent_turns`): the question
+    a follow-up follows."""
+    return next((text for role, text in reversed(recent) if role == "user" and text.strip()), None)
 
 
 _MANIFEST_MAX_ENTRIES = 60
@@ -4038,6 +4312,17 @@ def _rank_pinned_chunks(chunks: list[dict], pattern: re.Pattern) -> list[dict]:
 async def _retrieve_pinned_chunks(
     kb_uuid: str, terms: list[str], limit_per_ref: int = 6,
 ) -> list[dict]:
+    """Chat's pin lookup; see :func:`retrieve_pinned_chunks_sync`."""
+    from app.services.document_manager import get_document_manager
+
+    return await asyncio.to_thread(
+        retrieve_pinned_chunks_sync, get_document_manager(), kb_uuid, terms, limit_per_ref,
+    )
+
+
+def retrieve_pinned_chunks_sync(
+    dm: Any, kb_uuid: str, terms: list[str], limit_per_ref: int = 6,
+) -> list[dict]:
     """Lexically fetch chunks that literally contain each pin term.
 
     A candidate pool comes from ChromaDB's substring filter (which would also
@@ -4048,10 +4333,10 @@ async def _retrieve_pinned_chunks(
 
     ``$contains`` is case-sensitive, so a multi-word phrase is also looked up
     in the capitalisations a heading or a title would actually use.
-    """
-    from app.services.document_manager import get_document_manager
 
-    dm = get_document_manager()
+    Sync, so precise retrieval (kb_grounding._pinned_hits) pins the same way
+    from a worker thread; chat runs it through ``_retrieve_pinned_chunks``.
+    """
     out: list[dict] = []
     seen: set = set()
     for term in terms:
@@ -4067,9 +4352,7 @@ async def _retrieve_pinned_chunks(
         candidates: list[dict] = []
         pooled: set = set()
         for variant in dict.fromkeys(variants):
-            for r in await asyncio.to_thread(
-                dm.get_kb_chunks_containing, kb_uuid, variant, _PIN_FETCH_POOL,
-            ):
+            for r in dm.get_kb_chunks_containing(kb_uuid, variant, _PIN_FETCH_POOL):
                 cid = r.get("chunk_id")
                 if cid is not None and cid in pooled:
                     continue
@@ -4206,6 +4489,61 @@ async def _build_multi_kb_segment(
     user_id: Optional[str] = None,
     failed_kbs: Optional[list[str]] = None,
 ) -> tuple[Optional[DocumentSegment], list[dict]]:
+    """Retrieve across several knowledge bases for one chat turn
+    (``_search_kbs``), its model steps run on the turn's ``model_name`` or,
+    with ``chat_config.kb_retrieval_helper_enabled`` on, on the helper model
+    (kb_retrieval_helper). The System Config snapshot those steps build their
+    agents from holds the helper while they run, and only then; so does the
+    fallback a failed helper step is asked of ``model_name`` by, with
+    ``chat_config.kb_retrieval_helper_fallback_enabled`` on."""
+    helper, tokens = await _retrieval_helper(model_name)
+    try:
+        return await _search_kbs(
+            kbs, message, helper or model_name, manifests=manifests,
+            history=history, user_id=user_id, failed_kbs=failed_kbs,
+        )
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
+async def _retrieval_helper(model_name: str) -> tuple[Optional[str], list[tuple[ContextVar[Any], Token[Any]]]]:
+    """The helper model a turn's KB search runs on (kb_retrieval_helper), and
+    the (context variable, token) pairs set for it: the System Config snapshot
+    that holds it and, with the fallback on, the turn's (helper, answering
+    model); (None, []) when the turn's model searches."""
+    from app.services import kb_retrieval_helper
+    from app.services.kb_validation_service import _active_system_config_doc, _ensure_system_config_loaded
+
+    try:
+        await _ensure_system_config_loaded()
+        doc = _active_system_config_doc.get()
+        helper = kb_retrieval_helper.helper_model(doc, model_name)
+        if helper is None:
+            return None, []
+        snapshot = kb_retrieval_helper.with_helper(doc, helper, model_name)
+        falls_back = kb_retrieval_helper.fallback_enabled(doc)
+        tokens: list[tuple[ContextVar[Any], Token[Any]]] = [
+            (_active_system_config_doc, _active_system_config_doc.set(snapshot)),
+        ]
+        if falls_back:
+            turn = kb_retrieval_helper._TURN
+            tokens.append((turn, turn.set((helper, model_name))))
+        return helper, tokens
+    except Exception as e:  # noqa: BLE001 — the turn's model searches
+        logger.warning("KB retrieval helper not used: %s", e)
+        return None, []
+
+
+async def _search_kbs(
+    kbs: list[tuple[str, str]],
+    message: str,
+    model_name: str,
+    manifests: Optional[dict[str, list[dict]]] = None,
+    history: Optional[list[ModelMessage]] = None,
+    user_id: Optional[str] = None,
+    failed_kbs: Optional[list[str]] = None,
+) -> tuple[Optional[DocumentSegment], list[dict]]:
     """Retrieve across several knowledge bases for one chat turn.
 
     ``kbs`` is ``[(kb_uuid, kb_title)]``. Each KB is retrieved with its own
@@ -4225,56 +4563,234 @@ async def _build_multi_kb_segment(
     """
     if not kbs:
         return None, []
-    if len(kbs) == 1:
-        # One KB reads exactly as it always has: naming it on every snippet
-        # and citation would relabel every existing chat, where there is no
-        # other KB to tell it apart from. The uuid still rides along for
-        # callers that want to know which KB answered.
-        kb_uuid, _kb_title = kbs[0]
-        results = await _retrieve_kb_results(
-            kb_uuid, message, model_name,
-            manifest=(manifests or {}).get(kb_uuid), history=history,
-        )
-        if not results:
+    # The section the chat model names from the bases' table of contents is
+    # asked for, both ways at once, while they are searched (kb_sections).
+    picking = _SectionPicks(kbs, message, model_name, history)
+    # Cancelled on every way out — an error or a cancelled turn included —
+    # so neither pick keeps spending tokens once nothing will read it
+    # (a no-op once result() has taken one).
+    try:
+        if len(kbs) == 1:
+            # One KB reads exactly as it always has: naming it on every snippet
+            # and citation would relabel every existing chat, where there is no
+            # other KB to tell it apart from. The uuid still rides along for
+            # callers that want to know which KB answered.
+            kb_uuid, _kb_title = kbs[0]
+            results = await _retrieve_kb_results(
+                kb_uuid, message, model_name,
+                manifest=(manifests or {}).get(kb_uuid), history=history,
+            )
+            if not results:
+                return None, []
+            for r in results:
+                r["kb_uuid"] = kb_uuid
+            results = await _with_section(await _with_adjacent(results), picking, message)
+            # The long-section pick was measured on one-KB turns only, so only
+            # they hand over the question it scores against.
+            results = await _with_complete_sections(results, message, history)
+            return await _render_kb_segment(results, message, user_id=user_id)
+
+        pools = await asyncio.gather(*[
+            _retrieve_kb_results(
+                kb_uuid, message, model_name,
+                manifest=(manifests or {}).get(kb_uuid), history=history,
+            )
+            for kb_uuid, _ in kbs
+        ], return_exceptions=True)
+
+        tagged: list[list[dict]] = []
+        failed: list[str] = []
+        for (kb_uuid, kb_title), pool in zip(kbs, pools):
+            if isinstance(pool, BaseException):
+                logger.error("KB retrieval failed for kb_uuid=%s: %s", kb_uuid, pool)
+                failed.append(kb_title or kb_uuid)
+                continue
+            for r in pool:
+                r["kb_title"] = kb_title
+                r["kb_uuid"] = kb_uuid
+            tagged.append(pool)
+        if failed_kbs is not None:
+            failed_kbs.extend(failed)
+
+        merged = _round_robin_merge(tagged)[:MULTI_KB_SNIPPET_BUDGET]
+        if failed and not merged:
+            raise KBRetrievalFailed(
+                f"retrieval failed for {len(failed)} of {len(kbs)} knowledge bases "
+                "and the rest returned nothing"
+            )
+        if not merged:
+            logger.warning(
+                "KB query returned no results across %d knowledge bases", len(kbs),
+            )
             return None, []
-        for r in results:
-            r["kb_uuid"] = kb_uuid
-        return await _render_kb_segment(results, message, user_id=user_id)
+        merged = await _with_section(await _with_adjacent(merged), picking, message, titles=dict(kbs))
+        merged = await _with_complete_sections(merged)
+        return await _render_kb_segment(merged, message, user_id=user_id)
+    finally:
+        picking.cancel()
 
-    pools = await asyncio.gather(*[
-        _retrieve_kb_results(
-            kb_uuid, message, model_name,
-            manifest=(manifests or {}).get(kb_uuid), history=history,
-        )
-        for kb_uuid, _ in kbs
-    ], return_exceptions=True)
 
-    tagged: list[list[dict]] = []
-    failed: list[str] = []
-    for (kb_uuid, kb_title), pool in zip(kbs, pools):
-        if isinstance(pool, BaseException):
-            logger.error("KB retrieval failed for kb_uuid=%s: %s", kb_uuid, pool)
-            failed.append(kb_title or kb_uuid)
-            continue
-        for r in pool:
-            r["kb_title"] = kb_title
-            r["kb_uuid"] = kb_uuid
-        tagged.append(pool)
-    if failed_kbs is not None:
-        failed_kbs.extend(failed)
+class _SectionPicks:
+    """The turn's section pick, asked for twice at once: at the model's
+    default reasoning effort, which names the governing section more often,
+    and at a low one (kb_sections.FAST_EFFORT), which answers in about half
+    the time. Once the bases have been searched the turn takes the first if
+    it is back, and otherwise whichever of the two next names a section."""
 
-    merged = _round_robin_merge(tagged)[:MULTI_KB_SNIPPET_BUDGET]
-    if failed and not merged:
-        raise KBRetrievalFailed(
-            f"retrieval failed for {len(failed)} of {len(kbs)} knowledge bases "
-            "and the rest returned nothing"
+    def __init__(self, kbs: list[tuple[str, str]], message: str, model_name: str,
+                 history: Optional[list[ModelMessage]] = None) -> None:
+        from app.services import kb_sections
+
+        self.full = asyncio.ensure_future(_pick_section(kbs, message, model_name, history))
+        self.fast = asyncio.ensure_future(
+            _pick_section(kbs, message, model_name, history, effort=kb_sections.FAST_EFFORT))
+
+    def cancel(self) -> None:
+        self.full.cancel()
+        self.fast.cancel()
+
+    async def result(self) -> Optional[tuple[str, str]]:
+        pending = {self.full, self.fast}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            # The default pick first when both are back.
+            for task in sorted(done, key=lambda t: t is not self.full):
+                if not task.cancelled() and task.result() is not None:
+                    for other in pending:
+                        other.cancel()
+                    return task.result()
+        return None
+
+
+async def _pick_section(
+    kbs: list[tuple[str, str]],
+    message: str,
+    model_name: str,
+    history: Optional[list[ModelMessage]] = None,
+    effort: Optional[str] = None,
+) -> Optional[tuple[str, str]]:
+    """(kb_uuid, section key) of the section the chat model names first from
+    the table of contents of the turn's bases (kb_sections.pick) at reasoning
+    ``effort``, with the question a follow-up follows; None when precise
+    retrieval cannot run here or the model names none."""
+    from app.services import kb_retrieval, kb_sections
+    from app.services.document_manager import get_document_manager
+    from app.services.kb_validation_service import _ensure_system_config_loaded
+
+    if not kb_retrieval.enabled():
+        return None
+    try:
+        # A task of its own, started before retrieval loads the config the
+        # model is built from: it loads it into its own context.
+        await _ensure_system_config_loaded()
+        dm = get_document_manager()
+        indexes = await asyncio.gather(*[asyncio.to_thread(kb_retrieval.index_for, dm, kb_uuid) for kb_uuid, _ in kbs])
+        previous = None
+        if history and _looks_anaphoric(message):
+            previous = _previous_question(_recent_turns(history))
+        bases = [(kb_uuid, title, index) for (kb_uuid, title), index in zip(kbs, indexes) if index is not None]
+        return await kb_sections.pick(bases, message, previous, model_name, effort=effort)
+    except Exception as e:  # noqa: BLE001 — the turn goes on without it
+        logger.warning("KB section pick failed: %s", e)
+        return None
+
+
+async def _with_section(
+    results: list[dict],
+    picking: _SectionPicks,
+    message: str,
+    titles: Optional[dict[str, str]] = None,
+) -> list[dict]:
+    """The turn's snippets with the best chunks of the section the chat model
+    named (kb_grounding.with_section), added after every cap; the snippets as
+    they are when it named none or one they already hold. ``titles`` labels
+    them in a multi-KB turn."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+
+    try:
+        picked = await picking.result()
+        if picked is None:
+            return results
+        return await asyncio.to_thread(
+            kb_grounding.with_section, get_document_manager(), results, picked, message,
+            kb_title=(titles or {}).get(picked[0]),
         )
-    if not merged:
-        logger.warning(
-            "KB query returned no results across %d knowledge bases", len(kbs),
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("Picked KB section not added: %s", e)
+        return results
+
+
+async def _with_adjacent(results: list[dict]) -> list[dict]:
+    """The turn's snippets with the chunks either side of each base's best
+    passages (kb_grounding.with_adjacent), added after every cap: the rest
+    of a rule cut across chunks is what they hold."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+
+    try:
+        return await asyncio.to_thread(kb_grounding.with_adjacent, get_document_manager(), results)
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("Adjacent KB chunks not added: %s", e)
+        return results
+
+
+async def _with_complete_sections(
+    results: list[dict], message: str = "", history: Optional[list[ModelMessage]] = None,
+) -> list[dict]:
+    """The turn's snippets with the rest of each short section they come
+    from (kb_grounding.complete_sections), added after every cap, when
+    ``chat_config.kb_section_completion_enabled`` is on (the default); the
+    snippets as they are otherwise. Given the turn's ``message`` (and ``history``), and
+    with ``chat_config.kb_long_section_pick_enabled`` on as well (the default), each
+    section too long to complete adds its chunks that best match the
+    question (kb_grounding.pick_long_sections); with
+    ``chat_config.kb_defined_term_pick_enabled`` on, a term the question
+    names that the base defines adds its definition
+    (kb_grounding.pick_defined_terms)."""
+    from app.services import kb_grounding
+    from app.services.document_manager import get_document_manager
+    from app.services.kb_validation_service import _active_system_config_doc
+
+    try:
+        doc = _active_system_config_doc.get()
+        cfg = kb_grounding.section_completion(doc)
+        if not cfg or not results:
+            return results
+        dm = get_document_manager()
+        results = await asyncio.to_thread(
+            kb_grounding.complete_sections, dm, results,
+            max_chars=cfg["max_chars"], turn_chars=cfg["turn_chars"],
         )
-        return None, []
-    return await _render_kb_segment(merged, message, user_id=user_id)
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("KB sections not completed: %s", e)
+        return results
+    if not (message or "").strip():
+        return results
+    try:
+        previous = _previous_question(_recent_turns(history or []))
+    except Exception as e:  # noqa: BLE001 — the question alone still scores
+        logger.warning("KB picks score the question without the one before: %s", e)
+        previous = None
+    query = f"{message} {previous or ''}".strip()
+    try:
+        pick = kb_grounding.long_section_pick(doc)
+        if pick:
+            results = await asyncio.to_thread(
+                kb_grounding.pick_long_sections, dm, results, query,
+                max_chars=cfg["max_chars"], per_section=pick["per_section"], turn_chars=pick["turn_chars"],
+            )
+    except Exception as e:  # noqa: BLE001 — the completed snippets stand without them
+        logger.warning("KB long sections not picked from: %s", e)
+    try:
+        defined = kb_grounding.defined_term_pick(doc)
+        if defined:
+            results = await asyncio.to_thread(
+                kb_grounding.pick_defined_terms, dm, results, query, terms=defined["terms"],
+            )
+    except Exception as e:  # noqa: BLE001 — the snippets stand without them
+        logger.warning("KB defined terms not added: %s", e)
+    return results
 
 
 async def _retrieve_kb_results(
@@ -4292,6 +4808,7 @@ async def _retrieve_kb_results(
         annotate_amendments,
         condense_retrieval_query,
         load_amendment_links,
+        resolve_kb_rag_config,
         retrieve_amendment_chunks,
         retrieve_kb_chunks,
     )
@@ -4306,6 +4823,7 @@ async def _retrieve_kb_results(
     # search query using recent turns; the raw message still drives the answer
     # prompt and rerank scoring.
     retrieval_query: Optional[str] = None
+    previous_question: Optional[str] = None
     if history and _looks_anaphoric(message):
         recent = _recent_turns(history)
         if recent:
@@ -4313,6 +4831,7 @@ async def _retrieve_kb_results(
                 message, recent, model_name,
             )
             retrieval_query = _keep_own_terms(message, retrieval_query)
+            previous_question = _previous_question(recent)
 
     # Honour the KB's tuned retrieval knobs (k, min_similarity, query
     # rewriting, rerank). cfg.model / prompt_variant / answer_temperature
@@ -4326,7 +4845,71 @@ async def _retrieve_kb_results(
     # fairly represented before the top-k trim. Skipped for anaphoric turns
     # (single condensed intent) and single-question turns (unchanged path).
     sub_questions = _split_questions(message) if retrieval_query is None else []
-    if sub_questions:
+
+    # Precise retrieval: the sections a question names, literal identifiers,
+    # and hybrid candidates reranked by a cross-encoder and kept only above
+    # its relevance cut, so a question the base cannot answer hands over
+    # nothing rather than the nearest text (kb_grounding). It has its own
+    # section and identifier lanes, so chat's pins are not added on top. A
+    # question that keeps nothing is asked again in the base's own words
+    # (kb_paraphrase), and when that finds nothing either, a model may read
+    # its best candidates (kb_empty_check, kb_hypothetical; behind settings).
+    # None when it cannot run here (store, reranker or setting): the tuned
+    # vector pipeline below stands.
+    from app.services import kb_grounding, kb_paraphrase, kb_retrieval
+    from app.services.document_manager import get_document_manager
+
+    rag_cfg = await resolve_kb_rag_config(kb_uuid)
+    asked_queries = sub_questions or [retrieval_query or message]
+    precise_queries = list(asked_queries)
+    # A follow-up is also searched with the question it follows, the second
+    # pool after the condensed one. The condensed query is one model call's
+    # reading of the conversation and differs from call to call; the earlier
+    # question's passages are what the answer being followed up rests on,
+    # and often hold the rule the follow-up turns on (a second extension
+    # after "the one-time extension"). On the KB accuracy eval's development
+    # follow-ups this raised answer recall from 0.74 to 0.82 and the
+    # governing context reached from 0.56 to 0.73, and the same follow-up
+    # retrieved the same answer text from run to run more often.
+    if previous_question and previous_question not in precise_queries:
+        precise_queries = precise_queries + [previous_question]
+    precise_pools: list = []
+    if kb_retrieval.enabled():
+        dm = get_document_manager()
+        # A question that asks several things is also searched part by part
+        # (kb_paraphrase): searched whole, it hands over the passages of
+        # whichever part scores best. The split is asked for while the
+        # question itself is searched.
+        asked = retrieval_query or message
+        split = (
+            asyncio.ensure_future(kb_paraphrase.parts(asked, model_name))
+            if kb_paraphrase.looks_compound(asked) else None
+        )
+        precise_pools = await asyncio.gather(*[
+            kb_paraphrase.precise_pool(
+                dm, kb_uuid, q, k=rag_cfg.k, floor=rag_cfg.min_similarity, model_name=model_name,
+            )
+            for q in precise_queries
+        ])
+        if split is not None:
+            parts = await split
+            if parts and all(pool is not None for pool in precise_pools):
+                precise_pools = list(precise_pools) + await kb_paraphrase.part_pools(
+                    dm, kb_uuid, asked, parts, k=rag_cfg.k, floor=rag_cfg.min_similarity,
+                )
+    precise = bool(precise_pools) and all(pool is not None for pool in precise_pools)
+
+    pinned_results: list[dict] = []
+    if precise:
+        # When the question as asked kept nothing, every passage is one a
+        # reworded search, a part of the question or the earlier question
+        # found, and is marked so: on the development questions such a
+        # pool missed the answer text in a third of the turns, and an answer
+        # then read a neighbouring rule as the one asked about.
+        if not any(not r.get(kb_paraphrase.RESCUED) for pool in precise_pools[:len(asked_queries)] for r in pool):
+            precise_pools = [kb_paraphrase.mark_rescued(pool) for pool in precise_pools]
+        kb_results = kb_grounding.merge_pools([precise_pools], rag_cfg.k)
+    elif sub_questions:
         pools = await asyncio.gather(*[
             retrieve_kb_chunks(
                 kb_uuid, q, model_name, per_step_timeout=6.0,
@@ -4349,8 +4932,7 @@ async def _retrieve_kb_results(
     # them — and near-identical documents that differ only by an identifier are
     # not separable at all. Fetch those chunks lexically and pin them into the
     # final slots.
-    pinned_results: list[dict] = []
-    pin_terms = _extract_pin_terms(message)
+    pin_terms = _extract_pin_terms(message) if not precise else []
     if pin_terms:
         pinned_results = await _retrieve_pinned_chunks(kb_uuid, pin_terms)
 
@@ -4368,6 +4950,12 @@ async def _retrieve_kb_results(
             per_step_timeout=6.0,
             retrieval_query=retrieval_query,
         )
+        if precise:
+            # The named file's nearest text, held to the same relevance cut.
+            named_cut = await asyncio.to_thread(
+                kb_grounding.precise_cut, dm, kb_uuid, retrieval_query or message, named_results,
+            )
+            named_results = named_cut or []
 
     general_results = kb_results
     kb_results = _compose_kb_results(
@@ -4383,6 +4971,13 @@ async def _retrieve_kb_results(
         kb_uuid, kb_results, retrieval_query or message, links,
         min_similarity=rag_cfg.min_similarity,
     )
+    if amendment_results and precise:
+        # An amended passage keeps its "amended by" mark either way; the
+        # amendment's own text is shown only where it is about the question.
+        amendment_cut = await asyncio.to_thread(
+            kb_grounding.precise_cut, dm, kb_uuid, retrieval_query or message, amendment_results,
+        )
+        amendment_results = amendment_cut or []
     if amendment_results:
         kb_results = _compose_kb_results(
             general_results, named_results + amendment_results, rag_cfg.k,
@@ -4391,7 +4986,36 @@ async def _retrieve_kb_results(
     kb_results = annotate_amendments(kb_results, links)
     if not kb_results:
         logger.warning("KB query returned no results for kb_uuid=%s", kb_uuid)
+        return kb_results
+    # A chunk holding only items of a list ("(5) The transfer of funds
+    # budgeted for participant support costs …") is read with the sentence
+    # that says what the list is ("… must request prior written approval …
+    # for the following"): without it, an answer once read the prior-approval
+    # list as things allowed without approval. Precise retrieval sets it on
+    # its own pool; this covers the other lanes and the vector pipeline.
+    from app.services.kb_lead_in import attach_lead_ins
+
+    await asyncio.to_thread(attach_lead_ins, get_document_manager, kb_uuid, kb_results)
     return kb_results
+
+
+# A snippet the question as asked did not find (kb_paraphrase.RESCUED) is
+# marked, and the turn told what the mark means. On the KB accuracy eval's
+# development questions (2026-10-25) such pools missed the answer text in a
+# third of the turns, and most of those answers came back wrong with a
+# citation: the 30-day report rule given for a risk ORI must hear of at once,
+# the dependent-care rule for a dependent's travel. Without the note the model
+# reads whatever was handed over as the answer.
+RESCUED_SNIPPET_MARK = "_(Found by a reworded search, not by the question as asked.)_"
+RESCUED_SNIPPETS_NOTE = (
+    "A snippet marked *found by a reworded search* matched no search on the question as "
+    "asked: it was found by searching the question in other words, one part of it, or the "
+    "earlier question. It may state a neighbouring rule — another cost, case, party, report "
+    "or deadline — rather than the one asked about. Answer from such a snippet only when it "
+    "states the rule for the case the question asks about. When no snippet does, say that the "
+    "search found related text but not this rule, say in a line what the snippets cover, "
+    "cite none of them, and do not fill the gap from memory."
+)
 
 
 async def _render_kb_segment(
@@ -4408,6 +5032,9 @@ async def _render_kb_segment(
     if not kb_results:
         return None, []
 
+    from app.services.kb_grounding import CITATION_CONTENT_CHARS, _passage_label
+    from app.services.kb_lead_in import with_lead_in
+    from app.services.kb_paraphrase import RESCUED
     from app.services.kb_validation_service import AMENDMENT_INSTRUCTION, amendment_label
 
     kb_sources: list[dict] = []
@@ -4415,47 +5042,74 @@ async def _render_kb_segment(
     any_approximate = False
     any_spanning = False
     any_amendment = False
+    any_rescued = False
     any_section = False
     section_indexes = await _kb_section_indexes(kb_results)
     page_segments: dict[int, list[tuple[int, str]]] = {}
+    passages: dict[int, dict] = {}
     for ref, r in enumerate(kb_results, start=1):
         meta = r.get("metadata") or {}
         content = r.get("content") or ""
         src = meta.get("source_name", "Unknown")
-        pages_in_chunk = chunk_page_segments(content, meta)
-        if len(pages_in_chunk) > 1:
-            page_segments[ref] = pages_in_chunk
         sheet = meta.get("sheet")
-        # A chunk that crosses a page break is cited by the page of the
-        # passage that matches the question, or as a range when that is
-        # ambiguous — never by the page it merely starts on.
-        cited = cited_pages(meta, content, message)
-        page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
-        locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
-        label = f"{src} ({locator})" if locator else src
-        label = f"{label}{amendment_label(r)}"
+        # The source line workflow grounding cites, so a passage reads the
+        # same in chat and in a run: "PAPPG.pdf · p. 54", a section passage by
+        # its section, and for a source with no pages (an eCFR subpart, a
+        # policy web page) where it sits — "§ 200.307 · part 2" — which a bare
+        # source name could not tell apart. A chunk that crosses a page break
+        # is cited by the page of the passage that matches the question, or as
+        # a range when that is ambiguous — never by the page it merely starts
+        # on.
+        cite_label, located = _passage_label(r, kb_title=None, query=message)
+        page, page_end, approximate = located["page"], located["page_end"], located["page_approximate"]
+        # A page passage that crosses a page break is re-pointed, citation by
+        # citation, at the page that holds the claim (expand_snippet_refs); a
+        # section passage keeps its section's name.
+        pages_in_chunk = chunk_page_segments(content, meta)
+        if len(pages_in_chunk) > 1 and not r.get("_section"):
+            page_segments[ref] = pages_in_chunk
+        label = f"{cite_label}{amendment_label(r)}"
         any_amendment = any_amendment or bool(r.get("amends") or r.get("amended_by"))
         kb_title = r.get("kb_title")
         if kb_title:
             label = f"{label} — {kb_title}"
         any_approximate = any_approximate or approximate
         annotated = annotate_chunk_pages(content, meta)
+        passages[ref] = {"content": annotated, "lead_in": r.get("lead_in")}
         any_spanning = any_spanning or annotated != content
         # Numbered so the answer can say which snippets it used: a filename
         # can't, when one document contributes several.
         # Where the snippet sits in its source: a snippet cut from the middle
         # of a section or table carries no heading of its own (support ticket:
         # a Standard Term of Award credited to the prior-approval exhibit).
-        index = section_indexes.get(meta.get("source_id") or "")
-        section = index.section_for(content) if index else None
+        section = section_from_chunk(meta)
+        if section is None:
+            index = section_indexes.get(meta.get("source_id") or "")
+            section = index.section_for(content) if index else None
         any_section = any_section or bool(section)
         section_line = f"_Section: {section}_\n" if section else ""
-        snippet_blocks.append(f"\n**[S{ref}] Source: {label}**\n{section_line}{annotated}\n")
+        rescued = bool(r.get(RESCUED)) and bool(RESCUED_SNIPPETS_NOTE)
+        any_rescued = any_rescued or rescued
+        # A chunk holding only items of a list is read under the sentence
+        # that says what the list is (kb_lead_in).
+        snippet_blocks.append(
+            f"\n**[S{ref}] Source: {label}**\n{section_line}"
+            + (f"{RESCUED_SNIPPET_MARK}\n" if rescued else "")
+            + f"{with_lead_in(annotated, r.get('lead_in'))}\n"
+        )
         kb_sources.append({
             "ref": ref,
             # What [S{ref}] reads as in the answer the user sees and the one
             # stored.
-            "cite_label": f"{src}, {locator}" if locator else src,
+            "cite_label": cite_label,
+            # The source line and the passage itself, as a workflow run's
+            # sources carry them: the chip names the section, and its popover
+            # shows the text the claim rests on.
+            "label": cite_label,
+            "content": content[:CITATION_CONTENT_CHARS],
+            # The lead-in of the list the passage's items belong to, which
+            # the model read above it and the popover shows above it.
+            "lead_in": r.get("lead_in"),
             "document_id": meta.get("source_id"),
             "document_title": src,
             "page": page,
@@ -4505,6 +5159,8 @@ async def _render_kb_segment(
         )
     if any_amendment:
         kb_text += f"_{AMENDMENT_INSTRUCTION}_\n"
+    if any_rescued:
+        kb_text += f"_{RESCUED_SNIPPETS_NOTE}_\n"
     if any_spanning:
         kb_text += (
             "_A snippet that runs across pages carries `[p. N]` where the next "
@@ -4536,7 +5192,8 @@ async def _render_kb_segment(
     # cannot fit the KB evidence, failing loudly (over-budget notice) is the
     # honest outcome — an answer wearing citation chips for evidence the model
     # never saw is not.
-    return DocumentSegment(label="kb", text=kb_text, required=True, page_segments=page_segments), kb_sources
+    return DocumentSegment(label="kb", text=kb_text, required=True, page_segments=page_segments,
+                           passages=passages), kb_sources
 
 
 async def _kb_section_indexes(kb_results: list[dict]) -> dict[str, "SectionIndex"]:
@@ -4638,6 +5295,226 @@ def _completed_tool_work(
         "tool_results": list(tool_results) or None,
         "segments": kept or None,
     }
+
+
+def _repair_page_citations(
+    answer: str,
+    documents: list,
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` with its page references pointed at the pages that hold
+    what they cite and its uncited claims given theirs
+    (``doc_page_citations``): the answer to keep, and the record of what was
+    done. The record is None when ``chat_config`` leaves the step off. Never
+    raises: a failure keeps the answer."""
+    from app.services import doc_page_citations
+
+    config = doc_page_citations.repair_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    try:
+        return doc_page_citations.repair_page_citations(answer, documents, attach=config["attach"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Page citations not repaired: %s", e)
+        return answer, None
+
+
+def _pop_ui_sidecars(result_content: object) -> tuple[Optional[dict], Optional[list]]:
+    """The keys a tool's result carries for the UI alone — ``quality`` and a
+    workflow output's ``cited_sources`` — popped off it in place. The result
+    is the same object the next model request sends, so the model never reads
+    them (the passages a workflow cites can run to 60,000 characters)."""
+    if not isinstance(result_content, dict):
+        return None, None
+    return result_content.pop("quality", None), result_content.pop("cited_sources", None)
+
+
+CLAIM_CHECK_ENV = "CHAT_CLAIM_CHECK"
+
+
+async def _check_cited_claims(
+    answer: str,
+    question: str,
+    citations: list[dict],
+    model_name: str,
+    system_config_doc: Optional[dict],
+) -> Optional[dict]:
+    """Every claim of ``answer`` that cites a knowledge-base passage,
+    checked against it (``chat_claim_check``); None when none does, or
+    when the deployment turns the check off (``CHAT_CLAIM_CHECK=off``).
+    Never raises: a turn's answer must not depend on it."""
+    import os
+
+    if os.environ.get(CLAIM_CHECK_ENV, "on").strip().lower() in ("0", "off", "false", "no"):
+        return None
+    # Only passages carry their text; a chip derived from an attached
+    # document's page does not, and stays out (kept as {} so ``cites``
+    # still indexes the stored citations).
+    sources = [c if c.get("label") and c.get("content") else {} for c in citations or []]
+    if not any(sources):
+        return None
+    from app.services import chat_claim_check
+
+    try:
+        return await chat_claim_check.check_claims(
+            answer, sources, question, chat_claim_check.model_ask(model_name, system_config_doc),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Chat claim check failed: %s", e)
+        return None
+
+
+async def _repair_answer(
+    answer: str,
+    question: str,
+    prefetched: dict[int, dict],
+    citations: list[dict],
+    tool_texts: dict[int, str],
+    tool_results: list[dict],
+    attached_documents: bool,
+    history: list[ModelMessage],
+    model_name: str,
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` checked against every passage the model was given, and
+    repaired where both checkers find a sentence contradicted or a point a
+    passage states left out (``chat_answer_repair``): the answer to show,
+    and the record of the check. The record is None when ``chat_config``
+    leaves the step off or the turn is not a KB answer it was measured on.
+
+    The checks and the repair read citations as ``[Source: <label>]``, as
+    they were measured; the answer's [S3] citations are written that way for
+    them and put back after. Never raises: a failure keeps the answer."""
+    from app.services import chat_answer_repair, model_calls
+
+    config = chat_answer_repair.repair_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    if not chat_answer_repair.in_scope(tool_results, attached_documents=attached_documents):
+        return answer, None
+    passages = chat_answer_repair.turn_passages(prefetched, citations, tool_texts)
+    if not passages:
+        return answer, None
+    try:
+        checked, record = await chat_answer_repair.check_and_repair(
+            chat_answer_repair.to_labels(answer, passages), question, passages, config,
+            model_calls.model_ask(model_name, system_config_doc),
+            prev_question=_previous_question(_recent_turns(history)),
+        )
+    except Exception as e:  # noqa: BLE001 — the answer stands unchecked
+        logger.warning("Chat answer check failed: %s", e)
+        return answer, None
+    if record.get("outcome") != "repaired":
+        return answer, record
+    record["original_answer"] = answer
+    return chat_answer_repair.to_refs(checked), record
+
+
+async def _check_document_answer(
+    answer: str,
+    question: str,
+    documents: list,
+    held: dict,
+    knowledge_bases: bool,
+    other_attachments: bool,
+    low_quality: bool,
+    tool_results: list[dict],
+    history: list[ModelMessage],
+    model_name: str,
+    system_config_doc: Optional[dict],
+    held_back: Optional[list[str]] = None,
+) -> tuple[str, Optional[dict]]:
+    """``answer`` checked for a value the attached documents give for
+    something other than what was asked, and rewritten when the check finds
+    one (``chat_doc_answer_check``): the answer to keep, and the record of
+    the check. ``held`` is ``documents_in_context`` for the turn. The record
+    is None when ``chat_config`` leaves the step off or the turn is not one
+    it was measured on. Never raises: a failure keeps the answer."""
+    from app.services import chat_doc_answer_check, model_calls
+    from app.services.doc_passages import DocumentContext
+
+    config = chat_doc_answer_check.check_config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    whole = [isinstance(held.get(d.uuid), DocumentContext) and held[d.uuid].whole for d in documents or []]
+    document_chars = sum(len(d.raw_text or "") for d in documents or [])
+
+    def in_scope(results: list[dict]) -> bool:
+        return chat_doc_answer_check.in_scope(
+            documents_whole=whole, document_chars=document_chars, knowledge_bases=knowledge_bases,
+            other_attachments=other_attachments, low_quality=low_quality, tool_results=results,
+        )
+
+    target_only = False
+    if not in_scope(tool_results):
+        # A question about a held-back document is still caught when a tool
+        # result (a workspace search, say) is all that keeps the turn out of
+        # scope; the checker then acts on that label alone.
+        if not (held_back and in_scope([])):
+            return answer, None
+        target_only = True
+    # Passed only when set, so the call is otherwise as measured.
+    extra: dict[str, Any] = {}
+    if held_back:
+        extra["held_back"] = held_back
+    if target_only:
+        extra["target_only"] = True
+    pages = []
+    for d in documents:
+        markers = getattr(d, "text_markers", None)
+        pages += chat_doc_answer_check.document_pages(
+            d.title or d.uuid, d.raw_text or "", _page_positions(markers, len(d.raw_text or "")), markers,
+        )
+    try:
+        return await chat_doc_answer_check.check_and_rewrite(
+            answer, question, pages, config,
+            model_calls.model_ask(model_name, system_config_doc),
+            prev_question=_previous_question(_recent_turns(history)),
+            **extra,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Attached-document answer check failed: %s", e)
+        return answer, None
+
+
+def _attach_kb_citations(
+    answer: str,
+    prefetched: dict[int, dict],
+    citations: list[dict],
+    tool_texts: dict[int, str],
+    answer_check: Optional[dict],
+    system_config_doc: Optional[dict],
+) -> tuple[str, Optional[dict]]:
+    """``answer`` with each uncited checkable claim given the knowledge-base
+    passage that holds it outright (``kb_citation_attach``): the answer to
+    keep, and the record of what was done. The passages are the ones the
+    answer check numbered, so its picks (``answer_check``) name them; a new
+    citation of a pre-fetched snippet is written as [S3], one of a search
+    result by its name, as the model cites them. The record is None when
+    ``chat_config`` turns the step off or the turn has no KB passage. Never
+    raises: a failure keeps the answer."""
+    from app.services import chat_answer_repair, kb_citation_attach
+
+    config = kb_citation_attach.config(system_config_doc)
+    if config is None or not answer.strip():
+        return answer, None
+    passages = chat_answer_repair.turn_passages(prefetched, citations, tool_texts)
+    if not passages:
+        return answer, None
+    try:
+        picks = (kb_citation_attach.checker_picks(answer_check, passages)
+                 if config["checker"] and answer_check else None)
+        text, record = kb_citation_attach.attach_citations(
+            chat_answer_repair.to_labels(answer, passages), passages,
+            min_share=config["min_share"], anchored_min_share=config["anchored_min_share"],
+            margin=config["margin"], picks=picks,
+        )
+    except Exception as e:  # noqa: BLE001 — the answer stands as written
+        logger.warning("KB citations not attached: %s", e)
+        return answer, None
+    if not record.get("changed"):
+        return answer, record
+    return chat_answer_repair.to_refs(text), record
 
 
 def _mark_used_citations(
@@ -4867,6 +5744,7 @@ async def _save_failed_assistant_turn(
     segments: Optional[list[dict]] = None,
     citations: Optional[list[dict]] = None,
     plan_state: Optional[list[dict]] = None,
+    answer_check: Optional[dict] = None,
 ) -> None:
     """Persist a placeholder assistant turn after a failure or cancellation.
 
@@ -4895,6 +5773,7 @@ async def _save_failed_assistant_turn(
         segments=segments,
         citations=citations,
         interruption=interruption,
+        answer_check=answer_check,
     )
     if plan_state is not None:
         conversation.active_plan = plan_state
@@ -4970,6 +5849,7 @@ def _build_open_documents_block(
     documents: list[SmartDocument],
     file_attachments: list | None = None,
     url_attachments: list | None = None,
+    held_back: set[str] | None = None,
 ) -> str:
     """Format everything currently attached to this chat — selected documents,
     uploaded files, and fetched URLs — so the model can (a) reference documents
@@ -5008,7 +5888,9 @@ def _build_open_documents_block(
         "",
         "For documents below, use their UUIDs directly for tools like "
         "run_extraction or get_document_text — do NOT call search_documents to "
-        "look them up.",
+        "look them up. To find a passage in one that was cut to fit, use the "
+        "search its cut note names: search_documents only finds other files by "
+        "title.",
         "",
         "These documents are what the user is working on — usually the file "
         "open in their viewer. When they ask to run a workflow or extraction, "
@@ -5017,8 +5899,19 @@ def _build_open_documents_block(
         "other workspace files as alternatives. Ask only when several are "
         "attached and the request plainly means just one of them.",
     ]
+    held_back = held_back or set()
     for doc in documents:
-        lines.append(f'- Document: "{doc.title}" (uuid: {doc.uuid})')
+        if doc.uuid in held_back:
+            # Held back for a garbled text layer (_hold_back_low_quality_documents):
+            # still attached, so still listed, but with no uuid to read it by.
+            lines.append(
+                f'- Document: "{doc.title}" — not readable: its stored text is garbled '
+                "(a broken text layer), so it was held back from you. Do not read it, "
+                "answer from it or cite it. If the user asks about it, say you can't read "
+                'it reliably and point them to "Retry extraction" on the document.'
+            )
+        else:
+            lines.append(f'- Document: "{doc.title}" (uuid: {doc.uuid})')
     for att in file_attachments:
         lines.append(f'- Uploaded file: "{getattr(att, "filename", "file")}"')
     for att in url_attachments:
@@ -5407,6 +6300,10 @@ async def _finalize(
     unsupported_citations: Optional[list[str]] = None,
     unconfirmed_web_facts: Optional[list[str]] = None,
     calculated_figures: Optional[list[dict]] = None,
+    claim_checks: Optional[dict] = None,
+    answer_check: Optional[dict] = None,
+    page_citations: Optional[dict] = None,
+    kb_citation_attach: Optional[dict] = None,
 ) -> None:
     """Save assistant message and update activity metrics."""
     await conversation.add_message(
@@ -5423,6 +6320,10 @@ async def _finalize(
         silence_inferences=silence_inferences,
         unsupported_citations=unsupported_citations,
         unconfirmed_web_facts=unconfirmed_web_facts,
+        claim_checks=claim_checks,
+        answer_check=answer_check,
+        page_citations=page_citations,
+        kb_citation_attach=kb_citation_attach,
     )
 
     # Stamp the usage anchor for next turn's cheap context estimate (uplift

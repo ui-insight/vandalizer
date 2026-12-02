@@ -933,6 +933,9 @@ async def get_workflow_status(
         "delivery_failures": getattr(result, "delivery_failures", None) or [],
         "hosted_artifact_uuid": getattr(result, "hosted_artifact_uuid", None),
         "retrieved_sources": result.retrieved_sources,
+        # Where each statement came from, traced after the run completed
+        # (see tasks/sourcing_tasks.py); absent until it has been queued.
+        "sourcing": getattr(result, "sourcing", None),
         "workflow_name": workflow_name,
         "workflow_id": str(result.workflow) if result.workflow else None,
         "document_title": result.document_title,
@@ -1414,12 +1417,18 @@ def get_test_status(task_id: str) -> dict:
                 "error": payload.get("error") or "Test failed",
                 "output": payload.get("output"),
             }
-        if isinstance(payload, dict) and "step_test_warning" in payload:
-            return {
-                "status": "completed",
-                "result": payload.get("output"),
-                "warning": payload["step_test_warning"],
-            }
+        wrapped = (
+            "step_test_warning", "retrieved_sources", "fill_report", "field_sources", "field_values",
+            "sourcing_task_id",
+        )
+        if isinstance(payload, dict) and "output" in payload and any(k in payload for k in wrapped):
+            out = {"status": "completed", "result": payload.get("output")}
+            if payload.get("step_test_warning"):
+                out["warning"] = payload["step_test_warning"]
+            for key in wrapped[1:]:
+                if payload.get(key):
+                    out[key] = payload[key]
+            return out
         return {"status": "completed", "result": payload}
     payload = result.result
     if isinstance(payload, WorkflowStepError):

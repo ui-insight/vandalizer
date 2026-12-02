@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections import OrderedDict
 from contextvars import ContextVar
 from typing import Callable, Optional, TypeGuard, TypedDict
 
@@ -47,7 +48,18 @@ def _judge_measured(judge: dict | None) -> TypeGuard[dict]:
     return judge is not None and judge.get("score") is not None
 
 
-# Module-level agent cache. Key: (purpose, model_name); value: (event_loop, agent).
+# Module-level agent cache. Key: (purpose, model_name, identity); value:
+# (event_loop, agent). ``identity`` is a digest of what the built agent carries
+# (_agent_identity): the model's System Config entry with its endpoint,
+# protocol and stored key, the global endpoint, the system prompt and the
+# settings. Keyed on (purpose, model_name) alone, an agent kept the key and
+# endpoint it was built with for the life of the process: the admin routes'
+# clear_agent_caches() reaches only the worker that served the save (the API
+# runs WEB_WORKERS=2), and a retrieval helper missing from System Config,
+# built on the answering model's endpoint (kb_retrieval_helper.with_helper),
+# shared one agent across answering models. Each such failure is swallowed
+# fail-open by the KB search steps, so retrieval silently got worse until a
+# restart. Bounded LRU (_AGENT_CACHE_SIZE); a stale identity ages out.
 # The agent is reused only for calls on the SAME running event loop that first
 # built it. A cached pydantic-ai Agent carries an httpx pool bound (via
 # get_agent_model -> _get_loop_http_client) to whichever loop first used it.
@@ -58,7 +70,8 @@ def _judge_measured(judge: dict | None) -> TypeGuard[dict]:
 # on the loop rebuilds the agent when the loop differs (mirrors
 # llm_service.create_chat_agent's "always build fresh across loops" rule) while
 # still reusing it across the many queries within a single validation run.
-_agent_cache: dict[tuple[str, str], tuple[asyncio.AbstractEventLoop, Agent]] = {}
+_agent_cache: "OrderedDict[tuple[str, str, str], tuple[asyncio.AbstractEventLoop, Agent]]" = OrderedDict()
+_AGENT_CACHE_SIZE = 256
 
 # Per-task SystemConfig snapshot. Set by public entry points (judge_test_queries,
 # _sample_judge_variance, run_kb_validation) so the sync agent-builder can pass
@@ -310,7 +323,15 @@ async def condense_retrieval_query(
         if condensed:
             return condensed, _usage_tokens(run)
     except Exception as e:
-        logger.warning("Query condense failed; using keyword carryover: %s", e)
+        logger.warning("Query condense by %s failed: %r", model_name, e)
+    # A chat retrieval helper's failed rewrite is asked of the answering
+    # model before falling back (kb_retrieval_helper.fallback).
+    from app.services.kb_retrieval_helper import fallback
+
+    backup = fallback(model_name)
+    if backup:
+        return await condense_retrieval_query(message, recent_turns, backup, timeout)
+    logger.warning("Query condense: using keyword carryover")
     last_user = next(
         (text for role, text in reversed(recent_turns) if role == "user" and text),
         "",
@@ -346,25 +367,52 @@ def _get_or_build_agent(purpose: str, model_name: str, system_prompt: str, model
     loop; otherwise rebuilds it. The agent's httpx pool is loop-bound, so a
     cached agent from a prior Celery task's loop (e.g. KB tuning) would fail a
     later "Run Now" validation with a "Connection error" — see _agent_cache.
+    A cached agent is also reused only while the model's System Config entry,
+    the global endpoint, the prompt and the settings are those it was built
+    with (:func:`_agent_identity`), so a key or endpoint change reaches the
+    next call without a restart.
     """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
 
-    key = (purpose, model_name)
+    doc = _active_system_config_doc.get()
+    key = (purpose, model_name, _agent_identity(model_name, doc, system_prompt, model_settings))
     cached = _agent_cache.get(key)
     if cached is not None and loop is not None and cached[0] is loop:
+        _agent_cache.move_to_end(key)
         return cached[1]
 
-    model = get_agent_model(model_name, system_config_doc=_active_system_config_doc.get())
+    model = get_agent_model(model_name, system_config_doc=doc)
     kwargs: dict = {"system_prompt": system_prompt}
     if model_settings:
         kwargs["model_settings"] = model_settings
     agent = Agent(model, **kwargs)
     if loop is not None:
         _agent_cache[key] = (loop, agent)
+        _agent_cache.move_to_end(key)
+        while len(_agent_cache) > _AGENT_CACHE_SIZE:
+            _agent_cache.popitem(last=False)
     return agent
+
+
+def _agent_identity(model_name: str, system_config_doc: dict | None, system_prompt: str,
+                    model_settings: dict | None) -> str:
+    """A sha256 digest of everything an agent built for ``model_name`` carries
+    from ``system_config_doc``: the model's System Config entry (endpoint,
+    protocol, stored key and the rest), the global ``llm_endpoint`` a model
+    without its own endpoint uses, plus the system prompt and settings. The
+    stored key enters only the digest, never a log or the cache key in clear."""
+    entry = _get_model_config_sync(model_name, system_config_doc)
+    payload = {
+        "entry": entry,
+        "llm_endpoint": (system_config_doc or {}).get("llm_endpoint"),
+        "prompt": system_prompt,
+        "settings": model_settings,
+    }
+    blob = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def _format_retrieved_context(results: list[dict]) -> str:

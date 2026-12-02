@@ -14,16 +14,18 @@ from app.models.user import User
 import asyncio
 import datetime
 import difflib
+import functools
 import hashlib
 import json
 import logging
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
 from bson.errors import InvalidId
-from pydantic_ai.tools import RunContext, ToolFuncContext
+from pydantic_ai.tools import RunContext, ToolDefinition, ToolFuncContext
+from pymongo.errors import PyMongoError
 
 from app.models.document import SmartDocument
 from app.models.extraction_test_case import ExtractionTestCase
@@ -35,6 +37,11 @@ from app.models.validation_run import ValidationRun
 from app.models.verification_session import VerificationField, VerificationSession
 from app.models.workflow import Workflow
 from app.services.chat_deps import AgenticChatDeps
+from app.services.context_budget import TOOL_RESULT_MIN_TOKENS, ToolResultBudget
+from app.services.doc_passages import (
+    DocumentContext, Window, document_windows, format_pages, heading_matches, rank_texts, snippet_around,
+    strong_matches,
+)
 from app.services.chat_page_templates import find_page_templates, get_page_template
 from app.services.chat_artifact_tools import compare_page_versions, create_html_artifact, find_pages, get_html_artifact, revise_html_artifact
 from app.services.chat_skill_tools import get_skill, list_skills, select_skill, use_core_skill
@@ -50,8 +57,8 @@ from app.services.certification_versions.tool_results import (
     CheckResult, CompletionResult, LessonResult, ModuleResult, ProgressResult,
     ProvisionResult, ReflectionResult, certification_result,
 )
-from app.services.kb_section_context import SECTION_NOTE, SectionIndex
-from app.services.page_locator import annotate_chunk_pages, cited_pages, format_page_range
+from app.services.kb_section_context import SECTION_NOTE, SectionIndex, section_from_chunk
+from app.services.page_locator import annotate_chunk_pages
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +294,31 @@ def _kb_access_ok(kb: "KnowledgeBase", user_id: str, team_id: Optional[str]) -> 
     return False
 
 
+GARBLED_TEXT_HINT = (
+    "Tell the user this document's stored text is garbled (a broken text layer), so it can't be "
+    'read reliably: they can open it and use "Retry extraction" to read its pages with OCR, or '
+    "upload a scanned or printed copy. Do not answer from this document."
+)
+
+
+def _garbled_text_held_back(doc: Any, deps: Any) -> bool:
+    """Whether the hold keeps this document's text from the model: its stored
+    text is garbled (``document_service.is_extraction_low_quality``) and
+    chat_config turns on the hold with its list-and-tools setting
+    (``chat_service._doc_low_quality_hold_list_tools_enabled``). A garbled text
+    layer is no basis for an answer, whichever tool would hand it over."""
+    cfg = getattr(deps, "system_config_doc", None)
+    ratio = getattr(doc, "extraction_nonletter_ratio", None)
+    if (not getattr(doc, "raw_text", None) or not isinstance(cfg, dict)
+            # never measured: not flagged
+            or isinstance(ratio, bool) or not isinstance(ratio, (int, float))):
+        return False
+    from app.services import document_service
+    from app.services.chat_service import _doc_low_quality_hold_list_tools_enabled
+
+    return _doc_low_quality_hold_list_tools_enabled(cfg) and document_service.is_extraction_low_quality(doc)
+
+
 def _err(message: str, hint: Optional[str] = None) -> dict:
     """Tool-error envelope with an optional corrective hint.
 
@@ -300,6 +332,33 @@ def _err(message: str, hint: Optional[str] = None) -> dict:
     if hint:
         return {"error": message, "hint": hint}
     return {"error": message}
+
+
+def db_timeouts_as_tool_errors(function: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """Return a database timeout in *function* to the model as a tool error.
+
+    Attached-document eval (2026-10-29): a content search, a full scan of
+    every document's text, ran into Mongo's 30 s socket timeout under load.
+    The exception ended the whole turn with "Something went wrong"; as a tool
+    result, the model can still answer from what it already has.
+    """
+    @functools.wraps(function)
+    async def wrapped(context: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await function(context, *args, **kwargs)
+        except PyMongoError as exc:
+            if not exc.timeout:
+                raise
+            logger.warning("%s timed out waiting for the database: %s", function.__name__, exc)
+            return _err(
+                f"{function.__name__} timed out waiting for the database.",
+                hint=(
+                    "Do not repeat the same call. Answer from what you already "
+                    "have, or tell the user the lookup timed out and to try "
+                    "again in a moment."
+                ),
+            )
+    return wrapped
 
 
 def _doc_text_unavailable_err(doc: "SmartDocument") -> dict:
@@ -597,17 +656,23 @@ def _closest_titles(query: str, rows: list[_TitleRow], limit: int = 3) -> list[d
     return [{"uuid": r.uuid, "title": r.title} for _, r in scored[:limit]]
 
 
+@db_timeouts_as_tool_errors
 async def search_documents(
     context: RunContext[AgenticChatDeps],
     query: str,
     search_content: bool = False,
 ) -> list[dict] | dict:
-    """Search the user's documents by title (fast) or full content (slow).
+    """Find FILES in the user's whole workspace by title (fast) or full content (slow).
+
+    This finds which files exist, not passages: it never searches inside the
+    documents attached to this chat. An attached document with no cut note is
+    all in your context already; for pages a long one's cut note says were
+    left out, use the search that note names.
 
     Args:
         context: The call context.
-        query: A text query to match against document titles (or content if
-               search_content=True). Multi-word queries match each word
+        query: Words of a file's title (or, with search_content=True, words
+               anywhere in a file's text). Multi-word queries match each word
                independently (any order). Common filler words ("the",
                "what's in", "document") and file extensions (".pdf", ".docx")
                are stripped.
@@ -615,7 +680,8 @@ async def search_documents(
                text. Off by default because content search is a full
                collection scan (no text index) and can time out on large
                workspaces. Only set this when a title search returns nothing
-               and the user is describing content rather than a filename.
+               and the user is describing a file by its content rather than
+               its name. It returns files, not passages.
 
     Returns a list of matching documents. When a non-empty query matches
     nothing, returns ``{"documents": [], "did_you_mean": [...]}`` with the
@@ -798,17 +864,39 @@ async def search_knowledge_base(
     # Autovalidate-tuned knobs (k, min_similarity floor, query rewriting,
     # rerank) apply on the agentic path too. A raw top-k vector query here
     # would silently skip the relevance floor the platform advertises.
+    from app.services import kb_grounding, kb_lead_in, kb_paraphrase, kb_retrieval
+    from app.services.document_manager import get_document_manager
     from app.services.kb_validation_service import (
         _ensure_system_config_loaded,
+        resolve_kb_rag_config,
         retrieve_kb_chunks,
     )
 
     try:
         await _ensure_system_config_loaded()
-        results, rag_cfg, _ = await retrieve_kb_chunks(
-            uuid, query, context.deps.model_name, per_step_timeout=6.0,
-        )
+        # Precise retrieval first, as the turn's pre-fetch does:
+        # cross-encoder-ranked and cut, so a query the base cannot answer
+        # returns nothing rather than the nearest text; a query that keeps
+        # nothing is asked again in the base's own words. None when it
+        # cannot run here; then the tuned vector pipeline answers.
+        rag_cfg = await resolve_kb_rag_config(uuid)
+        results = None
+        if kb_retrieval.enabled():
+            results = await kb_paraphrase.precise_pool(
+                get_document_manager(), uuid, query,
+                k=rag_cfg.k, floor=rag_cfg.min_similarity, model_name=context.deps.model_name,
+            )
+        if results is None:
+            results, rag_cfg, _ = await retrieve_kb_chunks(
+                uuid, query, context.deps.model_name, per_step_timeout=6.0,
+            )
         results = results[: rag_cfg.k]
+        # A bare list item ("(5) The transfer of funds budgeted for
+        # participant support costs …") with the sentence that says what the
+        # list is ("… must request prior written approval … for the
+        # following"), read from the chunks before it. Precise retrieval has
+        # set it already; this covers the vector pipeline.
+        await asyncio.to_thread(kb_lead_in.attach_lead_ins, get_document_manager, uuid, results)
     except Exception as e:
         # Distinguish infrastructure failure from an empty corpus: a Chroma /
         # embedding outage must never be presented as "the KB had nothing".
@@ -829,10 +917,12 @@ async def search_knowledge_base(
             "no_results": True,
             "note": (
                 f"No content in knowledge base \"{kb.title}\" matched this "
-                "query above its relevance threshold. Tell the user the "
-                "knowledge base had no matching content for this question. If "
-                "you answer from general knowledge instead, clearly label the "
-                "answer as NOT coming from their documents."
+                "query above its relevance threshold. You may search once "
+                "more with the source's own terms or a section number. If that "
+                "finds nothing either, tell the user nothing in the knowledge "
+                "base matched and suggest naming the section or policy. Do not "
+                "answer from general knowledge instead: a rule or figure from "
+                "memory may be out of date or wrong."
             ),
         }]
 
@@ -888,20 +978,30 @@ async def search_knowledge_base(
         #    an unbounded amount;
         #  * a chunk that crosses a page break cited by the page it *starts*
         #    on rather than the page the answering passage is actually on.
-        cited = cited_pages(meta, content, query)
-        page, page_end = cited["page"], cited["page_end"]
-        approximate = bool(cited["page_approximate"])
+        #
+        # The label is the source line workflow grounding cites, so a passage
+        # reads the same in chat and in a run; for a source with no pages (an
+        # eCFR subpart, a policy web page) it says where the passage sits —
+        # "§ 200.307 · part 2" — which a bare source name could not.
+        label, located = kb_grounding._passage_label(r, kb_title=None, query=query)
+        page, page_end = located["page"], located["page_end"]
+        approximate = bool(located["page_approximate"])
         any_approximate = any_approximate or (page is not None and approximate)
 
         # `[p. N]` markers at each internal page break, so the model can see
         # where the page changes instead of inferring it.
         annotated = annotate_chunk_pages(content, meta)
         any_spanning = any_spanning or annotated != content
+        lead = r.get("lead_in")
+        annotated = kb_lead_in.with_lead_in(annotated, lead)
 
         entry: dict = {
-            # Annotated for the model, so it can see where the page turns.
+            # Annotated for the model, so it can see where the page turns,
+            # under the lead-in of the list it opens inside.
             "content": annotated,
             "source_name": meta.get("source_name", "unknown"),
+            # What to cite: [Source: <label>].
+            "label": label,
         }
         if annotated != content:
             # Unannotated, for anything that has to match this text against the
@@ -928,14 +1028,15 @@ async def search_knowledge_base(
                 entry["url"] = src.url
             if src.source_reference:
                 entry["source_reference"] = src.source_reference
-            if isinstance(src.content, str) and src.content:
+            section = section_from_chunk(meta)
+            if section is None and isinstance(src.content, str) and src.content:
                 index = section_indexes.get(sid)
                 if index is None:
                     index = section_indexes[sid] = SectionIndex(src.content)
                 section = index.section_for(content)
-                if section:
-                    entry["section"] = section
-                    any_section = True
+            if section:
+                entry["section"] = section
+                any_section = True
         enriched.append(entry)
 
         # Several searches in one turn return some of the same chunks. Each
@@ -955,13 +1056,12 @@ async def search_knowledge_base(
             f"{entry.get('section') or ''}\n{content}"
         )
         source_name = meta.get("source_name", "Unknown")
-        locator = (
-            format_page_range(page, page_end, approximate) if isinstance(page, int)
-            else (sheet if isinstance(sheet, str) and sheet else None)
-        )
         citations.append({
             "ref": context.deps.kb_snippet_ref,
-            "cite_label": f"{source_name}, {locator}" if locator else source_name,
+            "cite_label": label,
+            "label": label,
+            "content": content[:kb_grounding.CITATION_CONTENT_CHARS],
+            "lead_in": lead,
             "document_id": sid or None,
             "document_title": source_name,
             "page": page if isinstance(page, int) else None,
@@ -1864,6 +1964,71 @@ async def web_search(
 
 
 _DOCUMENT_READ_MAX_CHARS = 30000
+# A read sized from the room left starts at this many characters per token of
+# room, then shrinks to what the recount says fits: digit-dense tables run
+# under 3 characters a token, and a margin-inflated count lower still.
+_CHARS_PER_ROOM_TOKEN = 2.5
+_MIN_READ_CHARS = 1500
+
+
+def _held_context(context: RunContext[AgenticChatDeps], document_uuid: str) -> Optional[DocumentContext]:
+    """What of this document the model already holds this turn, or None
+    outside a chat turn (nothing is tracked there)."""
+    store = getattr(context.deps, "documents_in_context", None)
+    if not isinstance(store, dict):
+        return None
+    held = store.get(document_uuid)
+    if not isinstance(held, DocumentContext):
+        held = store[document_uuid] = DocumentContext()
+    return held
+
+
+def _no_room_err(room: int) -> dict:
+    return _err(
+        "No room is left in this chat's context for more document text "
+        f"(about {max(0, room)} tokens free).",
+        hint=(
+            "Answer from what is already in your context, say plainly which pages "
+            "you could not read, and tell the user they can ask about those pages "
+            "in a follow-up message."
+        ),
+    )
+
+
+def _fit_to_room(context: RunContext[AgenticChatDeps], build: Callable[[int], dict], cap_chars: int) -> dict:
+    """A tool result no larger than the room left in the model's window.
+
+    ``build(max_chars)`` makes the result and must have no side effects. With
+    no budget (outside a chat turn) it is built at ``cap_chars``. Otherwise at
+    the cap or what the room allows, whichever is smaller, recounted, and
+    rebuilt smaller until it fits. What it takes is then reserved, so calls
+    made in parallel from one response share the room instead of each
+    assuming all of it.
+    """
+    budget = getattr(context.deps, "tool_result_budget", None)
+    if not isinstance(budget, ToolResultBudget):
+        return build(cap_chars)
+    room = budget.available(getattr(context, "messages", None))
+    if room < TOOL_RESULT_MIN_TOKENS:
+        return _no_room_err(room)
+    max_chars = min(cap_chars, int(room * _CHARS_PER_ROOM_TOKEN))
+    for _ in range(4):
+        if max_chars < _MIN_READ_CHARS:
+            break
+        result = build(max_chars)
+        used = budget.count(json.dumps(result, ensure_ascii=False, default=str))
+        if used <= room or "error" in result:
+            budget.spend(used)
+            return result
+        max_chars = int(max_chars * room / used * 0.9)
+    return _no_room_err(room)
+
+
+def _may_read(doc: "SmartDocument", deps: AgenticChatDeps) -> bool:
+    """The document belongs to the user's team or to the user."""
+    if deps.team_id:
+        return doc.team_id == deps.team_id or doc.user_id == deps.user_id
+    return doc.user_id == deps.user_id
 
 
 def read_document_range(
@@ -1974,6 +2139,7 @@ def read_document_range(
     return result
 
 
+@db_timeouts_as_tool_errors
 async def get_document_text(
     context: RunContext[AgenticChatDeps],
     document_uuid: str,
@@ -1984,12 +2150,18 @@ async def get_document_text(
     """Read a document's text, a page range at a time. Useful for reading before extracting.
 
     One call returns at most about 30,000 characters (roughly 20-25 pages),
-    ending at a page boundary. With no range it starts at page 1. The result
-    says which pages it holds (``pages_returned``) and, when there is more,
-    ``next_page``: call again with ``start_page=next_page`` to keep reading.
-    For a long solicitation or award, read the pages that matter (budget,
-    eligibility, required attachments, terms) before answering, and never
-    describe pages you have not read.
+    ending at a page boundary, and less when the chat's context is nearly
+    full. With no range it starts at page 1. The result says which pages it
+    holds (``pages_returned``) and, when there is more, ``next_page``: call
+    again with ``start_page=next_page`` to keep reading. Pages already in your
+    context (an attached document's text, or an earlier read this turn) are
+    skipped rather than sent again.
+
+    To find where something is in an attached document that was cut to fit,
+    search it first with the tool its cut note names and read around the
+    pages that returns; guessing page ranges is slow. For a long solicitation or award, read the
+    pages that matter (budget, eligibility, required attachments, terms)
+    before answering, and never describe pages you have not read.
 
     Args:
         context: The call context.
@@ -2010,61 +2182,319 @@ async def get_document_text(
         )
 
     # Authorization: must belong to user's team or the user directly
-    team_id = context.deps.team_id
-    if team_id:
-        if doc.team_id != team_id and doc.user_id != context.deps.user_id:
-            return {"error": "You do not have access to this document."}
-    else:
-        if doc.user_id != context.deps.user_id:
-            return {"error": "You do not have access to this document."}
+    if not _may_read(doc, context.deps):
+        return {"error": "You do not have access to this document."}
+    if _garbled_text_held_back(doc, context.deps):
+        return _err(f"The stored text of '{doc.title or doc.uuid}' is garbled, so it is not read.",
+                    hint=GARBLED_TEXT_HINT)
 
     # Same page treatment as the attach path: [p. N] boundaries from the
     # stored markers so an answer built on this tool has a page-citable
     # substrate, and a note on how to cite (with the approximate-page hedge
     # preserved). Local import — chat_service imports this module.
-    from app.services.chat_service import page_note_for
+    from app.services.chat_service import _page_positions, page_note_for
 
+    raw = doc.raw_text or ""
+    markers = getattr(doc, "text_markers", None)
     documents_read = getattr(context.deps, "documents_read", None)
     if isinstance(documents_read, list) and doc.uuid not in documents_read:
         documents_read.append(doc.uuid)
-    raw = doc.raw_text or ""
-    markers = getattr(doc, "text_markers", None)
-    read = read_document_range(
-        raw, markers, start_page=start_page, end_page=end_page, start_char=start_char,
-    )
-    if "error" in read:
-        return read
-    result = {
-        "uuid": doc.uuid,
-        "title": doc.title,
-        "extension": doc.extension,
-        "pages": doc.num_pages,
-        **read,
-        "truncated": not read["complete"],
-    }
-    citation_note = page_note_for(markers, annotated="page_count" in read)
-    if citation_note:
-        result["page_citation_note"] = citation_note.strip()
-    if not read["complete"]:
-        if "page_count" in read:
-            where = f"pp. {read['pages_returned']} of {read['page_count']}"
-            more = (
-                f" To keep reading, call get_document_text again with start_page={read['next_page']}."
-                if read.get("next_page") else
-                f" The rest of page {read['end_page']} starts at start_char={read['next_start_char']}."
-                if read.get("next_start_char") else ""
-            )
-        else:
-            where = f"characters {read['start_char']}–{read['end_char']} of {read['total_chars']}"
-            more = (
-                f" To keep reading, call again with start_char={read['next_start_char']}."
-                if read.get("next_start_char") else ""
-            )
-        result["note"] = (
-            f"This read covers {where}, not the whole document.{more} Say which "
-            "pages your answer is based on, and do not present conclusions as "
-            "covering pages you have not read."
+    base = {"uuid": doc.uuid, "title": doc.title, "extension": doc.extension, "pages": doc.num_pages}
+
+    # What the model already holds is pointed at, not sent again: re-reading
+    # an attached notice's inline pages is what overflowed the window on
+    # 2026-10-29.
+    held = _held_context(context, doc.uuid)
+    if held is not None and held.whole:
+        return {
+            **base,
+            "already_in_context": True,
+            "note": (
+                "This whole document is already in your context: it went with the "
+                "user's message, with its [p. N] page markers. Answer from that "
+                "text; reading it again only takes up room. To find a passage in "
+                "it, use search_attached_documents."
+            ),
+        }
+    positions = _page_positions(markers, len(raw))
+    in_range: list[int] = []
+    skipped: list[int] = []
+    read_start, read_end = start_page, end_page
+    if held is not None and positions and start_char is None:
+        pages = [p for _o, p, _a in positions]
+        want_start = pages[0] if start_page is None else start_page
+        want_end = pages[-1] if end_page is None else end_page
+        in_range = [p for p in pages if want_start <= p <= want_end]
+        skipped = [p for p in in_range if p in held.pages]
+        unread = [p for p in in_range if p not in held.pages]
+        if in_range and not unread:
+            return {
+                **base,
+                "already_in_context": True,
+                "pages_in_context": format_pages(in_range),
+                "note": (
+                    f"pp. {format_pages(in_range)} are already in your context (the "
+                    "document text sent with the message, or an earlier read this "
+                    "turn). Read them there instead of again."
+                ),
+            }
+        if skipped:
+            read_start = unread[0]
+            later = [p for p in in_range if p > read_start and p in held.pages]
+            if later:
+                read_end = in_range[in_range.index(later[0]) - 1]
+    elif held is not None and not positions and held.spans:
+        # A document without pages: start past text an earlier read returned.
+        begin = start_char or 0
+        for s, e in sorted(held.spans):
+            if s <= begin < e:
+                begin = e
+        if begin >= len(raw):
+            return {**base, "already_in_context": True, "note": (
+                "Everything from that position to the end was returned by an "
+                "earlier read this turn. Read it there instead of again."
+            )}
+        start_char = begin
+
+    def build(cap: int) -> dict:
+        read = read_document_range(
+            raw, markers, start_page=read_start, end_page=read_end,
+            start_char=start_char, max_chars=cap,
         )
+        if "error" in read:
+            return read
+        result = {**base, **read, "truncated": not read["complete"]}
+        if skipped and held is not None and read_end is not None and read.get("next_page") is None \
+                and read.get("end_page") == read_end and not read.get("page_cut_mid"):
+            # The read stopped at a page already held; go on after it.
+            result["next_page"] = next(
+                (p for p in in_range if p > read_end and p not in held.pages), None,
+            )
+        if skipped:
+            result["pages_in_context_not_resent"] = format_pages(skipped)
+        citation_note = page_note_for(markers, annotated="page_count" in read)
+        if citation_note:
+            result["page_citation_note"] = citation_note.strip()
+        if not read["complete"]:
+            if "page_count" in read:
+                where = f"pp. {read['pages_returned']} of {read['page_count']}"
+                more = (
+                    f" To keep reading, call get_document_text again with start_page={result['next_page']}."
+                    if result.get("next_page") else
+                    f" The rest of page {read['end_page']} starts at start_char={read['next_start_char']}."
+                    if read.get("next_start_char") else ""
+                )
+            else:
+                where = f"characters {read['start_char']}–{read['end_char']} of {read['total_chars']}"
+                more = (
+                    f" To keep reading, call again with start_char={read['next_start_char']}."
+                    if read.get("next_start_char") else ""
+                )
+            held_note = (
+                f" pp. {format_pages(skipped)} were not sent again: they are already in your context."
+                if skipped else ""
+            )
+            result["note"] = (
+                f"This read covers {where}, not the whole document.{more}{held_note} "
+                "Say which pages your answer is based on, and do not present "
+                "conclusions as covering pages you have not read."
+            )
+        return result
+
+    result = _fit_to_room(context, build, _DOCUMENT_READ_MAX_CHARS)
+    if held is not None and "error" not in result:
+        if "page_count" in result:
+            whole = [
+                p for _o, p, _a in positions
+                if result["start_page"] <= p <= result["end_page"]
+                and not (result.get("page_cut_mid") and p == result["end_page"])
+            ]
+            held.pages.update(whole)
+        elif "end_char" in result:
+            held.spans.add((result["start_char"], result["end_char"]))
+    return result
+
+
+# Passages one search returns, and the most text it may carry.
+_SEARCH_DEFAULT_PASSAGES = 5
+_SEARCH_MAX_PASSAGES = 8
+_SEARCH_MAX_CHARS = 16000
+
+
+def _overlaps(a: Window, b: Window) -> bool:
+    return a.start < b.end and b.start < a.end
+
+
+@db_timeouts_as_tool_errors
+async def search_attached_documents(
+    context: RunContext[AgenticChatDeps],
+    query: str,
+    document_uuid: Optional[str] = None,
+    max_passages: int = _SEARCH_DEFAULT_PASSAGES,
+) -> dict:
+    """Search INSIDE the documents attached to this chat and return the matching passages with their pages.
+
+    Use it to find a fact in an attached document (an amount, a limit, a
+    requirement, a deadline, a topic's terms), and always before answering
+    about pages that a long document's cut note says were left out. It
+    searches every page, including the left-out ones, by keyword, and returns
+    the best passages, each marked with its page ([p. N]). A passage on a page
+    already in your context comes back as a short pointer to that page
+    instead of its text.
+
+    It does not search other files in the workspace: search_documents finds
+    files by title.
+
+    Args:
+        context: The call context.
+        query: Words the passage itself would use: names, section or topic
+            numbers, defined terms, figures ("Topic 3.4 period of performance",
+            "cost share percentage", "indirect cost rate"). Passages holding
+            more of the words, and holding them side by side, rank higher.
+        document_uuid: Search only this document (an attached one, or one found
+            with search_documents). Omit to search every attached document.
+        max_passages: How many passages to return, 1-8 (default 5).
+    """
+    query = (query or "").strip()
+    if not query:
+        return _err(
+            "Give the words to search for.",
+            hint="Use the words the passage would contain, e.g. 'cost share' or 'Topic 3.4'.",
+        )
+    uuids = [document_uuid] if document_uuid else list(dict.fromkeys(context.deps.context_document_uuids or []))
+    if not uuids:
+        return _err(
+            "No documents are attached to this chat, so there is nothing to search inside.",
+            hint=(
+                "To find a file in the workspace by its title, use search_documents; "
+                "then search inside it by passing its uuid as document_uuid."
+            ),
+        )
+
+    from app.services.chat_service import _page_positions, page_note_for
+
+    docs, without_text, garbled = [], [], []
+    for uuid in uuids:
+        doc = await SmartDocument.find_one(SmartDocument.uuid == uuid)
+        if not doc or not _may_read(doc, context.deps):
+            if document_uuid:
+                return _err(
+                    f"Document '{uuid}' not found.",
+                    hint="Pass the uuid of an attached document, or omit document_uuid to search them all.",
+                )
+            continue
+        if not doc.raw_text:
+            without_text.append(doc.title or doc.uuid)
+            continue
+        if _garbled_text_held_back(doc, context.deps):
+            garbled.append(doc.title or doc.uuid)
+            continue
+        docs.append(doc)
+    if not docs and garbled and not without_text:
+        return _err(f"The stored text of {', '.join(garbled)} is garbled, so it is not searched.",
+                    hint=GARBLED_TEXT_HINT)
+    if not docs:
+        return _err(
+            "None of these documents has extracted text to search"
+            + (f": {', '.join(without_text)}." if without_text else "."),
+            hint="Tell the user the text is not available yet or could not be read.",
+        )
+
+    def rank() -> tuple[list, list[int]]:
+        corpus: list[tuple[SmartDocument, Window]] = []
+        for doc in docs:
+            positions = _page_positions(getattr(doc, "text_markers", None), len(doc.raw_text))
+            corpus.extend((doc, w) for w in document_windows(doc.raw_text, positions))
+        texts = [d.raw_text[w.start:w.end] for d, w in corpus]
+        # A section titled with the query's subject first ("Cost Sharing" for
+        # "Topic 5.1 cost share"), then the windows whose text matches best.
+        order = heading_matches(query, texts)
+        order += [r.index for r in strong_matches(rank_texts(query, texts), query, share=0.3)]
+        return corpus, list(dict.fromkeys(order))
+
+    # Tokenizing a few hundred pages takes a moment; keep it off the event loop.
+    corpus, ranked = await asyncio.to_thread(rank)
+    searched = [{"uuid": d.uuid, "title": d.title, "pages": d.num_pages} for d in docs]
+    if not ranked:
+        return {
+            "query": query,
+            "documents_searched": searched,
+            "passages": [],
+            "note": (
+                "No passage in these documents holds these words. Try the words the "
+                "document itself would use (a defined term, a section heading, a "
+                "number), or read pages with get_document_text. Do not answer as "
+                "though the document says nothing about it until you have tried."
+            ),
+        }
+
+    want = max(1, min(_SEARCH_MAX_PASSAGES, int(max_passages or _SEARCH_DEFAULT_PASSAGES)))
+    chosen: list[tuple] = []
+    for i in ranked:
+        doc, w = corpus[i]
+        if any(d is doc and _overlaps(w, c) for d, c in chosen):
+            continue
+        chosen.append((doc, w))
+        if len(chosen) >= want:
+            break
+    held_by_doc = {d.uuid: _held_context(context, d.uuid) for d, _w in chosen}
+
+    def passage(doc: SmartDocument, w: Window, held: Optional[DocumentContext]) -> dict:
+        out = {"document": doc.title, "document_uuid": doc.uuid, "page": w.page}
+        if w.page is not None and w.approximate:
+            out["page_approximate"] = True
+        if w.page is None and not getattr(doc, "text_markers", None):
+            out["chars"] = f"{w.start}–{w.end}"
+        body = doc.raw_text[w.start:w.end]
+        if held is not None and (held.holds_page(w.page) or held.holds_span(w.start, w.end)):
+            out["already_in_context"] = True
+            out["snippet"] = snippet_around(body, query)
+            return out
+        mark = "" if w.page is None else (f"[p. ~{w.page}]\n" if w.approximate else f"[p. {w.page}]\n")
+        out["text"] = (
+            mark + ("…" if w.start > w.page_start else "") + body.strip()
+            + ("…" if w.end < w.page_end else "")
+        )
+        return out
+
+    sent: list[tuple] = []  # windows whose text the last build carried
+
+    def build(cap: int) -> dict:
+        passages: list[dict] = []
+        size, left_out = 0, 0
+        sent.clear()
+        for doc, w in chosen:
+            p = passage(doc, w, held_by_doc[doc.uuid])
+            size += len(p.get("text") or p.get("snippet") or "")
+            if size > cap and passages:
+                left_out += 1
+                continue
+            passages.append(p)
+            if "text" in p:
+                sent.append((doc, w))
+        note = (
+            "The best keyword matches, best first; not the whole document. Cite the "
+            "page of each fact you take from a passage, and name the file when more "
+            "than one is attached. A passage marked already_in_context is on a page "
+            "you already have: read it there. If none of these answers the question, "
+            "search again with other words, or read the pages around a match with "
+            "get_document_text."
+        )
+        if left_out:
+            note += f" {left_out} more match(es) were left out for room; search with more specific words to reach them."
+        result = {"query": query, "documents_searched": searched, "passages": passages, "note": note}
+        notes = {page_note_for(getattr(d, "text_markers", None), annotated=True).strip() for d in docs}
+        notes.discard("")
+        if notes:
+            result["page_citation_note"] = " ".join(sorted(notes))
+        return result
+
+    result = _fit_to_room(context, build, _SEARCH_MAX_CHARS)
+    if "error" not in result:
+        for doc, w in sent:
+            held = held_by_doc[doc.uuid]
+            if held is not None:
+                held.spans.add((w.start, w.end))
     return result
 
 
@@ -3163,6 +3593,29 @@ _RUN_WAIT_SECONDS = 60.0
 _RUN_POLL_SECONDS = 2.0
 
 
+CITED_PASSAGES_LIMIT = 12
+
+
+def _cited_passages(output: str, sources: list[dict]) -> list[dict]:
+    """The passages a workflow output cites by their source line
+    ("[OMB Uniform Guidance — Subpart D · § 200.308 · part 2]"), from the
+    run's retrieved sources, in order of first citation."""
+    from app.services import kb_grounding
+
+    picked: list[dict] = []
+    seen: set[int] = set()
+    for m in kb_grounding._CITATION_RE.finditer(output):
+        for part in m.group(1).split(";"):
+            i = kb_grounding.match_source_index(part, sources)
+            if i is None or i in seen:
+                continue
+            seen.add(i)
+            picked.append(sources[i])
+            if len(picked) >= CITED_PASSAGES_LIMIT:
+                return picked
+    return picked
+
+
 def _run_settled(status: str | None) -> bool:
     """Finished, failed, canceled, or stopped for approval: not going to
     change without someone acting."""
@@ -3263,6 +3716,12 @@ async def get_workflow_status(
                     "shows on the run card. This cut is not part of the workflow's output.]"
                 )
             result["output"] = output
+            cited = _cited_passages(output, status.get("retrieved_sources") or []) if isinstance(output, str) else []
+            if cited:
+                # For the chat UI's citation chips, not for the model: the
+                # streaming layer moves this key off the result before the
+                # model reads it, as it does "quality".
+                result["cited_sources"] = cited
         else:
             result["output"] = final
     elif is_failed_status(status["status"]):
@@ -6533,6 +6992,10 @@ async def analyze_documents(
                 ),
             })
             continue
+        if _garbled_text_held_back(doc, context.deps):
+            skipped.append({"uuid": doc_uuid, "reason": "stored text is garbled (broken text layer): "
+                            'use "Retry extraction" (OCR) or re-upload; do not answer from it'})
+            continue
         ready.append({
             "uuid": doc.uuid,
             "title": doc.title or doc.uuid,
@@ -7487,6 +7950,7 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     fetch_url,
     web_search,
     get_document_text,
+    search_attached_documents,
     calculate,
     analyze_documents,
     run_extraction,
@@ -7579,6 +8043,7 @@ COMPACTABLE_TOOLS: frozenset[str] = frozenset({
     "fetch_url",
     "web_search",
     "get_document_text",
+    "search_attached_documents",
     "calculate",
     "analyze_documents",
     "run_extraction",
@@ -7609,3 +8074,28 @@ PARALLEL_SAFE_TOOLS: frozenset[str] = COMPACTABLE_TOOLS | frozenset({
     "get_workflow_status",
     "get_optimization_run",
 })
+
+
+async def _only_when_an_attached_document_was_cut(
+    context: RunContext[AgenticChatDeps], tool_def: ToolDefinition,
+) -> ToolDefinition | None:
+    """Offer the in-document search only on a turn where an attached
+    document was cut to fit.
+
+    Full attached-document eval (2026-10-30): with every document sent whole,
+    the agent still searched them on 27% of turns, got back "already in your
+    context" pointers, and the slowest tenth of turns took twice as long.
+    """
+    held = getattr(context.deps, "documents_in_context", None)
+    if not isinstance(held, dict):
+        return None
+    attached = getattr(context.deps, "context_document_uuids", None) or []
+    cut = any(isinstance(held.get(uuid), DocumentContext) and not held[uuid].whole for uuid in attached)
+    return tool_def if cut else None
+
+
+# pydantic-ai ``prepare`` functions, by tool name: run before each model
+# request, they return the tool's definition to offer it or None to hide it.
+TOOL_PREPARE = {
+    "search_attached_documents": _only_when_an_attached_document_was_cut,
+}

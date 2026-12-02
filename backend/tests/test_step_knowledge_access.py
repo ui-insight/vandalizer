@@ -55,6 +55,51 @@ def test_a_definition_lists_the_knowledge_bases_its_steps_query():
     assert kb_access.definition_kb_uuids(None) == []
 
 
+GROUNDED = {"prompt": "p", "kb_grounding": {"knowledge_bases": [{"kb_uuid": "kb-g", "queries": ["q"]}]}}
+
+
+def test_every_knowledge_base_a_task_reads_is_listed():
+    # A lookup over several bases, with its first mirrored into kb_uuid.
+    assert kb_access.task_kb_uuids(
+        "KnowledgeBaseQuery", {"knowledge_bases": ["kb-a", "kb-b"], "kb_uuid": "kb-a"},
+    ) == ["kb-a", "kb-b"]
+    # Any task can be grounded in its own bases, in either stored form.
+    assert kb_access.task_kb_uuids("Prompt", GROUNDED) == ["kb-g"]
+    assert kb_access.task_kb_uuids(
+        "Extraction", {"kb_grounding": {"knowledge_bases": ["kb-x"], "queries": ["q"]}},
+    ) == ["kb-x"]
+    # kb_uuid on a task that is not a lookup is still never queried.
+    assert kb_access.task_kb_uuids("Prompt", KB_TASK) == []
+
+
+def test_a_definition_lists_grounded_and_listed_knowledge_bases():
+    definition = {"steps": [{"tasks": [
+        {"name": "KnowledgeBaseQuery", "data": {"knowledge_bases": ["kb-a", "kb-b"]}},
+        {"name": "Prompt", "data": GROUNDED},
+        # Export files: importing binds these to local bases or clears them.
+        {"name": "KnowledgeBaseQuery", "data": {"knowledge_bases": ["kb-c"], "_embedded_knowledge_bases": [{"title": "T"}]}},
+        {"name": "Prompt", "data": {"kb_grounding": {"knowledge_bases": ["kb-d"], "_embedded_knowledge_bases": [{"title": "T"}]}}},
+    ]}]}
+    assert kb_access.definition_kb_uuids(definition) == ["kb-a", "kb-b", "kb-g"]
+
+
+async def test_grounding_a_task_in_a_knowledge_base_you_cannot_open_is_refused():
+    with patch.object(access_control, "get_authorized_knowledge_base", _can_open({"bob": {"kb-a"}})):
+        await kb_access.ensure_task_kb_readable("KnowledgeBaseQuery", {"knowledge_bases": ["kb-a"]}, BOB)
+        with pytest.raises(workflow_service.FixedDocumentAccessError):
+            await kb_access.ensure_task_kb_readable("Prompt", GROUNDED, BOB)
+        # A second base added to a lookup is checked on its own.
+        with pytest.raises(workflow_service.FixedDocumentAccessError):
+            await kb_access.ensure_task_kb_readable(
+                "KnowledgeBaseQuery", {"knowledge_bases": ["kb-a", "kb-z"]}, BOB,
+                already_name="KnowledgeBaseQuery", already_data={"knowledge_bases": ["kb-a"]},
+            )
+        # Bases the task already read stand, as a single kb_uuid does.
+        await kb_access.ensure_task_kb_readable(
+            "Prompt", {**GROUNDED, "prompt": "edited"}, BOB, already_name="Prompt", already_data=GROUNDED,
+        )
+
+
 def test_the_worker_finds_the_same_knowledge_bases():
     db = SimpleNamespace(
         workflow_step=MagicMock(), workflow_step_task=MagicMock(),
@@ -300,6 +345,35 @@ async def test_importing_into_a_workflow_keeps_what_it_already_uses():
     assert item["input_config"]["fixed_documents"] == [{"uuid": "owners-file"}]
     assert item["steps"][0]["tasks"][0]["data"]["kb_uuid"] == "kb-a"
     assert item["steps"][0]["tasks"][1]["data"]["selected_document_uuid"] == "owners-doc"
+
+
+
+async def test_an_imported_list_of_knowledge_bases_loses_those_you_cannot_open():
+    from app.services import export_import_service as eis
+
+    item = {"steps": [{"tasks": [
+        {"name": "KnowledgeBaseQuery", "data": {"knowledge_bases": ["kb-bob", "kb-x"], "kb_uuid": "kb-bob"}},
+        {"name": "Prompt", "data": {"kb_grounding": {
+            "knowledge_bases": [{"kb_uuid": "kb-x", "queries": ["q"]}, {"kb_uuid": "kb-bob", "queries": ["r"]}],
+        }}},
+        {"name": "Prompt", "data": {"kb_grounding": {"kb_uuid": "kb-x", "query": "q"}}},
+        # With the embedded descriptions the import binds the list itself.
+        {"name": "Prompt", "data": {"kb_grounding": {
+            "knowledge_bases": [{"kb_uuid": "kb-x", "queries": ["q"]}],
+            "_embedded_knowledge_bases": [{"title": "X", "queries": ["q"]}],
+        }}},
+    ]}]}
+    with patch.object(access_control, "get_authorized_document", AsyncMock(return_value=None)),          patch.object(access_control, "get_authorized_knowledge_base", _can_open({"bob": {"kb-bob"}})):
+        await eis.drop_unreadable_import_references(item, BOB)
+
+    tasks = item["steps"][0]["tasks"]
+    assert tasks[0]["data"]["knowledge_bases"] == ["kb-bob"]
+    assert "knowledge base" in tasks[0]["data"]["_import_note"]
+    assert tasks[1]["data"]["kb_grounding"]["knowledge_bases"] == [{"kb_uuid": "kb-bob", "queries": ["r"]}]
+    assert "knowledge base" in tasks[1]["data"]["_import_note"]
+    assert tasks[2]["data"]["kb_grounding"]["kb_uuid"] == ""
+    assert tasks[3]["data"]["kb_grounding"]["knowledge_bases"] == [{"kb_uuid": "kb-x", "queries": ["q"]}]
+    assert "_import_note" not in tasks[3]["data"]
 
 
 @pytest.mark.parametrize("item", [

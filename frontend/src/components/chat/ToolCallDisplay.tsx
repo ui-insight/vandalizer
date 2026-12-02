@@ -36,7 +36,8 @@ import type { CardDecision, ToolCallInfo, ToolResultInfo, QualityMeta } from '..
 import { getWorkflowStatus } from '../../api/workflows'
 import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
-import type { WorkflowStatus } from '../../types/workflow'
+import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
+import { CitedHtml } from '../workspace/CitedMarkdown'
 
 // ---------------------------------------------------------------------------
 // Tool metadata
@@ -117,6 +118,8 @@ function getActiveHint(toolName: string, args: Record<string, unknown>): string 
     }
     case 'get_document_text':
       return ''
+    case 'search_attached_documents':
+      return queryStr ? `for "${queryStr}"` : ''
     case 'save_to_folder':
       return queryStr ? `"${queryStr}"` : ''
     case 'get_certification_module':
@@ -162,6 +165,15 @@ function kbPassages(content: unknown): Array<Record<string, unknown>> {
   return (content as Array<Record<string, unknown> | null>).filter(
     (c): c is Record<string, unknown> => !!c && typeof c === 'object' && typeof c.content === 'string',
   )
+}
+
+/** What a retrieved passage is cited as: its source line when the result
+ *  carries one ("PAPPG.pdf · p. 54"; for a source without pages, where the
+ *  passage sits — "Subpart E · § 200.423"), else, on results saved before
+ *  the line was sent, the source's name. */
+function kbPassageLabel(passage: Record<string, unknown>): string {
+  const label = typeof passage.label === 'string' ? passage.label.trim() : ''
+  return label || String(passage.source_name || 'Source')
 }
 
 /** The approve button for a tool with no label of its own: "Approve run
@@ -266,6 +278,13 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       if (pages.length === 0) return { text: 'No matching pages', qualityHint: '' }
       if (pages.length === 1) return { text: `Found "${String(pages[0].title).slice(0, 60)}" (version ${pages[0].version})`, qualityHint: '' }
       return { text: `Found ${pages.length} page${pages.length !== 1 ? 's' : ''}`, qualityHint: '' }
+    }
+
+    case 'search_attached_documents': {
+      if (!Array.isArray(obj.passages)) break
+      const n = obj.passages.length
+      if (n === 0) return { text: 'No matching passages', qualityHint: '' }
+      return { text: `Found ${n} passage${n !== 1 ? 's' : ''}`, qualityHint }
     }
 
     case 'get_document_text': {
@@ -611,10 +630,10 @@ export function toolResultToText(toolName: string, content: unknown): string {
     return [header, ...rows].join('\n')
   }
 
-  // KB passages: source + content
+  // KB passages: source line + content
   if (toolName === 'search_knowledge_base' && Array.isArray(content)) {
     return (content as Array<Record<string, unknown>>)
-      .map(c => `[${c.source_name || 'Source'}]\n${c.content || ''}`)
+      .map(c => `[${kbPassageLabel(c)}]\n${c.content || ''}`)
       .join('\n\n')
   }
 
@@ -1012,6 +1031,9 @@ function KBPassages({ content, actions }: { content: unknown; actions?: KBSource
         const docUuid = chunk.document_uuid as string | undefined
         const url = chunk.url as string | undefined
         const sourceName = String(chunk.source_name || 'Source')
+        // Named as the answer cites it, so two passages of one source without
+        // pages (an eCFR subpart, a policy web page) read differently.
+        const sourceLabel = kbPassageLabel(chunk)
         const chunkContent = String(chunk.content || '')
         // The passage the model reads carries injected "[p. N]" markers at its
         // page breaks. Those appear nowhere in the document, so anything that
@@ -1055,7 +1077,7 @@ function KBPassages({ content, actions }: { content: unknown; actions?: KBSource
             >
               {isDoc && <FileText size={10} style={{ flexShrink: 0 }} />}
               {isUrl && <ExternalLink size={9} style={{ flexShrink: 0 }} />}
-              {sourceName}
+              {sourceLabel}
             </span>
             <span style={{ margin: "0 var(--workspace-space-6)", color: '#d1d5db' }}>&middot;</span>
             <span>{chunkContent.slice(0, 200)}{chunkContent.length > 200 ? '...' : ''}</span>
@@ -1095,7 +1117,12 @@ export function CalculationSteps({ steps }: { steps: CalculationStep[] }) {
 }
 
 /** Render completed workflow output as structured content. */
-function WorkflowOutput({ content }: { content: Record<string, unknown> }) {
+function WorkflowOutput({ content, sources = [] }: {
+  content: Record<string, unknown>
+  /** The passages the output cites, so its "[KB — source · § 200.308]"
+   *  citations show as chips with the passage, as in the run view. */
+  sources?: WorkflowCitation[]
+}) {
   const status = content.status as string | undefined
   if (status !== 'completed') return null
 
@@ -1111,7 +1138,9 @@ function WorkflowOutput({ content }: { content: Record<string, unknown> }) {
     if (output.trim().length === 0) return null
     return (
       <div style={{ marginTop: 'var(--workspace-space-4)', marginLeft: 'var(--workspace-space-20)' }}>
-        <div
+        <CitedHtml
+          html={renderMarkdown(output)}
+          sources={sources}
           className="chat-markdown select-text"
           style={{
             fontSize: 'var(--workspace-font-control)', lineHeight: 1.6,
@@ -1119,7 +1148,6 @@ function WorkflowOutput({ content }: { content: Record<string, unknown> }) {
             maxHeight: 480, overflow: 'auto', padding: "var(--workspace-space-8) var(--workspace-space-12)",
             background: '#fafafa', borderRadius: 'var(--workspace-radius-small)', border: '1px solid #f3f4f6',
           }}
-          dangerouslySetInnerHTML={{ __html: renderMarkdown(output) }}
         />
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--workspace-space-2)' }}>
           <CopyButton text={copyText} label="Copy workflow output" />
@@ -1195,7 +1223,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
       {(fetchFailed || effective === 'paused') && <button type="button" className="chat-action-btn" disabled={checking} onClick={() => { setChecking(true); setAttempt(value => value + 1) }}>{checking ? 'Checking workflow status…' : 'Check workflow status'}</button>}
       {workflowId && <button type="button" className="chat-action-btn" onClick={() => openWorkflow(workflowId, sessionId)}>Open this workflow run</button>}
       {partial && effective !== 'completed' && <CompletedStepResults stepsOutput={partial} documents={status?.run_metadata?.documents} />}
-      {effective === 'completed' && <WorkflowOutput content={{ status: 'completed', output: unwrapWorkflowOutput(status?.final_output) }} />}
+      {effective === 'completed' && <WorkflowOutput content={{ status: 'completed', output: unwrapWorkflowOutput(status?.final_output) }} sources={status?.retrieved_sources} />}
       {effective === 'completed' && <WorkflowArtifactAction sessionId={sessionId} />}
       {effective === 'completed' && status && status.final_output == null && <p>No final output was returned for this run.</p>}
     </section>
@@ -1570,7 +1598,7 @@ export function ToolStatusLine({
         <CalculationSteps steps={obj.steps as CalculationStep[]} />
       )}
       {result && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
-        <WorkflowOutput content={obj} />
+        <WorkflowOutput content={obj} sources={result.sources} />
       )}
       {result && name === 'run_workflow' && typeof obj?.session_id === 'string' && (
         <WorkflowProgress key={obj.session_id} sessionId={obj.session_id as string} initialStatus={obj?.status as string | undefined} workflowId={typeof args.workflow_id === 'string' ? args.workflow_id : undefined} />

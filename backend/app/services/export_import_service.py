@@ -159,6 +159,106 @@ def plain_extraction_export(data: object, title: str | None = None) -> dict | No
 # ---------------------------------------------------------------------------
 
 
+async def _embed_knowledge_base(kb_uuid: str, user: "User | None" = None) -> dict | None:
+    """Portable description of a knowledge base a task references.
+
+    Carries the catalog ``seed_id`` when the base came from the verified
+    catalog, so the importer can bind the task to the same catalog base on
+    the target install instead of asking the operator to pick it by hand.
+    A base the exporter cannot open is described as "Unknown" and nothing
+    more: the block is kept, since importing relies on it to clear the id
+    and ask for a local knowledge base.
+    """
+    from app.models.knowledge import KnowledgeBase
+    from app.services import access_control
+
+    kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == kb_uuid)
+    if not kb:
+        return None
+    readable = user is not None and await access_control.get_authorized_knowledge_base(
+        kb_uuid, user, allow_admin=True,
+    )
+    if not readable:
+        return {"title": "Unknown", "description": None}
+    embedded: dict = {"title": kb.title, "description": kb.description}
+    resource_config = getattr(kb, "resource_config", None)
+    seed_id = resource_config.get("seed_id") if isinstance(resource_config, dict) else None
+    if isinstance(seed_id, str) and seed_id:
+        embedded["seed_id"] = seed_id
+    return embedded
+
+
+async def _rebind_knowledge_base(
+    embedded: dict, user_id: str, team_id: str | None,
+) -> str | None:
+    """The uuid of a local knowledge base matching an exported one, or None.
+
+    Exact matches only — the same catalog seed first, then the exact title —
+    and only among bases the importing user can see, so a workflow never
+    silently binds to a stranger's base or a look-alike. A lookup failure
+    counts as no match: the task is then left unbound with the note the
+    editor shows, which is what happened before rebinding existed.
+    """
+    from app.models.knowledge import KnowledgeBase
+    from app.services.knowledge_service import build_kb_list_query
+
+    visible = build_kb_list_query(user_id, team_id, None, None) or {}
+    conditions: list[dict] = []
+    # The stand-in for a base the exporter could not open names nothing to
+    # match on.
+    if embedded.get("title") == "Unknown" and not embedded.get("description") and not embedded.get("seed_id"):
+        return None
+    seed_id = embedded.get("seed_id")
+    if isinstance(seed_id, str) and seed_id:
+        conditions.append({"resource_config.seed_id": seed_id})
+    title = embedded.get("title")
+    if isinstance(title, str) and title.strip():
+        conditions.append({"title": title})
+    for condition in conditions:
+        try:
+            kb = await KnowledgeBase.find_one({"$and": [visible, condition]})
+        except Exception:  # noqa: BLE001
+            return None
+        uuid = getattr(kb, "uuid", None) if kb else None
+        if isinstance(uuid, str) and uuid:
+            return uuid
+    return None
+
+
+async def _rebind_many(
+    embedded_list: list, user_id: str, team_id: str | None,
+) -> tuple[list[str], list[str]]:
+    """``(bound_uuids, unbound_titles)`` for a list of embedded bases."""
+    bound: list[str] = []
+    unbound: list[str] = []
+    for embedded in embedded_list:
+        if not isinstance(embedded, dict):
+            continue
+        uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
+        if uuid and uuid not in bound:
+            bound.append(uuid)
+        elif not uuid:
+            unbound.append(embedded.get("title") or "Unknown")
+    return bound, unbound
+
+
+def _add_import_note(data: dict, note: str) -> None:
+    """Add to a task's import note rather than replace it: a grounded task
+    can lose both its knowledge bases and a selected document."""
+    prev = data.get("_import_note")
+    data["_import_note"] = f"{prev} {note}" if isinstance(prev, str) and prev else note
+
+
+def _unbound_note(titles: list[str], *, what: str) -> str:
+    quoted = ", ".join(f"\"{t}\"" for t in titles)
+    plural = "s" if len(titles) != 1 else ""
+    return (
+        f"Originally referenced knowledge base{plural} {quoted} {what}. "
+        f"No matching knowledge base was found here — please select a local "
+        f"knowledge base{plural} for this step."
+    )
+
+
 async def _resolve_task_references(task_data: dict, task_name: str, user: "User | None" = None) -> dict:
     """Resolve external object references in a task and embed their data inline.
 
@@ -203,22 +303,41 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
                 ],
             }
 
-    # --- KnowledgeBaseQuery tasks: embed KB metadata ---
-    if task_name == "KnowledgeBaseQuery" and data.get("kb_uuid"):
-        from app.models.knowledge import KnowledgeBase
-        from app.services import access_control
+    # --- KnowledgeBaseQuery tasks: embed KB metadata. A step saved with a
+    # list mirrors its first base into kb_uuid for older readers; the list
+    # is the whole truth, so only a single-base step embeds kb_uuid. ---
+    kb_list = data.get("knowledge_bases") if task_name == "KnowledgeBaseQuery" else None
+    if isinstance(kb_list, list) and any(kb_list):
+        embedded_list = [
+            e for e in [await _embed_knowledge_base(u, user) for u in kb_list if u]
+            if e
+        ]
+        if embedded_list:
+            data["_embedded_knowledge_bases"] = embedded_list
+    elif task_name == "KnowledgeBaseQuery" and data.get("kb_uuid"):
+        embedded = await _embed_knowledge_base(data["kb_uuid"], user)
+        if embedded:
+            data["_embedded_knowledge_base"] = embedded
 
-        kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == data["kb_uuid"])
-        if kb:
-            readable = user is not None and await access_control.get_authorized_knowledge_base(
-                data["kb_uuid"], user, allow_admin=True,
-            )
-            # The block is kept either way: importing relies on it to clear
-            # the id and ask for a local knowledge base.
-            data["_embedded_knowledge_base"] = {
-                "title": kb.title if readable else "Unknown",
-                "description": kb.description if readable else None,
-            }
+    # --- Grounded tasks: embed every knowledge base they read, with the
+    # queries that base is searched with, so import can rebind each one and
+    # keep its queries ---
+    grounding = data.get("kb_grounding")
+    if isinstance(grounding, dict):
+        from app.services.kb_grounding import grounding_targets
+
+        grounding = dict(grounding)
+        embedded_list = []
+        for target in grounding_targets(grounding):
+            embedded = await _embed_knowledge_base(target.kb_uuid, user)
+            if embedded:
+                embedded_list.append({**embedded, "queries": list(target.queries)})
+        if embedded_list:
+            grounding["_embedded_knowledge_bases"] = embedded_list
+        # Pre-loaded run-time metadata never belongs in an export.
+        grounding.pop("_kb_meta", None)
+        data["kb_grounding"] = grounding
+    data.pop("_kb_meta", None)
 
     # --- Tasks with selected_document_uuid: embed document title ---
     if data.get("input_source") == "select_document" and data.get("selected_document_uuid"):
@@ -347,6 +466,43 @@ async def drop_unreadable_import_references(
             readable[doc_uuid] = bool(document and not document.soft_deleted)
         return readable[doc_uuid]
 
+    kb_readable: dict[str, bool] = {}
+
+    async def can_read_kb(kb_uuid: str) -> bool:
+        if kb_uuid in kept_kbs:
+            return True
+        if kb_uuid not in kb_readable:
+            kb_readable[kb_uuid] = bool(
+                await access_control.get_authorized_knowledge_base(kb_uuid, user, allow_admin=True)
+            )
+        return kb_readable[kb_uuid]
+
+    def _entry_uuid(entry: object) -> str:
+        if isinstance(entry, dict):
+            entry = entry.get("kb_uuid") or entry.get("uuid")
+        return entry.strip() if isinstance(entry, str) else ""
+
+    async def clear_knowledge_bases(holder: dict, data: dict) -> None:
+        """Drop the bases of a list (a lookup over several, or a grounded
+        task's) that the importer cannot open, as a single kb_uuid is."""
+        dropped = False
+        entries = holder.get("knowledge_bases")
+        if isinstance(entries, list):
+            kept = []
+            for entry in entries:
+                uuid = _entry_uuid(entry)
+                if uuid and not await can_read_kb(uuid):
+                    dropped = True
+                    continue
+                kept.append(entry)
+            holder["knowledge_bases"] = kept
+        legacy = holder.get("kb_uuid")
+        if holder is not data and isinstance(legacy, str) and legacy.strip() and not await can_read_kb(legacy.strip()):
+            holder["kb_uuid"] = ""
+            dropped = True
+        if dropped:
+            data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="knowledge base")
+
     from app.models.document import SmartDocument
 
     malformed = ValueError("This file isn't a valid workflow export: its settings are not in the expected format.")
@@ -411,6 +567,14 @@ async def drop_unreadable_import_references(
             ):
                 data["kb_uuid"] = ""
                 data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="knowledge base")
+            # With the embedded blocks the import binds each list itself.
+            if task.get("name") == KB_TASK_NAME and not data.get("_embedded_knowledge_bases"):
+                await clear_knowledge_bases(data, data)
+            grounding = data.get("kb_grounding")
+            if grounding is not None and not isinstance(grounding, dict):
+                raise malformed
+            if isinstance(grounding, dict) and not grounding.get("_embedded_knowledge_bases"):
+                await clear_knowledge_bases(grounding, data)
     return item
 
 
@@ -468,25 +632,77 @@ async def _reconstruct_task_references(
         # Point the task at the newly created search set
         data["search_set_uuid"] = new_uuid
 
-    # --- KnowledgeBaseQuery: clear stale UUID, keep metadata for user ---
+    # --- KnowledgeBaseQuery: rebind to a local knowledge base, else clear ---
     if task_name == "KnowledgeBaseQuery" and data.get("_embedded_knowledge_base"):
-        # The original kb_uuid won't exist on the target system.
-        # Clear it so the workflow doesn't silently fail; the user will need
-        # to select a local knowledge base.
+        # The original kb_uuid won't exist on the target system. Bind to the
+        # same catalog base (or an exact-title match) the importer can see;
+        # otherwise clear it so the workflow doesn't silently query a base
+        # that isn't there, and leave a note naming what to pick.
         embedded_kb = data.pop("_embedded_knowledge_base")
-        data["kb_uuid"] = ""
-        data["_import_note"] = (
-            f"Originally referenced knowledge base \"{embedded_kb.get('title', 'Unknown')}\". "
-            f"Please select a local knowledge base for this step."
-        )
+        rebound = await _rebind_knowledge_base(embedded_kb, user_id, team_id)
+        if rebound:
+            data["kb_uuid"] = rebound
+        else:
+            data["kb_uuid"] = ""
+            data["_import_note"] = _unbound_note(
+                [embedded_kb.get("title") or "Unknown"], what="for this lookup",
+            )
+    if task_name == "KnowledgeBaseQuery" and data.get("_embedded_knowledge_bases"):
+        embedded_list = data.pop("_embedded_knowledge_bases")
+        bound, unbound = await _rebind_many(embedded_list, user_id, team_id)
+        data["knowledge_bases"] = bound
+        # kb_uuid mirrors the first base, as the editor saves it.
+        data["kb_uuid"] = bound[0] if bound else ""
+        if unbound:
+            data["_import_note"] = _unbound_note(unbound, what="for this lookup")
+
+    # --- Grounded tasks: same treatment for kb_grounding.knowledge_bases ---
+    grounding = data.get("kb_grounding")
+    if isinstance(grounding, dict):
+        grounding = dict(grounding)
+        embedded_list = grounding.pop("_embedded_knowledge_bases", None)
+        if embedded_list:
+            # Each base is rebound on its own and keeps the queries it was
+            # exported with — the per-base form the editor writes.
+            bound_entries: list[dict] = []
+            unbound = []
+            for embedded in embedded_list:
+                if not isinstance(embedded, dict):
+                    continue
+                uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
+                if uuid and not any(e["kb_uuid"] == uuid for e in bound_entries):
+                    bound_entries.append({
+                        "kb_uuid": uuid,
+                        "queries": [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()],
+                    })
+                elif not uuid:
+                    unbound.append(embedded.get("title") or "Unknown")
+            grounding["knowledge_bases"] = bound_entries
+            # The shared list was folded into each entry at export time.
+            grounding.pop("queries", None)
+            if unbound:
+                _add_import_note(data, _unbound_note(unbound, what="for grounding"))
+        elif grounding.get("knowledge_bases"):
+            # No embedded descriptions (an export from before rebinding, or of
+            # bases deleted before export): nothing to match on, and the uuids
+            # won't exist here. Clear them rather than let the step fail by
+            # name on every run.
+            grounding["knowledge_bases"] = []
+            _add_import_note(
+                data,
+                "This step was grounded in knowledge bases that do not exist "
+                "here. Please select local knowledge bases for it.",
+            )
+        data["kb_grounding"] = grounding
 
     # --- Document references: clear stale UUID ---
     if data.get("_embedded_document_ref"):
         ref = data.pop("_embedded_document_ref")
         data["selected_document_uuid"] = ""
-        data["_import_note"] = (
+        _add_import_note(
+            data,
             f"Originally referenced document \"{ref.get('title', 'Unknown')}\". "
-            f"Please select a local document for this step."
+            f"Please select a local document for this step.",
         )
 
     return data

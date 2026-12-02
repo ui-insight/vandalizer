@@ -1,3 +1,5 @@
+import type { ClaimCheck } from './workflow'
+
 /** A figure the answer worked out from figures its sources state. */
 export interface CalculatedFigure {
   figure: string
@@ -41,9 +43,14 @@ export interface ChatMessage {
   /** KB answers only: sources the answer cites for text they don't contain —
    *  e.g. a scraped page holding only its title. */
   unsupported_citations?: string[]
+  /** KB answers: each cited claim checked against the passage it cites. */
+  claim_checks?: ClaimChecks
   /** Answers that searched the web: dates, amounts and percentages no page
    *  read for the answer states (from a search snippet or the model's memory). */
   unconfirmed_web_facts?: string[]
+  /** KB answers: the answer checked against every passage, and repaired when
+   *  outcome is "repaired". */
+  answer_check?: AnswerCheck
   /** Documents in scope when this turn was asked — `{uuid, title}` each, with
    *  a final `{truncated: n}` when the selection was larger than is recorded.
    *  Present on user turns; assistant turns carry `citations` instead. */
@@ -98,6 +105,9 @@ export interface ToolResultInfo {
   tool_call_id: string
   content: unknown
   quality: QualityMeta | null
+  /** The passages a workflow output shown in chat cites (get_workflow_status),
+   *  for its citation chips; kept out of the model's context. */
+  sources?: Citation[]
 }
 
 export interface FileAttachment {
@@ -231,12 +241,47 @@ export interface Citation {
   url?: string | null
   /** The snippet's number in its turn's prompt; the answer cites it as [S#]. */
   ref?: number
-  /** What [S#] reads as, e.g. "PAPPG.pdf, p. ~54". */
+  /** What [S#] reads as: the same text as `label` on answers that carry one;
+   *  "PAPPG.pdf, p. ~54" or the bare source name on older ones. */
   cite_label?: string
+  /** The passage's source line, built the way a workflow run's is:
+   *  "PAPPG.pdf · p. 54", "budget.xlsx · Sheet1", or — for a source without
+   *  pages, such as an eCFR subpart or a policy web page — where the passage
+   *  sits: "Subpart E · § 200.423", "APM 45.13 Program Income · part 3".
+   *  Never names the knowledge base (`kb_title` does). Absent on answers
+   *  saved before chat sent it; those rebuild the line from title and page. */
+  label?: string | null
+  /** The passage itself (up to 5,000 characters), for the source preview.
+   *  Older answers carry only `content_preview`. */
+  content?: string | null
   /** Whether the answer cited this snippet. false = retrieved and searched
    *  but not used. Absent on answers saved before the distinction, which
    *  show every snippet as a source. */
   used?: boolean
+  /** The sentence earlier in the passage's section that introduces the list
+   *  its items belong to; the model read it above the passage. */
+  lead_in?: string | null
+}
+
+/** A KB answer's cited claims, each checked against the passage it cites. */
+export interface ClaimChecks {
+  version: number
+  claims: ClaimCheck[]
+  summary?: { verified: number; unverified: number; unchecked: number }
+}
+
+/** A KB answer checked against every passage the model saw (chat_answer_repair).
+ *  outcome "repaired": both checkers found a sentence contradicted and the
+ *  answer was rewritten; original_answer is what streamed first. */
+export interface AnswerCheck {
+  version: number
+  outcome: string
+  /** "attached_documents" for the attached-document check; absent for the
+   *  knowledge-base repair. */
+  kind?: string
+  sentences?: string[]
+  original_answer?: string
+  repair?: { model: string; flagged: number[]; changed?: number[]; kept?: number[] }
 }
 
 // Live task checklist from the update_plan tool (chat_tools Phase 8).
@@ -277,6 +322,7 @@ export interface StreamChunk {
     | 'sources'
     | 'sources_used'
     | 'grounding_warning'
+    | 'claim_checks'
     | 'pending_approvals'
   content: string
   activity?: ChatActivity
@@ -328,8 +374,13 @@ export interface StreamChunk {
   silence_inferences?: string[]
   // grounding_warning only: cited sources that don't contain the cited text.
   unsupported_citations?: string[]
+  // claim_checks only: each cited claim checked against its passage.
+  claim_checks?: ClaimChecks
   // grounding_warning only: web-answer facts no page read states.
   unconfirmed_web_facts?: string[]
+  // grounding_warning only: the answer check; the answer that streamed is
+  // already the checked one (the server holds it until the check is done).
+  answer_check?: AnswerCheck
 }
 
 export interface SuggestedModel {

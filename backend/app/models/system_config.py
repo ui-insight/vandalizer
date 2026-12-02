@@ -225,6 +225,117 @@ class SystemConfig(Document):
     #       serialize regardless (Phase 7). Read at agent construction.
     #   "subagents_enabled": bool (default True) — allow analyze_documents
     #       to fan out per-document sub-analyses (Phase 9).
+    #   "doc_answer_check_enabled": bool (default True) — check a finished
+    #       answer about attached documents for a value they give for
+    #       something other than what was asked, and rewrite it when they do
+    #       (chat_doc_answer_check). With it: "doc_answer_check_model",
+    #       "doc_answer_rewrite_model".
+    #   "doc_low_quality_hold_enabled": bool (default True) — an attached
+    #       document whose stored text is garbled (non-letter ratio over
+    #       extraction_max_nonletter_ratio) is not sent to the model or its
+    #       document tools; a turn left with nothing readable is held with a
+    #       pointer to "Retry extraction" (chat_service
+    #       _hold_back_low_quality_documents).
+    #   "doc_low_quality_hold_list_tools_enabled": bool (default True) —
+    #       with the hold above, a held-back document is listed as unreadable
+    #       in the attachments block (no uuid), and get_document_text,
+    #       search_attached_documents and analyze_documents refuse a garbled
+    #       document (chat_tools._garbled_text_held_back).
+    #   "doc_answer_check_held_target_enabled": bool (default True) — with
+    #       the check after a hold, the checker also gets the held-back
+    #       documents' titles, and a question about one of them gets the
+    #       can't-read reply instead of another document's figures
+    #       (chat_doc_answer_check HELD_LABEL). On a turn a tool result
+    #       (a workspace search) keeps out of the check's scope, the checker
+    #       still runs for that label alone (check_and_rewrite target_only).
+    #   "doc_answer_check_after_hold_enabled": bool (default True) — with
+    #       the hold above, the attached-document answer check also runs on a
+    #       turn whose garbled documents were held back, reading only the
+    #       documents the model read (chat_service
+    #       _documents_for_answer_check).
+    #   "doc_page_citation_repair_enabled": bool (default True) — point a
+    #       finished answer's page references at the pages of the attached
+    #       documents that hold what they cite (doc_page_citations). With it:
+    #       "doc_page_citation_attach_enabled" (default True): also give a
+    #       sentence that cites no page the one page that holds it.
+    #   "kb_citation_attach_enabled": bool (default True) — give each
+    #       uncited checkable claim of a finished knowledge-base answer the
+    #       passage that holds it outright, by the source chips' lexical test
+    #       (kb_citation_attach). With it: "kb_citation_attach_min_share"
+    #       (content words an anchorless claim needs on the passage; default
+    #       0.85), "kb_citation_attach_anchored_min_share" (the same for a
+    #       claim whose figures, dates and quoted phrases are all on it;
+    #       default 0.6), "kb_citation_attach_margin" (how far the passage
+    #       must beat the best one cited another way; default 0.2) and
+    #       "kb_citation_attach_checker_enabled" (default True: when the
+    #       answer check ran, a sentence its first checker placed on a
+    #       passage, and its second checker did not dispute, is given that
+    #       passage first; the lexical test decides the rest).
+    #   "answer_repair_enabled": bool (default True) — check a finished KB
+    #       answer, before it is shown, against every passage the model saw,
+    #       and rewrite the sentences two checkers both find contradicted
+    #       (chat_answer_repair). With it: "answer_repair_checker_model"
+    #       (default qwen/qwen3.5-122b), "answer_repair_second_checker_model"
+    #       (default moonshotai/kimi-k3; empty for none), "answer_repair_model"
+    #       (default: the first checker) and
+    #       "answer_repair_second_check_seconds" (default 20). A checker not
+    #       in the model list is called on the answering model's endpoint.
+    #       These extend it and default to True, the configuration measured
+    #       on the KB accuracy eval:
+    #       "answer_repair_completeness_enabled" (the checks also list what
+    #       the passages state that the answer leaves out, and the repair
+    #       adds the points both name), "answer_repair_both_checkers_enabled"
+    #       (the repair reads both checkers' findings),
+    #       "answer_repair_unsupported_enabled" (it also reads sentences no
+    #       passage states), "answer_repair_late_fallback_enabled" and
+    #       "answer_repair_first_fallback_enabled" (a checker that runs late
+    #       or fails leaves the repair to the other's findings),
+    #       "answer_repair_second_alone_enabled" (the slow checker's own
+    #       findings open the repair when the two disagree) and
+    #       "answer_check_name_passage_enabled" (the checkers name the
+    #       passage behind every "ok" claim).
+    #   "kb_section_completion_enabled": bool (default True) — hand a KB
+    #       question the rest of every short section its passages come from
+    #       (kb_grounding.complete_sections). With it:
+    #       "kb_section_completion_max_chars" (a section at most this long is
+    #       completed; default 12000) and "kb_section_completion_turn_chars"
+    #       (what a turn gains at most; default 24000).
+    #   "kb_long_section_pick_enabled": bool (default True) — with section
+    #       completion on, a one-KB question also gets, from each section its
+    #       passages come from that is too long to complete, the chunks it
+    #       lacks that best match the question by BM25
+    #       (kb_grounding.pick_long_sections). With it:
+    #       "kb_long_section_pick_chunks" (per section; default 2) and
+    #       "kb_long_section_pick_turn_chars" (what a turn gains at most;
+    #       default 4000).
+    #   "kb_defined_term_pick_enabled": bool (default False) — with section
+    #       completion on, a question that names a term its base defines
+    #       ("Equipment means …") also gets the defining chunk when its
+    #       passages lack it (kb_grounding.pick_defined_terms). With it:
+    #       "kb_defined_term_pick_terms" (terms per turn; default 2). Measured
+    #       to help with gpt-oss-120b answering; neutral to slightly worse
+    #       with kimi-k3, so off until measured for the answering model.
+    #   "kb_retrieval_helper_enabled": bool (default True) — a KB turn's
+    #       search steps before the answer (section pick, rewording, the
+    #       follow-up rewrite) run on "kb_retrieval_helper_model" (default
+    #       moonshotai/kimi-k3) instead of the answering model; one not in
+    #       the model list is called on the answering model's endpoint
+    #       (kb_retrieval_helper). "kb_retrieval_helper_fallback_enabled"
+    #       (default True): a helper step that fails is asked once of the
+    #       answering model.
+    #   "empty_pool_check_enabled": bool (default True) — a KB question that
+    #       keeps no passage, even reworded, has its best candidates read by
+    #       "empty_pool_check_model" (default qwen/qwen3.5-122b), and keeps
+    #       those it finds answer the question (kb_empty_check).
+    #   "kb_hypothetical_search_enabled": bool (default True) — when that
+    #       check keeps nothing either, the base is searched with the text the
+    #       model expects it to hold, and the check reads the best
+    #       "kb_hypothetical_search_candidates" (default 8) of each
+    #       (kb_hypothetical).
+    #   The model steps above (answer check and repair, retrieval helper,
+    #   empty-pool check, hypothetical search) default on, as on the KB
+    #   accuracy eval; their default models run on MindRouter. A site
+    #   without them names its own models here or turns the steps off.
     # Missing keys mean "use the default" so deployments never need a
     # migration to pick up new phases.
     chat_config: dict = {}

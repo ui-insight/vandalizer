@@ -156,6 +156,78 @@ def _percent_values(text: str) -> dict[float, str]:
     return out
 
 
+def _money_value(m: re.Match) -> float:
+    whole, frac, scale = m.group(1), m.group(2) or "", m.group(3)
+    value = float(whole.replace(",", "") + frac)
+    return value * _SCALES[scale.lower()] if scale else value
+
+
+# A number an answer divides or multiplies by, either side of the sign:
+# "$5,040 ÷ 48", "$210,000 / 30 participants", "12 × $500". A "/" counts only
+# with a space after it, so a date ("10/29") is not a division.
+_FACTOR_RE = re.compile(
+    r"(?:[÷×]|/(?=\s))[\s`*_]*\$?\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"
+    r"|(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?[\s`*_]*(?=[÷×]|/\s)"
+)
+
+
+def _tolerance(number: str) -> float:
+    """Half a unit in the last place *number* is written to ("43,956" → 0.5)."""
+    return 0.5 * 10.0 ** -len(number.partition(".")[2]) + 1e-9
+
+
+def _worked_figures(answer: str, supported: set[float]) -> set[tuple[str, float]]:
+    """The answer's figures that are arithmetic on figures the sources support.
+
+    "$2,100,000 − $525,000 = $1,575,000", "$5,040 ÷ 48 = $105 per library",
+    "$295,000 of the $1,180,000 award, 25%": not in any document, and not
+    recalled either. Attached-document eval (2026-10-29): of the figures still
+    flagged once documents were read as money, most were such arithmetic.
+
+    Kept narrow, so a recalled figure is not explained away by coincidence.
+    The operands are dollar amounts the answer states and the sources support.
+    A dollar figure may be the sum or difference of two of them, or one of
+    them divided or multiplied by a number the answer writes next to "÷", "×"
+    or "/". A percentage may be the ratio of two of them, one on its own line.
+    Each is matched to the precision the answer writes it in; a scaled
+    figure ("$1.6 million") is too coarse to match here. Returned as
+    ("$", value) and ("%", value) keys.
+    """
+    money = [(m, round(_money_value(m), 2)) for m in _MONEY_RE.finditer(answer)]
+    known = list(dict.fromkeys(value for _, value in money if value in supported))
+    if not known:
+        return set()
+    factors = [
+        float((g[0] or g[2]).replace(",", "") + (g[1] or g[3]))
+        for g in _FACTOR_RE.findall(answer)
+    ]
+    candidates = {a + b for i, a in enumerate(known) for b in known[i + 1:]}
+    candidates |= {abs(a - b) for i, a in enumerate(known) for b in known[i + 1:]}
+    candidates |= {a / n for a in known for n in factors if n}
+    candidates |= {a * n for a in known for n in factors}
+    worked: set[tuple[str, float]] = set()
+    for m, value in money:
+        if value in supported or m.group(3):
+            continue
+        tolerance = _tolerance(m.group(1) + (m.group(2) or ""))
+        if any(abs(c - value) <= tolerance for c in candidates):
+            worked.add(("$", value))
+    for m in _PERCENT_RE.finditer(answer):
+        start = answer.rfind("\n", 0, m.start()) + 1
+        end = answer.find("\n", m.end())
+        end = len(answer) if end == -1 else end
+        on_line = {value for mm, value in money if start <= mm.start() < end}
+        tolerance = _tolerance(m.group(1))
+        pct = float(m.group(1))
+        if any(
+            abs(100 * a / b - pct) <= tolerance
+            for a in known for b in known
+            if b and a != b and (a in on_line or b in on_line)
+        ):
+            worked.add(("%", round(pct, 4)))
+    return worked
+
+
 def unsupported_figures(answer: str, snippets: str) -> list[str]:
     """Dollar amounts and percentages in *answer* that *snippets* never state.
 
@@ -175,6 +247,12 @@ def check_figures(answer: str, snippets: str) -> tuple[list[str], list["Derivati
     Support ticket: correct sums and percentages worked out from an NIH budget
     table were flagged as possibly "from the model's general knowledge". See
     ``figure_derivation``.
+
+    Never flagged either: "$0", how an answer says "none" (a budget writes it
+    "0" or "-"), and arithmetic the answer shows on supported figures
+    (``_worked_figures``). Attached-document eval 2026-10-30 (630 turns
+    against a same-day base): 192 flags -> 16, the share naming a figure in
+    no document 8% -> 56%, correctness unchanged.
     """
     from app.services.figure_derivation import derive_figures
 
@@ -184,13 +262,14 @@ def check_figures(answer: str, snippets: str) -> tuple[list[str], list["Derivati
     snippet_pct = set(_percent_values(snippets or ""))
     calculated = derive_figures(answer, snippet_money, snippet_pct)
     derived = {d.label for d in calculated}
+    worked = _worked_figures(answer, snippet_money)
     missing = [
         label for value, label in _money_values(answer).items()
-        if value not in snippet_money and label not in derived
+        if value not in snippet_money and label not in derived and value != 0 and ("$", value) not in worked
     ]
     missing += [
         label for value, label in _percent_values(answer).items()
-        if value not in snippet_pct and label not in derived
+        if value not in snippet_pct and label not in derived and ("%", value) not in worked
     ]
     order = {label: answer.find(label) for label in missing}
     return sorted(missing, key=lambda label: order[label]), calculated
@@ -534,6 +613,8 @@ def used_snippet_refs(
     the model saying it used the file. An answer that cites nothing used
     nothing — which is what "the sources don't cover this" should look like.
     """
+    from app.services.kb_grounding import _locator, _norm_citation
+
     by_ref = _by_ref(sources)
     texts = texts or {}
     used: set[int] = set()
@@ -548,10 +629,20 @@ def used_snippet_refs(
         claim_start = max((e for e in ends if e <= m.start()), default=0)
         cited = m.group(1).lower()
         pages = {int(p) for p in _CITED_PAGE_RE.findall(cited)}
-        matched = {
-            ref for ref, s in by_ref.items()
+        titled = {
+            ref: s for ref, s in by_ref.items()
             if (title := (s.get("document_title") or "").lower()) and title in cited
-            and (not pages or _covers_page(s, pages))
+        }
+        # A page-less source's passages are told apart by where they sit
+        # ("§ 200.307 · part 2", kb_grounding._passage_label): a citation
+        # naming the place one is labelled with used that passage only.
+        where = {w for one in m.group(1).split(";") if (w := _locator(_norm_citation(one)))}
+        located = {
+            ref for ref, s in titled.items()
+            if where and _locator(_norm_citation(s.get("label") or "")) in where
+        }
+        matched = located or {
+            ref for ref, s in titled.items() if not pages or _covers_page(s, pages)
         }
         known = {ref: texts[ref] for ref in matched if texts.get(ref)}
         # Citations in a row share the claim before the first of them.
@@ -591,16 +682,18 @@ def expand_snippet_refs(
     page_segments = page_segments or {}
     chosen: dict[int, set[int | None]] = {}
 
+    # In the source line form the passage was labelled in ("PAPPG.pdf ·
+    # p. 54", kb_grounding._passage_label).
     def label_for(n: int, s: dict, page: int | None) -> str:
         title = s.get("document_title") or f"S{n}"
         if n in page_segments and page is None:
             pages = [p for p, _text in page_segments[n]]
             locator = format_page_range(pages[0], pages[-1], s.get("page_approximate"))
-            return f"{title}, {locator}" if locator else title
+            return f"{title} · {locator}" if locator else title
         if page is None:
             return s.get("cite_label") or title
         locator = format_page(page, s.get("page_approximate"))
-        return f"{title}, {locator}" if locator else title
+        return f"{title} · {locator}" if locator else title
 
     def expand(m: re.Match[str]) -> str:
         labels: list[str] = []

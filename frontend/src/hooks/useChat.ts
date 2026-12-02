@@ -9,7 +9,7 @@ import { MissingDocumentsError } from '../api/chatErrors'
 import type { CardDecision, ChatActivity, SkillSnapshot } from '../types/chat'
 import { expandSnippetRefs, markUsed } from '../utils/snippetRefs'
 import { completedSkillSelection } from '../lib/skillSelection'
-import type { ChatMessage, Citation, ContextBudgetPlan, ContextMeterInfo, OversizeDocument, PlanTask, StreamChunk, StreamSegment, SuggestedModel, ToolCallInfo, ToolResultInfo } from '../types/chat'
+import type { AnswerCheck, ChatMessage, Citation, ClaimChecks, ContextBudgetPlan, ContextMeterInfo, OversizeDocument, PlanTask, StreamChunk, StreamSegment, SuggestedModel, ToolCallInfo, ToolResultInfo } from '../types/chat'
 
 export interface ContextNotice {
   action: string
@@ -253,6 +253,8 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
   const silenceInferencesRef = useRef<string[]>([])
   const unsupportedCitationsRef = useRef<string[]>([])
   const unconfirmedWebFactsRef = useRef<string[]>([])
+  const claimChecksRef = useRef<ClaimChecks | null>(null)
+  const answerCheckRef = useRef<AnswerCheck | null>(null)
 
   /** Drop the streaming turn's live display and release Stop's handle. */
   const clearLiveTurn = useCallback(() => {
@@ -357,6 +359,8 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
       silenceInferencesRef.current = []
       unsupportedCitationsRef.current = []
       unconfirmedWebFactsRef.current = []
+      claimChecksRef.current = null
+      answerCheckRef.current = null
 
       // Capture the invocation before tool results can change turnSkill.
       const invokedSkill = turnSkill
@@ -419,6 +423,12 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
         }
         if (unsupportedCitationsRef.current.length) {
           assistantMsg.unsupported_citations = unsupportedCitationsRef.current
+        }
+        if (claimChecksRef.current) {
+          assistantMsg.claim_checks = claimChecksRef.current
+        }
+        if (answerCheckRef.current) {
+          assistantMsg.answer_check = answerCheckRef.current
         }
         setMessages((prev) => [...prev, assistantMsg])
       }
@@ -506,6 +516,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
                 tool_call_id: chunk.tool_call_id!,
                 content: chunk.content,
                 quality: chunk.quality || null,
+                ...(chunk.sources?.length ? { sources: chunk.sources } : {}),
               }
               if (res.tool_name === 'select_skill' && res.content && typeof res.content === 'object') {
                 const skill = completedSkillSelection(res.content)
@@ -582,6 +593,11 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
               silenceInferencesRef.current = chunk.silence_inferences ?? []
               unsupportedCitationsRef.current = chunk.unsupported_citations ?? []
               unconfirmedWebFactsRef.current = chunk.unconfirmed_web_facts ?? []
+              // The answer check (chat_answer_repair / chat_doc_answer_check):
+              // the answer streamed after it, so only the record is kept here.
+              answerCheckRef.current = chunk.answer_check ?? null
+            } else if (chunk.kind === 'claim_checks') {
+              claimChecksRef.current = chunk.claim_checks ?? null
             } else if (chunk.kind === 'context_notice') {
               setContextNotices((prev) => [
                 ...prev,

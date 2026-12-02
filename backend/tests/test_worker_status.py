@@ -25,7 +25,15 @@ class TestRouting:
         assert worker_status.queue_for("tasks.nothing_routes_this") == "default"
 
     def test_every_routed_queue_is_expected(self):
-        assert {"documents", "workflows", "uploads", "passive", "default"} <= ALL
+        assert {"documents", "workflows", "uploads", "passive", "default", "sourcing"} <= ALL
+
+    def test_tracing_a_runs_sources_never_holds_a_workflow_slot(self):
+        from app.celery_app import celery_app
+
+        assert worker_status.queue_for("tasks.workflow_next.trace_sources") == "sourcing"
+        assert celery_app.amqp.router.route({}, "tasks.workflow_next.trace_sources")["queue"].name == "sourcing"
+        # A step test's trace is watched, so it stays with the workflows.
+        assert worker_status.queue_for("tasks.workflow_next.trace_test_sources") == "workflows"
 
 
 class TestConsumingQueues:

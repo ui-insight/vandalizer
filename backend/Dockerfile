@@ -82,6 +82,11 @@ RUN case "$INSTALL_BROWSER" in \
     fi
 
 COPY app ./app
+# The knowledge-base reranker's pinned, hash-verified model files
+# (app/services/cross_encoder.py), so the first KB search does not fetch
+# 90 MB. A build without network still succeeds: the files are then fetched
+# and verified on first use, and until then retrieval keeps its vector ranking.
+RUN python -m app.services.cross_encoder || echo "KB reranker model not baked; it is fetched on first use"
 COPY certification-data ./certification-data
 COPY scripts ./scripts
 COPY seeds ./seeds
@@ -94,6 +99,12 @@ COPY celery_worker.py ./
 COPY create_admin.py ./
 COPY run_celery.sh ./
 COPY setup_default_team.py ./
+
+# A Windows checkout can hand the build CRLF scripts (core.autocrlf, or a
+# checkout that predates .gitattributes); sh then dies on "set -e\r" and the
+# celery container crash-loops. Normalize inside the image so it never
+# depends on the host's line endings.
+RUN sed -i 's/\r$//' run_celery.sh
 
 RUN mkdir -p /app/static/uploads /app/static/db && \
     chown -R appuser:appuser /app

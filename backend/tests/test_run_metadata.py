@@ -340,6 +340,7 @@ async def test_status_payload_carries_run_metadata(monkeypatch):
     result.model_usage = [{"step_index": 1, "step": "S", "model": "gpt-oss-120b",
                            "tokens_input": 1, "tokens_output": 1, "requests": 1}]
     result.model_configs = []
+    result.sourcing = None
     with patch("app.services.workflow_service.WorkflowResult") as wr, \
             patch("app.services.workflow_service.Workflow") as wf:
         wr.find_one = AsyncMock(return_value=result)

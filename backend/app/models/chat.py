@@ -86,6 +86,28 @@ class ChatMessage(Document):
     # shares almost none of the words the answer attributes to it. Chat shows
     # them under the answer.
     unsupported_citations: Optional[list[str]] = None
+    # Each cited claim of a KB answer checked against the passage it cites
+    # (see chat_claim_check): ``{version, claims: [{claim, citations, status,
+    # reason, quote?}], summary}``. The UI marks a chip whose claim the
+    # passage does not state.
+    claim_checks: Optional[dict] = None
+    # A KB answer checked against every passage the model saw, and repaired
+    # where both checkers found a sentence contradicted or a point left out
+    # (see chat_answer_repair): ``{version, outcome, sentences, checks,
+    # repair?, original_answer?}``. ``message`` is the repaired answer when
+    # outcome is "repaired".
+    answer_check: Optional[dict] = None
+    # An attached-document answer's page references pointed at the pages
+    # that hold what they cite, and its uncited claims given theirs (see
+    # doc_page_citations): ``{version, kind, refs, checked, kept, repointed,
+    # unresolved, attached, changed, seconds, ...}``. ``message`` is the
+    # answer after the step.
+    page_citations: Optional[dict] = None
+    # A knowledge-base answer's uncited claims given the passages that hold
+    # them (see kb_citation_attach): ``{version, kind, claims, attached,
+    # ambiguous, no_passage, checker_picks, by_checker, changed, seconds}``.
+    # ``message`` is the answer after the step.
+    kb_citation_attach: Optional[dict] = None
     # Dates, dollar amounts and percentages in an answer that searched the web
     # which no page read states — taken from a search snippet or from memory.
     # Chat shows them under the answer; a later turn that reads the cited page
@@ -136,6 +158,14 @@ class ChatMessage(Document):
             d["interruption"] = self.interruption
         if self.unsupported_citations:
             d["unsupported_citations"] = self.unsupported_citations
+        if self.claim_checks:
+            d["claim_checks"] = self.claim_checks
+        if self.answer_check:
+            d["answer_check"] = self.answer_check
+        if self.page_citations:
+            d["page_citations"] = self.page_citations
+        if self.kb_citation_attach:
+            d["kb_citation_attach"] = self.kb_citation_attach
         if self.unconfirmed_web_facts:
             d["unconfirmed_web_facts"] = self.unconfirmed_web_facts
         if self.approval_for:
@@ -399,6 +429,10 @@ class ChatConversation(Document):
         interruption: Optional[str] = None,
         calculated_figures: Optional[list[dict]] = None,
         unsupported_citations: Optional[list[str]] = None,
+        claim_checks: Optional[dict] = None,
+        answer_check: Optional[dict] = None,
+        page_citations: Optional[dict] = None,
+        kb_citation_attach: Optional[dict] = None,
         unconfirmed_web_facts: Optional[list[str]] = None,
         approval_for: Optional[str] = None,
         decline_for: Optional[str] = None,
@@ -418,6 +452,10 @@ class ChatConversation(Document):
             silence_inferences=silence_inferences or None,
             interruption=interruption or None,
             unsupported_citations=unsupported_citations or None,
+            claim_checks=claim_checks or None,
+            answer_check=answer_check or None,
+            page_citations=page_citations or None,
+            kb_citation_attach=kb_citation_attach or None,
             unconfirmed_web_facts=unconfirmed_web_facts or None,
             approval_for=approval_for or None,
             decline_for=decline_for or None,
