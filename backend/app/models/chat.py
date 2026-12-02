@@ -320,6 +320,9 @@ class ChatConversation(Document):
     # are metered as "certification_chat", which a trial account's own token
     # budget doesn't count (see trial_budget.BUDGET_EXEMPT_FEATURES).
     is_certification: bool = False
+    # Set when the chat was opened from a catalog evaluation invite: its turns
+    # carry the evaluation interview and the evaluation tools.
+    catalog_evaluation_uuid: Optional[str] = None
     messages: list[PydanticObjectId] = []
     file_attachments: list[PydanticObjectId] = []
     url_attachments: list[PydanticObjectId] = []

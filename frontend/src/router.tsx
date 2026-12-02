@@ -32,6 +32,7 @@ const InviteAccept = lazy(() => import('./pages/InviteAccept'))
 const JoinLinkAccept = lazy(() => import('./pages/JoinLinkAccept'))
 const JoinProjectAccept = lazy(() => import('./pages/JoinProjectAccept'))
 const SharedItemAccept = lazy(() => import('./pages/SharedItemAccept'))
+const EvaluationAccept = lazy(() => import('./pages/EvaluationAccept'))
 const Organizations = lazy(() => import('./pages/Organizations'))
 const Credentials = lazy(() => import('./pages/Credentials'))
 const Reviews = lazy(() => import('./pages/Reviews'))
@@ -93,6 +94,7 @@ const ROUTE_TITLES: Array<[string, string]> = [
   ['/register', 'Create account'],
   ['/reset-password', 'Reset password'],
   ['/invite', 'Accept invitation'],
+  ['/evaluate', 'Evaluation'],
   ['/demo', 'Demo'],
 ]
 
@@ -183,6 +185,16 @@ const joinProjectRoute = createRoute({
     token: (search.token as string) || undefined,
   }),
   component: JoinProjectAccept,
+})
+
+// A catalog evaluation invite (sent from the shared catalog).
+const evaluateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/evaluate',
+  validateSearch: (search: Record<string, unknown>) => ({
+    token: search.token == null ? undefined : String(search.token),
+  }),
+  component: EvaluationAccept,
 })
 
 // A Skill's share link ("Copy share link").
@@ -334,8 +346,11 @@ const verificationRoute = createRoute({
   // ?request=<uuid> deep-links a notification to the submission it is about,
   // the way ?ticket= does on /support. Anything unrecognized falls back to the
   // plain queue.
-  validateSearch: (search: Record<string, unknown>): { request?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { request?: string; tab?: string; evaluation?: string } => ({
     request: (typeof search.request === 'string' && search.request) || undefined,
+    // ?tab=evaluations&evaluation=<uuid>: a submitted-evaluation notification opens that report.
+    tab: (typeof search.tab === 'string' && search.tab) || undefined,
+    evaluation: (typeof search.evaluation === 'string' && search.evaluation) || undefined,
   }),
   component: () => (
     <ProtectedRoute>
@@ -546,6 +561,7 @@ const routeTree = rootRoute.addChildren([
   joinRoute,
   joinProjectRoute,
   sharedItemRoute,
+  evaluateRoute,
   indexRoute,
   teamsRoute,
   workflowsRoute,

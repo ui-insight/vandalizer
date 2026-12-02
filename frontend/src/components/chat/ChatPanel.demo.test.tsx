@@ -79,7 +79,7 @@ vi.mock('./HomeExperience', () => ({
   </>,
 }))
 
-function renderPanel(pendingMessage?: { message: string; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean }) {
+function renderPanel(pendingMessage?: { message: string; skillUuid?: string; skillSelectionOnly?: boolean; draftOnly?: boolean; conversationUuid?: string; documentUuids?: string[] }) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChatPanel pendingMessage={pendingMessage} /></QueryClientProvider>)
 }
 
@@ -161,6 +161,24 @@ describe('Show me what you can do', () => {
     await waitFor(() => expect(mocks.workspace.focusChat).toHaveBeenCalledOnce())
     expect(mocks.send).not.toHaveBeenCalled()
     expect(mocks.selectSkill).not.toHaveBeenCalled()
+  })
+
+  it('holds an evaluation kickoff until its own conversation has loaded', async () => {
+    const pending = { message: "I'm ready to start the evaluation.", conversationUuid: 'eval-conv', documentUuids: ['copy-1'] }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(<QueryClientProvider client={queryClient}><ChatPanel pendingMessage={pending} /></QueryClientProvider>)
+    // Another chat is open, then the evaluation's history is still arriving.
+    mocks.conversationUuid = 'other-conv'
+    mocks.activityId = 'other-activity'
+    rerender(<QueryClientProvider client={queryClient}><ChatPanel pendingMessage={pending} /></QueryClientProvider>)
+    mocks.conversationUuid = 'eval-conv'
+    mocks.activityId = null
+    rerender(<QueryClientProvider client={queryClient}><ChatPanel pendingMessage={pending} /></QueryClientProvider>)
+    expect(mocks.send).not.toHaveBeenCalled()
+    mocks.activityId = 'eval-activity'
+    rerender(<QueryClientProvider client={queryClient}><ChatPanel pendingMessage={pending} /></QueryClientProvider>)
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledWith("I'm ready to start the evaluation.", ['copy-1'], undefined, undefined, undefined, []))
+    expect(mocks.send).toHaveBeenCalledOnce()
   })
 
   it('runs a Library Skill handoff exactly once', async () => {

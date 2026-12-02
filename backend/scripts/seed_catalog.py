@@ -781,6 +781,53 @@ async def _seed_test_cases(search_set_uuid: str, test_cases: list[dict]) -> int:
 # Search set seeding
 # ---------------------------------------------------------------------------
 
+SKILL_INSTRUCTIONS_MAX_CHARS = 32000  # skill_service refuses longer instructions
+
+
+def skill_seed_problem(item: dict) -> str | None:
+    """Why a Skill seed (set_type "prompt") can't be installed, or None.
+
+    A Skill is a search set whose single item holds its instructions.
+    Non-Skill seeds always pass.
+    """
+    if item.get("set_type") != "prompt":
+        return None
+    fields = item.get("items") or []
+    if len(fields) != 1:
+        return f"a Skill needs exactly one item holding its instructions, found {len(fields)}"
+    instructions = fields[0].get("searchphrase")
+    if not isinstance(instructions, str) or not instructions.strip():
+        return "the Skill's instructions are empty"
+    if len(instructions.strip()) > SKILL_INSTRUCTIONS_MAX_CHARS:
+        return f"the Skill's instructions exceed {SKILL_INSTRUCTIONS_MAX_CHARS:,} characters"
+    return None
+
+
+async def _patch_superseded_skill(
+    ss: SearchSet, seed_item: dict, meta: dict, existing_items: list[SearchSetItem],
+) -> int:
+    """Replace a catalog Skill's instructions when this catalog has since revised them.
+
+    Same rule as ``_patch_superseded_prompts``: the installed text must hash
+    to one listed in ``_seed_meta.superseded_prompt_sha256``, so instructions
+    anyone has edited are left alone, as is a copy someone added to their own
+    library. Returns the number of instruction items replaced (0 or 1).
+    """
+    superseded = set(meta.get("superseded_prompt_sha256") or [])
+    seed_items = seed_item.get("items") or []
+    if not superseded or not seed_items or not existing_items or ss.user_id not in (None, SYSTEM_USER):
+        return 0
+    installed = existing_items[0]
+    replacement = seed_items[0]["searchphrase"]
+    if installed.searchphrase == replacement:
+        return 0
+    if hashlib.sha256(installed.searchphrase.encode()).hexdigest() not in superseded:
+        return 0
+    installed.searchphrase = replacement
+    await installed.save()
+    return 1
+
+
 async def _refresh_search_set(
     ss: SearchSet, item: dict, meta: dict, seed_id: str,
     verified_lib: Library, slug_to_collection: dict[str, VerifiedCollection],
@@ -808,7 +855,11 @@ async def _refresh_search_set(
     ).to_list()
     existing_phrases = {i.searchphrase for i in existing_items}
     item_order = list(ss.item_order or [])
-    for field in item.get("items", []):
+    if ss.set_type == "prompt":
+        # A Skill's one item is its instructions: appending a revised copy
+        # would leave chat reading the old one first.
+        await _patch_superseded_skill(ss, item, meta, existing_items)
+    for field in ([] if ss.set_type == "prompt" else item.get("items", [])):
         phrase = field["searchphrase"]
         if phrase in existing_phrases:
             continue
@@ -854,6 +905,10 @@ async def seed_search_set(
     """Seed a single search set. Returns "created", "updated", or "skipped"."""
     seed_id = meta["seed_id"]
     item = data["items"][0]
+    problem = skill_seed_problem(item)
+    if problem:
+        print(f"    ! skipped {seed_id}: {problem}")
+        return "skipped"
 
     existing = await SearchSet.find_one({"extraction_config.seed_id": seed_id})
     if existing:

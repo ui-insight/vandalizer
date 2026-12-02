@@ -208,6 +208,9 @@ class SystemConfig(Document):
 
     # Retention configuration
     retention_config: dict = {}
+    # Catalog evaluations: {"data_statement": what evaluators are told about
+    # who sees their documents and whether anything trains a model}.
+    catalog_evaluation_config: dict = {}
 
     # Compliance configuration (document content checks on upload)
     compliance_config: dict = {}

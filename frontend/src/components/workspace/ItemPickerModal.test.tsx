@@ -161,3 +161,32 @@ it('hides a portaled picker when its retained workspace panel becomes inactive',
   rerender(<RetainedPanel active>{picker}</RetainedPanel>)
   expect(screen.getByRole('dialog', { name: 'Select Workflow' })).toBeInTheDocument()
 })
+
+describe('ItemPickerModal catalog tab', () => {
+  const catalogRow = (name: string, set_type: string | null) => ({ id: name, item_id: name, source_uuid: name, name, set_type })
+
+  it.each([
+    ['prompt', 'skill', ['Award summary skill']],
+    ['extraction', 'search_set', ['Award fields', 'Legacy fields']],
+  ] as const)('a %s picker asks the catalog for %s and shows only its own type', async (kind, catalogKind, shown) => {
+    listItems.mockReset().mockResolvedValue([])
+    const { listVerifiedItems } = await import('../../api/library')
+    vi.mocked(listVerifiedItems).mockReset().mockResolvedValue({
+      items: [catalogRow('Award fields', 'extraction'), catalogRow('Legacy fields', null), catalogRow('Memo format', 'formatter'), catalogRow('Award summary skill', 'prompt')],
+      total: 4,
+    } as never)
+    render(<ItemPickerModal kind={kind} onSelect={vi.fn()} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Explore/ }))
+    await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: catalogKind })))
+    for (const name of shown) expect(await screen.findByText(name)).toBeInTheDocument()
+    if (kind !== 'prompt') expect(screen.queryByText('Award summary skill')).not.toBeInTheDocument()
+    if (kind === 'extraction') expect(screen.queryByText('Memo format')).not.toBeInTheDocument()
+  })
+
+  it('offers no catalog tab to a formatter picker', async () => {
+    listItems.mockReset().mockResolvedValue([])
+    render(<ItemPickerModal kind="formatter" onSelect={vi.fn()} onClose={vi.fn()} />)
+    await screen.findByRole('dialog')
+    expect(screen.queryByRole('button', { name: /Explore/ })).not.toBeInTheDocument()
+  })
+})

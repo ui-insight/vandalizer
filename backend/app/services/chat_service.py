@@ -2438,6 +2438,19 @@ async def chat_stream(
         if step_block:
             reminder_blocks.append(step_block)
 
+    # Catalog evaluation: the interview rules and where this evaluation
+    # stands, every turn, so a resumed chat picks up at the saved next step.
+    if getattr(conversation, "catalog_evaluation_uuid", None):
+        try:
+            from app.services import catalog_evaluation_service as evaluation_svc
+            from app.services.catalog_evaluation_prompt import evaluation_block
+
+            evaluation = await evaluation_svc.evaluation_for_conversation(conversation)
+            if evaluation is not None:
+                reminder_blocks.append(evaluation_block(await evaluation_svc.chat_context(evaluation, conversation), message))
+        except Exception as e:  # never let evaluation context break a turn
+            logger.warning("Catalog evaluation block failed: %s", e)
+
     # Expose open documents to the agent so tools like run_extraction can
     # reference them by UUID without a blind search_documents call. Without
     # this, the model has to search by filename — which is both fragile and

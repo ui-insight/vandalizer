@@ -3823,7 +3823,7 @@ requires-dist = [
     { name = "msal", specifier = ">=1.28,<2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
-    { name = "pdf-inspector", specifier = ">=0.2,<1.27" },
+    { name = "pdf-inspector", specifier = ">=0.2,<1.28" },
     { name = "pip", marker = "extra == 'dev'", specifier = ">=26.2,<27" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.9,<3" },
     { name = "playwright", specifier = ">=1.49,<2" },

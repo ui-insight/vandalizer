@@ -45,6 +45,11 @@ from app.services.doc_passages import (
 from app.services.chat_page_templates import find_page_templates, get_page_template
 from app.services.chat_artifact_tools import compare_page_versions, create_html_artifact, find_pages, get_html_artifact, revise_html_artifact
 from app.services.chat_skill_tools import get_skill, list_skills, select_skill, use_core_skill
+from app.services.chat_evaluation_tools import (
+    get_catalog_evaluation,
+    save_evaluation_progress,
+    submit_catalog_evaluation,
+)
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
 from app.services.certification_versions.runtime import course_operation
@@ -418,6 +423,7 @@ _APPROVE_BUTTON_LABELS = {
     "run_workflow": "Run workflow",
     "run_validation": "Run validation",
     "complete_certification_module": "Complete module",
+    "submit_catalog_evaluation": "Submit feedback",
     "move_documents_to_project": "Move files",
     "approve_workflow_step": "Approve and continue",
     # Without an entry this was "Approve reject workflow step": the user had
@@ -3699,8 +3705,16 @@ async def get_workflow_status(
         # Return the output but cap size
         if isinstance(final, dict) and "output" in final:
             output = final["output"]
-            if isinstance(output, str) and len(output) > 5000:
-                output = output[:5000] + "\n\n[Output truncated...]"
+            # An evaluator judges what the output includes, so an evaluation
+            # chat gets far more of it; a cut is marked as the chat's, not the
+            # workflow's (live QA: chat told an evaluator the workflow cut its
+            # own report off, a defect the workflow didn't have).
+            cap = 30000 if getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None) else 5000
+            if isinstance(output, str) and len(output) > cap:
+                output = output[:cap] + (
+                    f"\n\n[Shortened by the chat at {cap} characters: the workflow's full output is longer and "
+                    "shows on the run card. This cut is not part of the workflow's output.]"
+                )
             result["output"] = output
             cited = _cited_passages(output, status.get("retrieved_sources") or []) if isinstance(output, str) else []
             if cited:
@@ -7990,6 +8004,11 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     check_certification_module,
     complete_certification_module,
     submit_certification_assessment,
+    # Catalog evaluations: offered only in a chat opened from an evaluation
+    # invite (assistant_capabilities.gate).
+    get_catalog_evaluation,
+    save_evaluation_progress,
+    submit_catalog_evaluation,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,

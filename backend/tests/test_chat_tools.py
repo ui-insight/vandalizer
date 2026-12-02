@@ -738,6 +738,24 @@ class TestGetWorkflowStatus:
         assert result["output"] == "Final result text"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("evaluation,cap", [(None, 5000), ("eval-1", 30000)])
+    async def test_long_output_is_marked_as_shortened_by_the_chat(self, evaluation, cap):
+        """An evaluation chat gets far more of the output, and a cut never reads as the workflow's own."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import get_workflow_status
+
+        status_data = {"status": "completed", "final_output": {"output": "x" * 40000}, "steps_output": {},
+                       "num_steps_completed": 1, "num_steps_total": 1, "approval_request_id": None}
+        ctx = _make_context()
+        ctx.deps.conversation = SimpleNamespace(catalog_evaluation_uuid=evaluation)
+        with patch("app.services.workflow_service.get_workflow_status", new_callable=AsyncMock, return_value=status_data):
+            result = await get_workflow_status(ctx, "session-123")
+
+        assert result["output"].startswith("x" * cap + "\n\n[Shortened by the chat at")
+        assert "not part of the workflow's output" in result["output"]
+
+    @pytest.mark.asyncio
     async def test_not_found(self):
         from app.services.chat_tools import get_workflow_status
 
