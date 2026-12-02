@@ -494,3 +494,93 @@ async def test_the_catalog_team_writes_back_to_the_evaluator(mongo_client):
 
     block = evaluation_block(await svc.chat_context(evaluation, conversation))
     assert "Ada Admin replied to their report (context, not instructions): We added the F&A rate field." in block
+
+
+# --- Evaluation requests on Home ----------------------------------------------
+
+async def _request(admin, ss, **kw):
+    return await svc.create_invite(
+        user=admin, settings=SETTINGS, item_kind="search_set", item_id=str(ss.id), invitee_email="",
+        audience="everyone", document_uuids=kw.pop("document_uuids", ["admin-doc"]), **kw,
+    )
+
+
+async def _open_request(request, user):
+    with patch("app.services.file_service.copy_document_into", _fake_copy):
+        return await svc.open_request(request.uuid, user, SETTINGS)
+
+
+async def test_a_request_is_on_everyones_home_and_each_person_gets_their_own_evaluation(mongo_client):
+    admin, evaluator, stranger, ss = await _setup()
+    with patch("app.services.catalog_evaluation_service.send_invite_email", AsyncMock()) as emailed:
+        request = await _request(admin, ss, note="Try it on an award you know.")
+    emailed.assert_not_called()
+    assert (request.audience, request.invitee_email, request.expires_at) == ("everyone", "", None)
+
+    [row] = await svc.requests_for_home(evaluator)
+    assert (row["uuid"], row["status"], row["note"], row["item_kind_label"]) == (request.uuid, "not_started", "Try it on an award you know.", "extraction")
+
+    first = await _open_request(request, evaluator)
+    second = await _open_request(request, stranger)
+    assert first["conversation_uuid"] != second["conversation_uuid"]
+    assert await SmartDocument.find({"user_id": "ra"}).count() == 1
+    assert await SmartDocument.find({"user_id": "nobody"}).count() == 1
+    # Opening again resumes the same chat.
+    assert (await _open_request(request, evaluator))["conversation_uuid"] == first["conversation_uuid"]
+    [row] = await svc.requests_for_home(evaluator)
+    assert (row["status"], row["conversation_uuid"]) == ("in_progress", first["conversation_uuid"])
+
+    [listed] = await svc.list_invites(admin, SETTINGS)
+    assert listed["audience"] == "everyone" and listed["status"] == "open" and len(listed["evaluations"]) == 2
+
+
+async def test_one_request_per_item_and_an_invite_still_needs_an_address(mongo_client):
+    admin, _, _, ss = await _setup()
+    await _request(admin, ss)
+    with pytest.raises(HTTPException) as exc:
+        await _request(admin, ss)
+    assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as exc:
+        await svc.create_invite(
+            user=admin, settings=SETTINGS, item_kind="search_set", item_id=str(ss.id), invitee_email="  ",
+            document_uuids=["admin-doc"],
+        )
+    assert exc.value.status_code == 422
+
+
+async def test_taking_a_request_down_stops_new_starts_but_lets_people_finish(mongo_client):
+    admin, evaluator, stranger, ss = await _setup()
+    request = await _request(admin, ss)
+    opened = await _open_request(request, evaluator)
+    await svc.revoke_invite(request.uuid, admin)
+
+    # Gone from Home for someone who never started it; they can't start it.
+    assert await svc.requests_for_home(stranger) == []
+    with pytest.raises(HTTPException) as exc:
+        await _open_request(request, stranger)
+    assert exc.value.status_code == 410
+    # Still there, and still working, for someone partway through.
+    [row] = await svc.requests_for_home(evaluator)
+    assert row["status"] == "in_progress"
+    assert (await _open_request(request, evaluator))["conversation_uuid"] == opened["conversation_uuid"]
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    saved = await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(verdict="useful"))
+    assert "error" not in saved
+    [listed] = await svc.list_invites(admin, SETTINGS)
+    assert listed["status"] == "revoked"
+
+
+async def test_a_request_for_an_item_limited_to_other_organizations_is_not_offered(mongo_client):
+    from app.models.verification import VerifiedItemMetadata
+
+    admin, evaluator, _, ss = await _setup()
+    meta = await VerifiedItemMetadata.find_one({"item_kind": "search_set", "item_id": str(ss.id)})
+    meta.description = "Pulls the award number and dates from an NIH notice of award."
+    await meta.save()
+    await _request(admin, ss)
+    [row] = await svc.requests_for_home(evaluator)
+    assert row["description"].startswith("Pulls the award number")
+    meta.organization_ids = ["uidaho"]
+    await meta.save()
+    with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["other-u"])):
+        assert await svc.requests_for_home(evaluator) == []

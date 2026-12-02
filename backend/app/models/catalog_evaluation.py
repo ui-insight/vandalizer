@@ -18,6 +18,9 @@ from pymongo import IndexModel
 
 ItemKind = Literal["workflow", "search_set", "skill", "knowledge_base"]
 DocumentMode = Literal["provided", "synthetic", "upload"]
+# "person": an invite emailed to one address. "everyone": an evaluation
+# request shown on everyone's Home, which each person can choose to try.
+Audience = Literal["person", "everyone"]
 Source = Literal["evaluator", "drafted"]
 Verdict = Literal["useful", "needs_fixes", "not_useful"]
 
@@ -112,7 +115,9 @@ class CatalogEvaluationInvite(Document):
     # The catalog item's organization limits when invited: someone outside
     # them can't run it, so opening the link says so up front.
     organization_ids: list[str] = Field(default_factory=list)
-    invitee_email: str
+    audience: Audience = "person"
+    # Empty for an evaluation request (audience "everyone").
+    invitee_email: str = ""
     invitee_name: str = ""
     note: str = Field(default="", max_length=2000)
     created_by_user_id: str

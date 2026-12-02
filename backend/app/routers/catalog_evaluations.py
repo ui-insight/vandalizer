@@ -108,10 +108,58 @@ async def resend_invite(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     invite = await _managed_invite(invite_uuid, user)
+    if invite.audience == "everyone":
+        raise HTTPException(status_code=422, detail="An evaluation request is shown on Home; there is no email to resend.")
     if not invite.usable():
         raise HTTPException(status_code=410, detail="This invite has expired or was turned off.")
     sent = await svc.send_invite_email(invite, user, settings)
     return {"sent": sent, "email_error": invite.email_error}
+
+
+class CreateRequestRequest(BaseModel):
+    item_kind: Literal["workflow", "search_set", "knowledge_base"]
+    item_id: str = Field(min_length=1, max_length=64)
+    note: str = Field(default="", max_length=2000)
+    document_mode: Literal["provided", "synthetic", "upload"] = "upload"
+    document_uuids: list[str] = Field(default_factory=list, max_length=svc.MAX_DOCUMENTS)
+
+
+@router.post("/requests", response_model=None)
+async def create_request(
+    body: CreateRequestRequest,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Add a catalog item to the evaluation requests everyone sees on Home."""
+    invite = await svc.create_invite(
+        user=user, settings=settings, item_kind=body.item_kind, item_id=body.item_id,
+        invitee_email="", note=body.note, document_mode=body.document_mode,
+        document_uuids=body.document_uuids, audience="everyone",
+    )
+    return svc.serialize_invite(invite, [], settings)
+
+
+@router.get("/requests/home", response_model=None)
+async def home_requests(user: User = Depends(get_current_user)) -> list[dict]:
+    """The evaluation requests the signed-in person can try, for Home."""
+    return await svc.requests_for_home(user)
+
+
+@router.post("/requests/{request_uuid}/open", response_model=None)
+@limiter.limit("10/minute")
+async def open_request(
+    request: Request,
+    request_uuid: str,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Start or resume the signed-in person's evaluation from a Home request."""
+    from app.services.file_service import DuplicateNotQueuedError
+
+    try:
+        return await svc.open_request(request_uuid, user, settings)
+    except (ValueError, DuplicateNotQueuedError) as exc:  # a packaged document couldn't be copied
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 class ReplyRequest(BaseModel):

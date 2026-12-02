@@ -182,13 +182,23 @@ async def create_invite(
     *, user: User, settings: Settings, item_kind: str, item_id: str, invitee_email: str,
     invitee_name: str = "", note: str = "", document_mode: str = "provided",
     document_uuids: Optional[list[str]] = None, expires_in_days: Optional[int] = DEFAULT_EXPIRY_DAYS,
-    send_email: bool = True,
+    send_email: bool = True, audience: str = "person",
 ) -> CatalogEvaluationInvite:
     require_manager(user)
     item = await resolve_catalog_item(item_kind, item_id, user)
     problem = await item_problem(item["item_kind"], item["item_ref"])
     if problem:
         raise HTTPException(status_code=409, detail=f"This item can't be evaluated right now. {problem}")
+    if audience == "everyone":
+        # A request stays on Home until it is taken down: no email, no expiry.
+        # One per item at a time, so Home never lists the same item twice.
+        if await CatalogEvaluationInvite.find_one({
+            "audience": "everyone", "item_kind": item["item_kind"], "item_ref": item["item_ref"], "revoked_at": None,
+        }):
+            raise HTTPException(status_code=409, detail="This item is already on the evaluation requests.")
+        invitee_email, invitee_name, send_email, expires_in_days = "", "", False, None
+    elif not invitee_email.strip():
+        raise HTTPException(status_code=422, detail="Enter the email address to invite.")
 
     doc_uuids = list(dict.fromkeys(document_uuids or []))
     if document_mode == "upload":
@@ -221,6 +231,7 @@ async def create_invite(
         note=note.strip(),
         created_by_user_id=user.user_id,
         expires_at=expires_at,
+        audience=audience,
         **item,
     )
     await invite.insert()
@@ -312,10 +323,36 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
     invite = await CatalogEvaluationInvite.find_one({"token": token}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
+    return await _open_invite(invite, user, settings)
+
+
+async def open_request(request_uuid: str, user: User, settings: Settings) -> dict[str, Any]:
+    """Start (or resume) the signed-in person's evaluation from a request on Home."""
+    invite = await CatalogEvaluationInvite.find_one({"uuid": request_uuid, "audience": "everyone"})
+    if invite is None:
+        raise HTTPException(status_code=404, detail="That evaluation request isn't available.")
+    return await _open_invite(invite, user, settings)
+
+
+def _turned_off(invite: Optional[CatalogEvaluationInvite]) -> bool:
+    """Whether evaluations already started on ``invite`` must stop.
+
+    Turning off an emailed invite's link stops everything on it. Taking a
+    request off Home only stops new people starting it: someone partway
+    through can still finish and submit.
+    """
+    return invite is not None and invite.revoked_at is not None and invite.audience != "everyone"
+
+
+async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Settings) -> dict[str, Any]:
     existing = await CatalogEvaluation.find_one({"invite_uuid": invite.uuid, "user_id": user.user_id})
     # An evaluation already under way can be resumed after the link expires,
     # as the email promises; a link that was turned off opens nothing.
-    if invite.revoked_at is not None or (existing is None and not invite.usable()):
+    if existing is None and not invite.usable():
+        if invite.audience == "everyone":
+            raise HTTPException(status_code=410, detail="That evaluation request was taken down.")
+        raise HTTPException(status_code=410, detail="This evaluation link has expired or was turned off.")
+    if _turned_off(invite):
         raise HTTPException(status_code=410, detail="This evaluation link has expired or was turned off.")
     if existing is not None:
         return await _resumed(existing, invite)
@@ -542,7 +579,7 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
             {"uuid": u, "title": found[u].title, "synthetic": synthetic and u in provided}
             for u in doc_uuids if u in found and not found[u].soft_deleted
         ],
-        "revoked": bool(invite and invite.revoked_at is not None),
+        "revoked": _turned_off(invite),
         # Only what's wrong now: an earlier problem stays on the record for
         # admins, but a fixed item can be evaluated.
         "item_problem": problem,
@@ -608,7 +645,7 @@ def summary_text(evaluation: CatalogEvaluation, item_name: str) -> str:
 
 async def _require_open_invite(evaluation: CatalogEvaluation) -> None:
     invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
-    if invite is None or invite.revoked_at is not None:
+    if invite is None or _turned_off(invite):
         raise HTTPException(status_code=410, detail="This evaluation was turned off by the person who sent it, so feedback can't be saved.")
 
 
@@ -671,6 +708,9 @@ async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
 # ---------------------------------------------------------------------------
 
 def _invite_status(invite: CatalogEvaluationInvite, evaluations: list[CatalogEvaluation]) -> str:
+    if invite.audience == "everyone":
+        # A request is "open" while it is on Home, whoever has tried it.
+        return "revoked" if invite.revoked_at is not None else "open"
     if any(e.status == "submitted" for e in evaluations):
         return "submitted"
     if evaluations:
@@ -709,6 +749,7 @@ def serialize_invite(invite: CatalogEvaluationInvite, evaluations: list[CatalogE
         "item_version": invite.item_version,
         "document_mode": invite.document_mode,
         "document_count": len(invite.document_uuids),
+        "audience": invite.audience,
         "invitee_email": invite.invitee_email,
         "invitee_name": invite.invitee_name,
         "note": invite.note,
@@ -782,3 +823,79 @@ async def list_invites(user: User, settings: Settings, *, item_kind: Optional[st
         for evaluation in await CatalogEvaluation.find({"invite_uuid": {"$in": [i.uuid for i in invites]}}).sort("-started_at").to_list():
             by_invite.setdefault(evaluation.invite_uuid, []).append(evaluation)
     return [serialize_invite(i, by_invite.get(i.uuid, []), settings) for i in invites]
+
+
+# ---------------------------------------------------------------------------
+# Evaluation requests on Home
+# ---------------------------------------------------------------------------
+
+MAX_HOME_REQUESTS = 20
+
+
+async def _catalog_description(invite: CatalogEvaluationInvite) -> str:
+    """The item's catalog description, as the catalog shows it."""
+    item_id: Optional[str] = None
+    kind = "search_set" if invite.item_kind == "skill" else invite.item_kind
+    if invite.item_kind == "workflow":
+        item_id = invite.item_ref
+    elif invite.item_kind in ("search_set", "skill"):
+        ss = await SearchSet.find_one({"uuid": invite.item_ref})
+        item_id = str(ss.id) if ss is not None else None
+    else:
+        kb = await KnowledgeBase.find_one({"uuid": invite.item_ref})
+        item_id = str(kb.id) if kb is not None else None
+    if item_id is None:
+        return ""
+    meta = await VerifiedItemMetadata.find_one({"item_kind": kind, "item_id": item_id})
+    return ((meta.description if meta else None) or "").strip()
+
+
+async def requests_for_home(user: User) -> list[dict[str, Any]]:
+    """The evaluation requests this person can try, newest first, with where they are on each.
+
+    Left out: requests taken down, items limited to organizations they are
+    not in, and items that can't run right now (unless they already started
+    one, so they can still get back to it).
+    """
+    from app.services import organization_service
+
+    invites = await CatalogEvaluationInvite.find(
+        {"audience": "everyone", "revoked_at": None},
+    ).sort("-created_at").limit(MAX_HOME_REQUESTS).to_list()
+    # A request taken down stays on Home for someone still partway through it.
+    unfinished = await CatalogEvaluation.find({"user_id": user.user_id, "status": "in_progress"}).to_list()
+    listed = {i.uuid for i in invites}
+    extra = [u for u in {e.invite_uuid for e in unfinished} if u not in listed]
+    if extra:
+        invites += await CatalogEvaluationInvite.find(
+            {"uuid": {"$in": extra}, "audience": "everyone"},
+        ).sort("-created_at").to_list()
+    if not invites:
+        return []
+    mine = {
+        e.invite_uuid: e for e in await CatalogEvaluation.find(
+            {"invite_uuid": {"$in": [i.uuid for i in invites]}, "user_id": user.user_id},
+        ).to_list()
+    }
+    ancestry = await organization_service.get_user_org_ancestry(user)
+    out: list[dict[str, Any]] = []
+    for invite in invites:
+        evaluation = mine.get(invite.uuid)
+        if evaluation is None:
+            if not access_control._org_scope_allows(await _current_organization_ids(invite), ancestry):
+                continue
+            if await item_problem(invite.item_kind, invite.item_ref):
+                continue
+        out.append({
+            "uuid": invite.uuid,
+            "item_name": invite.item_name,
+            "item_kind": invite.item_kind,
+            "item_kind_label": KIND_LABELS.get(invite.item_kind, "item"),
+            "description": (await _catalog_description(invite))[:400],
+            "note": invite.note,
+            "document_mode": invite.document_mode,
+            "created_at": invite.created_at,
+            "status": evaluation.status if evaluation else "not_started",
+            "conversation_uuid": evaluation.conversation_uuid if evaluation else None,
+        })
+    return out
