@@ -60,14 +60,16 @@ def _progress(modules=None, **overrides):
 async def test_progress_service_contract(state, legacy_streak):
     from app.services import certification_service as cert_svc
 
+    required = cert_svc.PROGRAMS["essentials"].module_ids
     completed_ids = {
-        "new": [],
-        "active": cert_svc.MODULE_ORDER[:2],
-        "certified": cert_svc.MODULE_ORDER,
+        "new": (),
+        "active": required[:2],
+        "certified": required,
     }[state]
     stored = SimpleNamespace(**_progress(
-        modules={mid: {"completed": True, "stars": 3} for mid in completed_ids},
-        total_xp=0 if state == "new" else 150,
+        enrollment_id=None, course_version=None, selected_program="essentials",
+        modules={mid: {"completed": True, "stars": 3, "xp_earned": cert_svc.MODULE_XP[mid] + 75} for mid in completed_ids},
+        total_xp=sum(cert_svc.MODULE_XP[mid] + 75 for mid in completed_ids),
         level="novice" if state == "new" else "apprentice",
         certified=state == "certified",
     ))
@@ -81,9 +83,10 @@ async def test_progress_service_contract(state, legacy_streak):
 
     get_record.assert_awaited_once_with("user1")
     assert result["modules_completed"] == len(completed_ids)
-    assert result["modules_total"] == len(cert_svc.MODULE_ORDER)
+    assert result["modules_total"] == len(required)
+    assert result["course_title"] == "Vandalizer Essentials"
     assert result["next_module_id"] == (
-        cert_svc.MODULE_ORDER[len(completed_ids)] if state != "certified" else None
+        required[len(completed_ids)] if state != "certified" else None
     )
     assert result["certified"] is (state == "certified")
     assert result["total_xp"] == stored.total_xp

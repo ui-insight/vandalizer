@@ -1,4 +1,4 @@
-"""Vandal Workflow Architect certification endpoints."""
+"""Learner certification endpoints."""
 from typing import Self, TypedDict, NotRequired
 
 import datetime
@@ -11,6 +11,9 @@ from app.services.certification_versions.core_work_sample import SampleIncomplet
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.user import User
+from app.models.certification import CertificationProgramId
+from app.services.certification_programs import PROGRAMS
+from app.services.certification_versions.writes import save_progress
 from app.routers.certification_connected import router as connected_router
 from app.routers.certification_advanced import router as advanced_router
 from app.routers.certification_output import router as output_router
@@ -205,6 +208,18 @@ async def get_progress(user: User = Depends(get_current_user)) -> dict:
     return await svc.get_progress_dict(user.user_id)
 
 
+@router.put('/program/{program_id}', response_model=None)
+@course_operation(write=True, http=True)
+async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user)) -> dict:
+    if current_operation():
+        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
+    prog = await svc.get_progress(user.user_id)
+    if prog.selected_program != program_id:
+        prog.selected_program = program_id
+        await save_progress(prog)
+    return {'program_id': program_id}
+
+
 @router.get('/course', response_model=None)
 @course_operation(http=True)
 async def get_course(user: User = Depends(get_current_user), enrollment_id: str | None = None) -> dict:
@@ -213,15 +228,31 @@ async def get_course(user: User = Depends(get_current_user), enrollment_id: str 
 
 @router.get("/certificate", response_model=None)
 @course_operation(http=True)
-async def download_certificate(user: User = Depends(get_current_user), enrollment_id: str | None = None) -> Response:
+async def download_certificate(user: User = Depends(get_current_user), enrollment_id: str | None = None, program_id: CertificationProgramId | None = None) -> Response:
     """Return the caller's certificate as a printable PDF, once certified."""
     prog = await svc.get_progress(user.user_id)
+    if program_id is not None and (current_operation() or prog.enrollment_id or prog.course_version):
+        raise HTTPException(status_code=409, detail='This certificate belongs to a different curriculum')
     if current_operation():
         record = await CredentialRepository().for_enrollment(user.user_id, prog.enrollment_id)
         if record is not None:
             return _credential_response(record)
         if prog.certified:
             raise HTTPException(status_code=409, detail='The original credential needs history reconciliation before download')
+    elif program_id:
+        program = PROGRAMS[program_id]
+        earned = program.progress(prog)
+        if not earned['certified']:
+            raise HTTPException(status_code=404, detail=f'Complete {program.title} to download its certificate')
+        pdf = render_certificate_pdf(
+            name=user.name or user.email or user.user_id, level=earned['level'],
+            certified_at=datetime.datetime.fromisoformat(earned['certified_at']) if earned['certified_at'] else None,
+            credential_id=f'{str(prog.id).upper()}-{program.id.upper()}',
+            credential_title=program.title, module_count=len(program.module_ids),
+        )
+        return Response(content=pdf, media_type='application/pdf', headers={
+            'Content-Disposition': content_disposition(f'vandalizer-{program.id}-certificate.pdf'),
+        })
     if not prog.certified or not prog.certified_at:
         raise HTTPException(status_code=404, detail="Complete your selected course's requirements to earn a certificate")
     pdf = render_certificate_pdf(

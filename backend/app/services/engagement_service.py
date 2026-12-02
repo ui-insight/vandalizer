@@ -12,6 +12,8 @@ from app.services.certification_versions.catalog import CourseCatalogError
 from app.services.certification_versions.enrollments import EnrollmentConflict
 from app.models.user import User
 from app.services.certification_service import MODULE_TITLES
+from app.models.certification import CertificationProgramId
+from app.services.certification_programs import PROGRAMS
 from app.services.email_service import (
     send_email,
     onboarding_drip_email,
@@ -41,18 +43,13 @@ _DRIP_MODULES = [
         "title": MODULE_TITLES["process_mapping"],
         "description": "learn to identify which parts of your daily work are good candidates for automation and how to break them into workflow steps.",
     },
-    {
-        "id": "workflow_design",
-        "title": MODULE_TITLES["workflow_design"],
-        "description": "turn a process map into a workflow design: which task types fit each step and how data should flow between them.",
-    },
 ]
 
 INACTIVITY_THRESHOLD_DAYS = 30
 NUDGE_COOLDOWN_DAYS = 30  # don't nudge the same person more than once a month
 
 # Drip schedule: days after first login to send each step
-_DRIP_SCHEDULE_DAYS = [0, 3, 7, 14]
+_DRIP_SCHEDULE_DAYS = [0, 3, 7]
 
 
 @overload
@@ -139,7 +136,7 @@ async def process_onboarding_drips(settings: Settings | None = None) -> int:
         # This old sequence has fixed module titles and a once-per-user cursor.
         # Versioned courses need their own reviewed notification sequence;
         # leave the old cursor untouched until that rollout is implemented.
-        if cert and cert.enrollment_id:
+        if cert and (cert.enrollment_id or cert.selected_program == 'architect'):
             continue
         if cert:
             module_data = cert.modules.get(module["id"], {})
@@ -472,12 +469,13 @@ async def backfill_agentic_chat_drip(
 
 
 async def send_certification_complete_email_for(
-    user: User, settings: Settings | None = None,
+    user: User, settings: Settings | None = None, *, program_id: CertificationProgramId | None = None,
 ) -> bool:
-    """Send a certification-complete celebration email. Idempotent per user."""
+    """Send a certification-complete celebration email. Track delivery separately for each program."""
     if not user.email:
         return False
-    if user.certification_complete_sent_at is not None:
+    sent_at = user.certification_program_emails.get(program_id) if program_id else user.certification_complete_sent_at
+    if sent_at is not None:
         return False
 
     if settings is None:
@@ -488,6 +486,7 @@ async def send_certification_complete_email_for(
         return False
 
     subject, html = certification_complete_email(
+        program_title=PROGRAMS[program_id].title if program_id else None,
         name=user.name or user.user_id,
         frontend_url=settings.frontend_url,
     )
@@ -496,9 +495,12 @@ async def send_certification_complete_email_for(
     )
     if success:
         now = datetime.datetime.now(datetime.timezone.utc)
-        user.certification_complete_sent_at = now
-        user.last_marketing_email_at = now
-        await user.save()
+        if program_id:
+            await user.set({f'certification_program_emails.{program_id}': now, 'last_marketing_email_at': now})
+        else:
+            user.certification_complete_sent_at = now
+            user.last_marketing_email_at = now
+            await user.save()
     return success
 
 

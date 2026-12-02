@@ -15,7 +15,7 @@
  *   Automations (triggers) ....... Workspace automations mode + /automation
  *   Teams / RBAC ................. /teams, TeamMembership roles
  *   Reviews / sign-off ........... /reviews
- *   Certification ................ Certification panel (Vandal Workflow Architect)
+ *   Certification ................ Certification panel (Vandalizer Essentials and Vandalizer Architect)
  *   Admin / SystemConfig ......... /admin (models, OCR, auth, branding)
  *   Self-hosting / deploy ........ setup.sh, compose.yaml, DEPLOY.md
  *
@@ -234,7 +234,7 @@ const leadership: Track = {
     {
       id: 'next',
       heading: 'Evaluation and next steps',
-      body: 'Start with the live **demo** to see how it works on sample documents. Stand up a **time-boxed pilot** in a single office; pilot staff get fluent through the built-in **certification** course (Vandal Workflow Architect) as part of onboarding, then measure hours saved and error reduction on real work. Decide on wider rollout based on those measured results.',
+      body: 'Start with the live **demo** to see how it works on sample documents. Stand up a **time-boxed pilot** in a single office; pilot staff get fluent through the built-in **certification** course (Vandalizer Essentials) as part of onboarding, then measure hours saved and error reduction on real work. Decide on wider rollout based on those measured results.',
     },
   ],
 }
@@ -484,7 +484,7 @@ const team: Track = {
     {
       id: 'certify',
       title: '8 · Get certified',
-      body: 'The built-in **Vandal Workflow Architect** course walks you from your first upload to building validated workflows, hands-on, inside the product.\n\nSign in and start: **/**',
+      body: 'Start with **Vandalizer Essentials** to check AI answers and run your first extraction. Choose **Vandalizer Architect** to build, validate, and share multi-step workflows.\n\nSign in and start: **/**',
       note: 'Offer to run a live build of one real workflow with the team.',
     },
   ],
@@ -522,7 +522,7 @@ const team: Track = {
     {
       id: 'collaborate',
       heading: 'Collaboration and certification',
-      body: 'Teams share workflows, documents, and knowledge bases with owner / admin / member roles. Work that needs approval can route through review and sign-off steps. New users get fluent through the built-in **Vandal Workflow Architect** certification, which provides hands-on lessons and exercises right inside the product.',
+      body: 'Teams share workflows, documents, and knowledge bases with owner / admin / member roles. Work that needs approval can route through review and sign-off steps. New users get fluent through the built-in **Vandalizer Essentials** certification, which provides hands-on lessons and exercises right inside the product.',
     },
   ],
 }

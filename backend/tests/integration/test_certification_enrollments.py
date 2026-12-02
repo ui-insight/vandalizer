@@ -663,7 +663,8 @@ async def test_admin_metadata_batches_queries_and_verifies_each_course_once(repo
             assert item['can_unlock'] is False
             assert 'reconciliation_error' in item
         elif progress.user_id == 'unversioned':
-            assert item['course_title'] == 'Legacy course — historical version unknown'
+            assert item['course_title'] == 'Vandalizer Essentials'
+            assert item['module_ids'] == ['ai_literacy', 'foundations', 'process_mapping']
         else:
             assert item['is_active'] is True
             assert item['can_unlock'] is True

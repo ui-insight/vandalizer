@@ -137,10 +137,11 @@ def test_certification_guidance_describes_the_current_program_and_defers_to_the_
     from app.services.llm_service import VANDALIZER_CONTEXT
 
     help_body = next(t for t in HELP_TOPICS if t["id"] == "certification")["body"]
-    assert "**Vandal Workflow Architect** program teaches document-workflow skills" in help_body
+    for title in ("Vandalizer Essentials", "Vandalizer Architect"):
+        assert f"**{title}**" in help_body
+        assert title in VANDALIZER_CONTEXT
     assert "appear in the Certification panel once they are published" in help_body
     assert "Go by the course your Certification panel shows" in help_body
-    assert "Vandalizer offers the Vandal Workflow Architect certification program" in VANDALIZER_CONTEXT
     assert "teach document upload, extraction, workflow building, automation" in VANDALIZER_CONTEXT
     assert "appear in the Certification panel once published" in VANDALIZER_CONTEXT
     assert "never offer a course it does not show" in VANDALIZER_CONTEXT

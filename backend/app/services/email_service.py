@@ -1307,7 +1307,7 @@ def powerup_milestone_email(name: str, workflow_count: int, frontend_url: str) -
       <ul style="padding-left:20px;margin:16px 0;color:#d1d5db">
         <li style="margin-bottom:8px">Promote your most-used extractions into <strong style="color:#fff">validated templates</strong> with test cases. Every teammate who uses them gets the same quality signals you see.</li>
         <li style="margin-bottom:8px">Build a <strong style="color:#fff">team knowledge base</strong> from your OSP handbook so the agent can cite the right policy for every question.</li>
-        <li style="margin-bottom:8px">Finish the <strong style="color:#fff">Workflow Architect certification</strong> — the advanced modules cover multi-step orchestration and governance.</li>
+        <li style="margin-bottom:8px">Finish the <strong style="color:#fff">Vandalizer Architect certification</strong> — the advanced modules cover multi-step orchestration and governance.</li>
       </ul>
       <p style="margin-top:24px"><a class="btn" href="{frontend_url}/">Open Vandalizer</a></p>
       <div class="footer">Vandalizer 5.0 &middot; Power user tips</div>
@@ -1315,9 +1315,10 @@ def powerup_milestone_email(name: str, workflow_count: int, frontend_url: str) -
     return subject, html
 
 
-def certification_complete_email(name: str, frontend_url: str) -> tuple[str, str]:
+def certification_complete_email(name: str, frontend_url: str, *, program_title: str | None = None) -> tuple[str, str]:
     """Legacy completion message; versioned issuance uses its preserved record."""
-    subject = "You're a Certified Vandal Workflow Architect"
+    title = program_title or 'Vandal Workflow Architect'
+    subject = f"You earned {title}" if program_title else "You're a Certified Vandal Workflow Architect"
     html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{subject}</title>{_BASE_STYLE}
     <style>.card {{ overflow-wrap: anywhere; }} .btn {{ max-width: 100%; box-sizing: border-box; }}
@@ -1325,13 +1326,13 @@ def certification_complete_email(name: str, frontend_url: str) -> tuple[str, str
     <div class="container" role="main"><div class="card">
       <div class="logo">Vandalizer</div>
       <h1>Certified. Nice work, {escape(name)}.</h1>
-      <p>You completed the requirements for your Vandal Workflow Architect course.</p>
+      <p>You completed the requirements for your {escape(title)} course.</p>
       <p>Your certificate records that completed course. It does not establish completion of later course versions, replace institutional review or guarantee the accuracy of future outputs.</p>
       <p style="margin-top:24px"><a class="btn" href="{escape(frontend_url.rstrip('/'), quote=True)}/certification">View Your Certification</a></p>
       <p style="font-size:13px;color:#9ca3af;margin-top:16px">
         You can revisit your course and earned certificate in Certification. An optional course upgrade keeps your original credential and history.
       </p>
-      <div class="footer">Vandalizer &middot; Certified Workflow Architect</div>
+      <div class="footer">Vandalizer &middot; {escape(title)}</div>
     </div></div></body></html>"""
     return subject, html
 

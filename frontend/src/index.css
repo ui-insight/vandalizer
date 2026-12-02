@@ -1270,24 +1270,6 @@ html {
   50%      { box-shadow: 0 0 30px rgba(234, 179, 8, 0.6); }
 }
 
-/* Certified banner shimmer */
-.cert-banner-shimmer {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(234, 179, 8, 0.08) 45%,
-    rgba(234, 179, 8, 0.15) 50%,
-    rgba(234, 179, 8, 0.08) 55%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  animation: cert-banner-sweep 3s ease-in-out infinite;
-}
-@keyframes cert-banner-sweep {
-  0%   { background-position: 200% center; }
-  100% { background-position: -200% center; }
-}
-
 /* Confetti pieces */
 .cert-confetti-piece {
   position: absolute;
@@ -1394,8 +1376,8 @@ html {
   animation: cert-panel-enter 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 @keyframes cert-panel-enter {
-  from { opacity: 0; transform: scale(0.95) translateY(8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 .cert-panel-dock-right {
@@ -1433,7 +1415,6 @@ html {
   }
   .cert-level-glow,
   .cert-badge-glow,
-  .cert-banner-shimmer,
   .cert-dot-pulse {
     animation: none !important;
   }

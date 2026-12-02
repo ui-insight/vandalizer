@@ -13,6 +13,8 @@ interface CertificationPanelContextValue {
   isOpen: boolean
   mode: PanelMode
   openPanel: () => void
+  openPrograms: () => void
+  programsRequest: number
   // Open the course in chat: queue the start/continue kickoff message for the
   // workspace chat to send. Entry points outside the workspace navigate to '/'.
   openInChat: () => void
@@ -99,12 +101,17 @@ export function CertificationPanelProvider({ children }: { children: ReactNode }
   }, [])
 
   const openPanel = useCallback(() => { setIsOpen(true) }, [])
+  const [programsRequest, setProgramsRequest] = useState(0)
+  const openPrograms = useCallback(() => {
+    setProgramsRequest(request => request + 1)
+    setIsOpen(true)
+  }, [])
   const closePanel = useCallback(() => { setIsOpen(false) }, [])
   const togglePanel = useCallback(() => { setIsOpen(prev => !prev) }, [])
 
   return (
     <CertificationPanelContext.Provider value={{
-      isOpen, mode, openPanel, openInChat, chatRequest, consumeChatRequest, openAssessment, assessmentDestination, consumeAssessmentDestination, closePanel, togglePanel, setMode,
+      isOpen, mode, openPanel, openPrograms, programsRequest, openInChat, chatRequest, consumeChatRequest, openAssessment, assessmentDestination, consumeAssessmentDestination, closePanel, togglePanel, setMode,
       ...cert,
     }}>
       {children}

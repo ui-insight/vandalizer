@@ -55,7 +55,19 @@ export interface CertificationLabStatus extends CourseIdentity {
   credit_changed: false
 }
 
+export type CertificationProgramId = 'essentials' | 'architect'
+
+export interface CertificationProgram {
+  program_id: CertificationProgramId
+  course_title: string
+  description: string
+  module_ids: string[]
+  modules_completed: number
+  certified: boolean
+}
+
 export interface CourseIdentity {
+  program_id?: CertificationProgramId
   enrollment_id?: string
   course_version?: string
   course_title?: string
@@ -169,6 +181,8 @@ export interface PendingCompletion {
 }
 
 export interface CertificationProgress extends CourseIdentity {
+  programs?: CertificationProgram[]
+  legacy_certificate_available?: boolean
   pending_completions?: PendingCompletion[]
   id: string
   user_id: string

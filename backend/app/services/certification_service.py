@@ -1,4 +1,4 @@
-"""Service layer for the Vandal Workflow Architect certification system."""
+"""Service layer for certification teaching, assessment and credit."""
 from collections.abc import Iterable
 from typing import TypedDict
 from app.config import Settings
@@ -13,12 +13,13 @@ import logging
 from pathlib import Path
 
 
-from app.models.certification import CertificationProgress
+from app.models.certification import CertificationProgramId, CertificationProgress
 from app.models.workflow import Workflow, WorkflowStep, WorkflowStepTask, WorkflowResult
 from app.models.search_set import SearchSet, SearchSetItem
 from app.models.folder import SmartFolder
 from app.models.document import SmartDocument
 from app.models.verification import VerificationRequest, VerificationStatus
+from app.services.certification_programs import LEGACY_MAXIMUM_STARS, LEGACY_STAR_BONUS_XP, PROGRAMS, program_for_module
 from app.services.certification_versions.runtime import course_operation, current_operation
 from app.services.certification_versions.writes import save_progress
 from app.services.certification_versions.catalog import CATALOG_ROOT as _CATALOG_ROOT
@@ -166,11 +167,6 @@ def course_module_xp() -> dict[str, int]:
     return {module.id: module.base_xp for module in operation.package.manifest.modules} if operation else MODULE_XP
 
 
-# The original (unversioned) course's rubric: 25 XP per star, up to 3 stars.
-LEGACY_STAR_BONUS_XP = 25
-LEGACY_MAXIMUM_STARS = 3
-
-
 def course_star_bonus_xp() -> int:
     """XP each star adds on completion. 5.0 has no star bonus (0)."""
     operation = current_operation()
@@ -197,14 +193,18 @@ def course_module_titles() -> dict[str, str]:
     return {module.id: module.title for module in operation.package.manifest.modules} if operation else MODULE_TITLES
 
 
-def course_identity() -> dict:
+def course_identity(module_id: str | None = None) -> dict:
     from .certification_versions.course_updates import optional_update_available
     operation = current_operation()
-    return ({**operation.package.summary(), 'enrollment_id': operation.progress.enrollment_id,
-             'optional_update_available': optional_update_available(operation.package),
-             'maximum_stars': operation.package.manifest.maximum_stars,
-             'credit_basis': 'required_outcomes' if 'outcomes.json' in operation.package.manifest.artifacts else 'legacy_rubric'}
-            if operation else {})
+    if not operation:
+        if module_id is None:
+            return {}
+        program = program_for_module(module_id)
+        return {'program_id': program.id, 'course_title': program.title}
+    return {**operation.package.summary(), 'enrollment_id': operation.progress.enrollment_id,
+            'optional_update_available': optional_update_available(operation.package),
+            'maximum_stars': operation.package.manifest.maximum_stars,
+            'credit_basis': 'required_outcomes' if 'outcomes.json' in operation.package.manifest.artifacts else 'legacy_rubric'}
 
 
 @course_operation()
@@ -253,6 +253,9 @@ async def get_progress_dict(user_id: str) -> dict:
     if operation:
         from .certification_versions.attempts import AttemptRepository
         pending = await AttemptRepository().pending(operation)
+    programs = {}
+    if not operation and not prog.enrollment_id and not prog.course_version:
+        programs = {key: program.progress(prog) for key, program in PROGRAMS.items()}
     return {
         **course_identity(),
         "id": str(prog.id),
@@ -266,6 +269,8 @@ async def get_progress_dict(user_id: str) -> dict:
         "unlocked": prog.unlocked,
         "lessons_read": dict(getattr(prog, "lessons_read", None) or {}),
         "lesson_checks_required": lesson_checks_required(prog),
+        **({**programs[prog.selected_program], 'programs': list(programs.values()),
+            'legacy_certificate_available': prog.certified} if programs else {}),
         **({'learning_position': prog.learning_position, 'position_revision': prog.position_revision,
             'pending_completions': pending} if operation else {}),
     }
@@ -464,8 +469,9 @@ async def guided_step(user_id: str) -> dict | None:
     position = getattr(prog, "learning_position", None)
     position = position if isinstance(position, dict) else {}
     module_id = position.get("module_id")
-    if module_id not in course_module_xp() or (modules.get(module_id) or {}).get("completed"):
-        module_id = next((m for m in course_module_order() if not (modules.get(m) or {}).get("completed")), None)
+    order = course_module_order() if current_operation() else PROGRAMS[prog.selected_program].module_ids
+    if module_id not in order or (modules.get(module_id) or {}).get("completed"):
+        module_id = next((m for m in order if not (modules.get(m) or {}).get("completed")), None)
     if module_id is None:
         return None
     return {
@@ -773,7 +779,7 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         legacy_progress = await get_progress(user_id)
         replay = await legacy_completions.previous(legacy_progress, module_id, request_id)
         if replay is not None:
-            if legacy_progress.certified:
+            if legacy_progress.certified and replay.get('certified') and not replay.get('program_id'):
                 await _fire_certification_complete_hooks(user_id)
             return replay
         legacy_request = request_id
@@ -885,12 +891,12 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
     prog.total_xp += xp_earned + xp_carried
     prog.level = _compute_level(prog.total_xp)
 
-    # Check if fully certified
-    all_complete = all(
-        prog.modules.get(m, {}).get("completed", False)
-        for m in course_module_order()
+    # This stored award belongs to a pinned enrollment or the original
+    # curriculum. The two programs award on their individual module sets.
+    awards_full_course = operation is not None or prog.legacy_course_eligible
+    newly_certified = awards_full_course and not prog.certified and all(
+        prog.modules.get(mid, {}).get("completed", False) for mid in course_module_order()
     )
-    newly_certified = all_complete and not prog.certified
     if newly_certified:
         prog.certified = True
         prog.certified_at = datetime.datetime.now(tz=datetime.timezone.utc)
@@ -916,6 +922,11 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         "certified": prog.certified,
         "validation": validation,
     }
+    program = None if operation else program_for_module(module_id)
+    if program:
+        summary = program.progress(prog)
+        result.update({key: summary[key] for key in ('program_id', 'course_title', 'modules_total', 'certified', 'level', 'total_xp')})
+        result['level_up'] = summary['level'] != _compute_level(summary['total_xp'] - xp_earned)
     if attempt:
         result['attempt_id'] = attempt['uuid']
         if transferred:
@@ -941,6 +952,8 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
     elif newly_certified:
         await _fire_certification_complete_hooks(prog.user_id)
 
+    if program and result['certified'] and not already_completed:
+        await _fire_certification_complete_hooks(user_id, program_id=program.id)
     return result
 
 
@@ -1657,7 +1670,7 @@ _VALIDATORS = {
 }
 
 
-async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str | None = None) -> None:
+async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str | None = None, program_id: CertificationProgramId | None = None) -> None:
     """Side-effects for newly certified users: email + in-app notification.
 
     Never raises — logged and swallowed so that cert completion itself always
@@ -1691,7 +1704,7 @@ async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str
     try:
         user = await User.find_one(User.user_id == user_id)
         if user:
-            await send_certification_complete_email_for(user)
+            await send_certification_complete_email_for(user, program_id=program_id)
     except Exception:
         log.exception("Failed to send cert-complete email for %s", user_id)
 
@@ -1699,7 +1712,7 @@ async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str
         await create_notification(
             user_id=user_id,
             kind="certification_complete",
-            title="You're a Certified Vandal Workflow Architect",
+            title=f"You earned {PROGRAMS[program_id].title}" if program_id else "You're a Certified Vandal Workflow Architect",
             body="Your course requirements are complete. Open Certification to view your earned certificate and course history.",
             link="/certification",
         )

@@ -4,12 +4,14 @@ import { useCertificationPanelOptional } from '../../contexts/CertificationPanel
 import { CredentialHistory } from '../certification/CredentialHistory'
 
 /** Certificate reads must use the card's earned course, never today's selection. */
-export function ChatCertificateAccess({ enrollmentId }: { enrollmentId?: string }) {
+export function ChatCertificateAccess({ content }: { content: Record<string, unknown> }) {
+  const enrollmentId = typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined
+  const programId = content.program_id === 'essentials' || content.program_id === 'architect' ? content.program_id : undefined
   const certification = useCertificationPanelOptional()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
-  const ambiguous = !enrollmentId && (!certification?.progress || !!certification.progress.enrollment_id)
+  const ambiguous = !enrollmentId && !programId && (!certification?.progress || !!certification.progress.enrollment_id)
   const download = async () => {
     setBusy(true)
     setError(null)
@@ -19,6 +21,8 @@ export function ChatCertificateAccess({ enrollmentId }: { enrollmentId?: string 
         const matches = credentials.filter(credential => credential.enrollment_id === enrollmentId)
         if (matches.length !== 1) throw new Error('The original certificate is not available yet. Check saved course progress before trying again.')
         await downloadPreservedCertificate(matches[0].credential_id)
+      } else if (programId) {
+        await downloadCertificate(undefined, programId)
       } else {
         await downloadCertificate()
       }

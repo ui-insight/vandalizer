@@ -3,6 +3,7 @@ from typing import Optional
 
 from beanie import Document
 from beanie import PydanticObjectId
+from pydantic import Field
 
 
 class User(Document):
@@ -90,6 +91,7 @@ class User(Document):
     first_chat_workflow_at: Optional[datetime.datetime] = None
     chat_workflow_count: int = 0
     powerup_milestone_sent_at: Optional[datetime.datetime] = None  # 30-workflow upsell
+    certification_program_emails: dict[str, datetime.datetime] = Field(default_factory=dict)
     certification_complete_sent_at: Optional[datetime.datetime] = None
 
     # Role segmentation for drips (optional — set at registration or by admin)

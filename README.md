@@ -34,7 +34,7 @@ See the [Agentic Chat User Guide](docs/AGENTIC_CHAT_USER_GUIDE.md) to get starte
 - **Projects** - Gather the files, knowledge base, pinned tools, and chat for one grant or effort in a single scoped workspace, sharable to a team or via invite link. Files added to a project are auto-indexed, so project-wide chat works with no knowledge base to build
 - **Validate & Improve** - Score and automatically tune your extractions, workflows, and knowledge bases against a test set, with certified results
 - **Automations** - Run a workflow on every new upload, on a schedule, via API, or from Microsoft 365 intake
-- **Certification** - A built-in Vandal Workflow Architect program (11 modules) that teaches the platform in chat and grades progress against your real workspace artifacts
+- **Certification** - Vandalizer Essentials covers everyday document work in three modules. Vandalizer Architect covers workflow design, validation, batch processing, and governance in eight. Each awards its own certificate.
 - **Team Collaboration** - Multi-tenant workspaces with role-based access and shared libraries
 - **Custom Branding** - White-label the deployment with your institution's name, logo, icon, brand color, and branded email — set in the admin UI, applied at runtime with no redeploy
 - **Self-Hosted** - Run on your own infrastructure with full control over your data. A single server with 16 GB of RAM is sufficient; see the [Deployment Guide](DEPLOY.md) for details on local LLM/OCR hosting options for fully air-gapped installations, and for deploying to Kubernetes with the bundled [Helm chart](charts/vandalizer/README.md).

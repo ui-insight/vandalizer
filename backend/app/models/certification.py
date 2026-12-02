@@ -6,12 +6,18 @@ from pydantic import Field
 from pymongo import IndexModel
 
 
+CertificationProgramId = Literal['essentials', 'architect']
+
+
 class CertificationProgress(Document):
-    """Tracks a user's progress through the Vandal Workflow Architect certification."""
+    """Stores the learner's module credit and certification progress."""
 
     user_id: str
     enrollment_id: Optional[str] = None
     course_version: Optional[str] = None
+    selected_program: CertificationProgramId = 'essentials'
+    # Records created before the split can still finish the original certificate.
+    legacy_course_eligible: bool = True
     lab_folder_id: Optional[str] = None
     learning_position: Optional[dict] = None
     position_revision: int = 0

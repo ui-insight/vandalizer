@@ -489,7 +489,9 @@ HELP_TOPICS: list[dict] = [
             "modules", "lessons", "training", "tutorial", "learn vandalizer",
         ],
         "body": (
-            "The **Vandal Workflow Architect** program teaches document-workflow skills. "
+            "Start with **Vandalizer Essentials** to learn AI literacy, extraction and process mapping. "
+            "Choose **Vandalizer Architect** for workflow design, validation, batch processing and governance. "
+            "Each program awards its own certificate. "
             "The V5 courses, **Vandalizer Core** (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
             "**Advanced Builder** (extraction and workflow authoring), appear in the Certification panel once they are published. "
             "Go by the course your Certification panel shows. "

@@ -19,6 +19,7 @@ from app.schemas.admin_config import validate_extraction_config, validate_qualit
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.activity import ActivityEvent
+from app.models.certification import CertificationProgress
 from app.models.audit_log import AdminAuditLog
 from app.models.system_config import SystemConfig, ensure_stable_ids
 from app.services import audit_service, ocr_client
@@ -3820,7 +3821,7 @@ async def backfill_agentic_drip(
 
 
 # ---------------------------------------------------------------------------
-# Certifications — admin view of user progress through Vandal Workflow Architect
+# Certifications — admin view of learner progress
 # ---------------------------------------------------------------------------
 
 
@@ -3851,6 +3852,11 @@ class CertificationProgressItem(BaseModel):
     updated_at: Optional[datetime.datetime] = None
 
 
+def _certification_summary_fields(progress: CertificationProgress, metadata: dict) -> dict:
+    return {'level': progress.level, 'total_xp': progress.total_xp,
+            'certified': progress.certified, 'certified_at': progress.certified_at, **metadata}
+
+
 class CertificationProgressDetail(CertificationProgressItem):
     modules: dict
     support_summary: Optional[dict] = None
@@ -3872,7 +3878,6 @@ async def list_certification_progress(
     """List all users who have started the certification program with progress summary."""
     await _require_admin(user)
 
-    from app.models.certification import CertificationProgress
     from app.services.certification_versions.readers import support_metadata_many
 
     progresses = await CertificationProgress.find().to_list()
@@ -3892,16 +3897,12 @@ async def list_certification_progress(
         completed = sum(1 for mid in module_ids if isinstance(p.modules.get(mid), dict) and p.modules[mid].get('completed'))
         items.append(
             CertificationProgressItem(
-                **metadata,
+                **_certification_summary_fields(p, metadata),
                 user_id=p.user_id,
                 name=u.name if u else None,
                 email=u.email if u else None,
-                level=p.level,
-                total_xp=p.total_xp,
                 modules_completed=completed,
                 modules_total=len(module_ids),
-                certified=p.certified,
-                certified_at=p.certified_at,
                 last_activity_date=p.last_activity_date,
                 unlocked=p.unlocked,
                 updated_at=p.updated_at,
@@ -3961,16 +3962,12 @@ async def get_certification_progress_detail(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return CertificationProgressDetail(
-        **metadata,
+        **_certification_summary_fields(p, metadata),
         user_id=p.user_id,
         name=target.name if target else None,
         email=target.email if target else None,
-        level=p.level,
-        total_xp=p.total_xp,
         modules_completed=completed,
         modules_total=len(module_ids),
-        certified=p.certified,
-        certified_at=p.certified_at,
         last_activity_date=p.last_activity_date,
         unlocked=p.unlocked,
         updated_at=p.updated_at,

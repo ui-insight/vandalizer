@@ -1,4 +1,4 @@
-"""Printable certificate for the Vandal Workflow Architect certification."""
+"""Printable certificates for current programs and original course completions."""
 
 import datetime
 from functools import lru_cache
@@ -90,6 +90,7 @@ def render_certificate_pdf(
     certified_at: datetime.datetime | None,
     credential_id: str,
     *,
+    credential_title: str | None = None,
     course_title: str | None = None,
     course_version: str | None = None,
     module_count: int = 11,
@@ -111,7 +112,7 @@ def render_certificate_pdf(
     # Outcome-based credentials (they carry a credential promise) are titled by
     # their own course; the legacy course keeps the title it awarded.
     outcome_based = bool(credential_promise and course_title)
-    headline = course_title if outcome_based and course_title else "Vandal Workflow Architect"
+    headline = course_title if outcome_based and course_title else credential_title or "Vandal Workflow Architect"
     c.setTitle(f"{headline} certificate - {name}")
     c.setAuthor("Vandalizer")
     _dejavu_charmap()  # Embed Latin fonts; do not rely on a viewer's font substitution.

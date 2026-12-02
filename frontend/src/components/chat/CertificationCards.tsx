@@ -60,6 +60,7 @@ function matchesSelectedCourse(content: Record<string, unknown>, certification: 
   const { progress, course } = certification
   if (!progress) return false
   if (!enrolled) return !progress.enrollment_id && !course
+    && (!content.program_id || content.program_id === progress.program_id)
   return !!course && course.enrollment_id === content.enrollment_id && progress.enrollment_id === content.enrollment_id
     && course.course_version === content.course_version && progress.course_version === content.course_version
     && course.manifest_sha256 === content.manifest_sha256 && progress.manifest_sha256 === content.manifest_sha256
@@ -129,6 +130,7 @@ function CardButton({ label, icon, onClick, subtle }: {
 
 export function CertProgressCard({ content }: { content: Record<string, unknown> }) {
   const { sendChatMessage } = useWorkspace()
+  const certification = useCertificationPanelOptional()
   const modules = (content.modules as ModuleRow[]) || []
   const completed = Number(content.modules_completed ?? 0)
   const total = Number(content.modules_total ?? modules.length)
@@ -140,7 +142,12 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0
 
   return (
-    <CardShell content={content} footer={certified && <ChatCertificateAccess enrollmentId={typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined} />}>
+    <CardShell content={content} footer={<>
+      {certified && <ChatCertificateAccess content={content} />}
+      {content.program_id && certification ? <button type="button" className="mt-3 text-xs font-medium underline" onClick={certification.openPrograms}>
+        View both certification programs
+      </button> : null}
+    </>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--workspace-space-8)', marginBottom: 'var(--workspace-space-8)' }}>
         <Award size={15} style={{ color: ACCENT, flexShrink: 0 }} />
         <h3 style={{ fontWeight: 700, fontSize: 'var(--workspace-font-control)' }}>{typeof content.course_title === 'string' ? 'Course progress' : 'Vandal Workflow Architect'}</h3>
@@ -171,7 +178,7 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
             </span>
             <Stars count={m.completed ? m.stars : 0} content={content} />
             <span style={{ flex: 1 }} />
-            <span style={{ fontSize: 'var(--workspace-font-meta)', color: 'var(--cert-text-muted)' }}
+            <span style={{ fontSize: 'var(--workspace-font-meta)', color: 'var(--cert-text-muted)', whiteSpace: 'nowrap' }}
               title={m.completed ? undefined : moduleXpExplanation(m.xp, m.max_xp)}>
               {m.completed ? `${m.xp} XP` : moduleXpLabel(m.xp, m.max_xp)}
             </span>
@@ -490,7 +497,7 @@ export function CertCompletionCard({ content }: { content: Record<string, unknow
           </div>
         )}
         {certified && <>
-          <ChatCertificateAccess enrollmentId={typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined} />
+          <ChatCertificateAccess content={content} />
         </>}
       </div>
     </div>
