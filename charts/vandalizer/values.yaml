@@ -219,6 +219,18 @@ celery:
         limits:
           cpu: "1"
           memory: 1Gi
+    # Tracing each finished workflow run's sources (WORKFLOW_SOURCING): model
+    # calls only, kept off the workflows queue so it never delays a run.
+    sourcing:
+      concurrency: 2
+      replicas: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
     default:
       concurrency: 2
       replicas: 1

@@ -63,6 +63,7 @@ case "${1:-help}" in
         start_worker "workflows" "workflows" 6
         start_worker "uploads"   "uploads"   4
         start_worker "passive"   "passive"   2
+        start_worker "sourcing"  "sourcing"  2
         start_worker "default"   "default"   2
 
         echo "Starting Celery Beat..."

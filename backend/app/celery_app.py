@@ -29,6 +29,12 @@ celery.conf.task_routes = {
     "tasks.document.*": {"queue": "documents"},
     "tasks.documents.*": {"queue": "documents"},
     "tasks.workflow.*": {"queue": "workflows"},
+    # Tracing a finished run's sources runs on its own queue, ahead of the
+    # wildcard below (the first matching pattern wins): every completed run
+    # queues one, up to ten minutes of model calls each, and a batch of them
+    # must not hold the slots real runs wait for. A step test's trace stays
+    # on "workflows": someone is watching it.
+    "tasks.workflow_next.trace_sources": {"queue": "sourcing"},
     "tasks.workflow_next.*": {"queue": "workflows"},
     "tasks.upload.*": {"queue": "uploads"},
     "tasks.extraction.*": {"queue": "workflows"},
