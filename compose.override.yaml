@@ -2,12 +2,13 @@
 # development (e.g. running the backend outside Docker with uvicorn).
 #
 # Docker Compose loads this automatically alongside compose.yaml.
-# Production deployments skip it: setup.sh writes COMPOSE_FILE=compose.yaml
-# to the root .env, and upgrade.sh passes -f compose.yaml -f compose.prod.yaml.
+# setup.sh and upgrade.sh leave it out on servers. On production and staging,
+# setup.sh also writes COMPOSE_FILE=compose.yaml to the root .env so plain
+# `docker compose` commands skip it (podman-compose ignores that line).
 #
 # Every port is bound to 127.0.0.1. Redis, Mongo and ChromaDB run without
 # authentication, so they must never be reachable from other machines, even
-# if this file is loaded on a server by mistake.
+# when this file is loaded on a server.
 services:
   redis:
     ports:
