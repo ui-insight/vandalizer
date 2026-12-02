@@ -19,7 +19,7 @@ from beanie import PydanticObjectId
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.utils.timestamps import utc_iso
 from app.dependencies import get_api_key_user, get_current_user, get_current_user_or_api_key
@@ -1561,12 +1561,18 @@ async def improve_prompt_endpoint(
         raise HTTPException(status_code=502, detail=f"Failed to generate suggestion: {exc}")
 
 
+class SuggestKbQueriesBase(BaseModel):
+    title: str = Field(default="", max_length=500)
+    description: str | None = Field(default=None, max_length=10_000)
+
+
 class SuggestKbQueriesRequest(BaseModel):
     prompt: str
     task_name: str | None = None
-    # [{"title": ..., "description": ...}] for the knowledge bases the task
-    # will read, so the queries target what those bases actually cover.
-    knowledge_bases: list[dict] = []
+    # The knowledge bases the task will read, so the queries target what
+    # those bases actually cover. Client-supplied text bound for an LLM
+    # prompt, so both the list and each string are capped.
+    knowledge_bases: list[SuggestKbQueriesBase] = Field(default_factory=list, max_length=20)
     max_queries: int = 3
 
 
@@ -1589,7 +1595,7 @@ async def suggest_kb_queries_endpoint(
         return await suggest_grounding_queries(
             prompt=body.prompt,
             task_name=body.task_name,
-            knowledge_bases=body.knowledge_bases,
+            knowledge_bases=[kb.model_dump() for kb in body.knowledge_bases],
             max_queries=body.max_queries,
             user_id=user.user_id,
         )
