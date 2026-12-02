@@ -119,3 +119,56 @@
   .home-activity li > div, .home-approvals li > div, .home-sources li > span { flex: 1 1 calc(100% - 32px); }
   .chat-pane--home .chat-composer button[aria-label="Send message"] { margin-left: auto; }
 }
+.home-evaluation-requests { container-type: inline-size; }
+.home-evaluation-requests > .home-meta { max-width: 60ch; }
+.home-evaluation-requests > .home-request-time { margin-bottom: 12px; }
+.home-evaluation-requests > ul { border-top: 1px solid #e3e7eb; }
+.home-evaluation-requests li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: start;
+}
+.home-evaluation-requests li:last-child { border-bottom: 0; }
+.home-request-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 7px;
+  background: #f0f3f6;
+  color: #4c5d70;
+}
+.home-request-copy strong { color: #242b32; }
+.home-evaluation-requests .home-request-progress,
+.home-evaluation-requests .home-request-document { font-weight: 600; }
+.home-evaluation-requests .home-request-progress { color: #28548c; }
+.home-request-progress span { color: #59616b; font-weight: 400; }
+.home-request-note {
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid #cbd5e1;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.home-request-note figcaption { font-weight: 600; }
+.home-request-note blockquote { margin: 2px 0 0; white-space: pre-wrap; }
+.home-request-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: flex-end; }
+.home-request-actions .home-text-action { min-height: 34px; text-decoration: none; }
+.home-request-actions .home-request-dismiss { color: #59616b; }
+.home-request-dismiss:not(:disabled):hover { text-decoration: underline; }
+.home-evaluation-requests .home-request-actions .home-request-start {
+  border-radius: 6px;
+  background: #28548c;
+  color: #fff;
+  padding: 6px 12px;
+  font-weight: 600;
+}
+.home-request-start:not(:disabled):hover { background: #204575; }
+.home-request-start:focus-visible { border-radius: 6px; }
+.home-evaluation-requests > .home-other-actions { border-top: 1px solid #e3e7eb; }
+
+@container (max-width: 480px) {
+  .home-evaluation-requests li { grid-template-columns: 32px minmax(0, 1fr); row-gap: 6px; }
+  .home-request-actions { grid-column: 2; justify-content: flex-start; }
+}

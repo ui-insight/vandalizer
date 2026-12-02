@@ -20,6 +20,7 @@ import { HomeQualityAlerts } from './HomeQualityAlerts'
 import { HomeTaskShortcuts, type TaskDocument } from './HomeTaskShortcuts'
 import { CertificationRefreshNotice } from '../certification/CertificationRefreshNotice'
 import { HomePinnedProjects } from './HomePinnedProjects'
+import { HomeEvaluationRequests } from './HomeEvaluationRequests'
 import './home-work.css'
 
 /**
@@ -474,6 +475,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onRunDem
         <h3>Recent work</h3><ul>{recent.slice(0, 3).map(activityRow)}</ul>
         {recent.length > 3 && <details className="home-other-actions"><summary>More recent work ({recent.length - 3})</summary><ul>{recent.slice(3).map(activityRow)}</ul></details>}
       </section>}
+      <HomeEvaluationRequests disabled={disabled} />
       {!status && <p className="home-meta" role="status">Workspace activity is unavailable. You can still start a conversation or upload a document.</p>}
       <HomeQualityAlerts alerts={status?.active_alerts || []} recentActivity={activities} onOpenActivity={onOpenActivity} onOpenTool={onOpenTool} onSendMessage={onSendMessage} onNoticeChanged={onNoticeChanged} disabled={disabled} />
       <div className="home-utilities">

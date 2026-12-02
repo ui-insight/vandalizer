@@ -2,10 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
-  reply: vi.fn(), create: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
+  reply: vi.fn(), create: vi.fn(), createRequest: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
 }))
-vi.mock('../../api/catalogEvaluations', () => ({
-  createEvaluationInvite: api.create, listEvaluationInvites: api.list,
+vi.mock('../../api/catalogEvaluations', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/catalogEvaluations')>(),
+  createEvaluationInvite: api.create, createEvaluationRequest: api.createRequest, listEvaluationInvites: api.list,
   resendEvaluationInvite: api.resend, revokeEvaluationInvite: api.revoke,
   getEvaluationSettings: api.settings, saveEvaluationSettings: api.saveSettings, replyToEvaluator: api.reply,
 }))
@@ -28,7 +29,7 @@ const workflow = { id: 'li-2', item_id: 'wf-oid', kind: 'workflow', source_uuid:
 function invite(overrides: Partial<EvaluationInvite> = {}): EvaluationInvite {
   return {
     uuid: 'inv-1', item_kind: 'skill', item_ref: 'ss-uuid', item_name: 'Award summary', item_version: null,
-    document_mode: 'upload', document_count: 0, invitee_email: 'ra@other.test', invitee_name: '', note: '',
+    document_mode: 'upload', document_count: 0, audience: 'person', invitee_email: 'ra@other.test', invitee_name: '', note: '',
     created_at: '2026-12-01T00:00:00Z', expires_at: null, revoked_at: null, email_sent_at: '2026-12-01T00:00:00Z',
     email_error: null, status: 'submitted', url: 'https://v.test/evaluate?token=t', evaluations: [], organization_limited: false, ...overrides,
   }
@@ -50,21 +51,55 @@ describe('catalog evaluations', () => {
     api.create.mockResolvedValue(invite({ status: 'sent' }))
     render(<ItemEvaluationsDialog item={skill} onClose={vi.fn()} />)
     await waitFor(() => expect(api.list).toHaveBeenCalledWith({ item_kind: 'skill', item_ref: 'ss-uuid' }))
+    const byEmail = within(screen.getByRole('region', { name: 'Invite someone by email' }))
 
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ra@other.test' } })
-    fireEvent.click(screen.getByLabelText('A synthetic document I choose'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send invite' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a document')
+    fireEvent.change(byEmail.getByLabelText('Email'), { target: { value: 'ra@other.test' } })
+    fireEvent.click(byEmail.getByLabelText('A synthetic document I choose'))
+    fireEvent.click(byEmail.getByRole('button', { name: 'Send invite' }))
+    expect(await byEmail.findByRole('alert')).toHaveTextContent('Choose a document')
     expect(api.create).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Choose documents' }))
+    fireEvent.click(byEmail.getByRole('button', { name: 'Choose documents' }))
     fireEvent.click(screen.getByRole('button', { name: 'Pick sample' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send invite' }))
+    fireEvent.click(byEmail.getByRole('button', { name: 'Send invite' }))
     await waitFor(() => expect(api.create).toHaveBeenCalledWith({
       item_kind: 'search_set', item_id: 'oid-1', invitee_email: 'ra@other.test', invitee_name: '', note: '',
       document_mode: 'synthetic', document_uuids: ['doc-1'],
     }))
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
+  })
+
+  it('adds the item to the evaluation requests on Home, without an address or an email', async () => {
+    api.createRequest.mockResolvedValue(invite({ audience: 'everyone', invitee_email: '', status: 'open' }))
+    render(<ItemEvaluationsDialog item={skill} onClose={vi.fn()} />)
+    await waitFor(() => expect(api.list).toHaveBeenCalled())
+    const everyone = within(screen.getByRole('region', { name: 'Ask everyone to try it' }))
+    expect(everyone.queryByLabelText('Email')).not.toBeInTheDocument()
+    fireEvent.change(everyone.getByLabelText('Note shown with the request (optional)'), { target: { value: 'Try it on a recent award.' } })
+    fireEvent.click(everyone.getByRole('button', { name: 'Add to evaluation requests' }))
+    await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith({
+      item_kind: 'search_set', item_id: 'oid-1', note: 'Try it on a recent award.', document_mode: 'upload', document_uuids: [],
+    }))
+    expect(api.create).not.toHaveBeenCalled()
+    expect(api.toast).toHaveBeenCalledWith(expect.stringContaining('on Home'), 'success')
+  })
+
+  it('says an item is already on Home and offers to take it off, not to resend', async () => {
+    const people = [1, 2].map(n => ({ uuid: `ev-${n}`, evaluator_email: `p${n}@x.test`, evaluator_name: `Person ${n}`, status: 'in_progress', report: {}, replies: [] }))
+    api.list.mockResolvedValue([invite({ audience: 'everyone', invitee_email: '', status: 'open', evaluations: people as never })])
+    render(<ItemEvaluationsDialog item={skill} onClose={vi.fn()} />)
+    await screen.findByText('On Home')
+    const everyone = within(screen.getByRole('region', { name: 'Ask everyone to try it' }))
+    expect(everyone.getByText('People with access can try this item from Home.')).toBeInTheDocument()
+    expect(everyone.queryByRole('button', { name: 'Add to evaluation requests' })).not.toBeInTheDocument()
+    expect(screen.getByText(/2 people tried it/)).toBeInTheDocument()
+    const evaluators = within(screen.getByRole('list', { name: 'Evaluators for the Home request' }))
+    expect(evaluators.getByText('Person 1')).toBeInTheDocument()
+    expect(evaluators.getByText('Person 2')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resend' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/the link was forwarded/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Take off Home' }))
+    await waitFor(() => expect(api.revoke).toHaveBeenCalledWith('inv-1'))
   })
 
   it('says when the item did not run for the evaluator', () => {

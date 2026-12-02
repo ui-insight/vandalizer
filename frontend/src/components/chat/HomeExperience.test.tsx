@@ -11,6 +11,8 @@ import { FirstSessionHome, ReturningHome } from './HomeExperience'
 const certApi = vi.hoisted(() => ({
   progress: null as CertificationProgress | null,
 }))
+// Evaluation requests have their own tests (HomeEvaluationRequests.test.tsx).
+vi.mock('./HomeEvaluationRequests', () => ({ HomeEvaluationRequests: () => null }))
 vi.mock('../../api/certification', () => ({
   getProgress: () => Promise.resolve(certApi.progress),
   getCourse: () => Promise.resolve({ versioned: true, enrollment_id: certApi.progress?.enrollment_id, course_version: certApi.progress?.course_version, manifest_sha256: certApi.progress?.manifest_sha256, modules: [] }),
