@@ -225,3 +225,28 @@ def test_without_a_data_statement_chat_says_it_has_no_policy():
     block = evaluation_block(_context())
     assert "What this Vandalizer tells evaluators about their data" not in block.split("This evaluation")[1]
     assert "you don't have that policy here" in block
+
+
+@pytest.mark.parametrize("email, ok", [
+    ("ra@other.test", True),
+    ("first.last+eval@uidaho.edu", True),
+    ("a,b@x.y", False),
+    ("a@x.y,b@x.y", False),
+    ("a;b@x.y", False),
+    ("a b@x.y", False),
+    ("a@x.y\r\nBcc: b@x.y", False),
+    ("a@x.y\n", False),
+])
+def test_an_invite_takes_exactly_one_email_address(email, ok):
+    from pydantic import ValidationError
+
+    from app.routers.catalog_evaluations import CreateInviteRequest
+
+    def build():
+        return CreateInviteRequest(item_kind="search_set", item_id="ss-1", invitee_email=email)
+
+    if ok:
+        assert build().invitee_email == email
+    else:
+        with pytest.raises(ValidationError):
+            build()
