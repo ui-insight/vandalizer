@@ -466,6 +466,10 @@ persist_compose_file() {
     if grep -q "^COMPOSE_FILE=" "$root_env" 2>/dev/null; then
       sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=compose.yaml|" "$root_env" && rm -f "${root_env}.bak"
     else
+      # A root .env without a final newline would glue this onto its last line.
+      if [ -s "$root_env" ] && [ -n "$(tail -c 1 "$root_env")" ]; then
+        echo "" >> "$root_env"
+      fi
       echo "COMPOSE_FILE=compose.yaml" >> "$root_env"
     fi
   elif grep -qx "COMPOSE_FILE=compose.yaml" "$root_env" 2>/dev/null; then
