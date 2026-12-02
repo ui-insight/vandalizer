@@ -61,7 +61,9 @@ def helper_model(sys_config_doc: Optional[dict], answer_model: Optional[str]) ->
     """The model the turn's search steps run on instead of ``answer_model``,
     or None: the setting is off, it names the answering model, or the helper
     can be called neither as configured nor on the answering model's
-    endpoint.
+    endpoint. The built-in default counts only when it is in System Config:
+    otherwise the answering model runs the steps itself, rather than this
+    deployment being billed for a model it never set up.
 
     Keys of ``chat_config``: ``kb_retrieval_helper_enabled`` (default True)
     and ``kb_retrieval_helper_model`` (default kimi-k3)."""
@@ -74,6 +76,10 @@ def helper_model(sys_config_doc: Optional[dict], answer_model: Optional[str]) ->
     entries = _entries(sys_config_doc)
     if any(m.get("name") == model for m in entries):
         return model
+    from app.services.model_calls import admin_named
+
+    if not admin_named(model, sys_config_doc):
+        return None
     base = next((m for m in entries if m.get("name") == answer_model), None)
     if base is None or not str(base.get("endpoint") or "").strip():
         return None

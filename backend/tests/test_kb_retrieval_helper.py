@@ -31,8 +31,9 @@ OFF = {"kb_retrieval_helper_enabled": False}
 
 
 def test_on_unless_chat_config_turns_it_off():
-    # On by default, as live on the KB accuracy eval's configuration.
-    assert H.helper_model(_doc(), GPT["name"]) == KIMI
+    # On by default; the default helper counts only once this deployment set it up.
+    assert H.helper_model(_doc((GPT, OPUS, {"name": KIMI, "endpoint": ""})), GPT["name"]) == KIMI
+    assert H.helper_model(_doc(kb_retrieval_helper_model=KIMI), GPT["name"]) == KIMI
     assert H.helper_model(_doc(**OFF), GPT["name"]) is None
     assert H.helper_model(_doc(**OFF, kb_retrieval_helper_model="qwen/qwen3.5-122b"), GPT["name"]) is None
     # With no model list it cannot be called on the answering model's endpoint.
@@ -40,7 +41,9 @@ def test_on_unless_chat_config_turns_it_off():
 
 
 def test_on_the_default_helper_is_kimi_and_another_can_be_named():
-    assert H.helper_model(_doc(**ON), GPT["name"]) == KIMI == H.DEFAULT_MODEL
+    assert KIMI == H.DEFAULT_MODEL
+    # Never set up, never named: not borrowed onto the answering model's endpoint and key.
+    assert H.helper_model(_doc(**ON), GPT["name"]) is None
     named = _doc(**ON, kb_retrieval_helper_model="qwen/qwen3.5-122b")
     assert H.helper_model(named, GPT["name"]) == "qwen/qwen3.5-122b"
 
@@ -100,7 +103,7 @@ def _record(monkeypatch):
 @pytest.mark.parametrize("kbs", [[("kb-a", "A")], [("kb-a", "A"), ("kb-b", "B")]])
 async def test_on_the_search_steps_run_on_the_helper_and_the_snapshot_holds_it_only_meanwhile(monkeypatch, kbs):
     seen = _record(monkeypatch)
-    doc = _doc(**ON)
+    doc = _doc(**ON, kb_retrieval_helper_model=KIMI)
     token = _active_system_config_doc.set(doc)
     try:
         assert await chat_service._build_multi_kb_segment(kbs, "Can we buy a truck?", GPT["name"]) == (None, [])
