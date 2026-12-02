@@ -15,6 +15,8 @@ export interface EvaluationInviteInfo {
   document_count: number
   /** What this deployment tells evaluators about their documents; empty when not written. */
   data_statement: string
+  /** Past its expiry: only someone who already started can open it, to resume. */
+  expired?: boolean
 }
 
 export interface OpenedEvaluation {

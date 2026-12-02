@@ -62,12 +62,30 @@ it('lets a signed-out person create an account with the invited email, then open
 })
 
 it('says so when the link is no longer valid', async () => {
-  api.info.mockRejectedValue(new Error('This evaluation link has expired or was turned off.'))
+  api.info.mockRejectedValue(new Error('This evaluation link was turned off.'))
   render(<EvaluationAccept />)
-  expect(await screen.findByRole('alert')).toHaveTextContent('expired or was turned off')
+  expect(await screen.findByRole('alert')).toHaveTextContent('was turned off')
   expect(api.open).not.toHaveBeenCalled()
 })
 
+it('an expired link lets someone who already started sign in to resume', async () => {
+  auth = { ...auth, user: null }
+  api.info.mockResolvedValue({ ...INFO, expired: true })
+  render(<EvaluationAccept />)
+  expect(await screen.findByRole('status')).toHaveTextContent('If you already started this evaluation, sign in')
+  expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Secret123' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in & continue' }))
+  await waitFor(() => expect(api.login).toHaveBeenCalledWith('ra@other.test', 'Secret123'))
+})
+
+it('an expired link still opens for a signed-in person, so a started evaluation resumes', async () => {
+  api.info.mockResolvedValue({ ...INFO, expired: true })
+  api.open.mockResolvedValue({ ...OPENED, created: false, started: true })
+  render(<EvaluationAccept />)
+  await waitFor(() => expect(api.navigate).toHaveBeenCalled())
+  expect(api.open).toHaveBeenCalledWith('tok')
+})
 
 it('tells a signed-out visitor what happens to their documents, before they sign up', async () => {
   auth = { ...auth, user: null }

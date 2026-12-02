@@ -109,6 +109,11 @@ export default function EvaluationAccept() {
           <p className="mt-2 text-sm text-gray-400">
             The assistant runs it for you, then asks a few short questions. About 15 minutes; this link brings you back if you stop.
           </p>
+          {info.expired && (
+            <p role="status" className="mt-4 rounded border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-left text-sm text-amber-200">
+              This link has expired. If you already started this evaluation, sign in to pick up where you left off.
+            </p>
+          )}
           {info.note && (
             <p className="mt-4 rounded border-l-2 border-highlight-on-dark bg-white/5 px-3 py-2 text-left text-sm text-gray-300">{info.note}</p>
           )}
@@ -134,7 +139,8 @@ function EvaluationAuth({ info, token, authConfig, onLogin, onRegister }: {
   onLogin: (userId: string, password: string) => Promise<void>
   onRegister: (userId: string, email: string, password: string, name?: string) => Promise<void>
 }) {
-  const [mode, setMode] = useState<'register' | 'login'>('register')
+  // An expired link only resumes an evaluation already started, so there is no account to create.
+  const [mode, setMode] = useState<'register' | 'login'>(info.expired ? 'login' : 'register')
   const [email, setEmail] = useState(info.invitee_email)
   const [name, setName] = useState(info.invitee_name)
   const [password, setPassword] = useState('')
@@ -185,7 +191,7 @@ function EvaluationAuth({ info, token, authConfig, onLogin, onRegister }: {
       {passwordEnabled && (
         <>
           <div className="mb-4 flex rounded-lg bg-white/5 p-1" role="group" aria-label="Account">
-            {(['register', 'login'] as const).map(m => (
+            {(info.expired ? ['login'] as const : ['register', 'login'] as const).map(m => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setMode(m); setError('') }}
                 className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${mode === m ? 'bg-highlight text-highlight-text' : 'text-gray-400 hover:text-white'}`}>
                 {m === 'register' ? 'Create account' : 'Sign in'}
@@ -206,7 +212,7 @@ function EvaluationAuth({ info, token, authConfig, onLogin, onRegister }: {
             {mode === 'register' && <p className="text-xs text-gray-400">8+ characters with uppercase, lowercase, and a digit.</p>}
             <button type="submit" disabled={submitting}
               className="w-full rounded-lg bg-highlight px-4 py-3 font-bold text-highlight-text hover:bg-highlight-hover disabled:opacity-50">
-              {submitting ? 'One moment...' : mode === 'register' ? 'Create account & start' : 'Sign in & start'}
+              {submitting ? 'One moment...' : mode === 'register' ? 'Create account & start' : info.expired ? 'Sign in & continue' : 'Sign in & start'}
             </button>
           </form>
         </>
