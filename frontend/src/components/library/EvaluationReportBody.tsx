@@ -40,6 +40,7 @@ export function EvaluationReportBody({ report, audience = 'team' }: { report: Pa
       <p className="text-sm">
         <strong>{report.verdict ? VERDICT_LABELS[report.verdict] : 'No verdict yet'}</strong>
         {report.task_frequency && <span className="text-gray-600"> · How often: {report.task_frequency}</span>}
+        {report.minutes_per_task != null && <span className="text-gray-600"> · By hand: about {report.minutes_per_task} min</span>}
       </p>
       {SECTION_LABELS[audience].map(([key, label]) => <Section key={key} label={label} section={report[key] as ReportSection | null | undefined} audience={audience} />)}
       {corrections.length > 0 && (

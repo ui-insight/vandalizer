@@ -2,12 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
-  reply: vi.fn(), create: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
+  reply: vi.fn(), defaults: vi.fn(), summary: vi.fn(), create: vi.fn(), list: vi.fn(), resend: vi.fn(), revoke: vi.fn(), toast: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
 }))
 vi.mock('../../api/catalogEvaluations', () => ({
   createEvaluationInvite: api.create, listEvaluationInvites: api.list,
   resendEvaluationInvite: api.resend, revokeEvaluationInvite: api.revoke,
-  getEvaluationSettings: api.settings, saveEvaluationSettings: api.saveSettings, replyToEvaluator: api.reply,
+  getEvaluationSettings: api.settings, saveEvaluationSettings: api.saveSettings, replyToEvaluator: api.reply, getInviteDefaults: api.defaults, listEvaluationSummaries: api.summary,
 }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ toast: api.toast }) }))
 vi.mock('../shared/useConfirm', () => ({ useConfirm: () => () => Promise.resolve(true) }))
@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.list.mockResolvedValue([])
   api.settings.mockResolvedValue({ data_statement: '', can_edit: true })
+  api.defaults.mockResolvedValue({ document_mode: null, documents: [] })
 })
 
 describe('catalog evaluations', () => {
@@ -65,6 +66,20 @@ describe('catalog evaluations', () => {
       document_mode: 'synthetic', document_uuids: ['doc-1'],
     }))
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2))
+  })
+
+  it('starts from the documents the last invite for this item used, and keeps them for the next person', async () => {
+    api.defaults.mockResolvedValue({ document_mode: 'synthetic', documents: [{ uuid: 'doc-7', title: 'Synthetic NoA.pdf' }] })
+    api.create.mockResolvedValue(invite({ status: 'sent' }))
+    render(<ItemEvaluationsDialog item={skill} onClose={vi.fn()} />)
+    expect(await screen.findByText('The documents last used for this item.')).toBeInTheDocument()
+    expect(api.defaults).toHaveBeenCalledWith('search_set', 'oid-1')
+    expect(screen.getByLabelText('A synthetic document I choose')).toBeChecked()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ra@other.test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send invite' }))
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ document_mode: 'synthetic', document_uuids: ['doc-7'] })))
+    await waitFor(() => expect(screen.getByLabelText('Email')).toHaveValue(''))
+    expect(screen.getByText('Synthetic NoA.pdf')).toBeInTheDocument()
   })
 
   it('says when the item did not run for the evaluator', () => {
@@ -145,4 +160,21 @@ it('the catalog team writes back to the evaluator from the report', async () => 
   await waitFor(() => expect(api.reply).toHaveBeenCalledWith('ev-9', 'We added the F&A rate field.'))
   expect(await screen.findByText('We added the F&A rate field.')).toBeInTheDocument()
   expect(api.toast).toHaveBeenCalledWith('Sent. They got it by email and in Vandalizer.', 'success')
+})
+
+
+it('By item shows where the work is, and opens that item\'s reports', async () => {
+  api.summary.mockResolvedValue([{
+    item_kind: 'search_set', item_ref: 'ss-uuid', item_name: 'Award summary', invited: 3, in_progress: 1, submitted: 2,
+    item_problems: 0, verdicts: { useful: 0, needs_fixes: 2, not_useful: 0 }, median_minutes: 32.5, minutes_count: 2,
+    suggested_changes: 5, last_submitted_at: '2026-12-02T00:00:00Z',
+  }])
+  api.list.mockResolvedValue([invite(), invite({ uuid: 'inv-2', item_ref: 'other', item_name: 'Budget review' })])
+  render(<CatalogEvaluationsTab />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'By item' }))
+  expect(await screen.findByText('32.5 min')).toBeInTheDocument()
+  expect(screen.getByText('(median of 2)')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Award summary' }))
+  expect(await screen.findByText('Showing')).toBeInTheDocument()
+  expect(screen.queryByText('Budget review')).not.toBeInTheDocument()
 })

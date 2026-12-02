@@ -62,6 +62,9 @@ class EvaluationReport(BaseModel):
     verdict: Optional[Verdict] = None
     verdict_reason: Optional[ReportSection] = None
     task_frequency: str = Field(default="", max_length=300)  # how often the task comes up
+    # Minutes the last instance took them by hand, as they said it; None when
+    # they gave no number. The one figure that adds up across evaluations.
+    minutes_per_task: Optional[int] = Field(default=None, ge=0, le=100000)
     suggested_changes: list[SuggestedChange] = Field(default_factory=list, max_length=50)
     open_questions: list[OpenQuestion] = Field(default_factory=list, max_length=50)
 
@@ -90,6 +93,7 @@ class EvaluationReportUpdate(BaseModel):
     verdict: Optional[Verdict] = None
     verdict_reason: Optional[ReportSection] = None
     task_frequency: Optional[str] = Field(default=None, max_length=300)
+    minutes_per_task: Optional[int] = Field(default=None, ge=0, le=100000)
     suggested_changes: Optional[list[SuggestedChange]] = Field(default=None, max_length=50)
     open_questions: Optional[list[OpenQuestion]] = Field(default=None, max_length=50)
 
@@ -116,6 +120,8 @@ class CatalogEvaluationInvite(Document):
     invitee_name: str = ""
     note: str = Field(default="", max_length=2000)
     created_by_user_id: str
+    # Started by the evaluator themselves from Explore, not sent by an admin.
+    self_started: bool = False
     created_at: datetime.datetime = Field(default_factory=_now)
     expires_at: Optional[datetime.datetime] = None
     revoked_at: Optional[datetime.datetime] = None
@@ -171,6 +177,8 @@ class CatalogEvaluation(Document):
     # the chat). The report is then about the breakage, so admins see this first.
     item_problem: str = Field(default="", max_length=500)
     replies: list[EvaluationReply] = Field(default_factory=list)
+    # One reminder at most for an evaluation left unfinished.
+    reminded_at: Optional[datetime.datetime] = None
     started_at: datetime.datetime = Field(default_factory=_now)
     updated_at: datetime.datetime = Field(default_factory=_now)
     submitted_at: Optional[datetime.datetime] = None

@@ -17,6 +17,7 @@ import { CatalogUsage } from './CatalogUsage'
 import { CatalogSignals, CatalogEvidence } from './CatalogSignals'
 import { useCatalogBrowser, SORT_OPTIONS, QUALITY_FILTER_OPTIONS, type KindFilter, type QualityFilter, type SortOption } from './useCatalogBrowser'
 import { AddToLibraryDialog } from './AddToLibraryDialog'
+import { GiveFeedbackButton } from './GiveFeedbackButton'
 import { AuthorChip } from '../shared/AuthorChip'
 import { listLibraries } from '../../api/library'
 import { adoptKnowledgeBase } from '../../api/knowledge'
@@ -306,6 +307,7 @@ export function ItemDetailModal({
                 Open
               </button>
             )}
+            <GiveFeedbackButton item={item} />
             {onTogglePinToProject && item.source_uuid && KIND_TO_PIN_TYPE[item.kind] && (
               <button
                 onClick={() => onTogglePinToProject(item)}

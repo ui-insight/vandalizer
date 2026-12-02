@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ClipboardCheck, Copy, FileText, Mail, X } from 'lucide-react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { usePanelEffect } from '../shared/usePanelEffect'
@@ -7,7 +7,7 @@ import { DocumentPickerDialog } from '../shared/DocumentPickerDialog'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
 import {
-  createEvaluationInvite, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  createEvaluationInvite, getEvaluationSettings, getInviteDefaults, listEvaluationInvites, listEvaluationSummaries, replyToEvaluator, resendEvaluationInvite,
   revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
@@ -74,6 +74,16 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)
   const needsDocs = mode !== 'upload'
+  const [remembered, setRemembered] = useState(false)
+  // Start from the documents the last invite for this item used.
+  useEffect(() => {
+    let live = true
+    getInviteDefaults(target.inviteKind, item.item_id).then(defaults => {
+      if (!live || !defaults.document_mode) return
+      setMode(defaults.document_mode); setDocs(defaults.documents); setRemembered(true)
+    }).catch(() => { /* the form works without them */ })
+    return () => { live = false }
+  }, [target.inviteKind, item.item_id])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -86,7 +96,8 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
         note: note.trim(), document_mode: mode, document_uuids: needsDocs ? docs.map(d => d.uuid) : [],
       })
       toast(invite.email_sent_at ? `Invite emailed to ${invite.invitee_email}.` : 'Invite created, but the email was not sent. Copy the link below.', invite.email_sent_at ? 'success' : 'info')
-      setEmail(''); setName(''); setNote(''); setDocs([])
+      // Documents stay: the next person is usually invited on the same ones.
+      setEmail(''); setName(''); setNote('')
       onInvited(invite)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The invite could not be created.')
@@ -116,6 +127,7 @@ function InviteForm({ item, onInvited }: { item: VerifiedCatalogItem; onInvited:
       </fieldset>
       {needsDocs && (
         <div className="rounded border border-gray-200 p-3 text-sm">
+          {remembered && docs.length > 0 && <p className="mb-1 text-xs text-gray-500">The documents last used for this item.</p>}
           {docs.length === 0 ? <p className="text-gray-500">No document chosen.</p> : (
             <ul className="space-y-1">
               {docs.map(d => (
@@ -262,7 +274,8 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
                 {usable && <button type="button" disabled={busy !== null} className="text-red-700 underline" onClick={() => act(invite, 'revoke')}>Turn off</button>}
               </span>
             </div>
-            {invite.email_error && <p className="mt-1 text-xs text-amber-700">{invite.email_error}</p>}
+            {invite.self_started && <p className="mt-1 text-xs text-gray-500">They started this themselves from Explore.</p>}
+            {invite.email_error && !invite.self_started && <p className="mt-1 text-xs text-amber-700">{invite.email_error}</p>}
             {invite.organization_limited && invite.evaluations.length === 0 && (
               <p className="mt-1 text-xs text-amber-700">This item is limited to certain organizations; someone outside them can&apos;t open the evaluation.</p>
             )}
@@ -359,10 +372,41 @@ function DataStatement() {
   )
 }
 
+/** One row per item sent for evaluation: where the catalog work is. */
+function ItemSummaryTable({ onPick }: { onPick: (itemRef: string, itemName: string) => void }) {
+  const { data, error, loading, load } = useAdminQuery(listEvaluationSummaries)
+  if (error) return <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
+  if (loading && !data) return <p role="status" className="py-8 text-center text-sm text-gray-500">Loading...</p>
+  if (!data?.length) return <p className="py-8 text-center text-sm text-gray-500">Nothing has been sent for evaluation yet.</p>
+  return (
+    <table className="w-full text-left text-sm">
+      <thead><tr className="text-xs text-gray-500">
+        <th className="py-1 pr-2 font-medium">Item</th><th className="pr-2 font-medium">Reports</th>
+        <th className="pr-2 font-medium">Useful</th><th className="pr-2 font-medium">Once fixed</th><th className="pr-2 font-medium">Not useful</th>
+        <th className="pr-2 font-medium">By hand today</th><th className="font-medium">Changes asked for</th>
+      </tr></thead>
+      <tbody>{data.map(row => (
+        <tr key={`${row.item_kind}:${row.item_ref}`} className="border-t border-gray-100 align-top">
+          <td className="py-1.5 pr-2">
+            <button type="button" className="text-left underline" onClick={() => onPick(row.item_ref, row.item_name)}>{row.item_name}</button>
+            {row.item_problems > 0 && <span className="ml-1.5 text-xs text-amber-700">didn't run for {row.item_problems}</span>}
+          </td>
+          <td className="pr-2">{row.submitted}<span className="text-xs text-gray-500"> of {row.invited}{row.in_progress ? `, ${row.in_progress} under way` : ''}</span></td>
+          <td className="pr-2">{row.verdicts.useful}</td><td className="pr-2">{row.verdicts.needs_fixes}</td><td className="pr-2">{row.verdicts.not_useful}</td>
+          <td className="pr-2">{row.median_minutes != null ? `${row.median_minutes} min` : '—'}{row.minutes_count > 1 && <span className="text-xs text-gray-500"> (median of {row.minutes_count})</span>}</td>
+          <td>{row.suggested_changes}</td>
+        </tr>
+      ))}</tbody>
+    </table>
+  )
+}
+
 export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: string } = {}) {
   const { data, error, loading, load } = useAdminQuery(listEvaluationInvites)
+  const [view, setView] = useState<'reports' | 'items'>('reports')
+  const [item, setItem] = useState<{ ref: string; name: string } | null>(null)
   const [filter, setFilter] = useState<'all' | 'submitted' | 'in_progress' | 'waiting'>('all')
-  const invites = (data ?? []).filter(invite =>
+  const invites = (data ?? []).filter(invite => !item || invite.item_ref === item.ref).filter(invite =>
     filter === 'all' ? true
       : filter === 'waiting' ? invite.status === 'sent' || invite.status === 'created'
         : invite.status === filter)
@@ -372,6 +416,16 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
         Invite people to evaluate an item from the Catalog tab (the clipboard button on each item). Their reports appear here.
       </p>
       <DataStatement />
+      <div className="mb-3 flex gap-1 border-b border-gray-200" role="tablist" aria-label="Evaluations view">
+        {([['reports', 'Reports'], ['items', 'By item']] as const).map(([value, label]) => (
+          <button key={value} role="tab" aria-selected={view === value} onClick={() => setView(value)}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${view === value ? 'border-gray-900 font-medium text-gray-900' : 'border-transparent text-gray-500'}`}>{label}</button>
+        ))}
+      </div>
+      {view === 'items' ? <ItemSummaryTable onPick={(ref, name) => { setItem({ ref, name }); setView('reports') }} /> : <>
+      {item && (
+        <p className="mb-2 text-sm">Showing <strong>{item.name}</strong> <button type="button" className="ml-1 underline" onClick={() => setItem(null)}>Show all</button></p>
+      )}
       <div className="mb-3 flex flex-wrap gap-2">
         {([['all', 'All'], ['submitted', 'Submitted'], ['in_progress', 'In progress'], ['waiting', 'Not started']] as const).map(([value, label]) => (
           <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}
@@ -383,6 +437,7 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-8 text-center text-sm text-gray-500">Loading...</p>
           : <EvaluationInviteList invites={invites} onChanged={load} showItem focusEvaluation={focusEvaluation} />}
+      </>}
     </div>
   )
 }

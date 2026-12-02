@@ -42,6 +42,43 @@ async def put_evaluation_settings(body: DataStatementRequest, user: User = Depen
     return {"data_statement": await svc.set_data_statement(user, body.data_statement), "can_edit": True}
 
 
+class StartOwnRequest(BaseModel):
+    item_kind: Literal["workflow", "search_set", "knowledge_base"]
+    item_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/start", response_model=None)
+@limiter.limit("10/minute")
+async def start_own_evaluation(
+    request: Request,
+    body: StartOwnRequest,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Try a catalog item and give feedback on it, without an invite."""
+    from app.services.file_service import DuplicateNotQueuedError
+
+    try:
+        return await svc.start_own_evaluation(user, settings, body.item_kind, body.item_id)
+    except (ValueError, DuplicateNotQueuedError) as exc:  # a sample document couldn't be copied
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/summary", response_model=None)
+async def item_summaries(user: User = Depends(get_current_user)) -> list[dict]:
+    """Per catalog item: invited, submitted, verdicts, median minutes by hand."""
+    return await svc.item_summaries(user)
+
+
+@router.get("/invite-defaults", response_model=None)
+async def invite_defaults(
+    item_kind: Literal["workflow", "search_set", "knowledge_base"],
+    item_id: str = Query(min_length=1, max_length=64),
+    user: User = Depends(get_current_user),
+) -> dict:
+    return await svc.invite_defaults(user, item_kind, item_id)
+
+
 @router.get("/invite/{token}", response_model=None)
 @limiter.limit("30/minute")
 async def invite_info(request: Request, token: str) -> dict:

@@ -201,7 +201,8 @@ def test_a_message_that_doubts_itself_gets_its_own_line(message):
 def test_self_blame_and_ordinary_messages():
     assert "isn't anything they did, first" in evaluation_block(_context(), "Is it me? Am I asking it wrong?")
     ordinary = evaluation_block(_context(), "key it into excel then banner. 25 min")
-    assert "This turn" not in ordinary
+    assert "In this message they doubt their own view" not in ordinary
+    assert "They are asking whether a problem is their fault" not in ordinary
     assert "Never ask them to diagnose the item" in ordinary  # the general rule stays
 
 
@@ -225,3 +226,18 @@ def test_without_a_data_statement_chat_says_it_has_no_policy():
     block = evaluation_block(_context())
     assert "What this Vandalizer tells evaluators about their data" not in block.split("This evaluation")[1]
     assert "you don't have that policy here" in block
+
+
+def test_minutes_are_saved_as_a_number_only_when_given():
+    block = evaluation_block(_context())
+    assert "Save it as minutes_per_task" in block and "leave it empty if they never give one" in block
+
+
+def test_each_interview_turn_says_what_is_saved_and_asks_to_save():
+    block = evaluation_block(_context(report={"current_practice": {"text": "Excel", "source": "evaluator"}, "verdict": "needs_fixes"}),
+                             "excel then banner, an hour")
+    assert "- Saved so far: how they do it today, verdict." in block
+    assert "call save_evaluation_progress with it before you reply" in block
+    kickoff = evaluation_block(_context(), "I'm ready to start the evaluation.")
+    assert "Saved so far" not in kickoff and "This turn" not in kickoff
+    assert "Saved so far" not in evaluation_block(_context(status="submitted"), "thanks")

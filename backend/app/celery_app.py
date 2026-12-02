@@ -147,6 +147,11 @@ celery.conf.beat_schedule = {
     # Knowledge bases with automatic web-source refresh: queue the sources
     # whose last check is older than their KB's interval. Hourly, so a
     # "daily" refresh lands within an hour of being due.
+    # Catalog evaluations left unfinished get one reminder email.
+    "catalog-evaluation-reminders": {
+        "task": "tasks.catalog.remind_unfinished_evaluations",
+        "schedule": crontab(hour=15, minute=30),  # daily, mid-morning US time
+    },
     "kb-refresh-due-url-sources": {
         "task": "tasks.kb.refresh_due_url_sources",
         "schedule": crontab(minute=17),  # hourly, off the top of the hour

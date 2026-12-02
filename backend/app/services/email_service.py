@@ -897,6 +897,29 @@ def catalog_evaluation_reply_email(sender: str, item_name: str, text: str, chat_
     return subject, html
 
 
+def catalog_evaluation_reminder_email(evaluator_name: str, item_name: str, next_step: str, resume_url: str) -> tuple[str, str]:
+    """Returns (subject, html_body): a one-time nudge to finish an evaluation."""
+    import html as html_lib
+
+    safe_item = html_lib.escape(item_name)
+    greeting = f"<p>Hi {html_lib.escape(evaluator_name)},</p>" if evaluator_name else ""
+    subject = f"Your feedback on \"{item_name}\" is saved where you left it"
+    step = f"<p>Next up: {html_lib.escape(next_step)}</p>" if next_step else ""
+    html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
+    <div class="container"><div class="card">
+      <div class="logo">Vandalizer</div>
+      <h1>Pick up where you left off</h1>
+      {greeting}
+      <p>You started evaluating <span class="highlight">{safe_item}</span>. Everything you said is saved, and it
+         usually takes a few more minutes to finish.</p>
+      {step}
+      <p style="margin-top:24px"><a class="btn" href="{resume_url}">Finish the evaluation</a></p>
+      <p style="font-size:12px;color:#9ca3af;">This is the only reminder we'll send.</p>
+      <div class="footer">Vandalizer</div>
+    </div></div></body></html>"""
+    return subject, html
+
+
 def team_share_email(
     sharer_name: str,
     item_kind: str,

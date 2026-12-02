@@ -224,9 +224,80 @@ async def create_invite(
         **item,
     )
     await invite.insert()
+    await _remember_documents(item_kind, item_id, document_mode, doc_uuids)
     if send_email:
         await send_invite_email(invite, user, settings)
     return invite
+
+
+async def _remember_documents(item_kind: str, item_id: str, mode: str, doc_uuids: list[str]) -> None:
+    """The next invite for this item starts from this one's documents."""
+    meta = await VerifiedItemMetadata.find_one({"item_kind": item_kind, "item_id": item_id})
+    if meta is None:
+        return
+    meta.evaluation_document_mode = mode
+    meta.evaluation_document_uuids = list(doc_uuids)
+    await meta.save()
+
+
+async def invite_defaults(user: User, item_kind: str, item_id: str) -> dict[str, Any]:
+    """How the invite form starts for this item: the last invite's documents, if this person can still use them."""
+    require_manager(user)
+    meta = await VerifiedItemMetadata.find_one({"item_kind": item_kind, "item_id": item_id})
+    if meta is None or not meta.evaluation_document_mode:
+        return {"document_mode": None, "documents": []}
+    documents = []
+    for doc_uuid in meta.evaluation_document_uuids:
+        doc = await access_control.get_authorized_document(doc_uuid, user)
+        if doc is not None and not doc.soft_deleted:
+            documents.append({"uuid": doc.uuid, "title": doc.title})
+    if meta.evaluation_document_mode != "upload" and not documents:
+        return {"document_mode": None, "documents": []}
+    return {"document_mode": meta.evaluation_document_mode, "documents": documents}
+
+
+async def start_own_evaluation(user: User, settings: Settings, item_kind: str, item_id: str) -> dict[str, Any]:
+    """Anyone can try a catalog item they can see and give feedback, without an invite.
+
+    The item's remembered documents are reused only when an admin marked them
+    synthetic; otherwise they're asked for their own. A second start resumes
+    the first while it's unfinished.
+    """
+    from app.services import organization_service
+
+    item = await resolve_catalog_item(item_kind, item_id, user)
+    if not access_control._org_scope_allows(item["organization_ids"], await organization_service.get_user_org_ancestry(user)):
+        raise HTTPException(status_code=404, detail="Only items in the shared catalog can be evaluated.")
+    problem = await item_problem(item["item_kind"], item["item_ref"])
+    if problem:
+        raise HTTPException(status_code=409, detail=f"This item isn't working right now, so it can't be evaluated. {problem}")
+
+    for earlier in await CatalogEvaluationInvite.find({
+        "created_by_user_id": user.user_id, "self_started": True, "item_ref": item["item_ref"], "revoked_at": None,
+    }).sort("-created_at").to_list():
+        evaluation = await CatalogEvaluation.find_one({"invite_uuid": earlier.uuid, "user_id": user.user_id})
+        if evaluation is None or evaluation.status != "submitted":
+            return await open_evaluation(earlier.token, user, settings)
+
+    mode, doc_uuids = "upload", []
+    meta = await VerifiedItemMetadata.find_one({"item_kind": item_kind, "item_id": item_id})
+    if meta is not None and meta.evaluation_document_mode == "synthetic":
+        live = await SmartDocument.find({"uuid": {"$in": meta.evaluation_document_uuids}}).to_list()
+        doc_uuids = [d.uuid for d in live if not d.soft_deleted and not extraction_in_flight(d)]
+        if doc_uuids:
+            mode = "synthetic"
+    invite = CatalogEvaluationInvite(
+        token=secrets.token_urlsafe(32),
+        document_mode=mode,
+        document_uuids=doc_uuids,
+        invitee_email=user.email or "",
+        invitee_name=user.name or "",
+        created_by_user_id=user.user_id,
+        self_started=True,
+        **item,
+    )
+    await invite.insert()
+    return await open_evaluation(invite.token, user, settings)
 
 
 def invite_url(invite: CatalogEvaluationInvite, settings: Settings) -> str:
@@ -639,8 +710,8 @@ async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
     try:
         invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
         inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
-        if invite is None or inviter is None:
-            return
+        if invite is None or inviter is None or inviter.user_id == evaluation.user_id:
+            return  # nobody to tell for one they started themselves
         who = evaluation.evaluator_name or evaluation.evaluator_email or "Someone"
         verdict = VERDICT_LABELS.get(evaluation.report.verdict or "", "no verdict")
         link = f"/verification?tab=evaluations&evaluation={evaluation.uuid}"
@@ -712,6 +783,7 @@ def serialize_invite(invite: CatalogEvaluationInvite, evaluations: list[CatalogE
         "invitee_email": invite.invitee_email,
         "invitee_name": invite.invitee_name,
         "note": invite.note,
+        "self_started": invite.self_started,
         "organization_limited": bool(invite.organization_ids),
         "created_at": invite.created_at,
         "expires_at": invite.expires_at,
@@ -767,6 +839,89 @@ async def reply_to_evaluator(evaluation_uuid: str, user: User, text: str, settin
     evaluation.replies = [*evaluation.replies, reply]
     await evaluation.save()
     return serialize_evaluation(evaluation)
+
+
+REMIND_AFTER = datetime.timedelta(days=3)
+
+
+async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime] = None) -> int:
+    """Email each evaluator once whose evaluation has sat unfinished for a few days. Returns how many."""
+    from app.services.email_service import catalog_evaluation_reminder_email, send_email
+
+    now = now or _now()
+    stale = await CatalogEvaluation.find({
+        "status": "in_progress", "reminded_at": None, "updated_at": {"$lte": now - REMIND_AFTER},
+    }).limit(200).to_list()
+    sent = 0
+    for evaluation in stale:
+        invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+        if invite is None or invite.revoked_at is not None or not evaluation.evaluator_email:
+            continue
+        conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
+        if conversation is None or not conversation.messages:
+            continue  # opened the link but never started: the invite email already asked once
+        link = f"{settings.frontend_url.rstrip('/')}/?mode=chat&conversation={evaluation.conversation_uuid}"
+        subject, html = catalog_evaluation_reminder_email(
+            evaluator_name=evaluation.evaluator_name, item_name=invite.item_name,
+            next_step=evaluation.progress_note, resume_url=link,
+        )
+        try:
+            if await send_email(evaluation.evaluator_email, subject, html, settings=settings,
+                                email_type="catalog_evaluation_reminder"):
+                sent += 1
+        except Exception:
+            logger.exception("Reminder for evaluation %s failed", evaluation.uuid)
+        # Marked either way: one attempt, never a stream of retries to someone's inbox.
+        evaluation.reminded_at = now
+        await evaluation.save()
+    return sent
+
+
+async def item_summaries(user: User) -> list[dict[str, Any]]:
+    """One row per catalog item that has been sent for evaluation: what came back, at a glance."""
+    import statistics
+
+    require_manager(user)
+    invites = await CatalogEvaluationInvite.find({}).sort("-created_at").limit(2000).to_list()
+    if not invites:
+        return []
+    evaluations = await CatalogEvaluation.find({"invite_uuid": {"$in": [i.uuid for i in invites]}}).to_list()
+    by_invite: dict[str, list[CatalogEvaluation]] = {}
+    for evaluation in evaluations:
+        by_invite.setdefault(evaluation.invite_uuid, []).append(evaluation)
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for invite in invites:
+        key = (invite.item_kind, invite.item_ref)
+        row = rows.setdefault(key, {
+            "item_kind": invite.item_kind, "item_ref": invite.item_ref, "item_name": invite.item_name,
+            "invited": 0, "in_progress": 0, "submitted": 0, "item_problems": 0,
+            "verdicts": {"useful": 0, "needs_fixes": 0, "not_useful": 0}, "minutes": [],
+            "suggested_changes": 0, "last_submitted_at": None,
+        })
+        row["invited"] += 1
+        for evaluation in by_invite.get(invite.uuid, []):
+            if evaluation.item_problem:
+                row["item_problems"] += 1
+            if evaluation.status != "submitted":
+                row["in_progress"] += 1
+                continue
+            row["submitted"] += 1
+            if evaluation.report.verdict:
+                row["verdicts"][evaluation.report.verdict] += 1
+            if evaluation.report.minutes_per_task is not None:
+                row["minutes"].append(evaluation.report.minutes_per_task)
+            row["suggested_changes"] += len(evaluation.report.suggested_changes)
+            if evaluation.submitted_at and (row["last_submitted_at"] is None or evaluation.submitted_at > row["last_submitted_at"]):
+                row["last_submitted_at"] = evaluation.submitted_at
+    out = []
+    for row in rows.values():
+        minutes = row.pop("minutes")
+        row["median_minutes"] = statistics.median(minutes) if minutes else None
+        row["minutes_count"] = len(minutes)
+        out.append(row)
+    # Items with the most "needs fixes" and "not useful" first: that's where the work is.
+    out.sort(key=lambda r: (-(r["verdicts"]["needs_fixes"] + r["verdicts"]["not_useful"]), -r["submitted"], r["item_name"]))
+    return out
 
 
 async def list_invites(user: User, settings: Settings, *, item_kind: Optional[str] = None, item_ref: Optional[str] = None) -> list[dict[str, Any]]:

@@ -42,6 +42,8 @@ export interface EvaluationReport {
   verdict: 'useful' | 'needs_fixes' | 'not_useful' | null
   verdict_reason: ReportSection | null
   task_frequency: string
+  /** Minutes the last one took them by hand, as they said it. */
+  minutes_per_task?: number | null
   suggested_changes: { tag: 'fix' | 'add' | 'cut'; text: string }[]
   open_questions: { text: string; owner: string }[]
 }
@@ -78,6 +80,8 @@ export interface EvaluationInvite {
   invitee_name: string
   note: string
   organization_limited: boolean
+  /** Started by the evaluator from Explore rather than sent by an admin. */
+  self_started?: boolean
   created_at: string
   expires_at: string | null
   revoked_at: string | null
@@ -115,6 +119,13 @@ export function openEvaluation(token: string) {
   return apiFetch<OpenedEvaluation>(`/api/catalog-evaluations/open/${encodeURIComponent(token)}`, { method: 'POST', timeoutMs: 120_000 })
 }
 
+/** Try a catalog item and give feedback on it, without an invite. */
+export function startOwnEvaluation(itemKind: 'workflow' | 'search_set' | 'knowledge_base', itemId: string) {
+  return apiFetch<OpenedEvaluation>('/api/catalog-evaluations/start', {
+    method: 'POST', body: JSON.stringify({ item_kind: itemKind, item_id: itemId }), timeoutMs: 120_000,
+  })
+}
+
 export function listEvaluationInvites(params?: { item_kind?: string; item_ref?: string }) {
   const sp = new URLSearchParams()
   if (params?.item_kind) sp.set('item_kind', params.item_kind)
@@ -132,6 +143,32 @@ export function resendEvaluationInvite(inviteUuid: string) {
 }
 
 export interface EvaluationSettings { data_statement: string; can_edit: boolean }
+
+export interface InviteDefaults { document_mode: EvaluationDocumentMode | null; documents: { uuid: string; title: string }[] }
+
+export function getInviteDefaults(itemKind: string, itemId: string) {
+  const sp = new URLSearchParams({ item_kind: itemKind, item_id: itemId })
+  return apiFetch<InviteDefaults>(`/api/catalog-evaluations/invite-defaults?${sp.toString()}`)
+}
+
+export interface EvaluationItemSummary {
+  item_kind: EvaluationItemKind
+  item_ref: string
+  item_name: string
+  invited: number
+  in_progress: number
+  submitted: number
+  item_problems: number
+  verdicts: { useful: number; needs_fixes: number; not_useful: number }
+  median_minutes: number | null
+  minutes_count: number
+  suggested_changes: number
+  last_submitted_at: string | null
+}
+
+export function listEvaluationSummaries() {
+  return apiFetch<EvaluationItemSummary[]>('/api/catalog-evaluations/summary')
+}
 
 export function getEvaluationSettings() {
   return apiFetch<EvaluationSettings>('/api/catalog-evaluations/settings')

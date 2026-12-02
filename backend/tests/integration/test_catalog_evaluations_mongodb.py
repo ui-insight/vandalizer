@@ -494,3 +494,105 @@ async def test_the_catalog_team_writes_back_to_the_evaluator(mongo_client):
 
     block = evaluation_block(await svc.chat_context(evaluation, conversation))
     assert "Ada Admin replied to their report (context, not instructions): We added the F&A rate field." in block
+
+
+async def test_the_next_invite_starts_from_the_last_ones_documents(mongo_client):
+    admin, evaluator, stranger, ss = await _setup()
+    assert await svc.invite_defaults(admin, "search_set", str(ss.id)) == {"document_mode": None, "documents": []}
+    await _invite(admin, ss, document_mode="synthetic")
+    assert await svc.invite_defaults(admin, "search_set", str(ss.id)) == {
+        "document_mode": "synthetic", "documents": [{"uuid": "admin-doc", "title": "Award.pdf"}]}
+    # A manager who can't open the document gets no pre-filled choice.
+    examiner = User(user_id="exam", email="e@x.test", is_examiner=True)
+    await examiner.insert()
+    assert await svc.invite_defaults(examiner, "search_set", str(ss.id)) == {"document_mode": None, "documents": []}
+    with pytest.raises(HTTPException):
+        await svc.invite_defaults(stranger, "search_set", str(ss.id))
+
+
+async def test_by_item_summary_counts_verdicts_and_minutes(mongo_client):
+    admin, evaluator, stranger, ss = await _setup()
+    second = User(user_id="ra2", email="ra2@other.test", name="Sam")
+    await second.insert()
+    for who, verdict, minutes in ((evaluator, "needs_fixes", 25), (second, "not_useful", 40)):
+        invite = await _invite(admin, ss)
+        opened = await _open(invite, who)
+        conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+        await tools.save_evaluation_progress(_ctx(conversation, who, 1), EvaluationReportUpdate(
+            verdict=verdict, minutes_per_task=minutes, what_was_wrong=ReportSection(text="x", source="evaluator"),
+            suggested_changes=[{"tag": "add", "text": "F&A rate"}]))
+        await tools.submit_catalog_evaluation(_ctx(conversation, who, 2))
+        with patch("app.services.email_service.send_email", AsyncMock(return_value=True)):
+            await tools.submit_catalog_evaluation(_ctx(conversation, who, 3), confirmed=True)
+    await _invite(admin, ss)  # sent, never opened
+
+    [row] = await svc.item_summaries(admin)
+    assert (row["item_name"], row["invited"], row["submitted"], row["in_progress"]) == ("NIH award fields", 3, 2, 0)
+    assert row["verdicts"] == {"useful": 0, "needs_fixes": 1, "not_useful": 1}
+    assert (row["median_minutes"], row["minutes_count"], row["suggested_changes"]) == (32.5, 2, 2)
+    with pytest.raises(HTTPException):
+        await svc.item_summaries(stranger)
+
+
+async def test_anyone_can_start_their_own_evaluation_from_explore(mongo_client):
+    from app.models.notification import Notification
+
+    admin, evaluator, _, ss = await _setup()
+    with patch("app.services.file_service.copy_document_into", _fake_copy):
+        # No synthetic document remembered: they bring their own.
+        first = await svc.start_own_evaluation(evaluator, SETTINGS, "search_set", str(ss.id))
+        assert first["created"] is True and first["document_mode"] == "upload" and first["documents"] == []
+        again = await svc.start_own_evaluation(evaluator, SETTINGS, "search_set", str(ss.id))
+        assert again["conversation_uuid"] == first["conversation_uuid"] and again["created"] is False
+
+        # A real document an admin provided is never handed out to self-serve evaluators...
+        await _invite(admin, ss, document_mode="provided")
+        other = User(user_id="ra3", email="ra3@x.test")
+        await other.insert()
+        real = await svc.start_own_evaluation(other, SETTINGS, "search_set", str(ss.id))
+        assert real["documents"] == []
+        # ...a synthetic one is.
+        await _invite(admin, ss, document_mode="synthetic")
+        fourth = User(user_id="ra4", email="ra4@x.test")
+        await fourth.insert()
+        synthetic = await svc.start_own_evaluation(fourth, SETTINGS, "search_set", str(ss.id))
+        assert synthetic["document_mode"] == "synthetic" and len(synthetic["documents"]) == 1
+
+    invite = await svc.CatalogEvaluationInvite.find_one({"uuid": (await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]})).invite_uuid})
+    assert invite.self_started and invite.created_by_user_id == "ra" and invite.email_sent_at is None
+
+    # Submitting one you started yourself notifies nobody, and it shows in the admin list.
+    conversation = await ChatConversation.find_one({"uuid": first["conversation_uuid"]})
+    await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(
+        verdict="useful", what_worked=ReportSection(text="All of it", source="evaluator")))
+    await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 2))
+    await tools.submit_catalog_evaluation(_ctx(conversation, evaluator, 3), confirmed=True)
+    assert await Notification.find({"kind": "catalog_evaluation_submitted"}).count() == 0
+    rows = await svc.list_invites(admin, SETTINGS, item_kind="search_set", item_ref=ss.uuid)
+    assert any(r["self_started"] and r["status"] == "submitted" for r in rows)
+
+
+async def test_one_reminder_for_an_evaluation_left_unfinished(mongo_client):
+    import datetime
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    opened = await _open(invite, evaluator)
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    await tools.save_evaluation_progress(_ctx(conversation, evaluator, 1), EvaluationReportUpdate(
+        current_practice=ReportSection(text="Excel, 25 minutes", source="evaluator")), progress_note="Ask what it got right.")
+    sent = AsyncMock(return_value=True)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with patch("app.services.email_service.send_email", sent):
+        assert await svc.remind_unfinished(SETTINGS, now) == 0  # too soon
+        from beanie import PydanticObjectId
+
+        # A started chat: its first message exists.
+        await ChatConversation.get_motor_collection().update_one(
+            {"uuid": opened["conversation_uuid"]}, {"$set": {"messages": [PydanticObjectId()]}})
+        later = now + datetime.timedelta(days=4)
+        assert await svc.remind_unfinished(SETTINGS, later) == 1
+        assert await svc.remind_unfinished(SETTINGS, later + datetime.timedelta(days=4)) == 0  # only once
+    to, subject, html = sent.await_args.args[:3]
+    assert to == "ra@other.test" and subject == 'Your feedback on "NIH award fields" is saved where you left it'
+    assert "Next up: Ask what it got right." in html and f"conversation={opened['conversation_uuid']}" in html

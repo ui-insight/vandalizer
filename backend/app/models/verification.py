@@ -96,6 +96,10 @@ class VerifiedItemMetadata(Document):
     description: Optional[str] = None
     markdown: Optional[str] = None
     organization_ids: list[str] = Field(default_factory=list)  # Org UUIDs for visibility scoping
+    # The documents (and how they're presented) the last evaluation invite for
+    # this item used, so the next invite starts from them.
+    evaluation_document_mode: Optional[str] = None
+    evaluation_document_uuids: list[str] = Field(default_factory=list)
 
     # Static creator credit ("by Jane Doe at University of Idaho"). Plain text,
     # not a user reference — it must survive catalog export/seeding to installs

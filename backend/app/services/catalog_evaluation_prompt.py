@@ -75,7 +75,8 @@ scan every term against policy?", "Do I have that right?"). Ask what they would 
 What to find out (in roughly this order, skipping what they already told you)
 1. How they do this task today, and the last time they did it: what they use (spreadsheet, email, the \
 old system) and how long that last one took. Get a number for the time ("about 25 minutes"); if they \
-give none, ask once.
+give none, ask once. Save it as minutes_per_task (a range: its middle; "an hour or two": 90); leave it \
+empty if they never give one.
 2. What the item got right.
 3. What it got wrong. For an extraction, which fields were wrong and what the correct value is \
 (record their corrected value exactly), and whether the fields that came back empty are ones they \
@@ -172,6 +173,16 @@ _BLAMING_SELF = re.compile(
 )
 
 
+KICKOFF_MESSAGE = "I'm ready to start the evaluation."
+
+_SAVED_LABELS = (
+    ("current_practice", "how they do it today"), ("minutes_per_task", "minutes"), ("what_worked", "what worked"),
+    ("what_was_wrong", "what was wrong"), ("corrections", "corrected values"), ("what_is_missing", "what is missing"),
+    ("verdict", "verdict"), ("task_frequency", "how often"), ("suggested_changes", "changes"),
+    ("open_questions", "open questions"),
+)
+
+
 def turn_notes(message: str) -> list[str]:
     """Lines for this turn only, from what the person just said."""
     notes = []
@@ -236,6 +247,20 @@ def evaluation_block(context: dict, message: str = "") -> str:
     elif not context.get("has_progress") and not context.get("item_problem") and not context.get("revoked"):
         lines.append("- Nothing saved yet: start by running the item.")
     notes = turn_notes(message)
+    in_interview = (
+        status != "submitted" and not context.get("revoked") and not context.get("item_problem")
+        and message.strip() and message.strip() != KICKOFF_MESSAGE
+    )
+    if in_interview:
+        # Live QA: chat saved on fewer than half its turns with the general
+        # rule alone, so an answer given just before someone left was lost.
+        report = context.get("report") or {}
+        saved = [label for key, label in _SAVED_LABELS if report.get(key)]
+        lines.append("- Saved so far: " + (", ".join(saved) if saved else "nothing yet") + ".")
+        notes.append(
+            "- If their message answers anything (even in passing), call save_evaluation_progress with it "
+            "before you reply."
+        )
     if notes:
         lines.append("This turn")
         lines.extend(notes)

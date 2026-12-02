@@ -134,3 +134,20 @@ def upgrade_catalog_task(self: Task, target_version: str, prune: bool, user_id: 
             raise
 
     return _run_async(_run())
+
+
+
+@celery.task(bind=True, name="tasks.catalog.remind_unfinished_evaluations")
+def remind_unfinished_evaluations_task(self: Task) -> dict[str, int]:
+    """Beat: one email to each evaluator whose evaluation has sat unfinished for a few days."""
+    return _run_async(_remind_unfinished_evaluations_async())
+
+
+async def _remind_unfinished_evaluations_async() -> dict[str, int]:
+    from app.config import Settings
+    from app.database import init_db
+    from app.services import catalog_evaluation_service
+
+    settings = Settings()
+    await init_db(settings)
+    return {"reminded": await catalog_evaluation_service.remind_unfinished(settings)}
