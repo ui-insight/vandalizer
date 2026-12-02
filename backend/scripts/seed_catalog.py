@@ -811,21 +811,39 @@ async def _patch_superseded_skill(
     Same rule as ``_patch_superseded_prompts``: the installed text must hash
     to one listed in ``_seed_meta.superseded_prompt_sha256``, so instructions
     anyone has edited are left alone, as is a copy someone added to their own
-    library. Returns the number of instruction items replaced (0 or 1).
+    library.
+
+    An older seeder appended a revised copy instead of replacing, so a Skill
+    can hold several instruction items, and readers take whichever comes back
+    first. When every item is catalog text (superseded or already current),
+    one is kept holding the current instructions and the rest are deleted;
+    a Skill with any other text is left alone. Returns the number of items
+    replaced or deleted.
     """
     superseded = set(meta.get("superseded_prompt_sha256") or [])
     seed_items = seed_item.get("items") or []
     if not superseded or not seed_items or not existing_items or ss.user_id not in (None, SYSTEM_USER):
         return 0
-    installed = existing_items[0]
     replacement = seed_items[0]["searchphrase"]
-    if installed.searchphrase == replacement:
+
+    def is_superseded(item: SearchSetItem) -> bool:
+        return hashlib.sha256(item.searchphrase.encode()).hexdigest() in superseded
+
+    if not any(is_superseded(i) for i in existing_items):
         return 0
-    if hashlib.sha256(installed.searchphrase.encode()).hexdigest() not in superseded:
+    if not all(i.searchphrase == replacement or is_superseded(i) for i in existing_items):
         return 0
-    installed.searchphrase = replacement
-    await installed.save()
-    return 1
+    keep = next((i for i in existing_items if i.searchphrase == replacement), existing_items[0])
+    changed = 0
+    if keep.searchphrase != replacement:
+        keep.searchphrase = replacement
+        await keep.save()
+        changed += 1
+    for extra in existing_items:
+        if extra is not keep:
+            await extra.delete()
+            changed += 1
+    return changed
 
 
 async def _refresh_search_set(

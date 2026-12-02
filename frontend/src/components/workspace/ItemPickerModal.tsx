@@ -108,19 +108,16 @@ export function ItemPickerModal({ kind, onSelect, onClose, currentId, inline }: 
         let result: PickerItem[] = []
 
         if (scope === 'explore') {
-          // Use the verified catalog API
-          // The catalog lists Skills apart from other search sets; formatters
-          // share 'search_set' with extractions, so they're filtered out here.
-          const filterKind = kind === 'workflow' ? 'workflow' : kind === 'prompt' ? 'skill' : 'search_set'
+          // Use the verified catalog API. Skills and extractions are both
+          // search sets; the catalog narrows to each server-side, before its
+          // limit, so formatters never eat into the page.
+          const filterKind = kind === 'workflow' ? 'workflow' : kind === 'prompt' ? 'skill' : 'extraction'
           const data = await listVerifiedItems({
             kind: filterKind,
             search: debouncedSearch || undefined,
             limit: 50,
           })
-          const catalogItems = kind === 'extraction'
-            ? data.items.filter(item => item.set_type === 'extraction' || item.set_type == null)
-            : data.items
-          result = catalogItems.map(item => ({
+          result = data.items.map(item => ({
             // source_uuid has the correct ID for navigation: uuid for search sets, _id for workflows
             id: item.source_uuid || item.item_id,
             name: item.display_name || item.name,

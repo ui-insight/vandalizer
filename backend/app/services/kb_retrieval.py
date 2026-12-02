@@ -508,7 +508,11 @@ def _remember(kb_uuid: str, index: KbIndex) -> None:
         _INDEXES.move_to_end(kb_uuid)
         while len(_INDEXES) > MAX_CACHED_INDEXES:
             evicted, _ = _INDEXES.popitem(last=False)
-            _INDEX_LOCKS.pop(evicted, None)
+            # A lock another thread holds (it is rebuilding that base) stays,
+            # or a concurrent caller would get a fresh lock and build twice.
+            lock = _INDEX_LOCKS.get(evicted)
+            if lock is not None and not lock.locked():
+                del _INDEX_LOCKS[evicted]
 
 
 def _touch(kb_uuid: str) -> None:

@@ -655,6 +655,17 @@ async def _reconstruct_task_references(
         data["kb_uuid"] = bound[0] if bound else ""
         if unbound:
             data["_import_note"] = _unbound_note(unbound, what="for this lookup")
+    elif task_name == "KnowledgeBaseQuery" and isinstance(data.get("knowledge_bases"), list) and any(data["knowledge_bases"]):
+        # No embedded descriptions, as for grounding below: nothing to match
+        # on, and the uuids won't exist here. The list is the whole truth and
+        # kb_uuid only mirrors its first base, so both are cleared.
+        data["knowledge_bases"] = []
+        data["kb_uuid"] = ""
+        _add_import_note(
+            data,
+            "This lookup read knowledge bases that do not exist here. "
+            "Please select local knowledge bases for it.",
+        )
 
     # --- Grounded tasks: same treatment for kb_grounding.knowledge_bases ---
     grounding = data.get("kb_grounding")

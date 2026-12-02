@@ -18,7 +18,9 @@ router = APIRouter()
 class CreateInviteRequest(BaseModel):
     item_kind: Literal["workflow", "search_set", "knowledge_base"]
     item_id: str = Field(min_length=1, max_length=64)
-    invitee_email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    # One address: no whitespace (incl. CR/LF) and no list separators, so the
+    # value can't name a second recipient or break into a mail header.
+    invitee_email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
     invitee_name: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=2000)
     document_mode: Literal["provided", "synthetic", "upload"] = "provided"

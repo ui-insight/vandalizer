@@ -45,3 +45,18 @@ def test_queueing_sourcing_for_an_unreadable_run_id_does_not_raise():
     with patch.object(sourcing_tasks, "sourcing_enabled", return_value=True):
         sourcing_tasks.queue_run_sourcing(db, "not-an-object-id", [])
     db.workflow_result.update_one.assert_not_called()
+
+
+def test_suggest_request_caps_the_client_supplied_knowledge_bases():
+    from pydantic import ValidationError
+
+    from app.routers.workflows import SuggestKbQueriesRequest
+
+    ok = SuggestKbQueriesRequest(prompt="p", knowledge_bases=[{"title": "NSF PAPPG", "description": None}])
+    assert ok.knowledge_bases[0].title == "NSF PAPPG"
+    with pytest.raises(ValidationError):
+        SuggestKbQueriesRequest(prompt="p", knowledge_bases=[{"title": "t"}] * 21)
+    with pytest.raises(ValidationError):
+        SuggestKbQueriesRequest(prompt="p", knowledge_bases=[{"title": "t" * 501}])
+    with pytest.raises(ValidationError):
+        SuggestKbQueriesRequest(prompt="p", knowledge_bases=[{"title": "t", "description": "d" * 10_001}])
