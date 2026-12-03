@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useCertification } from '../hooks/useCertification'
 import { AuthContext } from './AuthContext'
-import { certificationChatEntry } from '../lib/certificationChat'
+import { CERTIFICATION_PROGRAM_CHANGE, certificationChatEntry } from '../lib/certificationChat'
 import type { CertificationProgress, ValidationResult, CompletionResult, CertExercise, CourseDefinition, PendingCompletion, OutcomeCompletionSelection } from '../types/certification'
 
 export type PanelMode = 'floating' | 'fullscreen' | 'docked-left' | 'docked-right' | 'docked-bottom'
@@ -13,6 +13,8 @@ interface CertificationPanelContextValue {
   isOpen: boolean
   mode: PanelMode
   openPanel: () => void
+  openPrograms: () => void
+  programsRequest: number
   // Open the course in chat: queue the start/continue kickoff message for the
   // workspace chat to send. Entry points outside the workspace navigate to '/'.
   openInChat: () => void
@@ -67,6 +69,15 @@ export function CertificationPanelProvider({ children }: { children: ReactNode }
   const signedOut = auth != null && !auth.user
   // Single useCertification call — shared by panel and rail via context
   const cert = useCertification(!signedOut)
+  const { refresh } = cert
+  useEffect(() => {
+    if (signedOut) return
+    const syncProgram = (event: StorageEvent) => {
+      if (event.key === CERTIFICATION_PROGRAM_CHANGE) void refresh()
+    }
+    window.addEventListener('storage', syncProgram)
+    return () => window.removeEventListener('storage', syncProgram)
+  }, [refresh, signedOut])
   const [assessmentDestination, setAssessmentDestination] = useState<AssessmentDestination | null>(null)
   const destinationSequence = useRef(0)
   const openAssessment = useCallback((moduleId: string, enrollmentId: string, manifestSha256: string) => {
@@ -99,12 +110,17 @@ export function CertificationPanelProvider({ children }: { children: ReactNode }
   }, [])
 
   const openPanel = useCallback(() => { setIsOpen(true) }, [])
+  const [programsRequest, setProgramsRequest] = useState(0)
+  const openPrograms = useCallback(() => {
+    setProgramsRequest(request => request + 1)
+    setIsOpen(true)
+  }, [])
   const closePanel = useCallback(() => { setIsOpen(false) }, [])
   const togglePanel = useCallback(() => { setIsOpen(prev => !prev) }, [])
 
   return (
     <CertificationPanelContext.Provider value={{
-      isOpen, mode, openPanel, openInChat, chatRequest, consumeChatRequest, openAssessment, assessmentDestination, consumeAssessmentDestination, closePanel, togglePanel, setMode,
+      isOpen, mode, openPanel, openPrograms, programsRequest, openInChat, chatRequest, consumeChatRequest, openAssessment, assessmentDestination, consumeAssessmentDestination, closePanel, togglePanel, setMode,
       ...cert,
     }}>
       {children}

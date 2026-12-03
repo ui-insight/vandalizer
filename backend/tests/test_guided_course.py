@@ -27,7 +27,7 @@ def course():
 
 def _prog(read=(), module=None, unlocked=False, position=None):
     return SimpleNamespace(
-        id="p1", unlocked=unlocked, learning_position=position,
+        id="p1", unlocked=unlocked, learning_position=position, selected_program="essentials",
         lessons_read={"foundations": list(read)}, modules={"foundations": module or {}},
     )
 

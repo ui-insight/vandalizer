@@ -1,6 +1,6 @@
 import type { CoreSampleSelection } from '../types/certification'
 import { apiFetch, ApiError, rawFetch } from './client'
-import type { CertificationProgress, ValidationResult, CompletionResult, CertExercise, CourseDefinition, PositionSaved, ScenarioSubmission, SavedScenarioSubmission, ChatPracticeJudgment, ChatPracticeResult, LessonCheckResult } from '../types/certification'
+import type { CertificationProgramId, CertificationProgress, ValidationResult, CompletionResult, CertExercise, CourseDefinition, PositionSaved, ScenarioSubmission, SavedScenarioSubmission, ChatPracticeJudgment, ChatPracticeResult, LessonCheckResult } from '../types/certification'
 
 function enrolledPath(path: string, enrollmentId?: string) {
   return enrollmentId ? `${path}?enrollment_id=${encodeURIComponent(enrollmentId)}` : path
@@ -17,6 +17,10 @@ export function getUpgradeOptions(enrollmentId: string) {
 export function getUpgradePreview(enrollmentId: string, targetVersion: string) {
   return apiFetch<import('../types/certification').UpgradePreview>(
     `${enrolledPath('/api/certification/upgrade-preview', enrollmentId)}&target_version=${encodeURIComponent(targetVersion)}`)
+}
+
+export function selectCertificationProgram(programId: CertificationProgramId) {
+  return apiFetch(`/api/certification/program/${programId}`, { method: 'PUT' })
 }
 
 export function getProgress() {
@@ -152,7 +156,8 @@ export function submitAssessment(moduleId: string, answers: Record<string, strin
 export interface PreservedCredential {
   credential_scope?: import('../types/certification').CredentialScope
   credential_id: string
-  enrollment_id: string
+  enrollment_id: string | null
+  program_id?: CertificationProgramId
   learner_name: string
   course_title: string
   course_version: string | null
@@ -169,7 +174,8 @@ export function downloadPreservedCertificate(credentialId: string) {
 }
 
 /** Download the caller's certificate PDF. The server 404s until they are certified. */
-export async function downloadCertificate(enrollmentId?: string): Promise<void> {
+export async function downloadCertificate(enrollmentId?: string, programId?: CertificationProgramId): Promise<void> {
+  if (programId) return downloadPdf(`/api/certification/certificate?program_id=${programId}`, `vandalizer-${programId}-certificate.pdf`)
   return downloadPdf(enrolledPath('/api/certification/certificate', enrollmentId))
 }
 

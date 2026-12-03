@@ -39,7 +39,7 @@ async def read_progress(user_id: str) -> CertificationProgress:
         # A deterministic ID prevents parallel first reads from inserting two
         # unversioned records without imposing a user-unique index on enrollments.
         identity = ObjectId(sha256(('vandalizer:legacy-certification:' + user_id).encode()).hexdigest()[:24])
-        progress = CertificationProgress(id=identity, user_id=user_id)
+        progress = CertificationProgress(id=identity, user_id=user_id, legacy_course_eligible=False)
         try:
             await progress.insert()
         except DuplicateKeyError:
@@ -52,6 +52,7 @@ async def read_progress(user_id: str) -> CertificationProgress:
         raise EnrollmentConflict('This saved course requires its enrollment write boundary; reload certification progress')
     operation.snapshot = deepcopy(snapshot)
     operation.progress = CertificationProgress.model_validate(snapshot)
+    operation.progress.legacy_course_eligible = operation.progress.can_finish_original_course()
     return operation.progress
 
 

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from pydantic import ValidationError
 
 from app.models.certification import CertificationEnrollment, CertificationProgress
+from app.services.certification_programs import PROGRAMS, earned_programs
 from .enrollments import EnrollmentConflict, EnrollmentRepository
 from .catalog import CourseCatalogError
 from .course_updates import optional_update_available
@@ -17,7 +18,13 @@ async def has_earned_certification(user_id: str) -> bool:
     historical course/outcomes it proves. Immutable issuance replaces this
     legacy signal when that migration is implemented.
     """
-    return await CertificationProgress.find_one({'user_id': user_id, 'certified': True}) is not None
+    program_credit = [
+        {'enrollment_id': None, 'course_version': None,
+         **{f'modules.{mid}.completed': True for mid in program.module_ids}}
+        for program in PROGRAMS.values()
+    ]
+    recorded = [{f'program_credentials.{program_id}': {'$exists': True}} for program_id in PROGRAMS]
+    return await CertificationProgress.find_one({'user_id': user_id, '$or': [{'certified': True}, *recorded, *program_credit]}) is not None
 
 
 async def existing_active_progress(user_id: str) -> CertificationProgress | None:
@@ -84,6 +91,7 @@ async def support_metadata_many(progresses: list[CertificationProgress]) -> dict
             raise CourseCatalogError('The enrollment definition no longer matches the published course')
         return enrollment, package
 
+    versioned = versioning_enabled()
     result = {}
     for progress in progresses:
         progress_id = str(progress.id)
@@ -94,8 +102,13 @@ async def support_metadata_many(progresses: list[CertificationProgress]) -> dict
                     raise EnrollmentConflict('Unbound or duplicate progress needs reconciliation')
                 result[progress_id] = {
                     'progress_id': progress_id, 'course_title': 'Legacy course — historical version unknown',
-                    'module_ids': MODULE_ORDER, 'can_unlock': not versioning_enabled(),
+                    'module_ids': MODULE_ORDER, 'can_unlock': not versioned,
                 }
+                if not versioned and not progress.course_version:
+                    program = PROGRAMS[progress.selected_program]
+                    summary = program.progress(progress)
+                    result[progress_id].update(course_title=program.title, module_ids=list(program.module_ids),
+                        **{key: summary[key] for key in ('level', 'total_xp', 'certified', 'certified_at')})
                 continue
             if len(bindings) != 1:
                 raise EnrollmentConflict('Multiple enrollments reference this progress record')
@@ -142,6 +155,13 @@ async def support_metadata_many(progresses: list[CertificationProgress]) -> dict
                     result[progress_id].update(course_version=version, reconciliation_error=' '.join(
                         (f"{exc}.", diagnosis['explanation'], diagnosis.get('detail', ''),
                          diagnosis['next_step'], diagnosis['learner_work'])).replace('  ', ' '))
+    for progress in progresses:
+        item = result[str(progress.id)]
+        titles = [credential.course_title for credential in earned_programs(progress).values()]
+        if progress.certified and not item.get('enrollment_id'):
+            titles.append('Vandal Workflow Architect')
+        if titles:
+            item['earned_certificates'] = titles
     return result
 
 

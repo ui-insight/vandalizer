@@ -7,6 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from '../shared/panelPortal'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowRight,
   Award,
   ChevronLeft,
   GripHorizontal,
@@ -33,7 +34,7 @@ import { ModuleDetail } from './ModuleDetail'
 import { JourneyMap } from './JourneyMap'
 import { XpMilestones } from './XpMilestones'
 import { useModuleLock } from './useModuleLock'
-import { MODULES as LEGACY_MODULES } from './modules'
+import { CertificationPrograms, programModules } from './CertificationPrograms'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { LEGACY_MAXIMUM_STARS, LEGACY_STAR_BONUS_XP } from './moduleXp'
 
@@ -134,9 +135,9 @@ function keepCourseFocusVisible(event: React.FocusEvent<HTMLDivElement>) {
 }
 
 export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () => Promise<void> }) {
-  const { isOpen, mode, closePanel, setMode, progress, course, pendingCompletions, savedWritePendingRefresh, loading, validate, complete, provision, getExercise, submitAssessment, savePosition, refresh, refreshAfterWrite, assessmentDestination, consumeAssessmentDestination } = useCertificationPanel()
-  const MODULES = course?.modules ?? LEGACY_MODULES
-  const LEVEL_THRESHOLDS = course?.levels ?? LEGACY_LEVELS
+  const { isOpen, mode, closePanel, setMode, progress, course, pendingCompletions, savedWritePendingRefresh, loading, validate, complete, provision, getExercise, submitAssessment, savePosition, refresh, refreshAfterWrite, assessmentDestination, consumeAssessmentDestination, programsRequest } = useCertificationPanel()
+  const MODULES = useMemo(() => course?.modules ?? programModules(progress), [course, progress])
+  const LEVEL_THRESHOLDS = course?.levels ?? (progress?.program_id ? LEGACY_LEVELS.filter(level => level.xp <= (progress.maximum_xp ?? 0)) : LEGACY_LEVELS)
   const TIERS = course?.tiers ?? LEGACY_TIERS
   const { user } = useAuth()
   const { toast } = useToast()
@@ -205,6 +206,13 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
     observedCursor.current = cursor
     wasOpen.current = isOpen
   }, [isOpen, progress, uid])
+  const lastProgramsRequest = useRef(0)
+  useEffect(() => {
+    if (!isOpen || !programsRequest || programsRequest === lastProgramsRequest.current) return
+    lastProgramsRequest.current = programsRequest
+    setActiveModule(null)
+    requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('[aria-label="Certification programs"] [aria-pressed="true"]')?.focus())
+  }, [isOpen, programsRequest, setActiveModule])
   useEffect(() => {
     if (!isOpen || !assessmentDestination) return
     const target = assessmentDestination
@@ -218,7 +226,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
     }
     consumeAssessmentDestination(target.nonce)
   }, [isOpen, assessmentDestination, consumeAssessmentDestination, course, progress])
-  const validationScope = JSON.stringify([uid, progress?.enrollment_id, progress?.course_version, progress?.manifest_sha256, activeModule])
+  const validationScope = JSON.stringify([uid, progress?.program_id, progress?.enrollment_id, progress?.course_version, progress?.manifest_sha256, activeModule])
   const currentValidationScope = useRef(validationScope)
   currentValidationScope.current = validationScope
   const [validationRecord, setValidationResult] = useState<{ scope: string; result: ValidationResult } | null>(null)
@@ -393,6 +401,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   }
 
   const checkTierCompletion = useCallback((justCompletedModuleId: string) => {
+    if (progress?.program_id) return
     for (const tier of TIERS) {
       if (!tier.moduleIds.includes(justCompletedModuleId)) continue
       const allComplete = tier.moduleIds.every(id =>
@@ -409,10 +418,8 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
     if (completionResult?.certified) {
       setActiveModule(null)
       requestAnimationFrame(() => {
-        const section = credentialSectionRef.current
-        if (!section) return
-        section.open = true
-        const download = section.querySelector<HTMLButtonElement>('[data-cert-certificate] button')
+        if (!progress?.program_id && credentialSectionRef.current) credentialSectionRef.current.open = true
+        const download = panelRef.current?.querySelector<HTMLButtonElement>('[data-cert-certificate] button')
         download?.focus()
       })
       return
@@ -429,7 +436,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
       }
       if (!progress?.enrollment_id) localStorage.removeItem(`cert-lesson:${uid}:${completedModuleId}`)
     }
-  }, [completionResult, isModuleLocked, toast, MODULES, setActiveModule, uid, progress?.enrollment_id])
+  }, [completionResult, isModuleLocked, toast, MODULES, setActiveModule, uid, progress?.enrollment_id, progress?.program_id])
 
   // Drag handlers for floating mode
   const handleDragStart = (e: React.PointerEvent) => {
@@ -462,7 +469,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   // --- Container styles by mode ---
   const containerClass = cn(
     'fixed z-[9000] bg-white flex flex-col',
-    mode === 'floating' && 'shadow-2xl border border-gray-200 cert-panel-enter',
+    mode === 'floating' && 'h-[calc(100dvh-16px)] sm:h-[80dvh] sm:max-h-[740px] shadow-2xl border border-gray-200 cert-panel-enter',
     mode === 'fullscreen' && 'inset-0 cert-panel-enter',
     mode === 'docked-left' && 'top-[69px] left-0 bottom-0 border-r border-gray-200 cert-panel-dock-left',
     mode === 'docked-right' && 'top-[69px] right-0 bottom-0 border-l border-gray-200 cert-panel-dock-right',
@@ -474,8 +481,6 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
     ...(mode === 'floating'
       ? {
           width: 'min(540px, calc(100vw - 16px))',
-          height: '80dvh',
-          maxHeight: 740,
           top: dragPos ? dragPos.y : '50%',
           left: dragPos ? dragPos.x : '50%',
           transform: dragPos ? undefined : 'translate(-50%, -50%)',
@@ -493,12 +498,15 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   const panelContent = !progress ? (
     <div className="p-4 text-gray-500 text-sm">
       <p role="status" aria-live="polite">{loading ? 'Loading certification progress...' : 'Certification is unavailable. Refresh your progress to try again.'}</p>
-      {!loading && <CourseHistory key={`course-history:${uid}`} />}
+      {!loading && <>
+        <CredentialHistory refreshKey={uid} />
+        <CourseHistory key={`course-history:${uid}`} />
+      </>}
     </div>
   ) : activeModuleDef ? (
     // Navigation and course metadata scroll with the lesson so enlarged text
     // cannot consume the reading area with stacked fixed headers.
-    <div>
+    <div className="mx-auto w-full max-w-3xl">
       <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-gray-100 bg-gray-50/60 shrink-0">
         <button
           onClick={() => setActiveModule(null)}
@@ -509,7 +517,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
         </button>
         <span aria-hidden="true" className="hidden text-gray-500 sm:inline">/</span>
         <span className="min-w-0 basis-full break-words text-sm text-gray-700 font-medium sm:basis-auto sm:flex-1">
-          Module {activeModuleDef.number}: {activeModuleDef.title}
+          {progress.program_id ? progress.course_title : `Module ${activeModuleDef.number}: ${activeModuleDef.title}`}
         </span>
       </div>
       <div className="p-[8px] sm:p-5 space-y-4">
@@ -564,19 +572,26 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
     </div>
   ) : (
     // CURRICULUM VIEW — compact hero + journey map + level strip
-    <div className="p-5 space-y-4">
-      <section className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700" aria-label="Learn a useful task">
-        <h3 className="font-semibold text-gray-900">Check a proposal requirement</h3>
-        <p className="mt-1 text-xs text-gray-600">Optional walkthrough · work at your own pace</p>
+    <div className="@container mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-5">
+      {progress.program_id && <CertificationPrograms progress={progress} onSelect={async () => { setActiveModule(null); await refresh() }} />}
+      {progress.program_id && progress.certified && <CertifiedBanner progress={progress} />}
+      {progress.program_id && !progress.certified && nextLessonModule && <section aria-label="Next module" className="flex flex-col items-start gap-2 @min-[38rem]:flex-row @min-[38rem]:items-center @min-[38rem]:gap-4">
+        <p className="text-xs font-medium text-gray-600">Up next · Module {nextLessonModule.number} of {MODULES.length}</p>
+        <button type="button" onClick={() => handleModuleClick(nextLessonModule.id)} className="inline-flex min-h-11 items-center justify-between gap-3 rounded-lg bg-panel-dark px-4 py-3 text-left text-sm font-semibold text-white hover:bg-gray-700">
+          Open {nextLessonModule.title}<ArrowRight size={16} aria-hidden="true" className="shrink-0" />
+        </button>
+      </section>}
+      {progress.program_id !== 'architect' && <details open={progress.program_id ? undefined : true} className="rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-700">
+        <summary className="cursor-pointer py-3 font-medium text-gray-900">Optional walkthrough · Check a proposal requirement</summary>
         <ol className="my-3 list-decimal space-y-1 pl-5">
           <li>Open or upload a proposal document in Files.</li>
           <li>Ask: “What budget restrictions does this document state? Cite the passages.”</li>
           <li>Open each source reference and compare the answer with the original wording.</li>
         </ol>
         <p className="text-xs text-gray-600">If evidence is missing, check the source before using the answer. Export the conversation for a colleague to review.</p>
-        <button type="button" onClick={closePanel} className="mt-3 rounded-md border border-gray-300 px-3 py-2 font-medium text-gray-900">Try in the workspace</button>
-      </section>
-      {nextLessonModule && <section className="rounded-lg border border-gray-200 bg-white p-4">
+        <button type="button" onClick={closePanel} className="my-3 rounded-md border border-gray-300 px-3 py-2 font-medium text-gray-900">Try in the workspace</button>
+      </details>}
+      {!progress.program_id && nextLessonModule && <section className="rounded-lg border border-gray-200 bg-white p-4">
         <p className="text-xs text-gray-600">Next in your optional course</p>
         <button type="button" onClick={() => handleModuleClick(nextLessonModule.id)} className="mt-2 text-left text-sm font-semibold text-gray-900 underline underline-offset-4">Continue: {nextLessonModule.title}</button>
         <p className="mt-1 text-xs text-gray-600">{progress?.enrollment_id ? 'Use Save this place in a lesson to resume here on any device.' : 'Your reading place is saved in this browser.'}</p>
@@ -588,16 +603,16 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
         setAssessmentEntry({ moduleId, nonce: Date.now() })
         setValidationResult(null)
       }} />}
-      <details ref={credentialSectionRef}>
+      <details key={progress.program_id} ref={credentialSectionRef}>
       <summary className="cursor-pointer text-sm font-medium text-gray-700">Course progress and credential</summary>
       {course && <CourseLearningPolicy course={course} />}
       <CourseHistory key={`course-history:${uid}`} />
-      {progress?.enrollment_id && <CredentialHistory refreshKey={`${progress.enrollment_id}:${progress.certified}`} />}
+      {(progress.enrollment_id || progress.programs?.some(program => program.certified)) && <CredentialHistory refreshKey={`${progress.enrollment_id ?? progress.program_id}:${progress.certified}`} />}
       {progress?.enrollment_id && <UpgradeComparison key={progress.enrollment_id} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} updateAvailable={course?.optional_update_available} />}
       {progress?.enrollment_id && <SavedCourseChoices key={`saved-choices:${progress.enrollment_id}`} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} />}
       {/* Compact hero */}
-      {progress?.certified ? (
-        <CertifiedBanner progress={progress} />
+      {progress.certified ? (
+        !progress.program_id && <CertifiedBanner progress={progress} />
       ) : (
         <div
           className="flex items-center gap-4 p-4 bg-white border border-gray-200"

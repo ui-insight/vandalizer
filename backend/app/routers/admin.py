@@ -5,7 +5,7 @@ import logging
 import math
 import re
 import uuid
-from typing import Literal, Optional, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, Optional, TypedDict, TypeVar
 
 from beanie import Document
 
@@ -34,6 +34,9 @@ from app.utils import url_validation
 from app.models.team import Team, TeamMembership
 from app.models.user import User
 from app.models.document import SmartDocument
+
+if TYPE_CHECKING:
+    from app.models.certification import CertificationProgress
 
 logger = logging.getLogger(__name__)
 
@@ -3820,7 +3823,7 @@ async def backfill_agentic_drip(
 
 
 # ---------------------------------------------------------------------------
-# Certifications — admin view of user progress through Vandal Workflow Architect
+# Certifications — admin view of learner progress
 # ---------------------------------------------------------------------------
 
 
@@ -3846,9 +3849,15 @@ class CertificationProgressItem(BaseModel):
     modules_total: int
     certified: bool
     certified_at: Optional[datetime.datetime] = None
+    earned_certificates: list[str] = Field(default_factory=list)
     last_activity_date: Optional[str] = None
     unlocked: bool = False
     updated_at: Optional[datetime.datetime] = None
+
+
+def _certification_summary_fields(progress: "CertificationProgress", metadata: dict) -> dict:
+    return {'level': progress.level, 'total_xp': progress.total_xp,
+            'certified': progress.certified, 'certified_at': progress.certified_at, **metadata}
 
 
 class CertificationProgressDetail(CertificationProgressItem):
@@ -3892,16 +3901,12 @@ async def list_certification_progress(
         completed = sum(1 for mid in module_ids if isinstance(p.modules.get(mid), dict) and p.modules[mid].get('completed'))
         items.append(
             CertificationProgressItem(
-                **metadata,
+                **_certification_summary_fields(p, metadata),
                 user_id=p.user_id,
                 name=u.name if u else None,
                 email=u.email if u else None,
-                level=p.level,
-                total_xp=p.total_xp,
                 modules_completed=completed,
                 modules_total=len(module_ids),
-                certified=p.certified,
-                certified_at=p.certified_at,
                 last_activity_date=p.last_activity_date,
                 unlocked=p.unlocked,
                 updated_at=p.updated_at,
@@ -3911,7 +3916,7 @@ async def list_certification_progress(
     if q.strip():
         needle = q.strip().casefold()
         items = [item for item in items if any(needle in (text or "").casefold()
-                 for text in (item.name, item.email, item.user_id, item.course_title, item.course_version))]
+                 for text in (item.name, item.email, item.user_id, item.course_title, item.course_version, *item.earned_certificates))]
     items.sort(key=lambda i: (-i.modules_completed, -i.total_xp, i.user_id, i.progress_id or "", i.enrollment_id or ""))
     total = len(items)
     capped = offset + limit < total
@@ -3961,16 +3966,12 @@ async def get_certification_progress_detail(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return CertificationProgressDetail(
-        **metadata,
+        **_certification_summary_fields(p, metadata),
         user_id=p.user_id,
         name=target.name if target else None,
         email=target.email if target else None,
-        level=p.level,
-        total_xp=p.total_xp,
         modules_completed=completed,
         modules_total=len(module_ids),
-        certified=p.certified,
-        certified_at=p.certified_at,
         last_activity_date=p.last_activity_date,
         unlocked=p.unlocked,
         updated_at=p.updated_at,

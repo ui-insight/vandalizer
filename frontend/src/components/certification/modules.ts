@@ -15,7 +15,7 @@ export const MODULES: ModuleDefinition[] = [
     number: 0,
     title: 'AI Literacy',
     subtitle: 'Understanding AI for Research Administration',
-    description: "Welcome to the Vandal Workflow Architect certification. By the end of this program, you'll earn an official VWA credential recognizing your ability to design, validate, and deploy AI-powered workflows for research administration. This first module starts with the big picture — what AI is, why it has landed in research administration, and how this course helps you — before touching any tool. The course is self-paced, uses training examples and saves your reading place. Reading time and practical work vary; there is no measured fixed completion time.",
+    description: 'Start with a research-office example. Learn how AI reads a proposal and which judgments still need a person. The next two modules cover extraction and choosing a task to automate.',
     objectives: [
       'See the big picture: what AI is, why it matters for research administration, and how this course helps',
       'Tell structured from unstructured data \u2014 the one distinction this whole course is built on',
@@ -690,7 +690,7 @@ export const MODULES: ModuleDefinition[] = [
     number: 3,
     title: 'Workflow Design',
     subtitle: 'From Process Map to Pipeline Architecture',
-    description: 'Now that you can decompose a process, learn how to translate it into a specific workflow architecture. Which task types fit which steps? How should data flow? Where do humans stay in the loop?',
+    description: 'Map a familiar process into a workflow. Choose a task type for each step, decide how data moves between steps, and identify where a person needs to review the result.',
     objectives: [
       'Map process steps to specific Vandalizer task types',
       'Understand the extract-reason-deliver pattern \u2014 and when Extraction is the wrong first step',
@@ -704,10 +704,10 @@ export const MODULES: ModuleDefinition[] = [
     lessons: [
       {
         id: 'workflow_design.from-process-map-to-workflow-architecture',
-        revision: 2,
+        revision: 3,
         title: 'From process map to workflow architecture',
         objective: 'After this lesson, you\'ll be able to map each step in a process to a specific Vandalizer task type.',
-        content: "In Module 2, you decomposed a process into steps and identified which are AI-suitable vs. which stay human. Now you'll map each AI-suitable step to a specific Vandalizer task type — turning your process map into a buildable architecture.\n\nThe mapping is straightforward:\n• \"Find specific fields in a document\" → Extraction task with an Extraction\n• \"Read a short or context-heavy document and answer a question about it\" → Prompt task with the document as its input (no Extraction first)\n• \"Analyze or summarize the extracted data\" → Prompt task\n• \"Compute, total, or apply rules\" → A permitted deterministic calculation with checked inputs, such as a calculator or authorized Code Execution task. Record an external calculation explicitly before a later model step relies on it\n• \"Check a document for specific sections or elements\" → Prompt task\n• \"Produce a formatted report or export\" → Document Renderer or Data Export\n• \"Compare this document to another\" → Add Document + Prompt task\n\nThe key insight: you're not starting from scratch asking \"what can this tool do?\" You're starting from your process and asking \"which tool handles this step?\"",
+        content: "Start with a process you know, such as reviewing a proposal. List its steps and decide which need a human decision. Then map each AI-suitable step to a specific Vandalizer task type — turning your process map into a buildable architecture.\n\nThe mapping is straightforward:\n• \"Find specific fields in a document\" → Extraction task with an Extraction\n• \"Read a short or context-heavy document and answer a question about it\" → Prompt task with the document as its input (no Extraction first)\n• \"Analyze or summarize the extracted data\" → Prompt task\n• \"Compute, total, or apply rules\" → A permitted deterministic calculation with checked inputs, such as a calculator or authorized Code Execution task. Record an external calculation explicitly before a later model step relies on it\n• \"Check a document for specific sections or elements\" → Prompt task\n• \"Produce a formatted report or export\" → Document Renderer or Data Export\n• \"Compare this document to another\" → Add Document + Prompt task\n\nThe key insight: you're not starting from scratch asking \"what can this tool do?\" You're starting from your process and asking \"which tool handles this step?\"",
         variant: 'concept',
         knowledgeCheck: {
           "question": "A process step must total budget line items. Which approach does this lesson map that step to?",
@@ -1649,7 +1649,7 @@ export const MODULES: ModuleDefinition[] = [
     subtitle: 'Ensure Quality at Scale',
     description: "Add validation to the original NSF proposal workflow. Define checks, verify expected answers against source evidence and inspect actual evaluations. Presence, numeric format, repeatability and accuracy establish different things.",
     objectives: [
-      'Open your workflow from Module 1 (or create a new one for the NSF proposal)',
+      'Open your workflow from Foundations (or create a new one for the NSF proposal)',
       'Create a validation plan with 2+ quality checks',
       'Run validation and review the results',
     ],
@@ -2074,7 +2074,7 @@ export const MODULES: ModuleDefinition[] = [
     number: 10,
     title: 'Collaboration & Governance',
     subtitle: 'Share and Standardize',
-    description: 'Practice collaboration and governance for your Vandal Workflow Architect certification. Demonstrate that you can organize your work, share it with everyone through an examiner\'s check, and read what a shared entry\'s score, consistency and adoption actually tell you. Your VWA credential requires completion of every course module.',
+    description: 'Practice collaboration and governance for your Vandalizer Architect certification. Demonstrate that you can organize your work, share it with everyone through an examiner\'s check, and read what a shared entry\'s score, consistency and adoption actually tell you. Complete all eight Architect modules to earn the certificate.',
     objectives: [
       'Share a workflow with everyone',
       'Use workflows across personal and team contexts',
@@ -2171,9 +2171,9 @@ export const MODULES: ModuleDefinition[] = [
       },
       {
         id: 'governance.establish-your-workflow-governance',
-        revision: 3,
+        revision: 4,
         title: 'Establish your workflow governance',
-        content: "1. Pick a workflow that is ready to share beyond your personal work.\n2. Build or duplicate that workflow into the team context where others should reuse it.\n3. Make sure your workflow has a clear description.\n4. Inspect the available validation results from Module 8 and resolve relevant failures before sharing. The shared entry may have limited or missing quality evidence; a review badge does not certify a future result.\n5. Share the workflow with everyone (⋯ → Share…, then choose “I’ve already validated it — share it with its score”). Then use the course check and completion actions to record the result under your saved requirements. A sharing request alone is not a completion receipt. Examiner review is separate, and certification does not wait for that review.\n6. If you export and import the workflow, inspect the exported content and portability warnings. Resolve authorized local dependencies and test the imported revision.\n7. Record what was actually submitted, which revision was tested and what remains unresolved. Successful import alone does not establish portability or readiness for wider use.",
+        content: "1. Pick a workflow that is ready to share beyond your personal work.\n2. Build or duplicate that workflow into the team context where others should reuse it.\n3. Make sure your workflow has a clear description.\n4. Inspect the available validation results from Validation & QA and resolve relevant failures before sharing. The shared entry may have limited or missing quality evidence; a review badge does not certify a future result.\n5. Share the workflow with everyone (⋯ → Share…, then choose “I’ve already validated it — share it with its score”). Then use the course check and completion actions to record the result under your saved requirements. A sharing request alone is not a completion receipt. Examiner review is separate, and certification does not wait for that review.\n6. If you export and import the workflow, inspect the exported content and portability warnings. Resolve authorized local dependencies and test the imported revision.\n7. Record what was actually submitted, which revision was tested and what remains unresolved. Successful import alone does not establish portability or readiness for wider use.",
         variant: 'walkthrough',
         knowledgeCheck: {
           "question": "You have submitted a request to share your workflow with everyone. Does that alone record module completion?",
@@ -2198,9 +2198,9 @@ export const MODULES: ModuleDefinition[] = [
       },
       {
         id: 'governance.building-a-culture-of-reuse',
-        revision: 3,
+        revision: 4,
         title: 'Building a culture of reuse',
-        content: "Reuse starts with a saved artifact whose intended use, source requirements and limitations are clear. Inspect its measured evidence and test an adapted revision before relying on it for a new task.\n\nThis module addresses governance and handoff. Completing it alone does not establish every skill in the course or issue the Vandal Workflow Architect credential. Your saved course progress must satisfy every required module under its own course rules, and the issued certificate records actual completion. Reading this closing lesson is not a completion receipt.\n\nA credential records the course requirements you demonstrated. It does not guarantee future answers, cover every document-heavy process or grant institutional approval authority. Keep source checking, relevant validation and authorized release decisions part of ongoing work.",
+        content: "Reuse starts with a saved artifact whose intended use, source requirements and limitations are clear. Inspect its measured evidence and test an adapted revision before relying on it for a new task.\n\nThis module addresses governance and handoff. Completing it alone does not establish every skill in the course or issue the Vandalizer Architect credential. Your saved course progress must satisfy every required module under its own course rules, and the issued certificate records actual completion. Reading this closing lesson is not a completion receipt.\n\nA credential records the course requirements you demonstrated. It does not guarantee future answers, cover every document-heavy process or grant institutional approval authority. Keep source checking, relevant validation and authorized release decisions part of ongoing work.",
         variant: 'insight',
         knowledgeCheck: {
           "question": "A workflow passes validation on saved cases. Does that make its shared entry Checked?",
@@ -2252,9 +2252,9 @@ export const MODULES: ModuleDefinition[] = [
       },
       {
         id: 'governance.glossary-review',
-        revision: 3,
+        revision: 4,
         title: 'Glossary & Review',
-        content: "Personal work — Workflows and resources that only you can see and edit. The right place for experiments, drafts, and one-off variations. Graduate your best work to the team context when it's ready to share.\n\nValidation — Your own test of a workflow (Module 8): cases with expected answers, and the score it gets on them. It measures the workflow; on its own it doesn't make anything Checked.\n\nChecked — The badge on a shared entry. You've now asked to share a workflow with everyone; examiner acceptance records a review decision. Inspect any available score, test count, consistency and usage separately. Missing quality evidence is unknown, and neither review status nor a strong earlier score proves the current answer. The recorded review and any available measured validation remain separate evidence. Neither establishes that the item fits every team's process.\n\nExport (.vandalizer.json) — A portable file containing your workflow's complete definition: steps, tasks, field configurations, prompts. Supported import can require local source references, knowledge bases, models and other dependencies to be resolved. Inspect the export contents and portability warnings, then test the imported copy before relying on it.\n\nTeam — A group of users who share access to team workflows, libraries, and folders. Members have roles: owner, admin, or member. Shared workflows your team adopts become the standards you build on.",
+        content: "Personal work — Workflows and resources that only you can see and edit. The right place for experiments, drafts, and one-off variations. Graduate your best work to the team context when it's ready to share.\n\nValidation — Your own test of a workflow (Validation & QA): cases with expected answers, and the score it gets on them. It measures the workflow; on its own it doesn't make anything Checked.\n\nChecked — The badge on a shared entry. You've now asked to share a workflow with everyone; examiner acceptance records a review decision. Inspect any available score, test count, consistency and usage separately. Missing quality evidence is unknown, and neither review status nor a strong earlier score proves the current answer. The recorded review and any available measured validation remain separate evidence. Neither establishes that the item fits every team's process.\n\nExport (.vandalizer.json) — A portable file containing your workflow's complete definition: steps, tasks, field configurations, prompts. Supported import can require local source references, knowledge bases, models and other dependencies to be resolved. Inspect the export contents and portability warnings, then test the imported copy before relying on it.\n\nTeam — A group of users who share access to team workflows, libraries, and folders. Members have roles: owner, admin, or member. Shared workflows your team adopts become the standards you build on.",
         variant: 'key-terms',
         knowledgeCheck: {
           "question": "What does the glossary say about an exported .vandalizer.json workflow?",

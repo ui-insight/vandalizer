@@ -4,6 +4,7 @@ import type { CertificationProgress, CourseDefinition } from '../types/certifica
 import type { ToolResultInfo } from '../types/chat'
 import { CertificationPanelProvider, useCertificationPanel } from './CertificationPanelContext'
 import { isCertificationWriteResult } from '../lib/certificationEvents'
+import { CERTIFICATION_PROGRAM_CHANGE } from '../lib/certificationChat'
 import { FirstSessionHome } from '../components/chat/HomeExperience'
 import { ActivityRail } from '../components/workspace/ActivityRail'
 import persistedWrites from '../components/certification/__fixtures__/chat-write-contract.json'
@@ -132,3 +133,17 @@ it('updates every surface after panel writes, graduation and a course switch', a
   await act(async () => { await handle.current!.refresh() })
   await expectSurfaces('legacy-2026-10-02.1 100 XP', 'Continue certification (1/4)', 'Apprentice, with 100 XP')
 }, 20_000)
+
+it('refreshes the shared program when a pop-out changes the selection', async () => {
+  server.progress = progress(v5, {}, {
+    enrollment_id: undefined, program_id: 'essentials', course_title: 'Vandalizer Essentials', modules_total: 3,
+  })
+  renderSurfaces()
+  await screen.findByRole('button', { name: 'Start Vandalizer Essentials' })
+
+  server.progress = { ...server.progress, program_id: 'architect', course_title: 'Vandalizer Architect', modules_total: 8 }
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: CERTIFICATION_PROGRAM_CHANGE, newValue: 'switch' })))
+
+  await screen.findByRole('button', { name: 'Start Vandalizer Architect' })
+  expect(handle.current?.progress?.program_id).toBe('architect')
+})

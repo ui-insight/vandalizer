@@ -1,6 +1,6 @@
 # Certification course releases
 
-This catalog prepares optional course upgrades while preserving existing enrollment requirements. Chat and certification API/panel delivery are connected behind `certification_versioning_enabled`, which defaults to false. The normal application therefore still uses the original course. The continuation package is a draft, and no enrollment defaults are configured. Do not enable a learner transition through the internal repository activation method until reviewed credit transfer, remaining enrollment-aware supporting paths and interrupted-attempt reconciliation are implemented.
+This catalog prepares optional course upgrades while preserving existing enrollment requirements. Chat and certification API/panel delivery are connected behind `certification_versioning_enabled`, which defaults to false. With versioning disabled, the application offers Vandalizer Essentials and Vandalizer Architect. Each uses its own subset of the saved module credit and awards its own certificate. The original Vandal Workflow Architect certificate remains available to its recipients. The continuation package is a draft, and no enrollment defaults are configured. Do not enable a learner transition through the internal repository activation method until reviewed credit transfer, remaining enrollment-aware supporting paths and interrupted-attempt reconciliation are implemented.
 
 ## Package identity
 

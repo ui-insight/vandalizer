@@ -83,7 +83,7 @@ class WorkflowProjectOptions(TypedDict, total=False):
 
 class CompletionService(Protocol):
     def course_module_titles(self) -> dict[str, str]: ...
-    def course_identity(self) -> dict: ...
+    def course_identity(self, module_id: str | None = None) -> dict: ...
     def validate_module(self, user_id: str, module_id: str) -> Awaitable[dict]: ...
 
 
@@ -7184,7 +7184,7 @@ async def update_plan(
 
 
 # ---------------------------------------------------------------------------
-# Phase 11 — Certification program (Vandal Workflow Architect)
+# Certification programs
 #
 # These wrap certification_service — the SAME service the certification panel
 # calls — so progress, XP, and module completion earned in chat show up in the
@@ -7246,7 +7246,7 @@ async def get_certification_progress(
     prog = await cert_svc.get_progress_dict(context.deps.user_id)
     modules = []
     next_module_id = None
-    for mid in cert_svc.course_module_order():
+    for mid in prog.get("module_ids", cert_svc.course_module_order()):
         data = prog["modules"].get(mid, {})
         completed = data.get("completed", False)
         if type(completed) is not bool:
@@ -7273,6 +7273,7 @@ async def get_certification_progress(
         "total_xp": prog["total_xp"],
         "level": prog["level"],
         "certified": prog["certified"],
+        **({key: prog[key] for key in ("course_title", "program_id", "programs")} if prog.get("program_id") else {}),
         "modules_completed": completed_count,
         "modules_total": len(modules),
         "next_module_id": next_module_id,
@@ -7352,7 +7353,7 @@ async def get_certification_module(
                 saved_assessment = await _saved_scenario_summary(context.deps.user_id, operation.progress.enrollment_id,
                                                                  module_id, data["scenario_attempt_id"])
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "xp": cert_svc.course_module_xp()[module_id],
@@ -7485,7 +7486,7 @@ async def get_certification_lesson(
     lesson = lessons[lesson_number - 1]
     read_ids = await cert_svc.record_lessons_opened(context.deps.user_id, module_id, [lesson.get("id")])
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         **cert_svc.lesson_reading(module_id, read_ids),
         "module_id": module_id,
         "module_title": cert_svc.course_module_titles().get(module_id, module_id),
@@ -7634,7 +7635,7 @@ async def provision_certification_lab(
     exercise = cert_svc.get_exercise(module_id) or {}
     folder_name = result.get('folder_name', cert_svc.CERT_FOLDER_TITLE)
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "provisioned_docs": provisioned,
         "document_names": exercise.get("documents", []),
@@ -7686,7 +7687,7 @@ async def check_certification_module(
     result = await cert_svc.validate_module(context.deps.user_id, module_id)
     progress = await cert_svc.get_progress_dict(context.deps.user_id)
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "passed": result["passed"],
@@ -7711,7 +7712,7 @@ async def _completion_approval(context: RunContext[AgenticChatDeps], cert_svc: C
     check = await cert_svc.validate_module(context.deps.user_id, module_id)
     if not check.get("passed"):
         return {
-            **cert_svc.course_identity(),
+            **cert_svc.course_identity(module_id),
             "error": f"\"{title}\" isn't ready to complete: its check doesn't pass yet.",
             "module_id": module_id,
             "validation": check,
@@ -7837,7 +7838,7 @@ async def complete_certification_module(
         }
     if "error" in result:
         return {
-            **cert_svc.course_identity(),
+            **cert_svc.course_identity(module_id),
             "error": result["error"],
             "module_id": module_id,
             "validation": result.get("validation"),
@@ -7900,7 +7901,7 @@ async def submit_certification_assessment(
         context.deps.user_id, module_id, {k: cleaned[k] for k in required},
     )
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "stored": True,
         "module_id": module_id,
         "message": "Answers saved.",

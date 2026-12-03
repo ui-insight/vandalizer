@@ -2,16 +2,39 @@ import datetime
 from typing import Literal, Optional
 
 from beanie import Document
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pymongo import IndexModel
 
 
+CertificationProgramId = Literal['essentials', 'architect']
+
+
+class ProgramCredential(BaseModel):
+    """The statement earned in an unversioned program before any course transition."""
+
+    course_title: str
+    module_count: int
+    level: str
+    certified_at: str | None
+
+
 class CertificationProgress(Document):
-    """Tracks a user's progress through the Vandal Workflow Architect certification."""
+    """Stores the learner's module credit and certification progress."""
 
     user_id: str
     enrollment_id: Optional[str] = None
     course_version: Optional[str] = None
+    selected_program: CertificationProgramId = 'essentials'
+    # Records created before the split can still finish the original certificate.
+    legacy_course_eligible: bool | None = None
+    program_credentials: dict[CertificationProgramId, ProgramCredential] = Field(default_factory=dict)
+
+    def can_finish_original_course(self) -> bool:
+        if self.legacy_course_eligible is not None:
+            return self.legacy_course_eligible
+        return bool(self.certified or self.modules or self.lessons_read or self.learning_position
+                    or self.last_activity_date or self.lab_folder_id)
+
     lab_folder_id: Optional[str] = None
     learning_position: Optional[dict] = None
     position_revision: int = 0
@@ -145,7 +168,7 @@ class CertificationCompletionNotice(Document):
 
     uuid: str = Field(pattern=r'^[a-f0-9]{32}$')
     user_id: str
-    enrollment_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+    enrollment_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     record_json: str
     record_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
     email_state: Literal['pending', 'sending', 'sent', 'uncertain', 'skipped'] = 'pending'

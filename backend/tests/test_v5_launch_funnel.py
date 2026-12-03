@@ -335,18 +335,18 @@ class TestDemoRequestEndpoint:
 @pytest.mark.asyncio
 class TestCertificationCompleteHook:
     async def test_fires_notification_deep_linked_to_cert_panel(self):
-        """The hook wraps both sub-calls in try/except, so we just verify the
-        notification side-effect shape (V-11 deep link)."""
         from app.services.certification_service import _fire_certification_complete_hooks
+        from app.services.certification_versions.completion_notices import CompletionNoticeRepository
 
-        with patch("app.services.notification_service.create_notification", AsyncMock()) as mock_notify:
-            await _fire_certification_complete_hooks("u1")
+        record = {'user_id': 'u1', 'link': '/certification'}
+        with patch.object(CompletionNoticeRepository, 'prepare_unversioned', AsyncMock(return_value=record)) as prepare:
+            with patch.object(CompletionNoticeRepository, 'notify', AsyncMock()) as notify:
+                with patch('app.models.user.User') as user_model:
+                    user_model.find_one = AsyncMock(return_value=None)
+                    await _fire_certification_complete_hooks("u1")
 
-        assert mock_notify.await_count == 1
-        kwargs = mock_notify.await_args.kwargs
-        assert kwargs["link"] == "/certification"
-        assert kwargs["kind"] == "certification_complete"
-        assert "u1" == kwargs["user_id"]
+        prepare.assert_awaited_once_with('u1', 'Vandal Workflow Architect', None)
+        notify.assert_awaited_once_with(record)
 
     async def test_email_is_idempotent_via_timestamp(self):
         from app.services.engagement_service import send_certification_complete_email_for

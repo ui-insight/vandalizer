@@ -27,7 +27,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { JourneyMap } from '../components/certification/JourneyMap'
 import { LEVEL_CONFIG, LEVEL_THRESHOLDS as LEGACY_LEVELS, TOTAL_XP as LEGACY_TOTAL_XP, TIERS as LEGACY_TIERS } from '../components/certification/constants'
 import { useModuleLock } from '../components/certification/useModuleLock'
-import { MODULES as LEGACY_MODULES } from '../components/certification/modules'
+import { CertificationPrograms, programModules } from '../components/certification/CertificationPrograms'
 
 // ---------------------------------------------------------------------------
 // Progress ring component
@@ -123,9 +123,9 @@ function XPBar({ current, nextThreshold, prevThreshold, nextLevel }: {
 
 export default function Certification() {
   const { progress, course, pendingCompletions, loading, validate, complete, provision, getExercise, submitAssessment, savePosition, refresh } = useCertification()
-  const MODULES = course?.modules ?? LEGACY_MODULES
-  const LEVEL_THRESHOLDS = course?.levels ?? LEGACY_LEVELS
-  const TOTAL_XP = course?.maximum_xp ?? LEGACY_TOTAL_XP
+  const MODULES = useMemo(() => course?.modules ?? programModules(progress), [course, progress])
+  const LEVEL_THRESHOLDS = course?.levels ?? (progress?.program_id ? LEGACY_LEVELS.filter(level => level.xp <= (progress.maximum_xp ?? 0)) : LEGACY_LEVELS)
+  const TOTAL_XP = course?.maximum_xp ?? progress?.maximum_xp ?? LEGACY_TOTAL_XP
   const TIERS = course?.tiers ?? LEGACY_TIERS
   const { user } = useAuth()
   const queryClient = useQueryClient()
@@ -148,7 +148,7 @@ export default function Certification() {
     setActiveModuleState(id)
     try { if (id) localStorage.setItem(`cert-active-module:${uid}`, id); else localStorage.removeItem(`cert-active-module:${uid}`) } catch {}
   }, [uid])
-  const validationScope = JSON.stringify([uid, progress?.enrollment_id, progress?.course_version, progress?.manifest_sha256, activeModule])
+  const validationScope = JSON.stringify([uid, progress?.program_id, progress?.enrollment_id, progress?.course_version, progress?.manifest_sha256, activeModule])
   const currentValidationScope = useRef(validationScope)
   currentValidationScope.current = validationScope
   const [validationRecord, setValidationResult] = useState<{ scope: string; result: ValidationResult } | null>(null)
@@ -197,7 +197,8 @@ export default function Certification() {
   const nextLevel = LEVEL_THRESHOLDS[currentLevelIdx + 1] || LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.length - 1]
   const prevLevel = LEVEL_THRESHOLDS[currentLevelIdx] || LEVEL_THRESHOLDS[0]
 
-  const overallPct = Math.min(100, Math.max(0, (totalXp / TOTAL_XP) * 100))
+  const overallPct = progress?.program_id && MODULES.length
+    ? 100 * completedCount / MODULES.length : Math.min(100, Math.max(0, (totalXp / TOTAL_XP) * 100))
 
   const isModuleLocked = useModuleLock(progress, MODULES, course?.prerequisites)
 
@@ -305,6 +306,7 @@ export default function Certification() {
   const [tierCelebration, setTierCelebration] = useState<{ tierName: string; message: string } | null>(null)
 
   const checkTierCompletion = useCallback((justCompletedModuleId: string) => {
+    if (progress?.program_id) return
     for (const tier of TIERS) {
       if (!tier.moduleIds.includes(justCompletedModuleId)) continue
       const allComplete = tier.moduleIds.every(id => {
@@ -357,6 +359,7 @@ export default function Certification() {
   return (
     <PageLayout>
       <div className="p-6 max-w-5xl mx-auto space-y-8">
+        {progress?.program_id && <CertificationPrograms progress={progress} onSelect={async () => { setActiveModule(null); await refresh() }} />}
         {course && <p className="text-sm font-medium text-gray-700" aria-label="Your course">{courseLabel(course)}</p>}
 
         <CourseSelectionNotice key={`selection:${uid}`} enrollmentId={progress?.enrollment_id} onRefreshCourse={refresh} />
@@ -389,7 +392,7 @@ export default function Certification() {
             {/* Stats */}
             <div className="flex-1 w-full">
               <h1 className="text-2xl font-bold text-gray-900 mb-1">
-                {course?.course_title ?? 'Vandal Workflow Architect'}
+                {progress?.course_title ?? course?.course_title ?? 'Certification'}
               </h1>
               {course?.course_version && <p className="text-xs text-gray-600 mb-1">Course version {course.course_version}</p>}
               <p className="text-sm text-gray-500 mb-2">
@@ -397,7 +400,7 @@ export default function Certification() {
               </p>
               <CourseUpdateNotice available={course?.optional_update_available} className="mb-2 text-sm text-gray-700" compareHint="Use “Compare course versions” on this page when you are ready." />
               {/* The VWA credential blurb belongs to the legacy course only. */}
-              {!course?.credential_scope && <div
+              {!progress?.program_id && !course?.credential_scope && <div
                 className="flex items-center gap-2 px-3 py-2 mb-4 border border-yellow-200 bg-yellow-50/60"
                 style={{ borderRadius: 'var(--ui-radius, 12px)' }}
               >

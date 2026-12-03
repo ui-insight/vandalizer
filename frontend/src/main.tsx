@@ -5,6 +5,8 @@ import { initSentry } from './lib/sentry'
 // has no third-party font request at runtime — offline installs must not block
 // on fonts.googleapis.com.
 import '@fontsource-variable/public-sans'
+// Register selection animations before the workspace tutorials mount.
+import 'd3-transition'
 import './index.css'
 import App from './App.tsx'
 

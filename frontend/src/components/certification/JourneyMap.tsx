@@ -28,14 +28,15 @@ export function JourneyMap({
   starBonusXp?: number
   maximumStars?: number
 }) {
+  const groups = progress?.program_id ? [{ name: progress.program_id, moduleIds: modules.map(module => module.id), theme: '', narrative: '' }] : tiers
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Duration claims require learner evidence; explain resume instead. */}
-      <p className="text-xs text-gray-500 flex items-center gap-1.5 -mb-4">
+      <p className="text-xs leading-relaxed text-gray-600">
         {modules.length} modules. Work at your own pace.
         {progress?.enrollment_id ? ' Use Save this place in a lesson to resume on any device.' : ' Your reading place is saved in this browser.'}
       </p>
-      {tiers.map((tier, tierIdx) => {
+      {groups.map((tier, tierIdx) => {
         const tierModules = tier.moduleIds
           .map(id => modules.find(m => m.id === id)!)
           .filter(Boolean)
@@ -49,7 +50,7 @@ export function JourneyMap({
         return (
           <div key={tier.name}>
             {/* Tier header */}
-            <div
+            {!progress?.program_id && <div
               className={cn(
                 'flex items-center gap-3 p-4 mb-3 border-2',
                 tierComplete ? 'border-green-200 bg-green-50/50' : 'border-gray-200 bg-white',
@@ -94,14 +95,12 @@ export function JourneyMap({
                   {completedInTier}/{tierModules.length}
                 </div>
               </div>
-            </div>
+            </div>}
 
             {/* Module cards with connecting line */}
             <div className="relative pl-6">
               {/* Vertical connecting line */}
-              <div className="absolute left-[19px] top-0 bottom-0 w-0.5 bg-gray-200" />
-
-              <div className="space-y-3">
+              <div className="space-y-5">
                 {tierModules.map((module) => {
                   const modProgress = progress?.modules[module.id]
                   const locked = isModuleLocked(module.id)
@@ -116,6 +115,7 @@ export function JourneyMap({
 
                   return (
                     <div key={module.id} className="relative flex items-start gap-3">
+                      {module !== tierModules[tierModules.length - 1] && <div aria-hidden="true" className="absolute -left-[19px] top-6 -bottom-11 w-0.5 bg-gray-200" />}
                       {/* Node dot on the line */}
                       <div
                         className={cn(
@@ -125,7 +125,7 @@ export function JourneyMap({
                         style={!completed && !locked ? { borderColor: 'var(--highlight-on-light, #806600)' } : undefined}
                       />
 
-                      <div className="flex-1">
+                      <div className="min-w-0 flex-1">
                         <ModuleCard
                           module={module}
                           completed={completed}

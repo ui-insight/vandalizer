@@ -97,15 +97,27 @@ class CompletionNoticeRepository:
         credential = await CredentialRepository().for_enrollment(user_id, enrollment_id)
         if credential is None:
             raise EnrollmentConflict('Preserve the earned credential before announcing completion')
-        record = notice_record(credential)
+        return await self._persist(notice_record(credential))
+
+    async def prepare_unversioned(self, user_id: str, title: str, program_id: str | None) -> dict:
+        credential_id = uuid5(NAMESPACE_URL, f'vandalizer:unversioned-certification:{user_id}:{program_id or "original"}').hex
+        subject = f'You earned {title}' if program_id else "You're a Certified Vandal Workflow Architect"
+        return await self._persist({
+            'schema_version': 1, 'credential_id': credential_id, 'user_id': user_id, 'enrollment_id': None,
+            'program_id': program_id, 'course_title': title, 'title': subject,
+            'body': 'Your course requirements are complete. Open Certification to view your earned certificate.',
+            'link': '/certification',
+        })
+
+    async def _persist(self, record: dict) -> dict:
         payload, digest = encode(record)
-        seed = CertificationCompletionNotice(uuid=credential.credential_id, user_id=user_id,
-            enrollment_id=enrollment_id, record_json=payload, record_sha256=digest).model_dump(mode='python', exclude={'id'})
+        seed = CertificationCompletionNotice(uuid=record['credential_id'], user_id=record['user_id'],
+            enrollment_id=record['enrollment_id'], record_json=payload, record_sha256=digest).model_dump(mode='python', exclude={'id'})
         try:
             await self.records.insert_one(seed)
         except DuplicateKeyError:
             pass
-        saved: dict | None = await self.records.find_one({'uuid': credential.credential_id, 'user_id': user_id})
+        saved: dict | None = await self.records.find_one({'uuid': record['credential_id'], 'user_id': record['user_id']})
         if saved is None or self.decode(saved) != record:
             raise CourseCatalogError('Completion notice differs from the original issued credential')
         return saved
@@ -145,7 +157,17 @@ class CompletionNoticeRepository:
         if (user.email_preferences or {}).get('announcements') is False:
             await self.records.update_one(query, {'$set': {'email_state': 'skipped'}})
             return False
-        subject, html = render_email(record, settings.frontend_url)
+        if record['enrollment_id'] is None:
+            from app.services.email_service import certification_complete_email
+            program = record['program_id']
+            sent_at = user.certification_program_emails.get(program) if program else user.certification_complete_sent_at
+            if sent_at is not None:
+                await self.records.update_one(query, {'$set': {'email_state': 'sent'}})
+                return False
+            subject, html = certification_complete_email(user.name or user.user_id, settings.frontend_url,
+                                                        program_title=record['course_title'] if program else None)
+        else:
+            subject, html = render_email(record, settings.frontend_url)
         claimed = await self.records.update_one(query, {'$set': {'email_state': 'sending'}})
         if claimed.modified_count != 1:
             return False
@@ -154,8 +176,12 @@ class CompletionNoticeRepository:
             success = await send_email(user.email, subject, html, settings, email_type='certification_complete')
             if success:
                 from app.models.user import User
-                await User.get_motor_collection().update_one({'user_id': user.user_id},
-                    {'$set': {'last_marketing_email_at': datetime.datetime.now(datetime.timezone.utc)}})
+                now = datetime.datetime.now(datetime.timezone.utc)
+                fields = {'last_marketing_email_at': now}
+                if record['enrollment_id'] is None:
+                    key = f"certification_program_emails.{record['program_id']}" if record['program_id'] else 'certification_complete_sent_at'
+                    fields[key] = now
+                await User.get_motor_collection().update_one({'user_id': user.user_id}, {'$set': fields})
             return success
         finally:
             # A failure or lost provider reply is ambiguous; do not dispatch a

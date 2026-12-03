@@ -105,6 +105,8 @@ class EnrollmentRepository:
                 pass  # Verify the winning record below, including its owner.
         elif await self.progress.find_one({'_id': ObjectId(enrollment.progress_id), 'user_id': user_id}) is None:
             raise EnrollmentConflict('Legacy progress is missing; earned history cannot be reconstructed automatically')
+        if enrollment.provenance == 'legacy_version_unknown':
+            await self._preserve_program_credentials(user_id, enrollment.progress_id)
         await self.read_progress(user_id, enrollment.uuid)
         # Detect an older worker creating progress between the initial lookup
         # and selection. Rollout must still replace all unversioned writers;
@@ -125,6 +127,33 @@ class EnrollmentRepository:
         if selected is None:
             raise EnrollmentConflict("The course selection disappeared during initialization; reload before continuing")
         return selected
+
+    async def _preserve_program_credentials(self, user_id: str, progress_id: str) -> None:
+        from app.services.certification_programs import earned_programs
+
+        identity = {'_id': PydanticObjectId(progress_id), 'user_id': user_id}
+        raw = await self.progress.find_one({**identity, 'enrollment_id': None, 'course_version': None})
+        if raw is None:
+            return
+        progress = CertificationProgress.model_validate(raw)
+        credentials = earned_programs(progress)
+        if credentials == progress.program_credentials:
+            return
+        # Capture historical module credit before the first versioned write can
+        # change its meaning. A stale legacy writer fails its snapshot compare.
+        fields = ('modules', 'program_credentials', '_legacy_progress_revision', '_certification_write_fence')
+        expected = {field: raw.get(field, {'$exists': False}) for field in fields}
+        snapshots = {key: record.model_dump() for key, record in credentials.items()}
+        result = await self.progress.update_one(
+            {**identity, 'enrollment_id': None, 'course_version': None, **expected},
+            {'$set': {'program_credentials': snapshots}},
+        )
+        if result.matched_count == 1:
+            return
+        current = await self.progress.find_one(identity, {'program_credentials': 1})
+        saved = current.get('program_credentials', {}) if current else {}
+        if any(saved.get(key) != snapshot for key, snapshot in snapshots.items()):
+            raise EnrollmentConflict('Program credit changed during course initialization. Refresh to continue.')
 
     async def read_progress(self, user_id: str, enrollment_id: str) -> CertificationProgress:
         enrollment = await self._enrollment(user_id, enrollment_id)
