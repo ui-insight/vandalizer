@@ -7,6 +7,8 @@ import { MODULES as LEGACY_MODULES } from '../components/certification/modules'
  * badge and /certification URL open the learning panel instead until the
  * chat course is reliable for every module.
  */
+export const CERTIFICATION_PROGRAM_CHANGE = 'certification-program-change'
+
 export const START_CERTIFICATION_MESSAGE = 'Start the Vandalizer certification course — show me where to begin.'
 export const CONTINUE_CERTIFICATION_MESSAGE = 'Continue my certification — show my progress and the next module.'
 export const REVIEW_CERTIFICATION_MESSAGE = 'Show my completed certification and what each module covered.'

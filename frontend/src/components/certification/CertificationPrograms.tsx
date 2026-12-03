@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import { downloadCertificate, selectCertificationProgram } from '../../api/certification'
 import type { CertificationProgramId, CertificationProgress, ModuleDefinition } from '../../types/certification'
 import { MODULES } from './modules'
+import { CERTIFICATION_PROGRAM_CHANGE } from '../../lib/certificationChat'
 
 export function programModules(progress: CertificationProgress | null): ModuleDefinition[] {
   if (!progress?.program_id) return MODULES
@@ -23,6 +24,7 @@ export function CertificationPrograms({ progress, onSelect }: {
     setPending(true)
     try {
       await selectCertificationProgram(programId)
+      try { localStorage.setItem(CERTIFICATION_PROGRAM_CHANGE, `${programId}:${Date.now()}`) } catch { /* The current window still refreshes. */ }
       await onSelect()
     } catch {
       setError('Could not switch programs. Refresh your progress and try again.')

@@ -67,7 +67,7 @@ export function CertificationsTab() {
 
   const handleExport = () => {
     downloadCSV('certifications.csv',
-      ['User', 'Email', 'Course', 'Version', 'Enrollment', 'Selected', 'State', 'Reconciliation', 'Level', 'Total XP', 'Modules Completed', 'Modules Total', 'Certified', 'Certified At', 'Last Activity', 'Unlocked', 'Study Order', 'Progression Policy'],
+      ['User', 'Email', 'Course', 'Version', 'Enrollment', 'Selected', 'State', 'Reconciliation', 'Level', 'Total XP', 'Modules Completed', 'Modules Total', 'Certified', 'Certified At', 'Earned Certificates', 'Last Activity', 'Unlocked', 'Study Order', 'Progression Policy'],
       filtered.map(p => [
         p.name || p.user_id, p.email,
         p.course_title ?? null, p.course_version ?? null, p.enrollment_id ?? null, p.is_active == null ? '' : p.is_active ? 'yes' : 'no', p.enrollment_state ?? null, p.reconciliation_error ?? null,
@@ -75,6 +75,7 @@ export function CertificationsTab() {
         p.modules_completed, p.modules_total,
         p.certified ? 'yes' : 'no',
         p.certified_at,
+        p.earned_certificates?.join(", ") ?? null,
         p.last_activity_date,
         p.learning_order === 'any_order' ? 'not applicable' : p.unlocked ? 'yes' : 'no',
         p.learning_order ?? null, p.progression_policy_id ?? null,
@@ -111,7 +112,7 @@ export function CertificationsTab() {
         </button>
         <ExportButton onClick={handleExport} disabled={loading || !!error || !data} />
         <FullExportButton scope={query} filename="certifications-all-matching.csv" disabled={loading || !!error}
-          headers={['User', 'Email', 'Course', 'Version', 'Enrollment', 'Selected', 'State', 'Reconciliation', 'Level', 'Total XP', 'Modules Completed', 'Modules Total', 'Certified', 'Certified At', 'Last Activity', 'Unlocked', 'Study Order', 'Progression Policy']} fetchPage={offset => getCertificationProgressList(pageSize, offset, query)}
+          headers={['User', 'Email', 'Course', 'Version', 'Enrollment', 'Selected', 'State', 'Reconciliation', 'Level', 'Total XP', 'Modules Completed', 'Modules Total', 'Certified', 'Certified At', 'Earned Certificates', 'Last Activity', 'Unlocked', 'Study Order', 'Progression Policy']} fetchPage={offset => getCertificationProgressList(pageSize, offset, query)}
           getKey={item => item.progress_id || `${item.user_id}:${item.enrollment_id || ''}`}
           row={p => [
         p.name || p.user_id, p.email,
@@ -120,6 +121,7 @@ export function CertificationsTab() {
         p.modules_completed, p.modules_total,
         p.certified ? 'yes' : 'no',
         p.certified_at,
+        p.earned_certificates?.join(", ") ?? null,
         p.last_activity_date,
         p.learning_order === 'any_order' ? 'not applicable' : p.unlocked ? 'yes' : 'no',
         p.learning_order ?? null, p.progression_policy_id ?? null,]} metadata={{ Search: query, Timezone: 'UTC' }} />
@@ -207,6 +209,9 @@ export function CertificationsTab() {
                       ) : (
                         <span style={{ color: '#59616b', fontSize: 13 }}>—</span>
                       )}
+                      {!!p.earned_certificates?.length && <ul className="mt-1 space-y-0.5 text-xs text-gray-700" aria-label="Earned certificates">
+                        {p.earned_certificates.map(title => <li key={title}>{title}</li>)}
+                      </ul>}
                     </td>
                     <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap', fontSize: 13, color: '#6b7280' }}>
                       {p.last_activity_date || formatDate(p.updated_at)}

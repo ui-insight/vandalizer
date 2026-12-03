@@ -11,8 +11,8 @@ from app.services.certification_versions.core_work_sample import SampleIncomplet
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.user import User
-from app.models.certification import CertificationProgramId
-from app.services.certification_programs import PROGRAMS
+from app.models.certification import CertificationProgramId, ProgramCredential
+from app.services.certification_programs import program_credentials_for_user
 from app.services.certification_versions.writes import save_progress
 from app.routers.certification_connected import router as connected_router
 from app.routers.certification_advanced import router as advanced_router
@@ -149,21 +149,39 @@ def _credential_response(record: CredentialRecord) -> Response:
     })
 
 
+def _program_credential_response(user: User, credential_id: str, program_id: CertificationProgramId, credential: ProgramCredential) -> Response:
+    pdf = render_certificate_pdf(
+        name=user.name or user.email or user.user_id, level=credential.level,
+        certified_at=datetime.datetime.fromisoformat(credential.certified_at) if credential.certified_at else None,
+        credential_id=credential_id, credential_title=credential.course_title, module_count=credential.module_count,
+    )
+    return Response(content=pdf, media_type='application/pdf', headers={
+        'Content-Disposition': content_disposition(f'vandalizer-{program_id}-certificate.pdf'),
+    })
+
+
 @router.get('/credentials', response_model=None)
 async def list_credentials(user: User = Depends(get_current_user)) -> dict:
-    """Read preserved credentials without consulting today's course or progress."""
+    """List earned certificates independently of the learner's selected course."""
     try:
         records = await CredentialRepository().list(user.user_id)
     except CourseCatalogError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return {'credentials': [{
+    credentials = [{
         'credential_id': record.credential_id, 'enrollment_id': record.enrollment_id,
         'learner_name': record.learner_name, 'course_title': record.course_title,
         'course_version': record.course_version, 'certified_at': record.certified_at,
         'provenance': record.provenance,
         **({'credential_scope': record.credential_scope.model_dump(mode='json')}
            if isinstance(record, CompetencyCredentialSnapshot) else {}),
-    } for record in records]}
+    } for record in records]
+    for credential_id, (program_id, credential) in (await program_credentials_for_user(user.user_id)).items():
+        credentials.append({
+            'credential_id': credential_id, 'enrollment_id': None, 'program_id': program_id,
+            'learner_name': user.name or user.email or user.user_id, 'course_title': credential.course_title,
+            'course_version': None, 'certified_at': credential.certified_at, 'provenance': 'unversioned_program_completion',
+        })
+    return {'credentials': credentials}
 
 
 @router.get('/credentials/{credential_id}/certificate', response_model=None)
@@ -172,9 +190,12 @@ async def download_preserved_certificate(credential_id: str, user: User = Depend
         record = await CredentialRepository().get(user.user_id, credential_id)
     except CourseCatalogError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if record is None:
+    if record is not None:
+        return _credential_response(record)
+    program = (await program_credentials_for_user(user.user_id)).get(credential_id)
+    if program is None:
         raise HTTPException(status_code=404, detail='This credential is unavailable')
-    return _credential_response(record)
+    return _program_credential_response(user, credential_id, *program)
 
 
 @router.put('/position', response_model=None)
@@ -227,32 +248,31 @@ async def get_course(user: User = Depends(get_current_user), enrollment_id: str 
 
 
 @router.get("/certificate", response_model=None)
-@course_operation(http=True)
 async def download_certificate(user: User = Depends(get_current_user), enrollment_id: str | None = None, program_id: CertificationProgramId | None = None) -> Response:
-    """Return the caller's certificate as a printable PDF, once certified."""
+    """Return the caller's named program or enrolled-course certificate."""
+    if program_id is not None:
+        if enrollment_id is not None:
+            raise HTTPException(status_code=409, detail='Choose a program certificate or an enrollment certificate')
+        credentials = await program_credentials_for_user(user.user_id)
+        matches = [(key, record) for key, (kind, record) in credentials.items() if kind == program_id]
+        if not matches:
+            raise HTTPException(status_code=404, detail='Complete the program to download its certificate')
+        if len(matches) != 1:
+            raise HTTPException(status_code=409, detail='Program certificate history needs reconciliation')
+        credential_id, credential = matches[0]
+        return _program_credential_response(user, credential_id, program_id, credential)
+    return await _download_course_certificate(user, enrollment_id)
+
+
+@course_operation(http=True)
+async def _download_course_certificate(user: User, enrollment_id: str | None = None) -> Response:
     prog = await svc.get_progress(user.user_id)
-    if program_id is not None and (current_operation() or prog.enrollment_id or prog.course_version):
-        raise HTTPException(status_code=409, detail='This certificate belongs to a different curriculum')
     if current_operation():
         record = await CredentialRepository().for_enrollment(user.user_id, prog.enrollment_id)
         if record is not None:
             return _credential_response(record)
         if prog.certified:
             raise HTTPException(status_code=409, detail='The original credential needs history reconciliation before download')
-    elif program_id:
-        program = PROGRAMS[program_id]
-        earned = program.progress(prog)
-        if not earned['certified']:
-            raise HTTPException(status_code=404, detail=f'Complete {program.title} to download its certificate')
-        pdf = render_certificate_pdf(
-            name=user.name or user.email or user.user_id, level=earned['level'],
-            certified_at=datetime.datetime.fromisoformat(earned['certified_at']) if earned['certified_at'] else None,
-            credential_id=f'{str(prog.id).upper()}-{program.id.upper()}',
-            credential_title=program.title, module_count=len(program.module_ids),
-        )
-        return Response(content=pdf, media_type='application/pdf', headers={
-            'Content-Disposition': content_disposition(f'vandalizer-{program.id}-certificate.pdf'),
-        })
     if not prog.certified or not prog.certified_at:
         raise HTTPException(status_code=404, detail="Complete your selected course's requirements to earn a certificate")
     pdf = render_certificate_pdf(

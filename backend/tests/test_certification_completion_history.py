@@ -1,19 +1,18 @@
 """Completion retries preserve earned-credit history without changing the rubric."""
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.models.certification import CertificationProgress
 from app.services import certification_service as service
 
 
 @pytest.mark.parametrize('original_date', ['2025-04-02T12:00:00+00:00', None])
 async def test_star_upgrade_and_repeat_keep_original_completion_date(original_date):
-    progress = SimpleNamespace(
+    progress = CertificationProgress.model_construct(
         user_id='learner',
         modules={'foundations': {'completed': True, 'stars': 1, 'xp_earned': 125, 'attempts': 1, 'completed_at': original_date}},
         total_xp=125, level='apprentice', certified=False, last_activity_date=None,
-        save=AsyncMock(),
     )
     with patch.object(service, 'save_progress', AsyncMock()), patch.object(service, 'get_progress', AsyncMock(return_value=progress)), patch.object(
         service, 'validate_module', AsyncMock(return_value={'passed': True, 'stars': 3, 'checks': []})
@@ -29,9 +28,9 @@ async def test_star_upgrade_and_repeat_keep_original_completion_date(original_da
 
 async def test_reflection_save_preserves_module_completion_and_dates_its_own_answers():
     earned = '2025-04-02T12:00:00+00:00'
-    progress = SimpleNamespace(
+    progress = CertificationProgress.model_construct(
         modules={'ai_literacy': {'completed': True, 'completed_at': earned}},
-        last_activity_date=None, save=AsyncMock(),
+        user_id="learner", last_activity_date=None,
     )
     with patch.object(service, 'save_progress', AsyncMock()), patch.object(service, 'get_progress', AsyncMock(return_value=progress)):
         result = await service.store_assessment('learner', 'ai_literacy', {'experience': 'Some experience'})

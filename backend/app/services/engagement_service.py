@@ -12,8 +12,6 @@ from app.services.certification_versions.catalog import CourseCatalogError
 from app.services.certification_versions.enrollments import EnrollmentConflict
 from app.models.user import User
 from app.services.certification_service import MODULE_TITLES
-from app.models.certification import CertificationProgramId
-from app.services.certification_programs import PROGRAMS
 from app.services.email_service import (
     send_email,
     onboarding_drip_email,
@@ -469,13 +467,12 @@ async def backfill_agentic_chat_drip(
 
 
 async def send_certification_complete_email_for(
-    user: User, settings: Settings | None = None, *, program_id: CertificationProgramId | None = None,
+    user: User, settings: Settings | None = None,
 ) -> bool:
-    """Send a certification-complete celebration email. Track delivery separately for each program."""
+    """Send the original course completion email once for this learner."""
     if not user.email:
         return False
-    sent_at = user.certification_program_emails.get(program_id) if program_id else user.certification_complete_sent_at
-    if sent_at is not None:
+    if user.certification_complete_sent_at is not None:
         return False
 
     if settings is None:
@@ -486,7 +483,6 @@ async def send_certification_complete_email_for(
         return False
 
     subject, html = certification_complete_email(
-        program_title=PROGRAMS[program_id].title if program_id else None,
         name=user.name or user.user_id,
         frontend_url=settings.frontend_url,
     )
@@ -495,12 +491,9 @@ async def send_certification_complete_email_for(
     )
     if success:
         now = datetime.datetime.now(datetime.timezone.utc)
-        if program_id:
-            await user.set({f'certification_program_emails.{program_id}': now, 'last_marketing_email_at': now})
-        else:
-            user.certification_complete_sent_at = now
-            user.last_marketing_email_at = now
-            await user.save()
+        user.certification_complete_sent_at = now
+        user.last_marketing_email_at = now
+        await user.save()
     return success
 
 

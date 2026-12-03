@@ -376,3 +376,23 @@ it('switches from Essentials to the independent Architect curriculum and certifi
   select.mockRestore()
   download.mockRestore()
 })
+
+it('allows certificate downloads when the current course cannot load', async () => {
+  panelState.progress = null
+  const api = await import('../../api/certification')
+  const credentials = vi.spyOn(api, 'getCredentials').mockResolvedValue({
+    credentials: [{
+      credential_id: 'saved-essentials', enrollment_id: null, program_id: 'essentials',
+      learner_name: 'Alice', course_title: 'Vandalizer Essentials', course_version: null,
+      certified_at: '2026-01-01', provenance: 'unversioned_program_completion',
+    }],
+  })
+  const download = vi.spyOn(api, 'downloadPreservedCertificate').mockResolvedValue()
+  render(<CertificationPanel />)
+  expect(screen.getByText(/Certification is unavailable/)).toBeInTheDocument()
+  const button = await screen.findByRole('button', { name: 'Download certificate for Vandalizer Essentials' })
+  await act(async () => fireEvent.click(button))
+  expect(download).toHaveBeenCalledWith('saved-essentials')
+  credentials.mockRestore()
+  download.mockRestore()
+})

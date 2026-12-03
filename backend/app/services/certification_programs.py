@@ -2,7 +2,7 @@
 import datetime
 from dataclasses import dataclass
 
-from app.models.certification import CertificationProgramId, CertificationProgress
+from app.models.certification import CertificationProgramId, CertificationProgress, ProgramCredential
 from app.services.certification_versions.rubrics import legacy_20261002 as rubric
 
 
@@ -65,3 +65,31 @@ PROGRAMS: dict[CertificationProgramId, CertificationProgram] = {
 
 def program_for_module(module_id: str) -> CertificationProgram:
     return next(program for program in PROGRAMS.values() if module_id in program.module_ids)
+
+def program_credential_id(progress_id: str, program_id: CertificationProgramId) -> str:
+    return f'{progress_id.upper()}-{program_id.upper()}'
+
+
+def earned_programs(progress: CertificationProgress) -> dict[CertificationProgramId, ProgramCredential]:
+    saved = dict(progress.program_credentials)
+    if progress.enrollment_id or progress.course_version:
+        return saved
+    for program_id, program in PROGRAMS.items():
+        if program_id in saved:
+            continue
+        summary = program.progress(progress)
+        if summary['certified']:
+            saved[program_id] = ProgramCredential(
+                course_title=program.title, module_count=len(program.module_ids), level=summary['level'],
+                certified_at=summary['certified_at'],
+            )
+    return saved
+
+
+async def program_credentials_for_user(user_id: str) -> dict[str, tuple[CertificationProgramId, ProgramCredential]]:
+    rows = await CertificationProgress.find(CertificationProgress.user_id == user_id).to_list()
+    result = {}
+    for row in rows:
+        for program_id, credential in earned_programs(row).items():
+            result[program_credential_id(str(row.id), program_id)] = (program_id, credential)
+    return result

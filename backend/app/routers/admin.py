@@ -5,7 +5,7 @@ import logging
 import math
 import re
 import uuid
-from typing import Literal, Optional, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, Optional, TypedDict, TypeVar
 
 from beanie import Document
 
@@ -19,7 +19,6 @@ from app.schemas.admin_config import validate_extraction_config, validate_qualit
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.activity import ActivityEvent
-from app.models.certification import CertificationProgress
 from app.models.audit_log import AdminAuditLog
 from app.models.system_config import SystemConfig, ensure_stable_ids
 from app.services import audit_service, ocr_client
@@ -35,6 +34,9 @@ from app.utils import url_validation
 from app.models.team import Team, TeamMembership
 from app.models.user import User
 from app.models.document import SmartDocument
+
+if TYPE_CHECKING:
+    from app.models.certification import CertificationProgress
 
 logger = logging.getLogger(__name__)
 
@@ -3847,12 +3849,13 @@ class CertificationProgressItem(BaseModel):
     modules_total: int
     certified: bool
     certified_at: Optional[datetime.datetime] = None
+    earned_certificates: list[str] = Field(default_factory=list)
     last_activity_date: Optional[str] = None
     unlocked: bool = False
     updated_at: Optional[datetime.datetime] = None
 
 
-def _certification_summary_fields(progress: CertificationProgress, metadata: dict) -> dict:
+def _certification_summary_fields(progress: "CertificationProgress", metadata: dict) -> dict:
     return {'level': progress.level, 'total_xp': progress.total_xp,
             'certified': progress.certified, 'certified_at': progress.certified_at, **metadata}
 
@@ -3878,6 +3881,7 @@ async def list_certification_progress(
     """List all users who have started the certification program with progress summary."""
     await _require_admin(user)
 
+    from app.models.certification import CertificationProgress
     from app.services.certification_versions.readers import support_metadata_many
 
     progresses = await CertificationProgress.find().to_list()
@@ -3912,7 +3916,7 @@ async def list_certification_progress(
     if q.strip():
         needle = q.strip().casefold()
         items = [item for item in items if any(needle in (text or "").casefold()
-                 for text in (item.name, item.email, item.user_id, item.course_title, item.course_version))]
+                 for text in (item.name, item.email, item.user_id, item.course_title, item.course_version, *item.earned_certificates))]
     items.sort(key=lambda i: (-i.modules_completed, -i.total_xp, i.user_id, i.progress_id or "", i.enrollment_id or ""))
     total = len(items)
     capped = offset + limit < total

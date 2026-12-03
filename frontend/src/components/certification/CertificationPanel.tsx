@@ -498,7 +498,10 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   const panelContent = !progress ? (
     <div className="p-4 text-gray-500 text-sm">
       <p role="status" aria-live="polite">{loading ? 'Loading certification progress...' : 'Certification is unavailable. Refresh your progress to try again.'}</p>
-      {!loading && <CourseHistory key={`course-history:${uid}`} />}
+      {!loading && <>
+        <CredentialHistory refreshKey={uid} />
+        <CourseHistory key={`course-history:${uid}`} />
+      </>}
     </div>
   ) : activeModuleDef ? (
     // Navigation and course metadata scroll with the lesson so enlarged text
@@ -604,7 +607,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
       <summary className="cursor-pointer text-sm font-medium text-gray-700">Course progress and credential</summary>
       {course && <CourseLearningPolicy course={course} />}
       <CourseHistory key={`course-history:${uid}`} />
-      {progress?.enrollment_id && <CredentialHistory refreshKey={`${progress.enrollment_id}:${progress.certified}`} />}
+      {(progress.enrollment_id || progress.programs?.some(program => program.certified)) && <CredentialHistory refreshKey={`${progress.enrollment_id ?? progress.program_id}:${progress.certified}`} />}
       {progress?.enrollment_id && <UpgradeComparison key={progress.enrollment_id} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} updateAvailable={course?.optional_update_available} />}
       {progress?.enrollment_id && <SavedCourseChoices key={`saved-choices:${progress.enrollment_id}`} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} />}
       {/* Compact hero */}

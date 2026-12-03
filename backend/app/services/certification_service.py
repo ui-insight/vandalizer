@@ -19,7 +19,7 @@ from app.models.search_set import SearchSet, SearchSetItem
 from app.models.folder import SmartFolder
 from app.models.document import SmartDocument
 from app.models.verification import VerificationRequest, VerificationStatus
-from app.services.certification_programs import LEGACY_MAXIMUM_STARS, LEGACY_STAR_BONUS_XP, PROGRAMS, program_for_module
+from app.services.certification_programs import LEGACY_MAXIMUM_STARS, LEGACY_STAR_BONUS_XP, PROGRAMS, earned_programs, program_for_module
 from app.services.certification_versions.runtime import course_operation, current_operation
 from app.services.certification_versions.writes import save_progress
 from app.services.certification_versions.catalog import CATALOG_ROOT as _CATALOG_ROOT
@@ -779,8 +779,7 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         legacy_progress = await get_progress(user_id)
         replay = await legacy_completions.previous(legacy_progress, module_id, request_id)
         if replay is not None:
-            if legacy_progress.certified and replay.get('certified') and not replay.get('program_id'):
-                await _fire_certification_complete_hooks(user_id)
+            await _announce_unversioned_awards(user_id, replay)
             return replay
         legacy_request = request_id
     if operation and operation.progress.pending_credential:
@@ -893,7 +892,7 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
 
     # This stored award belongs to a pinned enrollment or the original
     # curriculum. The two programs award on their individual module sets.
-    awards_full_course = operation is not None or prog.legacy_course_eligible
+    awards_full_course = operation is not None or prog.can_finish_original_course()
     newly_certified = awards_full_course and not prog.certified and all(
         prog.modules.get(mid, {}).get("completed", False) for mid in course_module_order()
     )
@@ -927,6 +926,11 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         summary = program.progress(prog)
         result.update({key: summary[key] for key in ('program_id', 'course_title', 'modules_total', 'certified', 'level', 'total_xp')})
         result['level_up'] = summary['level'] != _compute_level(summary['total_xp'] - xp_earned)
+        if summary['certified'] and not already_completed:
+            result['program_awarded'] = True
+        if newly_certified:
+            result['legacy_course_awarded'] = True
+        prog.program_credentials = earned_programs(prog)
     if attempt:
         result['attempt_id'] = attempt['uuid']
         if transferred:
@@ -949,11 +953,8 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
 
     if operation and prog.certified:
         await _fire_certification_complete_hooks(prog.user_id, enrollment_id=prog.enrollment_id)
-    elif newly_certified:
-        await _fire_certification_complete_hooks(prog.user_id)
-
-    if program and result['certified'] and not already_completed:
-        await _fire_certification_complete_hooks(user_id, program_id=program.id)
+    elif program:
+        await _announce_unversioned_awards(user_id, result)
     return result
 
 
@@ -1670,6 +1671,13 @@ _VALIDATORS = {
 }
 
 
+async def _announce_unversioned_awards(user_id: str, result: dict) -> None:
+    if result.get('legacy_course_awarded') or (not result.get('program_id') and result.get('certified')):
+        await _fire_certification_complete_hooks(user_id)
+    if result.get('program_awarded'):
+        await _fire_certification_complete_hooks(user_id, program_id=result['program_id'])
+
+
 async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str | None = None, program_id: CertificationProgramId | None = None) -> None:
     """Side-effects for newly certified users: email + in-app notification.
 
@@ -1677,44 +1685,25 @@ async def _fire_certification_complete_hooks(user_id: str, *, enrollment_id: str
     succeeds even if downstream notifications fail.
     """
     from app.models.user import User
-    from app.services.engagement_service import send_certification_complete_email_for
-    from app.services.notification_service import create_notification
+    from .certification_versions.completion_notices import CompletionNoticeRepository
 
-    if enrollment_id:
-        from app.config import Settings
-        from .certification_versions.completion_notices import CompletionNoticeRepository
-        notices = CompletionNoticeRepository()
-        try:
+    notices = CompletionNoticeRepository()
+    try:
+        if enrollment_id:
             original = await notices.prepare(user_id, enrollment_id)
-        except Exception:
-            log.exception('Failed to preserve completion notice for %s', user_id)
-            return
-        try:
-            await notices.notify(original)
-        except Exception:
-            log.exception('Failed to create credential completion notification for %s', user_id)
-        try:
-            user = await User.find_one(User.user_id == user_id)
-            if user:
-                await notices.email(original, user, Settings())
-        except Exception:
-            log.exception('Failed to send credential completion email for %s', user_id)
+        else:
+            title = PROGRAMS[program_id].title if program_id else 'Vandal Workflow Architect'
+            original = await notices.prepare_unversioned(user_id, title, program_id)
+    except Exception:
+        log.exception('Failed to preserve completion notice for %s', user_id)
         return
-
+    try:
+        await notices.notify(original)
+    except Exception:
+        log.exception('Failed to create credential completion notification for %s', user_id)
     try:
         user = await User.find_one(User.user_id == user_id)
         if user:
-            await send_certification_complete_email_for(user, program_id=program_id)
+            await notices.email(original, user, Settings())
     except Exception:
-        log.exception("Failed to send cert-complete email for %s", user_id)
-
-    try:
-        await create_notification(
-            user_id=user_id,
-            kind="certification_complete",
-            title=f"You earned {PROGRAMS[program_id].title}" if program_id else "You're a Certified Vandal Workflow Architect",
-            body="Your course requirements are complete. Open Certification to view your earned certificate and course history.",
-            link="/certification",
-        )
-    except Exception:
-        log.exception("Failed to create cert-complete notification for %s", user_id)
+        log.exception('Failed to send credential completion email for %s', user_id)

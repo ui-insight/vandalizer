@@ -156,7 +156,8 @@ export function submitAssessment(moduleId: string, answers: Record<string, strin
 export interface PreservedCredential {
   credential_scope?: import('../types/certification').CredentialScope
   credential_id: string
-  enrollment_id: string
+  enrollment_id: string | null
+  program_id?: CertificationProgramId
   learner_name: string
   course_title: string
   course_version: string | null
