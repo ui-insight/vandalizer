@@ -22,6 +22,7 @@ from app.tasks import extraction_tasks  # noqa: F401  — tasks.extraction.*
 from app.tasks import knowledge_base_tasks  # noqa: F401  — tasks.documents.*
 from app.tasks import activity_tasks  # noqa: F401  — tasks.activity.*
 from app.tasks import workflow_tasks  # noqa: F401  — tasks.workflow_next.*
+from app.tasks import sourcing_tasks  # noqa: F401  — tasks.workflow_next.trace_*
 from app.tasks import workflow_optimization_tasks  # noqa: F401  — tasks.workflow.optimize
 from app.tasks import quality_tasks  # noqa: F401  — tasks.workflow_next.quality_*
 from app.tasks import kb_validation_tasks  # noqa: F401  — tasks.kb.*
@@ -35,6 +36,8 @@ from app.tasks import engagement_tasks  # noqa: F401  — tasks.engagement.*
 from app.tasks import retention_tasks  # noqa: F401  — tasks.retention.*
 from app.tasks import project_tasks  # noqa: F401  — tasks.project.*
 from app.tasks import telemetry_tasks  # noqa: F401  — tasks.telemetry.send_heartbeat
+from app.tasks import obligation_tasks  # noqa: F401  — tasks.obligations.*
+from app.tasks import award_snapshot_tasks  # noqa: F401  — tasks.extraction.build_award_snapshot
 
 # Initialize Sentry in the worker process. Celery workers never import
 # app.main, so without this call task crashes are never reported. Task imports

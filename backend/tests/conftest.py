@@ -81,6 +81,15 @@ def _celery_in_memory():
     celery.conf.broker_url = "memory://"
 
 
+@pytest.fixture(autouse=True)
+def _vector_ranking_by_default(monkeypatch):
+    """Precise KB retrieval (services/kb_retrieval.py) builds an index over a
+    store's chunks and fetches a cross-encoder on first use. Unit tests run
+    the vector ranking they were written against, and never reach for the
+    model; tests of precise retrieval turn it on and inject a scorer."""
+    monkeypatch.setenv("KB_PRECISE_RETRIEVAL", "false")
+
+
 @pytest.fixture
 async def client():
     with patch("app.main.init_db", new_callable=AsyncMock):
@@ -91,6 +100,23 @@ async def client():
             base_url="http://test",
         ) as ac:
             yield ac
+
+
+@pytest.fixture(params=['current', 'preserved'])
+def certification_rubric(request, monkeypatch):
+    """Run the same behavioral regressions against both supported implementations."""
+    if request.param == 'current':
+        yield
+        return
+    from app.services.certification_versions.catalog import CourseCatalog
+    from app.services.certification_versions import grading
+    package = CourseCatalog().load('legacy-2026-10-02.1', preview=True)
+    monkeypatch.setattr(request.module, 'cs', grading.load_rubric(package))
+    token = grading._package.set(package)
+    try:
+        yield
+    finally:
+        grading._package.reset(token)
 
 
 @pytest.fixture(autouse=True)

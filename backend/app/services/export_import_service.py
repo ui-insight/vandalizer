@@ -6,10 +6,11 @@ import datetime
 import uuid as uuid_mod
 from typing import TYPE_CHECKING
 
-from beanie import PydanticObjectId
+from beanie import Document, PydanticObjectId
 
 if TYPE_CHECKING:
     from app.models.knowledge import KnowledgeBase
+    from app.models.user import User
 
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.library import LibraryItemKind
@@ -18,6 +19,12 @@ from app.models.workflow import Workflow, WorkflowStep, WorkflowStepTask
 from app.services import name_conflicts, search_set_service, verification_service, workflow_service
 
 SCHEMA_VERSION = 2
+
+
+def _persisted_id(document: Document) -> PydanticObjectId:
+    if document.id is None:
+        raise ValueError("The imported object has no saved database identity")
+    return document.id
 
 
 # ---------------------------------------------------------------------------
@@ -152,11 +159,115 @@ def plain_extraction_export(data: object, title: str | None = None) -> dict | No
 # ---------------------------------------------------------------------------
 
 
-async def _resolve_task_references(task_data: dict, task_name: str) -> dict:
+async def _embed_knowledge_base(kb_uuid: str, user: "User | None" = None) -> dict | None:
+    """Portable description of a knowledge base a task references.
+
+    Carries the catalog ``seed_id`` when the base came from the verified
+    catalog, so the importer can bind the task to the same catalog base on
+    the target install instead of asking the operator to pick it by hand.
+    A base the exporter cannot open is described as "Unknown" and nothing
+    more: the block is kept, since importing relies on it to clear the id
+    and ask for a local knowledge base.
+    """
+    from app.models.knowledge import KnowledgeBase
+    from app.services import access_control
+
+    kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == kb_uuid)
+    if not kb:
+        return None
+    readable = user is not None and await access_control.get_authorized_knowledge_base(
+        kb_uuid, user, allow_admin=True,
+    )
+    if not readable:
+        return {"title": "Unknown", "description": None}
+    embedded: dict = {"title": kb.title, "description": kb.description}
+    resource_config = getattr(kb, "resource_config", None)
+    seed_id = resource_config.get("seed_id") if isinstance(resource_config, dict) else None
+    if isinstance(seed_id, str) and seed_id:
+        embedded["seed_id"] = seed_id
+    return embedded
+
+
+async def _rebind_knowledge_base(
+    embedded: dict, user_id: str, team_id: str | None,
+) -> str | None:
+    """The uuid of a local knowledge base matching an exported one, or None.
+
+    Exact matches only — the same catalog seed first, then the exact title —
+    and only among bases the importing user can see, so a workflow never
+    silently binds to a stranger's base or a look-alike. A lookup failure
+    counts as no match: the task is then left unbound with the note the
+    editor shows, which is what happened before rebinding existed.
+    """
+    from app.models.knowledge import KnowledgeBase
+    from app.services.knowledge_service import build_kb_list_query
+
+    visible = build_kb_list_query(user_id, team_id, None, None) or {}
+    conditions: list[dict] = []
+    # The stand-in for a base the exporter could not open names nothing to
+    # match on.
+    if embedded.get("title") == "Unknown" and not embedded.get("description") and not embedded.get("seed_id"):
+        return None
+    seed_id = embedded.get("seed_id")
+    if isinstance(seed_id, str) and seed_id:
+        conditions.append({"resource_config.seed_id": seed_id})
+    title = embedded.get("title")
+    if isinstance(title, str) and title.strip():
+        conditions.append({"title": title})
+    for condition in conditions:
+        try:
+            kb = await KnowledgeBase.find_one({"$and": [visible, condition]})
+        except Exception:  # noqa: BLE001
+            return None
+        uuid = getattr(kb, "uuid", None) if kb else None
+        if isinstance(uuid, str) and uuid:
+            return uuid
+    return None
+
+
+async def _rebind_many(
+    embedded_list: list, user_id: str, team_id: str | None,
+) -> tuple[list[str], list[str]]:
+    """``(bound_uuids, unbound_titles)`` for a list of embedded bases."""
+    bound: list[str] = []
+    unbound: list[str] = []
+    for embedded in embedded_list:
+        if not isinstance(embedded, dict):
+            continue
+        uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
+        if uuid and uuid not in bound:
+            bound.append(uuid)
+        elif not uuid:
+            unbound.append(embedded.get("title") or "Unknown")
+    return bound, unbound
+
+
+def _add_import_note(data: dict, note: str) -> None:
+    """Add to a task's import note rather than replace it: a grounded task
+    can lose both its knowledge bases and a selected document."""
+    prev = data.get("_import_note")
+    data["_import_note"] = f"{prev} {note}" if isinstance(prev, str) and prev else note
+
+
+def _unbound_note(titles: list[str], *, what: str) -> str:
+    quoted = ", ".join(f"\"{t}\"" for t in titles)
+    plural = "s" if len(titles) != 1 else ""
+    return (
+        f"Originally referenced knowledge base{plural} {quoted} {what}. "
+        f"No matching knowledge base was found here — please select a local "
+        f"knowledge base{plural} for this step."
+    )
+
+
+async def _resolve_task_references(task_data: dict, task_name: str, user: "User | None" = None) -> dict:
     """Resolve external object references in a task and embed their data inline.
 
     This makes the export self-contained so it can be imported on a different
     system that doesn't share the same database.
+
+    *user* is who is exporting. A knowledge base's or document's title goes
+    into the file only if they can open it themselves: being able to view a
+    workflow doesn't entitle someone to the names of everything it points at.
     """
     data = dict(task_data)
 
@@ -186,20 +297,47 @@ async def _resolve_task_references(task_data: dict, task_name: str) -> dict:
                         "title": it.title,
                         "is_optional": it.is_optional,
                         "enum_values": it.enum_values,
+                        "description": it.description,
                     }
                     for it in items
                 ],
             }
 
-    # --- KnowledgeBaseQuery tasks: embed KB metadata ---
-    if task_name == "KnowledgeBaseQuery" and data.get("kb_uuid"):
-        from app.models.knowledge import KnowledgeBase
-        kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == data["kb_uuid"])
-        if kb:
-            data["_embedded_knowledge_base"] = {
-                "title": kb.title,
-                "description": kb.description,
-            }
+    # --- KnowledgeBaseQuery tasks: embed KB metadata. A step saved with a
+    # list mirrors its first base into kb_uuid for older readers; the list
+    # is the whole truth, so only a single-base step embeds kb_uuid. ---
+    kb_list = data.get("knowledge_bases") if task_name == "KnowledgeBaseQuery" else None
+    if isinstance(kb_list, list) and any(kb_list):
+        embedded_list = [
+            e for e in [await _embed_knowledge_base(u, user) for u in kb_list if u]
+            if e
+        ]
+        if embedded_list:
+            data["_embedded_knowledge_bases"] = embedded_list
+    elif task_name == "KnowledgeBaseQuery" and data.get("kb_uuid"):
+        embedded = await _embed_knowledge_base(data["kb_uuid"], user)
+        if embedded:
+            data["_embedded_knowledge_base"] = embedded
+
+    # --- Grounded tasks: embed every knowledge base they read, with the
+    # queries that base is searched with, so import can rebind each one and
+    # keep its queries ---
+    grounding = data.get("kb_grounding")
+    if isinstance(grounding, dict):
+        from app.services.kb_grounding import grounding_targets
+
+        grounding = dict(grounding)
+        embedded_list = []
+        for target in grounding_targets(grounding):
+            embedded = await _embed_knowledge_base(target.kb_uuid, user)
+            if embedded:
+                embedded_list.append({**embedded, "queries": list(target.queries)})
+        if embedded_list:
+            grounding["_embedded_knowledge_bases"] = embedded_list
+        # Pre-loaded run-time metadata never belongs in an export.
+        grounding.pop("_kb_meta", None)
+        data["kb_grounding"] = grounding
+    data.pop("_kb_meta", None)
 
     # --- Tasks with selected_document_uuid: embed document title ---
     if data.get("input_source") == "select_document" and data.get("selected_document_uuid"):
@@ -208,8 +346,13 @@ async def _resolve_task_references(task_data: dict, task_name: str) -> dict:
             SmartDocument.uuid == data["selected_document_uuid"]
         )
         if doc:
+            from app.services import access_control
+
+            readable = user is not None and await access_control.get_authorized_document(
+                data["selected_document_uuid"], user, allow_admin=True,
+            )
             data["_embedded_document_ref"] = {
-                "title": getattr(doc, "title", None) or getattr(doc, "filename", None) or "Unknown",
+                "title": (getattr(doc, "title", None) or getattr(doc, "filename", None) or "Unknown") if readable else "Unknown",
                 "uuid": data["selected_document_uuid"],
                 "_portable": False,
                 "_note": "This task references a specific document that must be re-selected after import.",
@@ -218,7 +361,7 @@ async def _resolve_task_references(task_data: dict, task_name: str) -> dict:
     return data
 
 
-async def export_workflow(workflow_id: str, user_email: str) -> dict:
+async def export_workflow(workflow_id: str, user_email: str, user: "User | None" = None) -> dict:
     wf_data = await workflow_service.get_workflow(workflow_id)
     if not wf_data:
         raise ValueError("Workflow not found")
@@ -231,7 +374,7 @@ async def export_workflow(workflow_id: str, user_email: str) -> dict:
     for step in wf_data.get("steps", []):
         tasks = []
         for t in step.get("tasks", []):
-            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"])
+            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user)
             tasks.append({"name": t["name"], "data": resolved_data})
 
             # Collect portability warnings for the user
@@ -276,6 +419,163 @@ async def export_workflow(workflow_id: str, user_email: str) -> dict:
     if portability_warnings:
         item["portability_warnings"] = portability_warnings
     return _envelope("workflow", user_email, [item])
+
+
+_IMPORT_CLEARED_NOTE = (
+    "This step referenced a {what} you don't have access to. Please select one of your own."
+)
+
+
+async def drop_unreadable_import_references(
+    item: dict, user: "User", *, keep_fixed_documents: dict | None = None,
+    keep_documents: "set[str] | None" = None, keep_knowledge_bases: "set[str] | None" = None,
+) -> dict:
+    """Clear, in place, what an import file points at that *user* can't open.
+
+    A file can name a fixed document, a step's document, a Form Filler
+    template or a knowledge base by id. Importing is a way of adding those to
+    a workflow, so each needs the same access as adding it in the editor, and
+    the import goes ahead without the ones the importer can't open:
+
+    * a step's document, template or knowledge base is cleared with a note on
+      the step, the way imports already treat references that don't travel;
+    * a fixed document that exists here but isn't the importer's to read is
+      left out. One that doesn't exist here (a file from another deployment)
+      is kept: the Input tab and the run already report it as missing, which
+      is more honest than quietly running on fewer documents.
+
+    The ``keep_*`` arguments are what the target workflow already uses when
+    importing into an existing one; those are left as they are.
+
+    Raises ``ValueError`` for a file whose settings aren't in the shape the
+    editor writes. Anything else could carry a reference past these checks
+    and still be read back as one when the workflow is saved or run.
+    """
+    from app.services import access_control
+    from app.services.fixed_document_access import fixed_document_uuids
+    from app.services.step_knowledge_access import KB_TASK_NAME
+
+    kept_fixed = set(fixed_document_uuids({**(keep_fixed_documents or {}), "trigger_type": None}))
+    kept_documents = keep_documents or set()
+    kept_kbs = keep_knowledge_bases or set()
+    readable: dict[str, bool] = {}
+
+    async def can_read(doc_uuid: str) -> bool:
+        if doc_uuid not in readable:
+            document = await access_control.get_authorized_document(doc_uuid, user, allow_admin=True)
+            readable[doc_uuid] = bool(document and not document.soft_deleted)
+        return readable[doc_uuid]
+
+    kb_readable: dict[str, bool] = {}
+
+    async def can_read_kb(kb_uuid: str) -> bool:
+        if kb_uuid in kept_kbs:
+            return True
+        if kb_uuid not in kb_readable:
+            kb_readable[kb_uuid] = bool(
+                await access_control.get_authorized_knowledge_base(kb_uuid, user, allow_admin=True)
+            )
+        return kb_readable[kb_uuid]
+
+    def _entry_uuid(entry: object) -> str:
+        if isinstance(entry, dict):
+            entry = entry.get("kb_uuid") or entry.get("uuid")
+        return entry.strip() if isinstance(entry, str) else ""
+
+    async def clear_knowledge_bases(holder: dict, data: dict) -> None:
+        """Drop the bases of a list (a lookup over several, or a grounded
+        task's) that the importer cannot open, as a single kb_uuid is."""
+        dropped = False
+        entries = holder.get("knowledge_bases")
+        if isinstance(entries, list):
+            kept = []
+            for entry in entries:
+                uuid = _entry_uuid(entry)
+                if uuid and not await can_read_kb(uuid):
+                    dropped = True
+                    continue
+                kept.append(entry)
+            holder["knowledge_bases"] = kept
+        legacy = holder.get("kb_uuid")
+        if holder is not data and isinstance(legacy, str) and legacy.strip() and not await can_read_kb(legacy.strip()):
+            holder["kb_uuid"] = ""
+            dropped = True
+        if dropped:
+            data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="knowledge base")
+
+    from app.models.document import SmartDocument
+
+    malformed = ValueError("This file isn't a valid workflow export: its settings are not in the expected format.")
+
+    config = item.get("input_config")
+    if config is not None and not isinstance(config, dict):
+        raise malformed
+    if isinstance(config, dict) and config.get("fixed_documents") is not None:
+        if not isinstance(config["fixed_documents"], list):
+            raise malformed
+        allowed = []
+        for entry in config["fixed_documents"]:
+            if not isinstance(entry, (dict, str)):
+                raise malformed
+            doc_uuid = (entry.get("uuid") if isinstance(entry, dict) else entry) or ""
+            if not isinstance(doc_uuid, str) or not doc_uuid:
+                continue
+            if doc_uuid in kept_fixed or await can_read(doc_uuid):
+                allowed.append(entry)
+            elif not await SmartDocument.find_one(
+                {"uuid": doc_uuid, "soft_deleted": {"$ne": True}},
+            ):
+                allowed.append(entry)  # not here at all: reported as missing
+        config["fixed_documents"] = allowed
+
+    async def clear_document(data: dict, key: str) -> None:
+        doc_uuid = data.get(key)
+        if isinstance(doc_uuid, str) and doc_uuid.strip() and doc_uuid not in kept_documents and not await can_read(doc_uuid.strip()):
+            data[key] = ""
+            data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="document")
+
+    steps = item.get("steps")
+    if steps is not None and not isinstance(steps, list):
+        raise malformed
+    for step in steps or []:
+        if not isinstance(step, dict):
+            raise malformed
+        if step.get("data") is not None and not isinstance(step["data"], dict):
+            raise malformed
+        if isinstance(step.get("data"), dict):
+            await clear_document(step["data"], "selected_document_uuid")
+        tasks = step.get("tasks")
+        if tasks is not None and not isinstance(tasks, list):
+            raise malformed
+        for task in tasks or []:
+            if not isinstance(task, dict):
+                raise malformed
+            data = task.get("data")
+            if data is None:
+                continue
+            # A list of pairs would be turned into a dict when saved.
+            if not isinstance(data, dict):
+                raise malformed
+            await clear_document(data, "selected_document_uuid")
+            await clear_document(data, "template_document_uuid")
+            kb_uuid = data.get("kb_uuid")
+            if (
+                task.get("name") == KB_TASK_NAME and isinstance(kb_uuid, str) and kb_uuid.strip()
+                # With the embedded block the import clears the id itself.
+                and not data.get("_embedded_knowledge_base") and kb_uuid.strip() not in kept_kbs
+                and not await access_control.get_authorized_knowledge_base(kb_uuid.strip(), user, allow_admin=True)
+            ):
+                data["kb_uuid"] = ""
+                data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="knowledge base")
+            # With the embedded blocks the import binds each list itself.
+            if task.get("name") == KB_TASK_NAME and not data.get("_embedded_knowledge_bases"):
+                await clear_knowledge_bases(data, data)
+            grounding = data.get("kb_grounding")
+            if grounding is not None and not isinstance(grounding, dict):
+                raise malformed
+            if isinstance(grounding, dict) and not grounding.get("_embedded_knowledge_bases"):
+                await clear_knowledge_bases(grounding, data)
+    return item
 
 
 async def _reconstruct_task_references(
@@ -325,31 +625,95 @@ async def _reconstruct_task_references(
                 user_id=user_id,
                 is_optional=field.get("is_optional", False),
                 enum_values=field.get("enum_values", []),
+            description=field.get("description"),
             )
             await new_item.insert()
 
         # Point the task at the newly created search set
         data["search_set_uuid"] = new_uuid
 
-    # --- KnowledgeBaseQuery: clear stale UUID, keep metadata for user ---
+    # --- KnowledgeBaseQuery: rebind to a local knowledge base, else clear ---
     if task_name == "KnowledgeBaseQuery" and data.get("_embedded_knowledge_base"):
-        # The original kb_uuid won't exist on the target system.
-        # Clear it so the workflow doesn't silently fail; the user will need
-        # to select a local knowledge base.
+        # The original kb_uuid won't exist on the target system. Bind to the
+        # same catalog base (or an exact-title match) the importer can see;
+        # otherwise clear it so the workflow doesn't silently query a base
+        # that isn't there, and leave a note naming what to pick.
         embedded_kb = data.pop("_embedded_knowledge_base")
+        rebound = await _rebind_knowledge_base(embedded_kb, user_id, team_id)
+        if rebound:
+            data["kb_uuid"] = rebound
+        else:
+            data["kb_uuid"] = ""
+            data["_import_note"] = _unbound_note(
+                [embedded_kb.get("title") or "Unknown"], what="for this lookup",
+            )
+    if task_name == "KnowledgeBaseQuery" and data.get("_embedded_knowledge_bases"):
+        embedded_list = data.pop("_embedded_knowledge_bases")
+        bound, unbound = await _rebind_many(embedded_list, user_id, team_id)
+        data["knowledge_bases"] = bound
+        # kb_uuid mirrors the first base, as the editor saves it.
+        data["kb_uuid"] = bound[0] if bound else ""
+        if unbound:
+            data["_import_note"] = _unbound_note(unbound, what="for this lookup")
+    elif task_name == "KnowledgeBaseQuery" and isinstance(data.get("knowledge_bases"), list) and any(data["knowledge_bases"]):
+        # No embedded descriptions, as for grounding below: nothing to match
+        # on, and the uuids won't exist here. The list is the whole truth and
+        # kb_uuid only mirrors its first base, so both are cleared.
+        data["knowledge_bases"] = []
         data["kb_uuid"] = ""
-        data["_import_note"] = (
-            f"Originally referenced knowledge base \"{embedded_kb.get('title', 'Unknown')}\". "
-            f"Please select a local knowledge base for this step."
+        _add_import_note(
+            data,
+            "This lookup read knowledge bases that do not exist here. "
+            "Please select local knowledge bases for it.",
         )
+
+    # --- Grounded tasks: same treatment for kb_grounding.knowledge_bases ---
+    grounding = data.get("kb_grounding")
+    if isinstance(grounding, dict):
+        grounding = dict(grounding)
+        embedded_list = grounding.pop("_embedded_knowledge_bases", None)
+        if embedded_list:
+            # Each base is rebound on its own and keeps the queries it was
+            # exported with — the per-base form the editor writes.
+            bound_entries: list[dict] = []
+            unbound = []
+            for embedded in embedded_list:
+                if not isinstance(embedded, dict):
+                    continue
+                uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
+                if uuid and not any(e["kb_uuid"] == uuid for e in bound_entries):
+                    bound_entries.append({
+                        "kb_uuid": uuid,
+                        "queries": [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()],
+                    })
+                elif not uuid:
+                    unbound.append(embedded.get("title") or "Unknown")
+            grounding["knowledge_bases"] = bound_entries
+            # The shared list was folded into each entry at export time.
+            grounding.pop("queries", None)
+            if unbound:
+                _add_import_note(data, _unbound_note(unbound, what="for grounding"))
+        elif grounding.get("knowledge_bases"):
+            # No embedded descriptions (an export from before rebinding, or of
+            # bases deleted before export): nothing to match on, and the uuids
+            # won't exist here. Clear them rather than let the step fail by
+            # name on every run.
+            grounding["knowledge_bases"] = []
+            _add_import_note(
+                data,
+                "This step was grounded in knowledge bases that do not exist "
+                "here. Please select local knowledge bases for it.",
+            )
+        data["kb_grounding"] = grounding
 
     # --- Document references: clear stale UUID ---
     if data.get("_embedded_document_ref"):
         ref = data.pop("_embedded_document_ref")
         data["selected_document_uuid"] = ""
-        data["_import_note"] = (
+        _add_import_note(
+            data,
             f"Originally referenced document \"{ref.get('title', 'Unknown')}\". "
-            f"Please select a local document for this step."
+            f"Please select a local document for this step.",
         )
 
     return data
@@ -404,7 +768,7 @@ async def import_workflow(
                 data=resolved_data,
             )
             await new_task.insert()
-            new_task_ids.append(new_task.id)
+            new_task_ids.append(_persisted_id(new_task))
 
         new_step = WorkflowStep(
             name=step_data["name"],
@@ -413,7 +777,7 @@ async def import_workflow(
             is_output=step_data.get("is_output", False),
         )
         await new_step.insert()
-        new_step_ids.append(new_step.id)
+        new_step_ids.append(_persisted_id(new_step))
 
     imported_name = await name_conflicts.next_available_name(
         f"{item['name']} (Imported)",
@@ -433,9 +797,12 @@ async def import_workflow(
         validation_inputs=item.get("validation_inputs", []),
     )
     await new_wf.insert()
-    await _bookmark(new_wf.id, LibraryItemKind.WORKFLOW, user_id)
+    await _bookmark(_persisted_id(new_wf), LibraryItemKind.WORKFLOW, user_id)
 
-    return await workflow_service.get_workflow(str(new_wf.id))
+    imported = await workflow_service.get_workflow(str(_persisted_id(new_wf)))
+    if imported is None:
+        raise ValueError("The imported workflow could not be read after saving")
+    return imported
 
 
 async def import_into_workflow(
@@ -476,7 +843,7 @@ async def import_into_workflow(
                 data=resolved_data,
             )
             await new_task.insert()
-            new_task_ids.append(new_task.id)
+            new_task_ids.append(_persisted_id(new_task))
 
         new_step = WorkflowStep(
             name=step_data["name"],
@@ -485,7 +852,7 @@ async def import_into_workflow(
             is_output=step_data.get("is_output", False),
         )
         await new_step.insert()
-        new_step_ids.append(new_step.id)
+        new_step_ids.append(_persisted_id(new_step))
 
     old_step_ids = list(target.steps)
 
@@ -507,7 +874,10 @@ async def import_into_workflow(
                     await task.delete()
             await step.delete()
 
-    return await workflow_service.get_workflow(str(target.id))
+    imported = await workflow_service.get_workflow(str(_persisted_id(target)))
+    if imported is None:
+        raise ValueError("The imported workflow could not be read after saving")
+    return imported
 
 
 # ---------------------------------------------------------------------------
@@ -534,6 +904,7 @@ async def export_search_set(search_set_uuid: str, user_email: str) -> dict:
             "title": it.title,
             "is_optional": it.is_optional,
             "enum_values": it.enum_values,
+            "description": it.description,
         })
 
     # Text-only test cases
@@ -630,6 +1001,7 @@ async def import_search_set(
             user_id=user_id,
             is_optional=field.get("is_optional", False),
             enum_values=field.get("enum_values", []),
+            description=field.get("description"),
         )
         await new_item.insert()
 
@@ -650,7 +1022,7 @@ async def import_search_set(
     # manage but do not own — filing it into their personal library on an
     # import of fields is not something they asked for.
     if target is None:
-        await _bookmark(result.id, LibraryItemKind.SEARCH_SET, user_id)
+        await _bookmark(_persisted_id(result), LibraryItemKind.SEARCH_SET, user_id)
     return result
 
 
@@ -734,9 +1106,9 @@ async def import_knowledge_base(
 
         # Ingest from cached content or re-fetch
         if src.content:
-            from app.services.document_manager import DocumentManager
+            from app.services.document_manager import get_document_manager
             import asyncio
-            dm = DocumentManager()
+            dm = get_document_manager()
             try:
                 chunk_count = await asyncio.to_thread(
                     dm.add_to_kb, kb.uuid, src.uuid,
@@ -762,7 +1134,7 @@ async def import_knowledge_base(
 # ---------------------------------------------------------------------------
 
 
-async def export_catalog(user_email: str) -> dict:
+async def export_catalog(user_email: str, user: "User | None" = None) -> dict:
     """Export all verified catalog items with their full definitions."""
     result = await verification_service.list_verified_items(limit=10000)
     verified = result["items"]
@@ -793,7 +1165,7 @@ async def export_catalog(user_email: str) -> dict:
         definition: dict | None = None
         if item_kind == "workflow":
             try:
-                wf_export = await export_workflow(item_id, user_email)
+                wf_export = await export_workflow(item_id, user_email, user)
                 definition = wf_export["items"][0]
             except Exception:
                 continue

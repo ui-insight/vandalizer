@@ -20,7 +20,9 @@ module decides, per KB, one of:
                   questions have changed materially since (re-run
                   Validate & improve);
 * ``available`` — a completed optimization has settings that were never
-                  applied, or were reverted.
+                  applied, or were reverted. Not when that run found no
+                  measurable improvement (``tied_with_baseline``): it has
+                  nothing worth applying, and the newest run decides.
 
 "Materially" is ``STALE_FRACTION`` of what the run saw: at least one change,
 and at least 10% of the sources (added or removed) or 10% of the test
@@ -32,6 +34,7 @@ around it batch the lookups for a listing page.
 """
 
 from __future__ import annotations
+from app.models.kb_optimization_run import KBOptimizationRun
 
 import datetime
 import hashlib
@@ -109,10 +112,11 @@ def compute_optimization_status(
     rag_config_override: Optional[dict],
     override_set_at: Optional[datetime.datetime],
     override_run_uuid: Optional[str],
-    applied_run,
-    latest_completed_run,
+    applied_run: KBOptimizationRun | None,
+    latest_completed_run: KBOptimizationRun | None,
     sources: list[SourceStamp],
     queries: list[QueryStamp],
+    rechunked_at: Optional[datetime.datetime] = None,
 ) -> Optional[OptimizationStatus]:
     """Decide the KB's optimization state. Returns None when there is nothing
     to say — no applied override and no completed run with settings to apply.
@@ -121,15 +125,25 @@ def compute_optimization_status(
     ``override_run_uuid`` (may be None for overrides written before that was
     recorded); ``latest_completed_run`` the newest completed run for the KB.
     Both are read for ``uuid``, ``started_at``, ``completed_at``,
-    ``best_config`` and ``test_query_snapshot`` only.
+    ``best_config``, ``tied_with_baseline`` and ``test_query_snapshot`` only.
+    ``rechunked_at`` is when the KB's sources were last re-cut by a new
+    chunker (``KnowledgeBase.rechunked_at``).
     """
-    has_override = isinstance(rag_config_override, dict) and bool(rag_config_override)
     latest = latest_completed_run
     last_run_at = _utc(getattr(latest, "completed_at", None)) if latest else None
     last_run_uuid = getattr(latest, "uuid", None) if latest else None
 
-    if not has_override:
-        if latest is not None and getattr(latest, "best_config", None):
+    if not rag_config_override:
+        # A run tied with the current settings still records a best_config
+        # (the simplest of the tied trials), but apply was suppressed because
+        # nothing beat what chat already uses. Support ticket: "Subaward
+        # Policies" said "Optimization available" after chat reported no
+        # improvement.
+        if (
+            latest is not None
+            and getattr(latest, "best_config", None)
+            and not getattr(latest, "tied_with_baseline", False)
+        ):
             return OptimizationStatus(
                 state="available", last_run_at=last_run_at, last_run_uuid=last_run_uuid,
             )
@@ -214,6 +228,15 @@ def compute_optimization_status(
         status.stale_reasons.append(
             f"Test questions changed since the settings were tuned: {', '.join(bits)} "
             f"(had {_plural(status.queries_at_run, 'question')})."
+        )
+    # Re-cut chunks are re-embedded, so every similarity the settings were
+    # tuned on moved (the relevance floor most of all), even though no
+    # source or question did.
+    rechunked = _utc(rechunked_at)
+    if ref_time is not None and rechunked is not None and rechunked > ref_time:
+        status.stale_reasons.append(
+            "The knowledge base was re-chunked by section since the settings were tuned, "
+            "so its retrieval scores have shifted."
         )
     if status.stale_reasons:
         status.stale = True
@@ -302,6 +325,7 @@ async def optimization_status_by_kb(kbs: list) -> dict[str, OptimizationStatus]:
             latest_completed_run=latest.get(kb.uuid),
             sources=sources.get(kb.uuid, []),
             queries=queries.get(kb.uuid, []),
+            rechunked_at=getattr(kb, "rechunked_at", None),
         )
         if status is not None:
             out[kb.uuid] = status

@@ -29,6 +29,12 @@ celery.conf.task_routes = {
     "tasks.document.*": {"queue": "documents"},
     "tasks.documents.*": {"queue": "documents"},
     "tasks.workflow.*": {"queue": "workflows"},
+    # Tracing a finished run's sources runs on its own queue, ahead of the
+    # wildcard below (the first matching pattern wins): every completed run
+    # queues one, up to ten minutes of model calls each, and a batch of them
+    # must not hold the slots real runs wait for. A step test's trace stays
+    # on "workflows": someone is watching it.
+    "tasks.workflow_next.trace_sources": {"queue": "sourcing"},
     "tasks.workflow_next.*": {"queue": "workflows"},
     "tasks.upload.*": {"queue": "uploads"},
     "tasks.extraction.*": {"queue": "workflows"},
@@ -39,6 +45,7 @@ celery.conf.task_routes = {
     "tasks.retention.*": {"queue": "default"},
     "tasks.approvals.*": {"queue": "default"},
     "tasks.project.*": {"queue": "documents"},
+    "tasks.obligations.*": {"queue": "default"},
 }
 
 celery.conf.beat_schedule = {
@@ -126,6 +133,16 @@ celery.conf.beat_schedule = {
         "task": "tasks.engagement.process_inactivity_nudges",
         "schedule": crontab(hour=10, minute=30),  # daily at 10:30am
     },
+    # v5.0 launch funnel — agentic-chat tutorial drip (daily)
+    "engagement-agentic-chat-drip": {
+        "task": "tasks.engagement.process_agentic_chat_drip",
+        "schedule": crontab(hour=10, minute=15),  # daily at 10:15am
+    },
+    # Power-user upsell — fires when users cross 30 chat-run workflows
+    "engagement-powerup-milestones": {
+        "task": "tasks.engagement.process_powerup_milestones",
+        "schedule": crontab(hour=10, minute=45),  # daily at 10:45am
+    },
     # Orphan-run reaper for all three optimizer run types (KB, workflow,
     # extraction) — a hard-limit-killed run otherwise blocks re-optimizing
     # its subject forever via the start paths' active-run 409.
@@ -144,6 +161,22 @@ celery.conf.beat_schedule = {
     # quiet regressions after Apply (KB content drifts, retrieval pipeline
     # shifts). Emits a QualityAlert when the current blended score has fallen
     # >10pts vs the originally applied run's optimized_score.
+    # RA inbox deadline reminders: 14/3 days before, on the day, overdue.
+    # Hourly so an item added today is reminded today; each stage is claimed
+    # once per user, so reruns send nothing twice.
+    "obligations-deadline-reminders": {
+        "task": "tasks.obligations.send_deadline_reminders",
+        "schedule": crontab(minute=5),
+    },
+    # Public Page links about to expire: one bell per link, three days ahead.
+    "pages-expiring-link-reminders": {
+        "task": "tasks.obligations.remind_expiring_page_links",
+        "schedule": crontab(minute=20),
+    },
+    "obligations-weekly-summary": {
+        "task": "tasks.obligations.send_weekly_deadline_summaries",
+        "schedule": crontab(day_of_week=1, hour=7, minute=0),  # Mondays 7am
+    },
     "kb-revalidate-applied-monthly": {
         "task": "tasks.passive.kb_revalidate_applied",
         "schedule": crontab(day_of_month=1, hour=2, minute=0),  # 1st of month, 2am

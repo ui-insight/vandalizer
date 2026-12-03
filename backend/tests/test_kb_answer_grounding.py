@@ -3,7 +3,13 @@
 import json
 from pathlib import Path
 
-from app.services.kb_answer_grounding import unsupported_citations, unsupported_figures
+from app.services.kb_answer_grounding import (
+    bare_amounts_as_money,
+    check_figures,
+    tool_output_as_source,
+    unsupported_citations,
+    unsupported_figures,
+)
 
 # The § 200.501 text the 2 CFR 200 KB actually holds (2024 revision).
 SNIPPETS = (
@@ -72,6 +78,133 @@ def test_empty_answer():
     assert unsupported_figures("", SNIPPETS) == []
 
 
+# Support ticket: chat repeated what its validation and optimization tools
+# returned and flagged every number as possibly from general knowledge.
+VALIDATION_RESULT = json.dumps({
+    "extraction_set": "Award terms",
+    "num_runs": 3,
+    "accuracy": 0.8234,
+    "consistency": 0.92,
+    "score": 85.1,
+    "challenging_fields": [{"field": "PI", "accuracy": 0.77, "consistency": 0.96}],
+})
+
+
+def test_validation_scores_on_a_0_to_1_scale_support_their_percents():
+    answer = (
+        "Accuracy came in at 82% with 92% consistency (score 85.1%). "
+        "PI is the weakest field: 77% accurate, 96% consistent."
+    )
+    assert unsupported_figures(answer, tool_output_as_source(VALIDATION_RESULT)) == []
+
+
+def test_optimizer_score_percent_and_cost_are_supported():
+    result = json.dumps({"score_percent": 91, "estimated_cost_usd": 1.37, "tokens_used": 412000})
+    answer = "The best config scored 91% and cost about $1 ($1.37)."
+    assert unsupported_figures(answer, tool_output_as_source(result)) == []
+
+
+def test_figures_the_tool_did_not_return_are_still_flagged():
+    answer = "Accuracy was 88%, it ran 3 times, and it cost $412,000."
+    # num_runs and tokens_used are not percents or dollars, and 0.8234 is
+    # not 88%.
+    result = json.dumps({"accuracy": 0.8234, "num_runs": 3, "tokens_used": 412})
+    assert unsupported_figures(answer, tool_output_as_source(result)) == ["88%", "$412,000"]
+
+
+def test_a_plain_text_tool_result_still_reads_bare_amounts_as_dollars():
+    assert unsupported_figures("Budget: $1,250,000.", tool_output_as_source("budget 1250000")) == []
+
+
+# --- Attached documents (doc-chat eval, 2026-10-29): read as money, as chat_service passes them ---
+
+# A budget workbook as extraction renders it: cells carry no "$" or commas.
+WORKBOOK = bare_amounts_as_money(
+    "| A. Senior Personnel Salaries | 27000 | 27810 | 28644.3 | 29503.629 | 30388.7379 | 143346.6669 |\n"
+    "| D. Equipment | 60000 | 18000 | 0 | 0 | 0 | 78000 |\n"
+    "| F1. Stipends | 0 | 5000 | 5000 | 5000 | 0 | 15000 |"
+)
+
+
+def test_workbook_cells_support_the_amounts_an_answer_reports():
+    answer = "Year 3 senior personnel: $28,644.30; five-year total $143,346.67; equipment $78,000."
+    assert unsupported_figures(answer, WORKBOOK) == []
+
+
+def test_zero_is_how_an_answer_says_none():
+    answer = "Stipends are $5,000 in Years 2–4 and $0 in Years 1 and 5; Year 3 equipment: $0.00."
+    assert unsupported_figures(answer, WORKBOOK) == []
+
+
+def test_a_figure_no_document_states_is_still_flagged():
+    assert unsupported_figures("Total stipends: $16,500.", WORKBOOK) == ["$16,500"]
+
+
+NOTICE = (
+    "Total Intended Award Amount: $2,100,000\n"
+    "Amount Obligated to Date: $525,000\n"
+    "Participant Support Costs Stipends $210,000; 30 participants\n"
+    "Invoice total $5,040.00 (48 libraries)"
+)
+
+
+def test_a_difference_of_two_supported_figures_is_supported():
+    answer = "- Total: $2,100,000\n- Obligated: $525,000\n\n**Remaining:** **$1,575,000**."
+    assert unsupported_figures(answer, NOTICE) == []
+
+
+def test_a_quotient_by_a_number_the_answer_divides_by_is_supported():
+    assert unsupported_figures("Stipend per participant: $210,000 ÷ 30 = **$7,000**.", NOTICE) == []
+    assert unsupported_figures("$7,000 each (`$210,000` total ÷ `30` participants).", NOTICE) == []
+    assert unsupported_figures("Per library: $5,040 / 48 = $105.", NOTICE) == []
+
+
+def test_a_share_with_an_operand_on_its_line_is_supported():
+    answer = "Obligated so far: $525,000 of the $2,100,000 total, or 25%."
+    assert unsupported_figures(answer, NOTICE) == []
+
+
+def test_a_worked_figure_matches_to_the_precision_it_is_written_in():
+    notice = "Indirect costs $616,666\nWorkbook indirect $572,710.11"
+    assert unsupported_figures("$616,666 − $572,710.11 ≈ $43,956 more.", notice) == []
+    assert unsupported_figures("$616,666 − $572,710.11 ≈ $43,950 more.", notice) == ["$43,950"]
+
+
+def test_wrong_arithmetic_is_still_flagged():
+    answer = "Remaining: $2,100,000 − $525,000 = $1,525,000."
+    assert unsupported_figures(answer, NOTICE) == ["$1,525,000"]
+
+
+def test_arithmetic_on_unsupported_figures_is_still_flagged():
+    answer = "It was $750,000, then $500,000 before that: a $250,000 rise."
+    assert unsupported_figures(answer, SNIPPETS) == ["$750,000", "$500,000", "$250,000"]
+
+
+def test_a_recalled_rate_is_not_explained_away():
+    # The de minimis rate from memory, applied to a supported base: neither
+    # the rate nor the amount it gives is in the sources.
+    answer = "Up to $1,000,000 of MTDC at the 10% de minimis rate gives $100,000."
+    assert unsupported_figures(answer, SNIPPETS) == ["10%", "$100,000"]
+
+
+def test_a_share_needs_an_operand_on_its_own_line():
+    answer = "- Total: $2,100,000\n- Obligated: $525,000\n\nThat is 25%."
+    assert unsupported_figures(answer, NOTICE) == ["25%"]
+
+
+def test_a_scaled_figure_is_too_coarse_for_worked_figures():
+    # Too coarse for _worked_figures; figure_derivation lists it as calculated, with its formula.
+    missing, calculated = check_figures("$2,100,000 − $525,000 is about $1.6 million.", NOTICE)
+    assert missing == [] and [d.label for d in calculated] == ["$1.6 million"]
+
+
+def test_a_date_is_not_a_division():
+    notice = "Application fee $300."
+    assert unsupported_figures("The $300 fee was due 10/30; late fee $10.", notice) == ["$10"]
+
+
+ # --- Citations: the cited source must contain what the answer credits to it ---
+ 
 # --- Citations: the cited source must contain what the answer credits to it ---
 
 # "Subaward Policies" ticket: the 200.332 source was a scraped eCFR page with
@@ -190,3 +323,59 @@ def test_corpus_off_topic_citations_are_mostly_flagged():
     # the cost of keeping faithful paraphrase unflagged (see _MIN_SUPPORT).
     missed = sorted(c["id"] for c in CASES if c["kind"] == "wrong_source" and not _flags(c))
     assert missed == ["w_308_travel", "w_332_mon"]
+
+
+# --- Passages the agent's own search_knowledge_base calls returned ---------
+#
+# The check read only the pre-fetched KB snippets. A correct citation of a
+# passage the agent searched for was flagged as not retrieved, and an answer
+# with no KB attached was never checked however the agent searched.
+
+
+def _kb_search(*entries: tuple[str, str]) -> dict:
+    return {
+        "tool_name": "search_knowledge_base",
+        "tool_call_id": "t1",
+        "content": [{"source_name": name, "content": text} for name, text in entries],
+    }
+
+
+def _miscited(answer: str, tool_results: list[dict], history=(), *, kbs_attached: bool):
+    from app.services.chat_service import _miscited_sources
+
+    return _miscited_sources(
+        answer, QUESTION, [], tool_results, list(history), kbs_attached=kbs_attached,
+    )
+
+
+def test_a_citation_of_a_passage_the_agent_searched_is_supported():
+    results = [_kb_search((STUB_332, RULE_TEXT))]
+    assert _miscited(GROUNDED, results, kbs_attached=True) == []
+
+
+def test_a_title_only_passage_the_agent_searched_is_flagged():
+    results = [_kb_search((STUB_332, STUB_TEXT))]
+    assert _miscited(RECALLED, results, kbs_attached=True) == [STUB_332]
+
+
+def test_checked_when_the_agent_searched_with_no_kb_attached():
+    results = [_kb_search((STUB_332, STUB_TEXT))]
+    assert _miscited(RECALLED, results, kbs_attached=False) == [STUB_332]
+    # Nothing attached and nothing searched: nothing to check against.
+    assert _miscited(RECALLED, [], kbs_attached=False) == []
+
+
+def test_an_earlier_turns_search_counts():
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+
+    history = [ModelRequest(parts=[ToolReturnPart(
+        tool_name="search_knowledge_base", tool_call_id="old",
+        content=[{"source_name": STUB_332, "content": STUB_TEXT}],
+    )])]
+    assert _miscited(RECALLED, [], history, kbs_attached=False) == [STUB_332]
+
+
+def test_other_tools_results_are_not_sources():
+    results = [{"tool_name": "fetch_url", "tool_call_id": "t2",
+                "content": [{"source_name": STUB_332, "content": RULE_TEXT}]}]
+    assert _miscited(GROUNDED, results, kbs_attached=True) == [STUB_332]

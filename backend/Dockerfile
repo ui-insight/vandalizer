@@ -81,6 +81,19 @@ RUN case "$INSTALL_BROWSER" in \
         chmod -R a+rx /opt/ms-playwright; \
     fi
 
+# The knowledge-base reranker's pinned, hash-verified model files
+# (app/services/cross_encoder.py), so the first KB search does not fetch
+# 90 MB. A build without network still succeeds: the files are then fetched
+# and verified on first use, and until then retrieval keeps its vector ranking.
+# Only that module is copied in first, so this layer stays cached across app
+# changes. ensure_model() with an explicit directory needs nothing outside the
+# stdlib and httpx; the directory is model_dir()'s default (KB_RERANKER_DIR
+# unset) and must stay in step with it.
+COPY app/services/cross_encoder.py /tmp/kb_reranker/cross_encoder.py
+RUN python -c "import sys; sys.path.insert(0, '/tmp/kb_reranker'); from pathlib import Path; import cross_encoder; print(cross_encoder.ensure_model(Path('/app/models/ms-marco-MiniLM-L-6-v2')))" \
+      || echo "KB reranker model not baked; it is fetched on first use"; \
+    rm -rf /tmp/kb_reranker
+
 COPY app ./app
 COPY certification-data ./certification-data
 COPY scripts ./scripts
@@ -94,6 +107,12 @@ COPY celery_worker.py ./
 COPY create_admin.py ./
 COPY run_celery.sh ./
 COPY setup_default_team.py ./
+
+# A Windows checkout can hand the build CRLF scripts (core.autocrlf, or a
+# checkout that predates .gitattributes); sh then dies on "set -e\r" and the
+# celery container crash-loops. Normalize inside the image so it never
+# depends on the host's line endings.
+RUN sed -i 's/\r$//' run_celery.sh
 
 RUN mkdir -p /app/static/uploads /app/static/db && \
     chown -R appuser:appuser /app

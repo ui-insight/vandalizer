@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Award, Download, Loader2 } from 'lucide-react'
+import type { CertificationProgress } from '../../types/certification'
 import { downloadCertificate } from '../../api/certification'
 
-export function CertifiedBanner() {
+export function CertifiedBanner({ progress }: { progress: CertificationProgress }) {
   const [downloading, setDownloading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -10,7 +11,7 @@ export function CertifiedBanner() {
     setDownloading(true)
     setError(null)
     try {
-      await downloadCertificate()
+      await downloadCertificate(progress.enrollment_id, progress.program_id)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Download failed')
     } finally {
@@ -20,47 +21,35 @@ export function CertifiedBanner() {
 
   return (
     <div
-      className="relative overflow-hidden p-8 text-center"
+      data-cert-certificate
+      className="relative overflow-hidden px-4 py-5 text-center sm:p-6"
       style={{
         borderRadius: 'var(--ui-radius, 12px)',
         background: 'linear-gradient(135deg, #191919, #2d2d2d)',
       }}
     >
-      {/* Shimmer sweep */}
-      <div className="absolute inset-0 cert-banner-shimmer" />
-
-      <div className="relative">
-        <div className="flex items-center justify-center gap-3 mb-1">
-          <Award size={32} className="text-yellow-400" />
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-0.5">
-              University of Idaho &middot; Certified
-            </p>
-            <h2 className="text-2xl font-bold text-white title-shimmer">
-              Vandal Workflow Architect
-            </h2>
-          </div>
-          <Award size={32} className="text-yellow-400" />
-        </div>
-        <p className="text-gray-400 text-sm mt-2">
-          All 11 modules completed &middot; 1850 XP &middot; Architect level
-        </p>
-        <p className="text-gray-500 text-xs mt-1">
-          Recognized for mastery in AI-powered document workflow design for research administration
-        </p>
-        <button
-          type="button"
-          onClick={handleDownload}
-          disabled={downloading}
-          title="A one-page PDF with your name, certification date and level, ready to print"
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-highlight text-highlight-text text-sm font-bold hover:brightness-90 transition-all disabled:opacity-60"
-          style={{ borderRadius: 'var(--ui-radius, 12px)' }}
-        >
-          {downloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-          Download certificate (PDF)
-        </button>
-        {error && <p className="text-red-400 text-xs mt-2" role="alert">{error}</p>}
-      </div>
+      <p className="flex items-center justify-center gap-2 text-xs font-semibold text-gray-200">
+        <Award size={18} aria-hidden="true" className="text-highlight-on-dark" />University of Idaho &middot; Certified
+      </p>
+      <h2 className="mt-1 text-2xl font-bold text-white">
+        {progress.course_title || 'Vandal Workflow Architect'}
+      </h2>
+      <p className="text-gray-300 text-sm mt-2">
+        {progress.module_ids ? progress.module_ids.filter(id => progress.modules[id]?.completed).length : Object.values(progress.modules).filter(module => module.completed).length} modules completed &middot; {progress.total_xp.toLocaleString()} XP &middot; <span className="capitalize">{progress.level}</span> level
+      </p>
+      {progress.course_version && <p className="text-gray-300 text-xs mt-1">Course version: {progress.course_version}</p>}
+      <button
+        type="button"
+        onClick={handleDownload}
+        disabled={downloading}
+        title="A one-page PDF with your name, certification date and level, ready to print"
+        className="mt-4 inline-flex min-h-11 items-center gap-2 px-4 py-3 bg-highlight text-highlight-text text-sm font-bold hover:brightness-90 transition-all disabled:opacity-60"
+        style={{ borderRadius: 'var(--ui-radius, 12px)' }}
+      >
+        {downloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+        Download certificate (PDF)
+      </button>
+      {error && <p className="text-red-400 text-xs mt-2" role="alert">{error}</p>}
     </div>
   )
 }

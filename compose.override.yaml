@@ -18,6 +18,7 @@ services:
       - "127.0.0.1:27018:27017"
   chromadb:
     ports:
+      # Chroma is an internal datastore, including during local development.
       - "127.0.0.1:8000:8000"
   api:
     ports:

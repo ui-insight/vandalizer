@@ -150,3 +150,37 @@ def test_the_repair_script_now_flags_the_source():
     assert _is_broken(source(ECFR_SHELL))
     assert "far less text" in (_is_broken(source(full[:5000])) or "")
     assert _is_broken(source(full)) is None
+
+
+def test_every_bundled_seed_source_is_in_the_manifest():
+    """A seed source that ships its text (content_file) must be registered by URL.
+
+    The NIH Grants Policy Statement and NSF PAPPG bundles were added without
+    manifest entries, so Refresh, Refresh all and the schedule fetched the
+    live pages instead (for the GPS, the same landing page for every
+    ``#chN`` chapter), and the seeder's repair pass could not tell a source
+    holding that page from one holding its chapter.
+    """
+    import json
+    import pathlib
+
+    seeds = pathlib.Path(bundled_sources.CONTENT_DIR).parent
+    missing = []
+    for path in sorted(seeds.glob("*.json")):
+        for item in json.loads(path.read_text()).get("items", []):
+            for source in item.get("sources", []):
+                content_file = source.get("content_file")
+                if not content_file or not source.get("url"):
+                    continue
+                entry = bundled_sources._manifest().get(bundled_sources._key(source["url"]))
+                if not entry or entry.get("file") != content_file.removeprefix("content/"):
+                    missing.append(f"{path.name}: {source['url']}")
+    assert missing == []
+
+
+def test_a_gps_chapter_resolves_to_its_own_text():
+    ch8 = bundled_sources.bundled_source("https://grants.nih.gov/policy-and-compliance/nihgps#ch8")
+    ch0 = bundled_sources.bundled_source("https://grants.nih.gov/policy-and-compliance/nihgps#ch0")
+    assert ch8 and ch0 and ch8[0] != ch0[0]
+    assert bundled_sources.falls_short_of_bundle("NIH Grants Policy Statement cover page " * 60,
+                                                 "https://grants.nih.gov/policy-and-compliance/nihgps#ch8")

@@ -275,6 +275,114 @@ def test_get_or_build_agent_rebuilds_across_loops():
     assert agent_ctor.call_count == 2
 
 
+def _doc(endpoint: str, key: str, llm_endpoint: str = "https://global.example/v1") -> dict:
+    return {
+        "llm_endpoint": llm_endpoint,
+        "available_models": [{"name": "m", "endpoint": endpoint, "api_key": key, "api_protocol": "openai"}],
+    }
+
+
+def test_get_or_build_agent_rebuilds_after_a_key_or_endpoint_change():
+    """Regression for C3 (11-23 review): a helper agent kept the key and
+    endpoint it was built with for the life of the process. On one loop, a
+    changed System Config entry must build a new agent with the new config;
+    an unchanged one reuses the cached agent."""
+    import asyncio
+
+    seen_docs = []
+
+    def fake_get_agent_model(model_name, system_config_doc=None, **_):
+        seen_docs.append(system_config_doc)
+        return MagicMock()
+
+    with patch.object(kb_validation_service, "get_agent_model", side_effect=fake_get_agent_model), \
+         patch.object(kb_validation_service, "Agent", side_effect=lambda *a, **k: object()) as agent_ctor:
+        async def _build(doc):
+            token = kb_validation_service._active_system_config_doc.set(doc)
+            try:
+                return kb_validation_service._get_or_build_agent("kb_paraphraser", "m", "prompt")
+            finally:
+                kb_validation_service._active_system_config_doc.reset(token)
+
+        async def _run():
+            old = _doc("https://old.example/v1", "enc-key-1")
+            a = await _build(old)
+            b = await _build(dict(old))                                       # same config: reused
+            c = await _build(_doc("https://old.example/v1", "enc-key-2"))     # key rotated
+            d = await _build(_doc("https://new.example/v1", "enc-key-2"))     # endpoint moved
+            e = await _build(_doc("", "enc-key-2", "https://global2.example"))  # global endpoint used
+            return a, b, c, d, e
+
+        a, b, c, d, e = asyncio.run(_run())
+    assert a is b
+    assert len({id(a), id(c), id(d), id(e)}) == 4
+    assert agent_ctor.call_count == 4
+    assert [d_["available_models"][0]["api_key"] for d_ in seen_docs] == ["enc-key-1", "enc-key-2", "enc-key-2", "enc-key-2"]
+
+
+def test_a_helper_borrowing_two_answering_endpoints_gets_one_agent_each():
+    """A retrieval helper missing from System Config is built on the
+    answering model's endpoint (kb_retrieval_helper.with_helper); two
+    answering models must not share one cached helper agent."""
+    import asyncio
+
+    from app.services.kb_retrieval_helper import with_helper
+
+    base = {"available_models": [
+        {"name": "gpt", "endpoint": "https://a.example/v1", "api_key": "enc-a"},
+        {"name": "qwen", "endpoint": "https://b.example/v1", "api_key": "enc-b"},
+    ]}
+    with patch.object(kb_validation_service, "get_agent_model", return_value=MagicMock()), \
+         patch.object(kb_validation_service, "Agent", side_effect=lambda *a, **k: object()):
+        async def _build(doc):
+            token = kb_validation_service._active_system_config_doc.set(doc)
+            try:
+                return kb_validation_service._get_or_build_agent("kb_paraphraser", "kimi", "prompt")
+            finally:
+                kb_validation_service._active_system_config_doc.reset(token)
+
+        async def _run():
+            return (await _build(with_helper(base, "kimi", "gpt")),
+                    await _build(with_helper(base, "kimi", "qwen")),
+                    await _build(with_helper(base, "kimi", "gpt")))
+
+        on_a, on_b, on_a_again = asyncio.run(_run())
+    assert on_a is not on_b
+    assert on_a is on_a_again
+
+
+def test_the_agent_cache_key_never_holds_the_key_in_clear():
+    import asyncio
+
+    secret = "sk-test-not-a-real-key-0123456789"
+    with patch.object(kb_validation_service, "get_agent_model", return_value=MagicMock()), \
+         patch.object(kb_validation_service, "Agent", side_effect=lambda *a, **k: object()):
+        async def _build():
+            token = kb_validation_service._active_system_config_doc.set(_doc("https://x.example/v1", secret))
+            try:
+                kb_validation_service._get_or_build_agent("kb_paraphraser", "m", "prompt")
+            finally:
+                kb_validation_service._active_system_config_doc.reset(token)
+
+        asyncio.run(_build())
+    assert kb_validation_service._agent_cache
+    assert all(secret not in repr(key) for key in kb_validation_service._agent_cache)
+
+
+def test_the_agent_cache_is_bounded(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(kb_validation_service, "_AGENT_CACHE_SIZE", 3)
+    with patch.object(kb_validation_service, "get_agent_model", return_value=MagicMock()), \
+         patch.object(kb_validation_service, "Agent", side_effect=lambda *a, **k: object()):
+        async def _run():
+            for i in range(5):
+                kb_validation_service._get_or_build_agent(f"purpose_{i}", "m", "prompt")
+
+        asyncio.run(_run())
+    assert [k[0] for k in kb_validation_service._agent_cache] == ["purpose_2", "purpose_3", "purpose_4"]
+
+
 @pytest.mark.asyncio
 async def test_generate_kb_answer_uses_retrieved_context():
     fake_dm = MagicMock()
@@ -479,6 +587,8 @@ def test_classify_discrimination():
     assert kb_validation_service._classify_discrimination(0.6, 0.5) == "other"
     # No baseline → "other" (judge-only mode)
     assert kb_validation_service._classify_discrimination(0.9, None) == "other"
+    assert kb_validation_service._classify_discrimination(None, 0.9) == "other"
+    assert kb_validation_service._classify_discrimination(None, None) == "other"
 
 
 @pytest.mark.asyncio

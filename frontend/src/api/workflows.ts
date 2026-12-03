@@ -1,5 +1,5 @@
 import { apiFetch, rawFetch } from './client'
-import type { Workflow, WorkflowStatus } from '../types/workflow'
+import type { Workflow, WorkflowStatus, WorkflowCitation } from '../types/workflow'
 
 // Workflow CRUD
 
@@ -131,13 +131,35 @@ export function improvePrompt(data: {
   })
 }
 
+// Knowledge-base grounding: draft retrieval queries for a task from its
+// instructions and the knowledge bases it will search. Design-time only —
+// the author edits and saves the result.
+
+export interface KbQuerySuggestion {
+  queries: string[]
+  rationale: string[]
+}
+
+export function suggestKbQueries(data: {
+  prompt: string
+  task_name?: string
+  knowledge_bases?: { title: string; description?: string }[]
+  max_queries?: number
+}) {
+  return apiFetch<KbQuerySuggestion>('/api/workflows/suggest-kb-queries', {
+    method: 'POST',
+    body: JSON.stringify(data),
+    timeoutMs: 90_000,
+  })
+}
+
 // Execution
 
 // `shareToken` is passed when running a workflow opened via a share link — it
 // grants the holder run access to a workflow they don't own / aren't on the team for.
 export function runWorkflow(
   workflowId: string,
-  data: { document_uuids?: string[]; folder_uuids?: string[]; model?: string; batch_mode?: boolean },
+  data: { document_uuids?: string[]; folder_uuids?: string[]; model?: string; batch_mode?: boolean; project_context_uuid?: string },
   shareToken?: string,
 ) {
   return apiFetch<{ session_id?: string; batch_id?: string; activity_id?: string }>(`/api/workflows/${workflowId}/run`, {
@@ -279,7 +301,26 @@ export function testStep(data: { task_name: string; task_data: Record<string, un
 export function getTestStepStatus(taskId: string) {
   // `warning`: the step completed but flagged something (e.g. fields a Form
   // Filler could not fill) — show it, the output needs checking.
-  return apiFetch<{ status: string; result?: unknown; error?: string; warning?: string }>(`/api/workflows/steps/test/${taskId}`)
+  // `retrieved_sources`: passages a Knowledge Base Query or a grounded task
+  // pulled during the test, for the citation chips under the output.
+  // `fill_report` / `field_sources`: where a Form Filler's or an Extraction's
+  // values came from in the documents, for the document chips;
+  // `field_values` is the raw output the sources are aligned with (`result`
+  // is its display text).
+  // `sourcing_task_id`: the task tracing where each statement in the output
+  // came from; poll it with this same function — its `result` is the
+  // WorkflowSourcing for target "test".
+  return apiFetch<{
+    status: string
+    result?: unknown
+    error?: string
+    warning?: string
+    retrieved_sources?: WorkflowCitation[]
+    fill_report?: unknown[]
+    field_sources?: unknown[]
+    field_values?: unknown
+    sourcing_task_id?: string
+  }>(`/api/workflows/steps/test/${taskId}`)
 }
 
 // The server names a download for the run's date and time; it needs the
@@ -655,10 +696,47 @@ export interface RunHistoryEntry {
   result_snapshot: Record<string, unknown>
   /** Set while the run is parked on an approval gate — links to the review. */
   pending_review_uuid?: string | null
-  /** Models the run's calls used, most tokens first; empty for older runs. */
+  /** Models the run used, most tokens first (configured models for runs
+   * recorded before calls were metered). */
   models?: string[]
   /** Each step's models, in step order (steps that called no model are absent). */
   step_models?: { index: number; name: string | null; models: string[] }[]
+}
+
+export interface WorkflowVersionEntry {
+  id: string
+  number: number
+  note: string
+  source: 'original' | 'chat' | 'editor' | 'restore' | string
+  created_by_user_id: string | null
+  created_by_name: string | null
+  created_at: string | null
+  restored_from: number | null
+  name: string | null
+  step_names: string[]
+  is_current: boolean
+}
+
+export interface WorkflowVersionHistory {
+  versions: WorkflowVersionEntry[]
+  unsaved_changes: boolean
+  can_manage: boolean
+}
+
+export function listWorkflowVersions(workflowId: string) {
+  return apiFetch<WorkflowVersionHistory>(`/api/workflows/${workflowId}/versions`)
+}
+
+export function saveWorkflowVersion(workflowId: string, note: string) {
+  return apiFetch<{ id: string; number: number }>(`/api/workflows/${workflowId}/versions`, {
+    method: 'POST', body: JSON.stringify({ note }),
+  })
+}
+
+export function restoreWorkflowVersion(workflowId: string, versionId: string) {
+  return apiFetch<{ id: string; number: number; restored_from: number; name_note: string | null }>(
+    `/api/workflows/${workflowId}/versions/${versionId}/restore`, { method: 'POST' },
+  )
 }
 
 export function getWorkflowHistory(workflowId: string, limit = 50) {
@@ -687,6 +765,8 @@ export function getWorkflowImprovementSuggestions(workflowId: string) {
 // Quality status
 
 export interface WorkflowQualityStatus {
+  num_test_cases?: number | null
+  num_runs?: number | null
   status: 'validated' | 'unvalidated'
   score: number | null
   tier: string | null
@@ -695,6 +775,12 @@ export interface WorkflowQualityStatus {
   last_validated_at: string | null
   /** Monitoring found a regression here and nobody has reviewed it yet. */
   regression_pending_review?: boolean
+  /** A catalog author's rating with no measurement behind it; status is unvalidated. */
+  tier_asserted?: string | null
+  /** The model or graded cases changed since the score was measured (#1013 §5). */
+  model_changed?: boolean
+  test_cases_changed?: boolean
+  drift_reasons?: string[]
 }
 
 export function getWorkflowQualityStatus(workflowId: string) {
@@ -768,6 +854,12 @@ export type WorkflowOptimizationRun = {
   baseline_no_workflow_score: number | null
   baseline_default_score: number | null
   optimized_score: number | null
+  /** Held-out re-scores: present when the run split its test set. The
+   *  headline is held-out exactly when holdout_optimized_score is set; pair
+   *  scores with reportedBaselineScore (shared/optimizerScores). */
+  optimized_score_train?: number | null
+  holdout_default_score?: number | null
+  holdout_optimized_score?: number | null
   judge_variance: number | null
   judge_score_se: number | null
   judge_model: string | null

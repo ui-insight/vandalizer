@@ -1,4 +1,7 @@
 """Document Manager  - ChromaDB-backed document ingestion and semantic search for RAG."""
+from chromadb.api.types import IncludeEnum, Metadata, Where
+from chromadb.types import InclusionExclusionOperator, LiteralValue
+
 
 import hashlib
 import logging
@@ -70,7 +73,8 @@ def _markup_stripping(inner: Any) -> Any:
             self._wrapped = wrapped
 
         def __call__(self, input: Documents) -> Embeddings:
-            return self._wrapped([embedding_text(d) for d in input])
+            embeddings: Embeddings = self._wrapped([embedding_text(d) for d in input])
+            return embeddings
 
     return MarkupStrippingEmbeddingFunction(inner)
 
@@ -153,11 +157,22 @@ def get_chroma_client(persist_directory: str | None = None) -> chromadb.ClientAP
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
+#: Collection metadata naming the last write to a knowledge base's chunks.
+#: Every KB write below stamps a new one, so a process holding an index over
+#: the chunks (``kb_retrieval.index_for``) can tell any rewrite from none —
+#: one that keeps the chunk count, and a delete-then-add that writes the
+#: same ids, included.
+KB_REVISION_KEY = "kb_revision"
 
-def count_chunks(text: str) -> int:
-    """How many chunks ``text`` would be indexed as — the same split
-    ``DocumentManager.add_to_kb`` makes, without a Chroma client."""
-    return len(_split_text_with_offsets(text, CHUNK_SIZE, CHUNK_OVERLAP))
+
+def count_chunks(text: str, source_name: str = "") -> int:
+    """How many chunks ``text`` would be indexed as in a knowledge base — the
+    same split ``DocumentManager.add_to_kb`` makes, without a Chroma client.
+    ``source_name`` is the name it will be added under: it keys the
+    section split, so the count matches only with the same name."""
+    from app.services import kb_chunking
+
+    return len(kb_chunking.chunk_source(text, source_name, max_chars=CHUNK_SIZE))
 
 
 def _split_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
@@ -513,7 +528,7 @@ class DocumentManager:
 
         ids = []
         documents = []
-        metadatas = []
+        metadatas: list[Metadata] = []
         for i, (chunk, offset) in enumerate(text_splits):
             ids.append(f"{document_id}_chunk_{i}")
             documents.append(chunk)
@@ -553,16 +568,37 @@ class DocumentManager:
             return self._FALLBACK_MAX_ADD_BATCH
         return reported if reported >= 1 else self._FALLBACK_MAX_ADD_BATCH
 
-    def _add_in_batches(self, collection, ids, documents, metadatas) -> None:
-        """``collection.add`` split to respect ChromaDB's per-call maximum."""
+    def _add_in_batches(
+        self,
+        collection: chromadb.Collection,
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[Metadata],
+        embed_texts: Optional[list[str]] = None,
+    ) -> None:
+        """``collection.add`` split to respect ChromaDB's per-call maximum.
+
+        ``embed_texts`` (one per document) are embedded in place of the
+        documents themselves, through the same embedding function (so markup
+        is still stripped); without them, or without an embedding function to
+        embed them with, the collection embeds the documents."""
         size = self._max_add_batch()
+        embed = getattr(self, "embedding_function", None) if embed_texts is not None else None
         for start in range(0, len(ids), size):
             stop = start + size
-            collection.add(
-                ids=ids[start:stop],
-                documents=documents[start:stop],
-                metadatas=metadatas[start:stop],
-            )
+            if embed is not None and embed_texts is not None:
+                collection.add(
+                    ids=ids[start:stop],
+                    documents=documents[start:stop],
+                    metadatas=metadatas[start:stop],
+                    embeddings=embed(embed_texts[start:stop]),
+                )
+            else:
+                collection.add(
+                    ids=ids[start:stop],
+                    documents=documents[start:stop],
+                    metadatas=metadatas[start:stop],
+                )
 
     def query_documents(
         self,
@@ -573,10 +609,12 @@ class DocumentManager:
     ) -> list[dict[str, Any]]:
         collection = self.get_user_collection(user_id)
 
-        where_filter = None
+        where_filter: Where | None = None
         if filter_docs:
-            clean_ids = [doc.split(".")[0] for doc in filter_docs]
-            where_filter = {"document_id": {"$in": clean_ids}}
+            inclusion: dict[InclusionExclusionOperator, list[LiteralValue]] = {
+                "$in": [doc.split(".")[0] for doc in filter_docs],
+            }
+            where_filter = {"document_id": inclusion}
 
         results = collection.query(
             query_texts=[query],
@@ -585,12 +623,14 @@ class DocumentManager:
         )
 
         output = []
-        if results and results.get("documents"):
+        documents = results.get("documents") if results else None
+        if documents:
             ids_list = (results.get("ids") or [[]])[0]
             dists_list = (results.get("distances") or [[]])[0]
-            for i, doc in enumerate(results["documents"][0]):
+            metadatas = results.get("metadatas")
+            for i, doc in enumerate(documents[0]):
                 metadata = (
-                    results["metadatas"][0][i] if results.get("metadatas") else {}
+                    metadatas[0][i] if metadatas else {}
                 )
                 output.append({
                     "content": doc,
@@ -643,6 +683,19 @@ class DocumentManager:
         except Exception:
             return None
 
+    def _stamp_kb_revision(self, collection: chromadb.Collection) -> None:
+        """Give a KB collection a new :data:`KB_REVISION_KEY` after its chunks
+        were written. Chroma's ``modify`` replaces a collection's metadata, so
+        the rest is carried over. A failed stamp is logged, not raised: the
+        chunks are written, and a reader still sees a changed count."""
+        try:
+            meta = collection.metadata
+            meta = dict(meta) if isinstance(meta, dict) else {}
+            meta[KB_REVISION_KEY] = uuid.uuid4().hex
+            collection.modify(metadata=meta)
+        except Exception as e:
+            logger.warning(f"Error stamping a revision on KB collection {getattr(collection, 'name', '?')}: {e}")
+
     def add_to_kb(
         self,
         kb_uuid: str,
@@ -652,7 +705,15 @@ class DocumentManager:
         text_markers: Optional[list[dict]] = None,
         id_prefix: Optional[str] = None,
     ) -> int:
-        """Chunk text, embed, and add to a KB collection. Returns chunk count.
+        """Chunk text by its sections, embed, and add to a KB collection.
+        Returns chunk count.
+
+        Chunks follow the source's structure (:mod:`app.services.kb_chunking`)
+        and carry where they sit: ``section_key``, ``section_title``,
+        ``heading_path``, ``section_part`` of ``section_parts``, and the
+        ``chunker_version`` that cut them. The stored document is the chunk's
+        text; its vector is of the heading path and the text together, so a
+        rule is found by the heading it sits under.
 
         ``text_markers`` lets KB ingestion preserve page/sheet citations the
         same way per-user ingestion does. Sources without markers (web URLs,
@@ -662,8 +723,10 @@ class DocumentManager:
         carries ``source_id``), so :meth:`replace_kb_source` can write a new
         set of chunks beside the old one instead of colliding with it.
         """
-        text_splits = _split_text_with_offsets(raw_text, self.chunk_size, self.chunk_overlap)
-        if not text_splits:
+        from app.services import kb_chunking
+
+        chunks = kb_chunking.chunk_source(raw_text, source_name, max_chars=self.chunk_size)
+        if not chunks:
             return 0
 
         collection = self.get_kb_collection(kb_uuid)
@@ -675,22 +738,37 @@ class DocumentManager:
 
         ids = []
         documents = []
-        metadatas = []
-        for i, (chunk, offset) in enumerate(text_splits):
+        metadatas: list[Metadata] = []
+        embed_texts = []
+        for i, chunk in enumerate(chunks):
             ids.append(f"{id_prefix or source_id}_chunk_{i}")
-            documents.append(chunk)
+            documents.append(chunk.text)
             meta: dict = {
                 "source_id": source_id,
                 "source_name": source_name,
                 "chunk_index": i,
-                "total_chunks": len(text_splits),
+                "total_chunks": len(chunks),
                 "timestamp": datetime.now().isoformat(),
+                "chunker_version": kb_chunking.CHUNKER_VERSION,
+                "section_key": chunk.section_key,
+                "section_part": chunk.section_part,
+                "section_parts": chunk.section_parts,
             }
-            meta.update(span_meta(offset, len(chunk), markers))
+            # Empty values are left out.
+            if chunk.section_title:
+                meta["section_title"] = chunk.section_title
+            if chunk.heading_path:
+                meta["heading_path"] = chunk.heading_path
+            meta.update(span_meta(chunk.offset, len(chunk.text), markers))
             metadatas.append(meta)
+            embed_texts.append(f"{chunk.heading_path}\n{chunk.text}" if chunk.heading_path else chunk.text)
 
-        self._add_in_batches(collection, ids, documents, metadatas)
-        return len(text_splits)
+        try:
+            self._add_in_batches(collection, ids, documents, metadatas, embed_texts=embed_texts)
+        finally:
+            # Also when a batch failed: the ones before it are in.
+            self._stamp_kb_revision(collection)
+        return len(chunks)
 
     def query_kb(
         self,
@@ -718,11 +796,13 @@ class DocumentManager:
         results = collection.query(query_texts=[query], n_results=k, where=where)
 
         output = []
-        if results and results.get("documents"):
+        documents = results.get("documents") if results else None
+        if documents:
             ids_list = (results.get("ids") or [[]])[0]
             dists_list = (results.get("distances") or [[]])[0]
-            for i, doc in enumerate(results["documents"][0]):
-                metadata = results["metadatas"][0][i] if results.get("metadatas") else {}
+            metadatas = results.get("metadatas")
+            for i, doc in enumerate(documents[0]):
+                metadata = metadatas[0][i] if metadatas else {}
                 dist = dists_list[i] if i < len(dists_list) else None
                 # Chroma returns squared-L2 distances and the default embedding
                 # function yields unit vectors, so d = 2(1 - cos); map back to
@@ -792,6 +872,62 @@ class DocumentManager:
             })
         return output
 
+    def get_kb_chunks_by_ids(self, kb_uuid: str, ids: list[str]) -> list[dict[str, Any]]:
+        """KB chunks by id, in the order asked for; ids not in the store are
+        skipped. Chunk ids are ``{source}_chunk_{n}``, so this is how a caller
+        reads the chunks that follow one it retrieved — the rest of a section
+        whose heading closed that chunk. Same shape as :meth:`query_kb`, with
+        no score. A failed read returns ``[]``."""
+        collection = self.get_kb_collection_readonly(kb_uuid)
+        if collection is None or not ids:
+            return []
+        try:
+            results = collection.get(ids=list(ids), include=[IncludeEnum.documents, IncludeEnum.metadatas])
+        except Exception as e:
+            logger.debug("KB chunk read failed for kb=%s ids=%s: %s", kb_uuid, ids[:3], e)
+            return []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        found: dict[str, dict[str, Any]] = {}
+        for i, cid in enumerate(results.get("ids") or []):
+            found[cid] = {
+                "content": docs[i] if i < len(docs) else "",
+                "metadata": metas[i] if i < len(metas) else {},
+                "chunk_id": cid,
+                "score": None,
+                "similarity": None,
+            }
+        return [found[cid] for cid in ids if cid in found]
+
+    def get_kb_all_chunks(self, kb_uuid: str, limit: int = 50_000) -> list[dict[str, Any]]:
+        """Every chunk of a KB collection, in the store's order, with no
+        score — what a lexical index over the whole base is built from.
+        Returns ``[]`` for a base that was never ingested, a failed read, or
+        one larger than ``limit`` (an index over it would not be worth the
+        memory)."""
+        collection = self.get_kb_collection_readonly(kb_uuid)
+        if collection is None:
+            return []
+        try:
+            if collection.count() > limit:
+                return []
+            results = collection.get(include=[IncludeEnum.documents, IncludeEnum.metadatas])
+        except Exception as e:
+            logger.debug("KB full read failed for kb=%s: %s", kb_uuid, e)
+            return []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        return [
+            {
+                "content": docs[i] if i < len(docs) else "",
+                "metadata": metas[i] if i < len(metas) else {},
+                "chunk_id": cid,
+                "score": None,
+                "similarity": None,
+            }
+            for i, cid in enumerate(results.get("ids") or [])
+        ]
+
     def delete_kb_collection(self, kb_uuid: str) -> None:
         """Drop an entire KB collection. No-op if the collection never existed."""
         collection_name = f"kb_{kb_uuid}"
@@ -816,10 +952,11 @@ class DocumentManager:
         try:
             collection = self.get_kb_collection(kb_uuid)
             collection.delete(where={"source_id": source_id})
-            return True
         except Exception as e:
             logger.error(f"Error deleting KB source {source_id}: {e}")
             return False
+        self._stamp_kb_revision(collection)
+        return True
 
     def replace_kb_source(
         self,
@@ -859,6 +996,9 @@ class DocumentManager:
             except Exception as cleanup_error:
                 logger.error(f"Error cleaning up partial chunks for KB source {source_id}: {cleanup_error}")
             raise
+        finally:
+            # After the old chunks (or the partial new ones) are gone.
+            self._stamp_kb_revision(collection)
         return count
 
     def rename_kb_source(self, kb_uuid: str, source_id: str, new_name: str) -> None:
@@ -876,7 +1016,7 @@ class DocumentManager:
         metadatas = existing.get("metadatas") or []
         if not ids:
             return
-        updated: list[dict] = []
+        updated: list[Metadata] = []
         for meta in metadatas:
             m = dict(meta or {})
             m["source_name"] = new_name
@@ -885,3 +1025,5 @@ class DocumentManager:
             collection.update(ids=ids, metadatas=updated)
         except Exception as e:
             logger.error(f"Error updating KB source {source_id} metadata: {e}")
+            return
+        self._stamp_kb_revision(collection)

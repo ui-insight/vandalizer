@@ -611,10 +611,51 @@ class TestExecuteTaskStepTest:
         assert result["step_test_warning"].startswith("1 field not found in the input")
 
     @patch("app.tasks.workflow_tasks._get_db")
-    def test_step_without_warning_returns_bare_output(self, mock_get_db):
+    def test_step_without_warning_returns_bare_output(self, mock_get_db, monkeypatch):
         from app.tasks.workflow_tasks import execute_task_step_test
 
-        db = _mock_db(smart_docs=[{"uuid": "uuid1", "raw_text": "Rate 47%"}])
+        monkeypatch.setenv("WORKFLOW_SOURCING", "off")
+        db = _mock_db(smart_docs=[{"uuid": "uuid1", "raw_text": "test doc text"}])
+        mock_get_db.return_value = db
+
+        with patch("app.services.workflow_engine.llm_chat_model") as mock_llm:
+            mock_llm.return_value = "LLM response"
+            result = execute_task_step_test(
+                task_name="Prompt",
+                task_data={"prompt": "Summarize", "model": "gpt-4o"},
+                doc_uuids=["uuid1"],
+            )
+        assert result == "LLM response"
+
+    @patch("app.tasks.workflow_tasks._get_db")
+    def test_step_test_queues_sourcing_beside_an_unchanged_output(self, mock_get_db, monkeypatch):
+        """Sources are traced by a separate task the editor polls; the test's
+        output comes back as it was, with only the task id beside it."""
+        from app.tasks.workflow_tasks import execute_task_step_test
+
+        monkeypatch.setenv("WORKFLOW_SOURCING", "on")
+        db = _mock_db(smart_docs=[{"uuid": "uuid1", "raw_text": "test doc text"}])
+        mock_get_db.return_value = db
+
+        with patch("app.services.workflow_engine.llm_chat_model") as mock_llm, \
+             patch("app.tasks.sourcing_tasks.trace_test_sources.delay") as delay:
+            mock_llm.return_value = "LLM response"
+            delay.return_value = MagicMock(id="trace-1")
+            result = execute_task_step_test(
+                task_name="Prompt",
+                task_data={"prompt": "Summarize", "model": "gpt-4o", "user_id": "u1"},
+                doc_uuids=["uuid1"],
+            )
+        assert result == {"output": "LLM response", "sourcing_task_id": "trace-1"}
+        assert delay.call_args[0][:2] == ("LLM response", ["uuid1"])
+
+    @patch("app.tasks.workflow_tasks._get_db")
+    def test_form_filler_test_carries_where_each_value_came_from(self, mock_get_db):
+        """Test Step shows the same document chips as the run view, so the
+        fill report rides beside the output."""
+        from app.tasks.workflow_tasks import execute_task_step_test
+
+        db = _mock_db(smart_docs=[{"uuid": "uuid1", "title": "Rate agreement.pdf", "raw_text": "Rate 47%"}])
         mock_get_db.return_value = db
 
         with patch("app.services.workflow_engine._run_form_filler_model") as mock_model:
@@ -624,7 +665,33 @@ class TestExecuteTaskStepTest:
                 task_data={"template": "Rate: {{rate}}", "model": "gpt-4o"},
                 doc_uuids=["uuid1"],
             )
-        assert result == "Rate: 47%"
+        assert result["output"] == "Rate: 47%"
+        assert "step_test_warning" not in result
+        [entry] = result["fill_report"]
+        assert (entry["name"], entry["status"], entry["document_uuid"]) == ("rate", "supported", "uuid1")
+
+    @patch("app.tasks.workflow_tasks._get_db")
+    def test_extraction_test_carries_sources_with_the_values_they_belong_to(self, mock_get_db):
+        """The test's output is display text; the traced sources come with the
+        raw values they are index-aligned with."""
+        from app.tasks.workflow_tasks import execute_task_step_test
+
+        db = _mock_db(smart_docs=[{"uuid": "uuid1", "raw_text": "Amount: $1,240.00"}])
+        mock_get_db.return_value = db
+        source = {"quote": "Amount: $1,240.00", "document_uuid": "uuid1", "support": "supported"}
+
+        with patch("app.services.workflow_engine.data_extraction_model") as mock_extract:
+            mock_extract.return_value = {
+                "raw": [{"amount": "$1,240.00", "_field_sources": {"amount": source}}],
+                "formatted": "amount: $1,240.00",
+            }
+            result = execute_task_step_test(
+                task_name="Extraction",
+                task_data={"searchphrases": "amount", "model": "gpt-4o"},
+                doc_uuids=["uuid1"],
+            )
+        assert result["field_sources"] == [{"amount": source}]
+        assert result["field_values"] == {"amount": "$1,240.00"}
 
     @patch("app.tasks.workflow_tasks._get_db")
     def test_api_step_tests_with_no_documents(self, mock_get_db):
@@ -1134,8 +1201,8 @@ class TestBuildStepsData:
         task_data = steps_data[1]["tasks"][0]["data"]
         assert task_data["keys"] == ["amount", "status"]
         assert task_data["field_metadata"] == [
-            {"key": "amount", "is_optional": True, "enum_values": []},
-            {"key": "status", "is_optional": False, "enum_values": ["open", "closed"]},
+            {"key": "amount", "is_optional": True, "enum_values": [], "description": None},
+            {"key": "status", "is_optional": False, "enum_values": ["open", "closed"], "description": None},
         ]
 
     def test_fixed_documents_are_merged(self):
@@ -1928,7 +1995,7 @@ class TestBudgetHookPassesInFlightSpend:
         mock_engine.usage = MagicMock(tokens_in=700, tokens_out=200)
         mock_build.return_value = mock_engine
 
-        def fake_check_sync(user_id, *, extra_used=0):
+        def fake_check_sync(user_id, *, extra_used=0, feature=None):
             captured["user_id"] = user_id
             captured["extra_used"] = extra_used
 

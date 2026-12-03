@@ -142,5 +142,149 @@
   "https://www.ecfr.gov/current/title-15/subtitle-B/chapter-VII/subchapter-C/part-774": {
     "file": "ecfr-title15-part774.txt",
     "title": "PART 774\u2014THE COMMERCE CONTROL LIST"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch0": {
+    "file": "nih-gps-fy2026-00.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Introduction"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch1": {
+    "file": "nih-gps-fy2026-01.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 1: Glossary"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch2": {
+    "file": "nih-gps-fy2026-02.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 2: The National Institutes of Health as a Grant-Making Organization"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch3": {
+    "file": "nih-gps-fy2026-03.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 3: Overview of Terms and Conditions"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch4": {
+    "file": "nih-gps-fy2026-04.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 4: Public Policy Requirements, Objectives and Other Appropriation Mandates"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch5": {
+    "file": "nih-gps-fy2026-05.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 5: The Notice of Award"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch6": {
+    "file": "nih-gps-fy2026-06.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 6: Payment"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch7": {
+    "file": "nih-gps-fy2026-07.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 7: Cost Consideration"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch8": {
+    "file": "nih-gps-fy2026-08.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 8: Administrative Requirements"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch9": {
+    "file": "nih-gps-fy2026-09.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 9: Multiple Program Director/Principal Investigator Applications and Awards"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch10": {
+    "file": "nih-gps-fy2026-10.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 10: Construction, Modernization, or Major Alteration and Renovation of Research Facilities"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch11": {
+    "file": "nih-gps-fy2026-11.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 11: Ruth L. Kirschstein National Research Service Awards"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch12": {
+    "file": "nih-gps-fy2026-12.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 12: Research Career Development (K) Awards"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch13": {
+    "file": "nih-gps-fy2026-13.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 13: Modular Applications and Awards"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch14": {
+    "file": "nih-gps-fy2026-14.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 14: Support of Scientific Meetings (Conference Grants)"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch15": {
+    "file": "nih-gps-fy2026-15.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 15: Consortium Agreements"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch16": {
+    "file": "nih-gps-fy2026-16.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 16: Grants to Foreign Organizations, International Organizations, Domestic Grants with Foreign Components and Collaborative International Research Awards"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch17": {
+    "file": "nih-gps-fy2026-17.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 17: Grants to Federal Institutions and Payments to Federal Employees Under Grants"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch18": {
+    "file": "nih-gps-fy2026-18.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 18: Grants to For-Profit Organizations"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch19": {
+    "file": "nih-gps-fy2026-19.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 19: Research Patient Care Costs"
+  },
+  "https://grants.nih.gov/policy-and-compliance/nihgps#ch20": {
+    "file": "nih-gps-fy2026-20.txt",
+    "title": "NIH Grants Policy Statement (FY 2026 revision) \u2014 Chapter 20: Institutes and Centers"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/summary-changes": {
+    "file": "nsf-pappg-24-1-summary-changes.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Summary of Changes"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-1-pre-submission": {
+    "file": "nsf-pappg-24-1-ch-1-pre-submission.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter I: Pre-Submission Information"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-2-proposal-preparation": {
+    "file": "nsf-pappg-24-1-ch-2-proposal-preparation.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter II: Proposal Preparation Instructions"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-3-proposal-processing-review": {
+    "file": "nsf-pappg-24-1-ch-3-proposal-processing-review.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter III: NSF Proposal Processing and Review"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-4-non-award-decisions-transactions": {
+    "file": "nsf-pappg-24-1-ch-4-non-award-decisions-transactions.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter IV: Non-Award Decisions and Transactions"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-5-renewal-proposals": {
+    "file": "nsf-pappg-24-1-ch-5-renewal-proposals.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter V: Renewal Proposals"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-6-nsf-awards": {
+    "file": "nsf-pappg-24-1-ch-6-nsf-awards.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter VI: NSF Awards"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-7-award-administration": {
+    "file": "nsf-pappg-24-1-ch-7-award-administration.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter VII: Award Administration"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-8-financial-requirements-payments": {
+    "file": "nsf-pappg-24-1-ch-8-financial-requirements-payments.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter VIII: Financial Requirements and Payments"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-9-recipient-standards": {
+    "file": "nsf-pappg-24-1-ch-9-recipient-standards.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter IX: Recipient Standards"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-10-allowability-of-costs": {
+    "file": "nsf-pappg-24-1-ch-10-allowability-of-costs.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter X: Allowability of Costs"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-11-other-post-award-requirements": {
+    "file": "nsf-pappg-24-1-ch-11-other-post-award-requirements.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter XI: Other Post-Award Requirements and Considerations"
+  },
+  "https://www.nsf.gov/policies/pappg/24-1/ch-12-disputes-misconduct": {
+    "file": "nsf-pappg-24-1-ch-12-disputes-misconduct.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Chapter XII: Recipient Disputes and Misconduct"
+  },
+  "https://www.nsf.gov/policies/document/pappg24-1-supplement-1": {
+    "file": "nsf-pappg-24-1-supplement-1.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Supplement 1 (NSF 26-200)"
+  },
+  "https://www.nsf.gov/policies/document/pappg24-1-supplement-2": {
+    "file": "nsf-pappg-24-1-supplement-2.txt",
+    "title": "NSF PAPPG (NSF 24-1) \u2014 Supplement 2 (NSF 26-202)"
   }
 }

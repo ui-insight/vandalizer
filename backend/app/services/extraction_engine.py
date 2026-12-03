@@ -12,7 +12,9 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from typing import List, Literal, Optional, Union
+from typing import Any, Callable, Literal, Optional, Protocol, TypeGuard, Union
+from types import GenericAlias
+from pydantic_ai.usage import RunUsage
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from pydantic_ai import Agent, BinaryContent, NativeOutput
@@ -29,6 +31,10 @@ from app.services.llm_service import (
     get_agent_model,
     use_native_structured_output,
 )
+
+class UsageResult(Protocol):
+    def usage(self) -> RunUsage: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +93,7 @@ def _prompt_instructive(source_label: str) -> str:
     )
 
 
-PROMPT_VARIANTS: dict[str, "callable"] = {
+PROMPT_VARIANTS: dict[str, Callable[[str], str]] = {
     "default": _prompt_default,
     "strict": _prompt_strict,
     "instructive": _prompt_instructive,
@@ -219,7 +225,7 @@ class ExtractionError(RuntimeError):
 class ExtractionEngine:
     """Synchronous extraction engine. Thread-safe for use in Celery workers."""
 
-    def __init__(self, system_config_doc: dict | None = None, domain: str | None = None):
+    def __init__(self, system_config_doc: dict | None = None, domain: str | None = None) -> None:
         """
         Args:
             system_config_doc: Pre-fetched SystemConfig as a plain dict for sync access.
@@ -235,9 +241,13 @@ class ExtractionEngine:
         # these — a document silently yielding zero entities on a run marked
         # completed was indistinguishable from "the document has no matches".
         self.skipped_doc_indices: list[int] = []
+        # Reference material for the current extract() call (a workflow
+        # task's knowledge-base passages). Shown to the model beside every
+        # document, never extracted from as a document.
+        self._reference_context: str | None = None
         self._usage_lock = threading.Lock()
 
-    def _record_usage(self, result) -> None:
+    def _record_usage(self, result: UsageResult) -> None:
         """Accumulate token usage from a pydantic-ai RunResult."""
         try:
             usage = result.usage()
@@ -263,6 +273,7 @@ class ExtractionEngine:
         doc_file_paths: list[str] | None = None,
         capture_sources: bool = False,
         doc_metadata: list[dict] | None = None,
+        reference_context: str | None = None,
     ) -> list:
         """Run extraction. Returns list of entity dicts.
 
@@ -284,7 +295,13 @@ class ExtractionEngine:
             doc_metadata: Index-aligned with doc_texts; per-doc
                 ``{"uuid", "title", "text_markers"}`` used to resolve source
                 passages to pages. Only consulted when capture_sources is set.
+            reference_context: Passages a workflow task retrieved from its
+                knowledge bases. Appended to every extraction prompt as
+                reference material, kept apart from the document text so it
+                yields no entity of its own and no supporting quote is looked
+                up in it.
         """
+        self._reference_context = (reference_context or "").strip() or None
         # Normalize keys
         if isinstance(extract_keys, str):
             fields_to_extract = [k.strip() for k in extract_keys.split(",")]
@@ -415,7 +432,8 @@ class ExtractionEngine:
         output = result.output.replace("\\n", "").replace("```json", "").replace("```", "")
 
         if "{" in output and "}" in output:
-            return json.loads(output.strip())
+            parsed: object = json.loads(output.strip())
+            return parsed if isinstance(parsed, dict) else None
         return None
 
     # ------------------------------------------------------------------
@@ -447,14 +465,15 @@ class ExtractionEngine:
 
     def _resolve_model(self, cfg: dict, model: str | None) -> str:
         config_model = cfg.get("model", "")
-        if config_model:
+        if isinstance(config_model, str) and config_model:
             return config_model
         if model:
             return model
         # Fallback to first available model
         models = self._sys_cfg.get("available_models", [])
         if models:
-            return models[0].get("name", "")
+            name: object = models[0].get("name", "")
+            return name if isinstance(name, str) else ""
         return ""
 
     def effective_model_info(
@@ -497,7 +516,7 @@ class ExtractionEngine:
     def _get_model_config(self, model_name: str) -> dict:
         """Look up a model's config dict from available_models."""
         for m in self._sys_cfg.get("available_models", []):
-            if m.get("name") == model_name:
+            if isinstance(m, dict) and m.get("name") == model_name:
                 return m
         return {}
 
@@ -760,7 +779,7 @@ class ExtractionEngine:
     def _merge_chunk_results(self, results: list) -> list:
         if not results:
             return []
-        merged = {}
+        merged: dict = {}
         for item in results:
             if isinstance(item, dict):
                 for k, v in item.items():
@@ -785,7 +804,7 @@ class ExtractionEngine:
         with ThreadPoolExecutor(max_workers=2) as executor:
             future_1 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
             future_2 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
-            results: list = []
+            results: list[list] = []
             errors: list[ExtractionError] = []
             for future in (future_1, future_2):
                 try:
@@ -850,14 +869,14 @@ class ExtractionEngine:
             return {}
         if isinstance(results, dict):
             return results
-        merged = {}
+        merged: dict = {}
         for item in results:
             if isinstance(item, dict):
                 merged.update(item)
         return merged
 
     def _majority_vote(self, keys: list[str], results: list[dict]) -> dict:
-        consensus = {}
+        consensus: dict[str, object] = {}
         for key in keys:
             values = [r.get(key) for r in results]
             counter = Counter(
@@ -883,7 +902,7 @@ class ExtractionEngine:
         if isinstance(draft_entities, list):
             if len(draft_entities) == 1 and isinstance(draft_entities[0], dict):
                 return self._strip_sources(draft_entities[0]) or None
-            merged = {}
+            merged: dict = {}
             for entity in draft_entities:
                 if not isinstance(entity, dict):
                     continue
@@ -903,7 +922,7 @@ class ExtractionEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _is_multimodal_content(content: ExtractionContent) -> bool:
+    def _is_multimodal_content(content: ExtractionContent) -> TypeGuard[list[BinaryContent]]:
         return isinstance(content, list) and bool(content) and isinstance(content[0], BinaryContent)
 
     def _get_domain_supplement(self) -> str:
@@ -915,7 +934,8 @@ class ExtractionEngine:
         template = get_domain_template(self._domain, admin_overrides)
         if not template:
             return ""
-        return "\n\n" + template.get("system_supplement", "")
+        supplement: object = template.get("system_supplement", "")
+        return "\n\n" + supplement if isinstance(supplement, str) else ""
 
     def _build_fields_prompt(self, keys: list[str], meta_map: dict[str, dict] | None = None) -> str:
         """Build a fields description string with enum/optional annotations and domain hints."""
@@ -927,6 +947,11 @@ class ExtractionEngine:
             fm = (meta_map or {}).get(key, {})
             desc = key
             annotations = []
+            # The field's own description: what it means and the other labels
+            # documents use for it, so "Total Direct Costs" is found under
+            # "Direct-cost total" (#1057).
+            if fm.get("description"):
+                annotations.append(f"meaning: {' '.join(str(fm['description']).split())}")
             enum_vals = fm.get("enum_values", [])
             if enum_vals:
                 annotations.append(f"allowed values: {', '.join(enum_vals)}")
@@ -940,16 +965,35 @@ class ExtractionEngine:
             if annotations:
                 desc = f"{key} ({'; '.join(annotations)})"
             parts.append(desc)
+        # A description is prose with its own commas; one field per line keeps
+        # it from running into the next field. Without one, the comma list the
+        # tuned prompt baselines were measured on is unchanged.
+        if any((meta_map or {}).get(k, {}).get("description") for k in keys):
+            return "\n" + "\n".join(f"- {p}" for p in parts)
         return ", ".join(parts)
 
     def _describe_content(self, content: ExtractionContent) -> str:
         """Return a human label for the content type (for system prompts)."""
         if self._is_multimodal_content(content):
-            items = content  # type: ignore[assignment]
+            items = content
             if len(items) == 1 and items[0].media_type == "application/pdf":
                 return "attached PDF document"
             return "attached document page images"
         return "text"
+
+    def _reference_block(self) -> str:
+        """The knowledge-base passages, framed so the model reads them as
+        reference material and keeps extracting *from the document*."""
+        return (
+            "REFERENCE PASSAGES (policy and guidance context retrieved for this "
+            "task — NOT the document being extracted from):\n"
+            "Use them to interpret the document's terms and to decide what a "
+            "field means, but extract every value from the document text above. "
+            "A value that appears only in these passages is not in the "
+            "document; report the field as not found rather than copying it "
+            "from here.\n\n"
+            f"{self._reference_context}"
+        )
 
     def _build_user_prompt(
         self,
@@ -984,6 +1028,9 @@ class ExtractionEngine:
                 draft_json = json.dumps(draft_hint, ensure_ascii=False)
                 text_part = f"Draft extraction (may be incorrect):\n{draft_json}\n\n{text_part}"
 
+            if self._reference_context:
+                text_part = f"{text_part}\n\n{self._reference_block()}"
+
             return [text_part, *items]
 
         # Plain text
@@ -998,6 +1045,9 @@ class ExtractionEngine:
             )
         else:
             prompt = f"Extract the following fields: {fields_str}\n\nText:\n{text}"
+
+        if self._reference_context:
+            prompt = f"{prompt}\n\n{self._reference_block()}"
 
         if draft_hint:
             draft_json = json.dumps(draft_hint, ensure_ascii=False)
@@ -1022,7 +1072,8 @@ class ExtractionEngine:
         capture_sources: bool = False,
     ) -> list:
         # Build dynamic Pydantic model
-        field_definitions = {}
+        # Pydantic accepts runtime annotation objects and Field definitions here.
+        field_definitions: dict[str, Any] = {}
         for key in keys:
             safe_key = "".join(c if c.isalnum() else "_" for c in key)
             if not safe_key:
@@ -1057,24 +1108,25 @@ class ExtractionEngine:
 
         # Source quotes reuse the same safe-key/alias mapping but are always
         # plain strings (a verbatim passage, even for enum fields).
+        source_field_definitions: dict[str, Any] = {
+            safe_key: (Optional[str], Field(default=None, alias=defn[1].alias))
+            for safe_key, defn in field_definitions.items()
+        }
         DynamicSources = create_model(
             "DynamicSources",
             __config__=ConfigDict(extra="allow", populate_by_name=True),
-            **{
-                safe_key: (Optional[str], Field(default=None, alias=defn[1].alias))
-                for safe_key, defn in field_definitions.items()
-            },
+            **source_field_definitions,
         )
 
-        class ExtractionModel(BaseModel):
+        class ExtractionModelBase(BaseModel):
             model_config = ConfigDict(extra="allow")
-            entities: List[DynamicEntity]
+            entities: list[BaseModel]
             if capture_sources:
-                sources: Optional[List[DynamicSources]] = None
+                sources: list[BaseModel] | None = None
 
             @model_validator(mode="before")
             @classmethod
-            def coerce_entities(cls, value):
+            def coerce_entities(cls, value: object) -> object:
                 if isinstance(value, str):
                     try:
                         value = json.loads(value)
@@ -1090,6 +1142,15 @@ class ExtractionEngine:
                         return value
                     return {"entities": [value]}
                 return value
+
+        # Runtime field classes keep the exact generated schema, while the
+        # common base describes the model interface used below.
+        extraction_fields: dict[str, Any] = {
+            "entities": (GenericAlias(list, DynamicEntity), ...),
+        }
+        if capture_sources:
+            extraction_fields["sources"] = (GenericAlias(list, DynamicSources) | type(None), None)
+        ExtractionModel = create_model("ExtractionModel", __base__=ExtractionModelBase, **extraction_fields)
 
         native_structured = use_native_structured_output(model_name, self._sys_cfg)
         structured_retries = 3
@@ -1136,8 +1197,7 @@ class ExtractionEngine:
                 model,
                 system_prompt=system_prompt,
                 output_type=output_type,
-                retries=structured_retries,
-                output_retries=structured_retries,
+                retries={"tools": structured_retries, "output": structured_retries},
             )
 
             result = agent.run_sync(prompt, model_settings=model_settings)
@@ -1190,7 +1250,7 @@ class ExtractionEngine:
         return re.sub(r"[^a-z0-9]", "", str(key).lower())
 
     @classmethod
-    def _names_every_key(cls, parsed, keys: list[str]) -> bool:
+    def _names_every_key(cls, parsed: object, keys: list[str]) -> bool:
         """Whether every requested field appears as a key somewhere in ``parsed``."""
         seen: set[str] = set()
         stack = [parsed]
@@ -1204,7 +1264,7 @@ class ExtractionEngine:
         return all(cls._fold_key(k) in seen for k in keys)
 
     @staticmethod
-    def _unwrap_entities_envelope(parsed):
+    def _unwrap_entities_envelope(parsed: object) -> tuple[object, object]:
         """Return ``(body, envelope)`` for a parsed fallback payload.
 
         Every prompt variant ends with "Return a JSON object with an
@@ -1276,19 +1336,21 @@ class ExtractionEngine:
         return entity, matched, consumed
 
     @classmethod
-    def _fallback_sources_sidecar(cls, parsed: dict, entity: dict) -> dict:
+    def _fallback_sources_sidecar(cls, parsed: object, entity: dict) -> dict:
         """Per-field quote sidecar from a fallback payload's ``_sources`` block.
 
         The block's field names drift exactly like the value keys do, so they
         are reconciled the same way — otherwise a correctly-quoted extraction
         silently loses every source and each value renders as untraced.
         """
+        if not isinstance(parsed, dict):
+            return {}
         raw = parsed.get("_sources")
         if not isinstance(raw, dict):
             raw = parsed.get("sources")
         if not isinstance(raw, dict):
             return {}
-        by_folded = {}
+        by_folded: dict[str, str] = {}
         for field, quote in raw.items():
             if isinstance(quote, str) and quote.strip():
                 by_folded.setdefault(cls._fold_key(field), quote.strip())
