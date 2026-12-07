@@ -8,10 +8,14 @@ export interface McpServerRow {
   institution: string | null
   /** Switched on for chat by an administrator. */
   enabled: boolean
+  /** False once the index stops listing it; shown only while it is still switched on. */
+  listed: boolean
   /** Why chat cannot use it at all (it needs each person's own key), or null. */
   unavailable_reason: string | null
   /** The Assistant-page capability a person must have on to get this server, or null. */
   needs_capability: string | null
+  /** An administrator switched that capability off for everyone, so chat is not given this server. */
+  capability_off: boolean
   /** The tools chat has from it right now; empty unless it is switched on, answering and within the limit. */
   tools: string[]
   /** The tool names the index says the server has. */

@@ -43,7 +43,9 @@ def refresh_mcp_servers_task(self: Task) -> dict:
         config_doc = (await SystemConfig.get_config()).model_dump()
         if not mcp_registry.base_url(config_doc):
             return {"ok": True, "servers": 0, "skipped": "no MCP address"}
-        result = await mcp_registry.refresh_and_prune(config_doc)
+        # Writes records only. Which servers are switched on is the
+        # administrator's setting; nothing here changes it.
+        result = await mcp_registry.refresh(config_doc)
         if not result.get("ok"):
             logger.warning("Scheduled MCP refresh could not read the index: %s", result.get("error"))
         return result

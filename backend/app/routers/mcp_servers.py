@@ -1,5 +1,7 @@
 """Admin: the deployment's MCP servers (Admin > System Config > MCP servers)."""
 
+import asyncio
+import re
 from typing import Annotated, Optional
 from urllib.parse import urlsplit
 
@@ -49,30 +51,38 @@ async def get_mcp_servers(user: User = Depends(get_current_user)) -> dict:
     return await _page(await SystemConfig.get_config())
 
 
-def _address(value: str, config: SystemConfig) -> str:
+_ADDRESS_PATH = re.compile(r"^[A-Za-z0-9._~/-]*$")
+
+
+async def _address(value: str, config: SystemConfig) -> str:
     """The address as it will be stored, or a 400 saying what is wrong with it."""
-    url = value.strip()
+    url = mcp_registry.normalize_base_url(value)
     if not url:
         return ""
     parts = urlsplit(url)
     # The address is shown to staff and written to the audit log, and paths
-    # are appended to it: no credentials, query or fragment.
-    if parts.username or parts.password or parts.query or parts.fragment:
+    # are appended to it: no credentials, query or fragment (an empty "?" or
+    # "#" included), and a plain path.
+    if (
+        parts.username or parts.password or "?" in url or "#" in url
+        or not _ADDRESS_PATH.fullmatch(parts.path) or ".." in parts.path.split("/")
+    ):
         raise HTTPException(
-            status_code=400, detail="MCP address: give the address alone, without a username, query or fragment.",
+            status_code=400,
+            detail="MCP address: give the address alone, such as https://mcp.example.edu/mcp, "
+            "without a username, query or fragment.",
         )
     try:
-        validate_outbound_url(url, allowed_hosts=allowed_private_hosts(config))
+        # Resolves the name, so off the event loop.
+        await asyncio.to_thread(validate_outbound_url, url, allowed_private_hosts(config))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"MCP address: {e}")
     return url
 
 
 async def _refresh() -> tuple[SystemConfig, dict]:
-    """Re-read the address; the config is read again after, since a server
-    that left the index may have been switched off."""
-    result = await mcp_registry.refresh_and_prune((await SystemConfig.get_config()).model_dump())
-    return await SystemConfig.get_config(), result
+    config = await SystemConfig.get_config()
+    return config, await mcp_registry.refresh(config.model_dump())
 
 
 @router.put("", response_model=None)
@@ -92,8 +102,8 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
     if body.enabled is not None:
         after["enabled"] = sorted(set(body.enabled))
     if body.base_url is not None:
-        after["base_url"] = _address(body.base_url, config)
-        if after["base_url"] != (before.get("base_url") or ""):
+        after["base_url"] = await _address(body.base_url, config)
+        if after["base_url"] != mcp_registry.normalize_base_url(before.get("base_url")):
             after["enabled"] = []
             await mcp_registry.forget()
     await mcp_registry.save_settings(after, updated_by=user.user_id)

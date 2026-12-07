@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import urllib.request
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -81,8 +82,23 @@ def _resolve(url: str, allowed_hosts: frozenset[str] | None) -> list[str]:
     return validated_addresses(url, allowed_hosts)
 
 
-async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, dict[str, str], dict[str, str]]:
+def _through_proxy(scheme: str, hostname: str) -> bool:
+    """The deployment's environment sends this request through a proxy."""
+    proxies = urllib.request.getproxies()
+    if not (proxies.get(scheme) or proxies.get("all")):
+        return False
+    try:
+        return not urllib.request.proxy_bypass(hostname)
+    except Exception:  # noqa: BLE001 - an unreadable bypass list means the proxy applies
+        return True
+
+
+async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, dict[str, str], dict[str, str], bool]:
     """Where to connect for *url*, and the headers and TLS name that go with it.
+
+    Behind an egress proxy the request is sent by name, as the proxy
+    expects (it resolves the name, applies its own rules by name, and a TLS
+    tunnel is verified against it); the outbound policy has still passed.
 
     The name is resolved and checked against the outbound policy once, and
     the request is sent to an address from that check: resolving again at
@@ -98,11 +114,18 @@ async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, 
     parts = urlsplit(url)
     if not addresses or not parts.hostname:
         raise McpError("MCP address rejected: it did not resolve to an address.")
+    if _through_proxy(parts.scheme, parts.hostname):
+        return url, {}, {}, False
     address = f"[{addresses[0]}]" if ":" in addresses[0] else addresses[0]
     port = f":{parts.port}" if parts.port else ""
     connect = urlunsplit((parts.scheme, address + port, parts.path, parts.query, ""))
-    extensions = {"sni_hostname": parts.hostname} if parts.scheme == "https" else {}
-    return connect, {"Host": parts.hostname + port}, extensions
+    try:
+        name = parts.hostname.encode("idna").decode("ascii")
+    except UnicodeError:
+        name = parts.hostname
+    extensions = {"sni_hostname": name} if parts.scheme == "https" else {}
+    # An IPv6 literal keeps its brackets in Host.
+    return connect, {"Host": (f"[{name}]" if ":" in name else name) + port}, extensions, True
 
 
 def _decode(body: bytes, content_type: str) -> Any:
@@ -128,33 +151,48 @@ def _decode(body: bytes, content_type: str) -> Any:
         raise McpError("The MCP server did not answer with JSON.") from e
 
 
+async def _exchange(
+    method: str, connect: str, content: bytes | None, headers: dict[str, str], extensions: dict[str, str],
+    *, timeout: float, direct: bool,
+) -> tuple[bytes, str]:
+    """One request and its answer, read up to the size limit."""
+    # A pinned request must not be handed to a proxy as a bare address.
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, headers=_HEADERS, trust_env=not direct,
+    ) as client:
+        async with client.stream(method, connect, content=content, headers=headers, extensions=extensions) as response:
+            if response.is_redirect:
+                raise McpError(
+                    f"The MCP address redirects (HTTP {response.status_code}); set the final address instead."
+                )
+            if response.status_code >= 400:
+                raise McpError(f"The MCP server answered HTTP {response.status_code}.")
+            received = bytearray()
+            async for chunk in response.aiter_bytes():
+                received += chunk
+                if len(received) > MAX_RESPONSE_BYTES:
+                    raise McpError("The MCP server's answer was too large to read.")
+            return bytes(received), response.headers.get("content-type") or ""
+
+
 async def _send(
     method: str, url: str, *, timeout: float, allowed_hosts: frozenset[str] | None, body: dict | None = None,
 ) -> Any:
-    connect, host_header, extensions = await _pinned(url, allowed_hosts)
+    connect, headers, extensions, direct = await _pinned(url, allowed_hosts)
     try:
         content = None if body is None else json.dumps(body, allow_nan=False).encode()
     except (ValueError, TypeError, RecursionError) as e:
         raise McpError(f"The request could not be sent as JSON: {e}") from e
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=_HEADERS) as client:
-            async with client.stream(method, connect, content=content, headers=host_header, extensions=extensions) as response:
-                if response.is_redirect:
-                    raise McpError(
-                        f"The MCP address redirects (HTTP {response.status_code}); set the final address instead."
-                    )
-                if response.status_code >= 400:
-                    raise McpError(f"The MCP server answered HTTP {response.status_code}.")
-                received = bytearray()
-                async for chunk in response.aiter_bytes():
-                    received += chunk
-                    if len(received) > MAX_RESPONSE_BYTES:
-                        raise McpError("The MCP server's answer was too large to read.")
-                content_type = response.headers.get("content-type") or ""
-        return _decode(bytes(received), content_type)
+        # The limit is on the whole exchange: httpx's own applies to each
+        # read, so a server sending a byte at a time would never trip it.
+        received, content_type = await asyncio.wait_for(
+            _exchange(method, connect, content, headers, extensions, timeout=timeout, direct=direct), timeout,
+        )
+        return _decode(received, content_type)
     except McpError:
         raise
-    except httpx.TimeoutException as e:
+    except (httpx.TimeoutException, TimeoutError) as e:
         raise McpError(f"Timed out after {int(timeout)}s.") from e
     except RecursionError as e:
         raise McpError("The MCP server's answer was nested too deeply to read.") from e

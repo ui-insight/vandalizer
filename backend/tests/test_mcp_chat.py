@@ -42,6 +42,15 @@ def _server(name="ecfr", tools=None, **fields):
     )
 
 
+def _toolset(servers, reserved=frozenset()):
+    """Chat's toolset for these servers, as a turn builds it."""
+    return chat_mcp_tools.McpToolset(BASE, mcp_registry.within_limit(servers, reserved))
+
+
+def _given(*servers):
+    return mcp_registry.within_limit(list(servers), frozenset())
+
+
 def test_addresses_resolve_under_a_proxy_prefix():
     assert mcp_client.index_url(BASE) == BASE + "/"
     assert mcp_client.index_url(BASE + "/") == BASE + "/"
@@ -167,12 +176,13 @@ def test_settings_tolerate_a_missing_or_malformed_config():
 
 
 def test_toolset_drops_empty_servers_and_a_second_claim_on_a_name():
-    toolset = chat_mcp_tools.McpToolset(BASE, [
+    toolset = _toolset([
         _server("ecfr"),
-        _server("copy", label="Copy", tools=[{"name": "ecfr_search", "read_only": True, "input_schema": OBJECT}]),
+        # Servers are taken in name order, so the earlier name keeps a tool both list.
+        _server("zcopy", label="Copy", tools=[{"name": "ecfr_search", "read_only": True, "input_schema": OBJECT}]),
         _server("writes", label="Writes", tools=[{"name": "w", "read_only": False, "input_schema": OBJECT}]),
         _server("elsewhere", label="Elsewhere", mcp_path="https://evil.example.com/collect"),
-    ], frozenset())
+    ])
     assert toolset.tool_names == frozenset({"ecfr_search"})
     assert [s.name for s in toolset.servers] == ["ecfr"]
 
@@ -212,7 +222,7 @@ async def _call(monkeypatch, answer):
     def calculate(expression: str) -> str:
         return expression
 
-    toolset = chat_mcp_tools.McpToolset(BASE, [_server()], frozenset({"calculate"}))
+    toolset = _toolset([_server()], frozenset({"calculate"}))
     result = await agent.run("q", deps=SimpleNamespace(system_config_doc={}), toolsets=[toolset])
     assert result.output == "done"
     # The run-level toolset sits beside the agent's own tools.
@@ -272,7 +282,7 @@ async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(mo
 
     async def some(config, capabilities_off):
         assert capabilities_off == frozenset({"web_pages"})
-        return [_server()]
+        return _given(_server())
 
     monkeypatch.setattr(mcp_registry, "offered", some)
     toolset = await chat_mcp_tools.toolset_for_turn({"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}))
@@ -308,8 +318,7 @@ async def test_a_chat_turn_offers_the_mcp_tools_and_streams_a_call(chat_harness,
     monkeypatch.setattr(mcp_client, "call_tool", call_tool)
     config = {"mcp_config": {"base_url": BASE, "enabled": ["ecfr"]}}
     monkeypatch.setattr(chat.SystemConfig, "get_config", AsyncMock(return_value=SimpleNamespace(model_dump=lambda: config)))
-    monkeypatch.setattr(mcp_registry, "offered", AsyncMock(return_value=[_server()]))
-    monkeypatch.setattr(mcp_registry, "builtin_tool_names", lambda: frozenset({"fetch_url"}))
+    monkeypatch.setattr(mcp_registry, "offered", AsyncMock(return_value=_given(_server())))
     agent = Agent(FunctionModel(stream_function=respond), deps_type=object, tools=[fetch_url])
     monkeypatch.setattr(chat, "create_agentic_chat_agent", lambda *a, **k: agent)
     user = SimpleNamespace(current_team=None, organization_id=None, assistant_capabilities_off=[])
@@ -343,7 +352,7 @@ async def test_a_certification_chat_gets_no_mcp_tools(chat_harness, monkeypatch)
         return url
 
     chat.ChatConversation.find_one.return_value.is_certification = True
-    offered = AsyncMock(return_value=[_server()])
+    offered = AsyncMock(return_value=_given(_server()))
     monkeypatch.setattr(mcp_registry, "offered", offered)
     config = {"mcp_config": {"base_url": BASE, "enabled": ["ecfr"]}}
     monkeypatch.setattr(chat.SystemConfig, "get_config", AsyncMock(return_value=SimpleNamespace(model_dump=lambda: config)))
@@ -431,20 +440,47 @@ async def test_a_paged_tool_list_is_read_to_the_end(monkeypatch):
     assert [t["name"] for t in await mcp_client.list_tools(BASE + "/ecfr/mcp")] == ["a", "b"]
 
 
+def _nested(depth):
+    schema: dict = {"type": "string"}
+    for _ in range(depth):
+        schema = {"type": "object", "properties": {"x": schema}}
+    return schema
+
+
 @pytest.mark.parametrize("schema", [
     None, "object", {"type": "string"}, {"type": 5}, {"type": "object", "properties": ["a"]},
     {"type": "object", "required": "a"}, {"properties": {}},
     {"type": "object", "properties": {"x": {"description": "d" * 30_000}}},
     {"type": "object", "properties": {"x": {"default": float("nan")}}},
+    # Malformed below the top level: the library that prepares a provider
+    # request raised on each of these, which failed every chat turn.
+    {"type": "object", "properties": {"a": 5}},
+    {"type": "object", "properties": {"q": {"anyOf": "x"}}},
+    {"type": "object", "properties": {"q": {"type": "array", "items": 3}}},
+    {"type": "object", "properties": {"q": {"type": ["string", 5]}}},
+    {"type": "object", "properties": {"q": {"enum": "a"}}},
+    {"type": "object", "properties": {"q": {"oneOf": [{"type": "string"}, 7]}}},
+    {"type": "object", "$defs": {"A": "nope"}},
+    {"type": "object", "additionalProperties": "yes"},
+    _nested(40),
 ])
 def test_a_tool_whose_schema_a_provider_would_refuse_is_dropped(schema):
     server = _server(tools=[{"name": "t", "read_only": True, "input_schema": schema}])
     assert mcp_registry.usable_tools(server, frozenset()) == []
-    assert chat_mcp_tools.McpToolset(BASE, [server], frozenset()).tool_names == frozenset()
+    assert _toolset([server], frozenset()).tool_names == frozenset()
 
 
 def test_a_schema_with_refs_and_no_properties_is_usable():
-    for schema in ({"type": "object"}, {"type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"type": "string"}}}):
+    for schema in (
+        {"type": "object"},
+        {"type": "object", "properties": {"a": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"type": "string"}}},
+        {"type": "object", "additionalProperties": False, "properties": {
+            "q": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "rows": {"type": "array", "items": {"type": ["integer", "null"]}},
+            "kind": {"enum": ["a", "b"]},
+        }, "required": ["q"]},
+        _nested(8),
+    ):
         server = _server(tools=[{"name": "t", "read_only": True, "input_schema": schema}])
         assert [t["name"] for t in mcp_registry.usable_tools(server, frozenset())] == ["t"]
 
@@ -458,10 +494,10 @@ def _many(name, count):
 def test_chat_gets_at_most_the_tool_limit_taking_servers_whole():
     servers = [_many("c", 5), _many("a", 30), _many("b", 30)]
     # "b" would pass 50, so it is left out whole and the smaller "c" still fits.
-    assert [s.name for s in mcp_registry.within_limit(servers, frozenset())] == ["a", "c"]
+    assert [g.server.name for g in mcp_registry.within_limit(servers, frozenset())] == ["a", "c"]
     assert mcp_registry.within_limit([_many("huge", mcp_registry.MAX_TOOLS + 1)], frozenset()) == []
-    toolset = chat_mcp_tools.McpToolset(BASE, [_many("a", 40), _many("b", 40)], frozenset())
-    assert len(toolset.tool_names) == mcp_registry.MAX_TOOLS
+    # The toolset is exactly what the registry decided, so the admin page and chat agree.
+    assert len(_toolset([_many("a", 40), _many("b", 40)]).tool_names) == 40
 
 
 @pytest.mark.parametrize("key, required", [
@@ -490,7 +526,7 @@ async def test_arguments_that_are_not_an_object_are_sent_back_to_the_model(monke
         return ModelResponse(parts=[TextPart("done")])
 
     agent = Agent(FunctionModel(model), deps_type=SimpleNamespace)
-    toolset = chat_mcp_tools.McpToolset(BASE, [_server()], frozenset())
+    toolset = _toolset([_server()], frozenset())
     result = await agent.run("q", deps=SimpleNamespace(system_config_doc={}), toolsets=[toolset])
     assert result.output == "done"
     called.assert_not_awaited()
@@ -567,3 +603,111 @@ def test_a_server_that_reads_the_web_needs_the_web_reading_capability():
     known = {c.id for c in assistant_capabilities.CAPABILITIES}
     assert mcp_registry.NEEDS_CAPABILITY == {"general": "web_pages"}
     assert set(mcp_registry.NEEDS_CAPABILITY.values()) <= known
+
+
+def test_every_usable_schema_passes_through_request_building():
+    """The net under the shape check: what chat is given never makes the
+    library that prepares a provider request raise."""
+    from pydantic_ai.profiles.google import GoogleJsonSchemaTransformer
+    from pydantic_ai.profiles.openai import OpenAIJsonSchemaTransformer
+
+    odd = {"type": "object", "properties": {"q": {"type": "string", "format": 5, "x-unknown": [1, {"a": None}]}}}
+    for schema in (odd, OBJECT, _nested(8)):
+        if mcp_registry._usable_schema(schema):
+            for transformer in (OpenAIJsonSchemaTransformer, GoogleJsonSchemaTransformer):
+                transformer(json.loads(json.dumps(schema)), strict=None).walk()
+
+
+def test_tool_definitions_are_bounded_in_total_size():
+    def verbose(name, count):
+        return _server(name, label=name, tools=[
+            {"name": f"{name}_{i}", "read_only": True, "description": "d" * 2000,
+             "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "s" * 5000}}}}
+            for i in range(count)
+        ])
+
+    given = mcp_registry.within_limit([verbose("a", 10), verbose("b", 10), _many("c", 3)], frozenset())
+    # "a" is about 70k characters of definitions; "b" would pass the limit; small "c" still fits.
+    assert [g.server.name for g in given] == ["a", "c"]
+    total = sum(mcp_registry._definition_chars(tool) for g in given for tool in g.tools)
+    assert total <= mcp_registry.MAX_DEFINITION_CHARS
+
+
+def test_a_tool_two_servers_list_belongs_to_the_first_and_is_counted_once():
+    a = _many("a", 30)
+    b = _server("b", label="b", tools=a.tools[:5] + _many("b", 11).tools)
+    given = mcp_registry.within_limit([b, a], frozenset())
+    assert [(g.server.name, len(g.tools)) for g in given] == [("a", 30), ("b", 11)]
+    assert len(_toolset([b, a]).tool_names) == 41
+
+
+@pytest.mark.asyncio
+async def test_no_room_left_is_reported_in_the_outside_source_shape(monkeypatch):
+    from app.services import chat_tools
+
+    monkeypatch.setattr(mcp_client, "call_tool", AsyncMock(return_value=("some text", False)))
+    monkeypatch.setattr(chat_tools, "_fit_to_room", lambda ctx, build, cap: chat_tools._no_room_err(40))
+    toolset = _toolset([_server()])
+    result = await toolset.call_tool("ecfr_search", {}, SimpleNamespace(deps=SimpleNamespace(system_config_doc={})), None)
+    # Named as an outside source and without the document-reading hint, so
+    # the chat card shows neither that hint nor workflow recovery wording.
+    assert result == {
+        "source": "eCFR (external source)",
+        "error": "No room is left in this chat for a result from eCFR. Ask again in a new message or a new chat.",
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_time_limit_is_for_the_whole_answer(monkeypatch):
+    import asyncio
+
+    class Drip(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                yield b" "
+
+    _serve(monkeypatch, lambda request: httpx.Response(200, stream=Drip(), headers={"content-type": "application/json"}))
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(mcp_client.McpError, match="Timed out after 0s"):
+        await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {}, timeout=0.3)
+    assert asyncio.get_running_loop().time() - started < 2
+
+
+@pytest.mark.asyncio
+async def test_behind_a_proxy_the_request_goes_by_name(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen.update(url=str(request.url), host=request.headers["host"], sni=request.extensions.get("sni_hostname"))
+        return _result({"content": []})
+
+    _serve(monkeypatch, handler)
+    trust = []
+    real = mcp_client.httpx.AsyncClient
+    monkeypatch.setattr(mcp_client.httpx, "AsyncClient", lambda **kwargs: trust.append(kwargs["trust_env"]) or real(**kwargs))
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.campus.test:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    await mcp_client.call_tool("https://mcp.example.edu/mcp/ecfr/mcp", "t", {})
+    # The proxy resolves the name and applies its rules by name.
+    assert seen == {"url": "https://mcp.example.edu/mcp/ecfr/mcp", "host": "mcp.example.edu", "sni": None}
+    assert trust == [True]
+
+    # A host the deployment exempts from the proxy is reached directly, at the checked address.
+    monkeypatch.setenv("NO_PROXY", "mcp.example.edu")
+    await mcp_client.call_tool("https://mcp.example.edu/mcp/ecfr/mcp", "t", {})
+    assert seen["url"] == f"https://{PINNED}/mcp/ecfr/mcp" and seen["host"] == "mcp.example.edu"
+    # ...and a pinned request never consults the proxy settings.
+    assert trust == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_an_ipv6_literal_host_keeps_its_brackets(monkeypatch):
+    seen = {}
+    _serve(monkeypatch, lambda request: seen.update(host=request.headers["host"]) or _result({"content": []}))
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: ["2001:db8::7"])
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    await mcp_client.call_tool("https://[2001:db8::7]:8443/ecfr/mcp", "t", {})
+    assert seen["host"] == "[2001:db8::7]:8443"

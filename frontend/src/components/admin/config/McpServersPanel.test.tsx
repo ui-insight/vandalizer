@@ -15,7 +15,7 @@ vi.mock('../../../api/mcp', () => ({
 
 const row = (over: Record<string, unknown>) => ({
   name: 'ecfr', label: 'eCFR', description: 'Federal regulations.', institution: null, enabled: false,
-  unavailable_reason: null, needs_capability: null, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [],
+  listed: true, unavailable_reason: null, needs_capability: null, capability_off: false, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [],
   over_limit: false, status: 'unknown', last_checked_at: null, last_error: null, ...over,
 })
 
@@ -23,7 +23,7 @@ const ADDRESS = 'https://mcp.example.edu/mcp'
 const PAGE = {
   base_url: ADDRESS, tool_limit: 50,
   servers: [
-    row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00+00:00' }),
+    row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00Z' }),
     row({ name: 'grants', label: 'Grants.gov', index_tools: ['grants_gov_search'], enabled: true, status: 'down', last_error: 'The MCP server answered HTTP 502.' }),
     row({ name: 'perdiem', label: 'GSA per diem', index_tools: ['gsa_perdiem_rates'], unavailable_reason: 'Needs each person’s own API key.' }),
     row({ name: 'general', label: 'General', index_tools: ['web_search', 'fetch_document'], status: 'ok', withheld_tools: ['web_search'], needs_capability: 'Read a web page', institution: 'University of Idaho' }),
@@ -59,6 +59,41 @@ describe('McpServersPanel', () => {
     // Only what chat really has is counted.
     expect(screen.getByText(/Chat has 2 tools from these servers now, and is given at most 50/)).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Servers chat may use' })).toBeInTheDocument()
+  })
+
+  it('lets a server chat can no longer use be switched off', async () => {
+    mockGet.mockResolvedValue({
+      ...PAGE, servers: [
+        row({ enabled: true, status: 'unknown', unavailable_reason: 'Needs each person’s own API key.' }),
+        row({ name: 'gone', label: 'Gone', enabled: true, listed: false, status: 'ok' }),
+        row({ name: 'general', label: 'General', enabled: true, status: 'ok', needs_capability: 'Read a web page', capability_off: true }),
+      ],
+    })
+    render(<McpServersPanel />)
+    // Switched on before it started asking for a key: checked, and it can be unchecked.
+    const keyed = await screen.findByLabelText('eCFR')
+    expect(keyed).toBeChecked()
+    expect(keyed).toBeEnabled()
+    expect(details('eCFR')).toHaveTextContent('Not available.')
+    expect(details('Gone')).toHaveTextContent('No longer listed. The address no longer lists this server, so chat is not given it.')
+    expect(details('General')).toHaveTextContent('Not given to chat: “Read a web page” is switched off for everyone.')
+    expect(details('General')).not.toHaveTextContent('Chat has')
+    fireEvent.click(keyed)
+    fireEvent.click(screen.getByLabelText('Gone'))
+    // Once off, a server chat cannot use cannot be switched back on.
+    expect(screen.getByLabelText('eCFR')).toBeDisabled()
+    mockUpdate.mockResolvedValue({ ...PAGE, servers: [], refresh: { ok: true, servers: 0 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP servers' }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith({ base_url: ADDRESS, enabled: ['general'] }))
+  })
+
+  it('shows what is saved when the address was changed elsewhere during a check', async () => {
+    mockRefresh.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, servers: [], refresh: { ok: true, servers: 0 } })
+    render(<McpServersPanel />)
+    fireEvent.click(await screen.findByLabelText('General'))
+    fireEvent.click(screen.getByRole('button', { name: 'Check servers now' }))
+    await waitFor(() => expect(screen.getByLabelText('MCP address')).toHaveValue('https://other.example.org/mcp'))
+    expect(screen.queryByText('Not saved yet.')).not.toBeInTheDocument()
   })
 
   it('cannot save before the settings have loaded, or after they failed to', async () => {

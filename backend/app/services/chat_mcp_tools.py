@@ -50,30 +50,27 @@ def _storable(text: str) -> str:
 class McpToolset(AbstractToolset[AgenticChatDeps]):
     """The read-only tools of the MCP servers offered this turn."""
 
-    def __init__(self, base_url: str, servers: list[McpServer], reserved: frozenset[str]) -> None:
+    def __init__(self, base_url: str, given: list[mcp_registry.Given]) -> None:
+        """``given`` is what ``mcp_registry.within_limit`` decided chat has:
+        which servers, and which tools are each one's own."""
         self._definitions: dict[str, ToolDefinition] = {}
         self._remotes: dict[str, _Remote] = {}
         self.servers: list[McpServer] = []
-        for server in servers:
+        for entry in given:
+            server = entry.server
             try:
                 url = mcp_client.server_url(base_url, server.mcp_path)
             except mcp_client.McpError:
                 continue
             remote = _Remote(mcp_registry.one_line(server.label, 80) or server.name, url)
-            added = False
-            for tool in mcp_registry.usable_tools(server, reserved):
-                name = tool["name"]
-                # Two servers listing one name: the first keeps it.
-                if name in self._definitions or len(self._definitions) >= mcp_registry.MAX_TOOLS:
-                    continue
-                self._definitions[name] = ToolDefinition(
-                    name=name,
+            for tool in entry.tools:
+                self._definitions[tool["name"]] = ToolDefinition(
+                    name=tool["name"],
                     description=f"[{remote.label}] {tool.get('description') or ''}".strip(),
                     parameters_json_schema=tool["input_schema"],
                 )
-                self._remotes[name] = remote
-                added = True
-            if added:
+                self._remotes[tool["name"]] = remote
+            if entry.tools:
                 self.servers.append(server)
 
     @property
@@ -119,7 +116,17 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
 
         from app.services.chat_tools import _fit_to_room
 
-        return _fit_to_room(ctx, build, RESULT_MAX_CHARS)
+        fitted = _fit_to_room(ctx, build, RESULT_MAX_CHARS)
+        if "source" not in fitted:
+            # No room was left in the turn. The shared answer for that is
+            # worded for documents and carries a hint the chat card shows;
+            # an outside source gets its own, in the shape the card expects.
+            return {
+                "source": source,
+                "error": f"No room is left in this chat for a result from {remote.label}. "
+                "Ask again in a new message or a new chat.",
+            }
+        return fitted
 
 
 def instructions(servers: list[McpServer]) -> str:
@@ -153,10 +160,10 @@ async def toolset_for_turn(
     chat without its outside sources is still chat.
     """
     try:
-        servers = await mcp_registry.offered(config_doc, capabilities_off)
-        if not servers:
+        given = await mcp_registry.offered(config_doc, capabilities_off)
+        if not given:
             return None
-        toolset = McpToolset(mcp_registry.base_url(config_doc), servers, mcp_registry.builtin_tool_names())
+        toolset = McpToolset(mcp_registry.base_url(config_doc), given)
     except Exception:  # noqa: BLE001 - never fail a chat turn over an optional source
         logger.warning("Could not read MCP servers for this chat turn", exc_info=True)
         return None

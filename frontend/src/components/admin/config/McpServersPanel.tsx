@@ -20,6 +20,7 @@ import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputSt
 const count = (n: number) => `${n} ${n === 1 ? 'tool' : 'tools'}`
 
 function status(server: McpServerRow): { text: string; color: string } {
+  if (!server.listed) return { text: 'No longer listed', color: '#b91c1c' }
   if (server.unavailable_reason) return { text: 'Not available', color: '#6b7280' }
   if (!server.enabled) return { text: 'Off', color: '#6b7280' }
   if (server.status === 'ok') return { text: 'Working', color: '#15803d' }
@@ -82,9 +83,10 @@ export function McpServersPanel() {
     setBusy(true); setError(null); setNotice(null)
     try {
       const next = await refreshMcpServers()
-      setPage(next)
-      const listed = new Set(next.servers.map(s => s.name))
-      setEnabled(current => current.filter(name => listed.has(name)))
+      // Another administrator changed the address meanwhile: what was being
+      // edited here belongs to the old one, so show what is saved now.
+      if (page && next.base_url !== page.base_url) show(next)
+      else setPage(next)
       if (next.refresh && !next.refresh.ok) setError(next.refresh.error || 'The MCP address could not be read.')
       else setNotice('Checked.')
     } catch (e) {
@@ -154,15 +156,17 @@ export function McpServersPanel() {
               {servers.map(server => {
                 const on = enabled.includes(server.name)
                 const state = status(server)
-                const pending = on !== server.enabled && !server.unavailable_reason
-                const live = server.enabled && server.status === 'ok' && !server.unavailable_reason
+                const pending = on !== server.enabled
+                const usable = server.listed && !server.unavailable_reason
+                const live = server.enabled && server.status === 'ok' && usable && !server.capability_off
                 const detailsId = `mcp-server-${server.name}-details`
                 return (
                   <li key={server.name} style={{ display: 'flex', gap: 4, alignItems: 'flex-start' }}>
                     <input
                       id={`mcp-server-${server.name}`} type="checkbox" style={{ ...checkStyle, marginTop: 3 }}
-                      checked={on && !server.unavailable_reason}
-                      disabled={!!server.unavailable_reason}
+                      checked={on}
+                      // A server chat cannot use can still be switched off if it was on.
+                      disabled={!usable && !on}
                       aria-describedby={detailsId}
                       onChange={() => toggle(server.name)}
                     />
@@ -174,7 +178,8 @@ export function McpServersPanel() {
                       <div id={detailsId} style={{ fontSize: 12, color: '#4b5563', lineHeight: 1.5 }}>
                         <span style={{ color: state.color, fontWeight: 500 }}>{state.text}.</span>
                         {pending && <span style={{ color: '#92400e' }}> Will be switched {on ? 'on' : 'off'} when you save.</span>}
-                        {server.enabled && checkedAt(server.last_checked_at)}
+                        {server.enabled && usable && checkedAt(server.last_checked_at)}
+                        {!server.listed && <> The address no longer lists this server, so chat is not given it. Switch it off, or leave it on if it is expected back.</>}
                         {' '}{server.description}
                         {live && !server.over_limit && <> Chat has {count(server.tools.length)} from it.</>}
                         {!live && server.index_tools.length > 0 && <> Lists {count(server.index_tools.length)}.</>}
@@ -185,10 +190,15 @@ export function McpServersPanel() {
                           </span>
                         )}
                         {server.unavailable_reason && <> {server.unavailable_reason}</>}
-                        {server.needs_capability && (
+                        {server.needs_capability && !server.capability_off && (
                           <> Only for people who have “{server.needs_capability}” on in their Assistant settings.</>
                         )}
-                        {server.enabled && server.status === 'down' && server.last_error && (
+                        {server.capability_off && (
+                          <span style={{ color: '#b91c1c' }}>
+                            {' '}Not given to chat: “{server.needs_capability}” is switched off for everyone.
+                          </span>
+                        )}
+                        {server.enabled && usable && server.status === 'down' && server.last_error && (
                           <span style={{ color: '#b91c1c' }}> {server.last_error}</span>
                         )}
                         {server.withheld_tools.length > 0 && <> Not given to chat: {server.withheld_tools.join(', ')}.</>}
