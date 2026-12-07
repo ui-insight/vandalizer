@@ -125,6 +125,7 @@ async def test_admin_saves_settings_refreshes_and_sees_what_chat_gets(mongo_clie
     assert rows["ecfr"]["enabled"] and rows["ecfr"]["tools"] == ["ecfr_search"] and rows["ecfr"]["status"] == "ok"
     # Vandalizer's own web_search wins; the server's other tool is offered.
     assert rows["general"]["tools"] == ["fetch_document"] and rows["general"]["withheld_tools"] == ["web_search"]
+    assert (rows["general"]["needs_capability"], rows["ecfr"]["needs_capability"]) == ("Read a web page", None)
     # "tools" is what chat has: nothing from a server it cannot use or that is off.
     assert rows["perdiem"]["unavailable_reason"] == mcp_registry.NEEDS_KEY
     assert (rows["perdiem"]["tools"], rows["perdiem"]["index_tools"]) == ([], ["gsa_perdiem_rates"])
@@ -306,3 +307,52 @@ async def test_an_address_with_credentials_or_a_query_and_a_malformed_name_are_r
         with pytest.raises(ValidationError):
             mcp_servers.McpSettings(enabled=[name])
     assert (await SystemConfig.get_config()).mcp_config == {}
+
+
+async def test_a_web_reading_server_is_withheld_when_reading_web_pages_is_off(mongo_client, mcp_host):
+    config = _config("ecfr", "general")
+    await mcp_registry.refresh(config)
+    assert [s.name for s in await mcp_registry.offered(config)] == ["ecfr", "general"]
+    # The person's own switch or the administrator's limit: either is in this set.
+    assert [s.name for s in await mcp_registry.offered(config, frozenset({"web_pages"}))] == ["ecfr"]
+    assert [s.name for s in await mcp_registry.offered(config, frozenset({"workflows"}))] == ["ecfr", "general"]
+
+
+async def test_the_page_keeps_the_index_order(mongo_client, mcp_host):
+    await mcp_registry.refresh(_config())
+    assert [row["name"] for row in (await mcp_registry.describe(_config()))["servers"]] == ["ecfr", "perdiem", "bls", "general"]
+    mcp_host["index"] = list(reversed(INDEX))
+    await mcp_registry.refresh(_config())
+    assert [row["name"] for row in (await mcp_registry.describe(_config()))["servers"]] == ["general", "bls", "perdiem", "ecfr"]
+
+
+async def test_saving_mcp_settings_leaves_the_rest_of_system_config_alone(mongo_client, mcp_host):
+    admin = User(user_id="admin", is_admin=True)
+    stale = await SystemConfig.get_config()
+    # Another administrator changes something else after this request read the config.
+    await SystemConfig.get_motor_collection().update_one({}, {"$set": {"org_name": "Changed meanwhile"}})
+    assert stale.org_name == ""
+    await _connect(admin, "ecfr", "bls")
+    mcp_host["index"] = [entry for entry in INDEX if entry["name"] != "bls"]
+    await mcp_servers.refresh_mcp_servers(admin)
+    config = await SystemConfig.get_config()
+    assert config.org_name == "Changed meanwhile"
+    assert config.mcp_config == {"base_url": BASE, "enabled": ["ecfr"]} and config.updated_by == "admin"
+
+
+async def test_the_scheduled_refresh_withholds_a_server_that_stopped_answering_and_brings_it_back(mongo_client, mcp_host):
+    admin = User(user_id="admin", is_admin=True)
+    await _connect(admin, "ecfr", "bls")
+    mcp_host["down"] = {"ecfr/mcp"}
+    # What tasks.mcp.refresh_servers runs, with no administrator involved.
+    assert (await mcp_registry.refresh_and_prune(await _config_doc()))["ok"] is True
+    assert [s.name for s in await mcp_registry.offered(await _config_doc())] == ["bls"]
+    # A tool that loses its read-only mark is dropped on the next pass.
+    mcp_host["down"] = set()
+    mcp_host["tools"] = {"bls/mcp": [{"name": "bls_series", "description": "", "input_schema": {"type": "object"}, "read_only": False}]}
+    await mcp_registry.refresh_and_prune(await _config_doc())
+    assert [s.name for s in await mcp_registry.offered(await _config_doc())] == ["ecfr"]
+    # A server that starts asking for a personal key is withheld too.
+    mcp_host["index"] = [dict(e, key={"required": True}) if e["name"] == "ecfr" else e for e in INDEX]
+    await mcp_registry.refresh_and_prune(await _config_doc())
+    assert await mcp_registry.offered(await _config_doc()) == []

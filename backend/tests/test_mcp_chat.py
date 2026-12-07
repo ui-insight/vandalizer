@@ -12,6 +12,8 @@ from app.services import chat_mcp_tools, mcp_client, mcp_registry
 
 BASE = "https://mcp.example.edu/mcp"
 OBJECT = {"type": "object", "properties": {}}
+# The address the outbound check "resolved" the MCP host to in these tests.
+PINNED = "203.0.113.7"
 
 
 def _serve(monkeypatch, handler):
@@ -21,7 +23,7 @@ def _serve(monkeypatch, handler):
         mcp_client.httpx, "AsyncClient",
         lambda **kwargs: real(transport=httpx.MockTransport(handler), **kwargs),
     )
-    monkeypatch.setattr(mcp_client, "validate_outbound_url", lambda url, allowed_hosts=None: url)
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed_hosts=None: [PINNED])
 
 
 def _result(payload, **extra):
@@ -52,7 +54,7 @@ async def test_index_keeps_only_entries_with_a_name_and_an_address(monkeypatch):
     seen = []
 
     def handler(request):
-        seen.append((request.method, str(request.url)))
+        seen.append((request.method, f"{request.url.scheme}://{request.headers['host']}{request.url.path}"))
         return httpx.Response(200, json={"v": 1, "servers": [
             {"name": "ecfr", "mcp": "ecfr/mcp"}, {"name": "", "mcp": "x/mcp"}, {"label": "no name"}, "junk",
         ]})
@@ -257,10 +259,10 @@ async def test_a_long_result_is_cut_and_says_so(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(monkeypatch):
-    async def none(config):
+    async def none(config, capabilities_off):
         return []
 
-    async def broken(config):
+    async def broken(config, capabilities_off):
         raise RuntimeError("database not ready")
 
     monkeypatch.setattr(mcp_registry, "offered", none)
@@ -268,11 +270,12 @@ async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(mo
     monkeypatch.setattr(mcp_registry, "offered", broken)
     assert await chat_mcp_tools.toolset_for_turn({}) is None
 
-    async def some(config):
+    async def some(config, capabilities_off):
+        assert capabilities_off == frozenset({"web_pages"})
         return [_server()]
 
     monkeypatch.setattr(mcp_registry, "offered", some)
-    toolset = await chat_mcp_tools.toolset_for_turn({"mcp_config": {"base_url": BASE}})
+    toolset = await chat_mcp_tools.toolset_for_turn({"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}))
     assert toolset is not None and toolset.tool_names == frozenset({"ecfr_search"})
 
 
@@ -323,7 +326,7 @@ async def test_a_chat_turn_offers_the_mcp_tools_and_streams_a_call(chat_harness,
         "source": "eCFR (external source)",
         "result": '{"results": [{"link": "https://www.ecfr.gov/current/title-2/section-200.403"}]}',
     }
-    mcp_registry.offered.assert_awaited_once_with(config)
+    mcp_registry.offered.assert_awaited_once_with(config, frozenset())
 
 
 async def test_a_certification_chat_gets_no_mcp_tools(chat_harness, monkeypatch):  # noqa: F811
@@ -491,3 +494,76 @@ async def test_arguments_that_are_not_an_object_are_sent_back_to_the_model(monke
     result = await agent.run("q", deps=SimpleNamespace(system_config_doc={}), toolsets=[toolset])
     assert result.output == "done"
     called.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_request_goes_to_the_address_that_was_checked(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen.update(
+            url=str(request.url), host=request.headers["host"], sni=request.extensions.get("sni_hostname"),
+        )
+        return _result({"content": []})
+
+    _serve(monkeypatch, handler)
+    resolved = []
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: resolved.append((url, allowed)) or [PINNED, "203.0.113.8"])
+    await mcp_client.call_tool("https://mcp.example.edu:8443/mcp/ecfr/mcp", "t", {}, allowed_hosts=frozenset({"x"}))
+    # Resolved once, by the policy; connected to that address under the original name.
+    assert resolved == [("https://mcp.example.edu:8443/mcp/ecfr/mcp", frozenset({"x"}))]
+    assert seen == {"url": f"https://{PINNED}:8443/mcp/ecfr/mcp", "host": "mcp.example.edu:8443", "sni": "mcp.example.edu"}
+
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: ["2001:db8::7"])
+    await mcp_client.call_tool("http://mcp.example.edu/ecfr/mcp", "t", {})
+    assert seen == {"url": "http://[2001:db8::7]/ecfr/mcp", "host": "mcp.example.edu", "sni": None}
+
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: [])
+    with pytest.raises(mcp_client.McpError, match="did not resolve"):
+        await mcp_client.call_tool("https://mcp.example.edu/ecfr/mcp", "t", {})
+
+
+@pytest.mark.asyncio
+async def test_an_event_stream_with_notifications_yields_the_answer(monkeypatch):
+    stream = "\n".join([
+        'data: {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "the answer"}]}}', "",
+        'data: {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}', "",
+    ])
+    _serve(monkeypatch, lambda request: httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"}))
+    assert await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {}) == ("the answer", False)
+
+
+def test_the_outbound_check_returns_the_addresses_it_passed(monkeypatch):
+    from app.utils import url_validation
+
+    def resolves(*addresses):
+        monkeypatch.setattr(
+            url_validation.socket, "getaddrinfo",
+            lambda *a, **k: [(2, 1, 6, "", (address, 443)) for address in addresses],
+        )
+
+    resolves("93.184.216.34", "93.184.216.34", "93.184.216.35")
+    assert url_validation.validated_addresses("https://mcp.example.edu/") == ["93.184.216.34", "93.184.216.35"]
+    assert url_validation.validate_outbound_url("https://mcp.example.edu/") == "https://mcp.example.edu/"
+    # One blocked address among them fails the whole name.
+    resolves("93.184.216.34", "10.0.0.5")
+    with pytest.raises(ValueError, match="blocked IP range"):
+        url_validation.validated_addresses("https://mcp.example.edu/")
+
+
+def test_the_scheduled_refresh_is_registered_routed_and_on_the_beat():
+    import celery_worker  # noqa: F401 - what the worker imports to register tasks
+    from app.celery_app import celery
+
+    assert "tasks.mcp.refresh_servers" in celery.tasks
+    entry = celery.conf.beat_schedule["mcp-refresh-servers"]
+    assert entry["task"] == "tasks.mcp.refresh_servers" and entry["schedule"] == 600.0
+    assert celery.conf.task_routes["tasks.mcp.*"] == {"queue": "default"}
+
+
+def test_a_server_that_reads_the_web_needs_the_web_reading_capability():
+    from app.services import assistant_capabilities
+
+    known = {c.id for c in assistant_capabilities.CAPABILITIES}
+    assert mcp_registry.NEEDS_CAPABILITY == {"general": "web_pages"}
+    assert set(mcp_registry.NEEDS_CAPABILITY.values()) <= known

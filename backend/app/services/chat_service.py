@@ -2585,7 +2585,7 @@ async def chat_stream(
     if user and team_access and not getattr(conversation, "is_certification", False):
         from app.services import chat_mcp_tools
 
-        mcp_toolset = await chat_mcp_tools.toolset_for_turn(sys_config_doc)
+        mcp_toolset = await chat_mcp_tools.toolset_for_turn(sys_config_doc, capabilities_off)
         if mcp_toolset is not None:
             capability_note += chat_mcp_tools.instructions(mcp_toolset.servers)
     instructions_text += capability_note

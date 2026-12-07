@@ -170,6 +170,7 @@ export function McpServersPanel() {
                       <label htmlFor={`mcp-server-${server.name}`} style={{ fontSize: 14, fontWeight: 500, color: '#111827' }}>
                         {server.label}
                       </label>
+                      {server.institution && <span style={{ fontSize: 12, color: '#6b7280', marginLeft: 8 }}>{server.institution}</span>}
                       <div id={detailsId} style={{ fontSize: 12, color: '#4b5563', lineHeight: 1.5 }}>
                         <span style={{ color: state.color, fontWeight: 500 }}>{state.text}.</span>
                         {pending && <span style={{ color: '#92400e' }}> Will be switched {on ? 'on' : 'off'} when you save.</span>}
@@ -184,6 +185,9 @@ export function McpServersPanel() {
                           </span>
                         )}
                         {server.unavailable_reason && <> {server.unavailable_reason}</>}
+                        {server.needs_capability && (
+                          <> Only for people who have “{server.needs_capability}” on in their Assistant settings.</>
+                        )}
                         {server.enabled && server.status === 'down' && server.last_error && (
                           <span style={{ color: '#b91c1c' }}> {server.last_error}</span>
                         )}

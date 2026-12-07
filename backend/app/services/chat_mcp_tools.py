@@ -141,14 +141,19 @@ def instructions(servers: list[McpServer]) -> str:
     )
 
 
-async def toolset_for_turn(config_doc: dict | None) -> McpToolset | None:
+async def toolset_for_turn(
+    config_doc: dict | None, capabilities_off: frozenset[str] = frozenset(),
+) -> McpToolset | None:
     """This turn's MCP toolset, or None when the deployment offers no servers.
+
+    ``capabilities_off`` is what is switched off for this person on the
+    Assistant page; a server that does that work is left out.
 
     A registry that cannot be read withholds the tools and nothing else:
     chat without its outside sources is still chat.
     """
     try:
-        servers = await mcp_registry.offered(config_doc)
+        servers = await mcp_registry.offered(config_doc, capabilities_off)
         if not servers:
             return None
         toolset = McpToolset(mcp_registry.base_url(config_doc), servers, mcp_registry.builtin_tool_names())

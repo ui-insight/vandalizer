@@ -21,7 +21,13 @@ taken as given. Whatever an administrator enables:
 * names, labels and descriptions are cut to a length and stripped of control
   characters before they are stored, since they reach the model's instructions;
 * chat is given at most ``MAX_TOOLS`` tools from all servers together;
-* a record is offered only under the address it was read from.
+* a record is offered only under the address it was read from;
+* a server that does the work of one of chat's own capabilities is withheld
+  from a person for whom that capability is off (``NEEDS_CAPABILITY``).
+
+The records are re-read on a schedule (``tasks.mcp.refresh_servers``), so a
+server that stops answering, changes a tool or starts asking for a key is
+caught without an administrator opening the page.
 """
 
 from __future__ import annotations
@@ -57,6 +63,12 @@ _TOOL_DESCRIPTION_CHARS = 2000
 _SCHEMA_CHARS = 20_000
 
 NEEDS_KEY = "Needs each person's own API key, which Vandalizer cannot take yet."
+
+# Servers that do what a capability on the Assistant page does, by name in
+# ai4ra-mcp's index. "general" reads web pages (fetch_document), so someone
+# who switched "Read a web page" off, or an administrator who did for
+# everyone, must not get a page reader back through it.
+NEEDS_CAPABILITY: dict[str, str] = {"general": "web_pages"}
 
 
 def base_url(config_doc: dict | None) -> str:
@@ -141,14 +153,16 @@ def within_limit(servers: list[McpServer], reserved: frozenset[str]) -> list[Mcp
     return kept
 
 
-async def offered(config_doc: dict | None) -> list[McpServer]:
+async def offered(config_doc: dict | None, capabilities_off: frozenset[str] = frozenset()) -> list[McpServer]:
     """The servers chat may use this turn, in name order.
 
     Enabled, read from the current address, still in the index, keyless,
-    answering when last checked, and within the tool limit. Reads only the
-    stored records.
+    answering when last checked, not standing in for a capability that is
+    off for this person, and within the tool limit. Reads only the stored
+    records.
     """
     url, names = base_url(config_doc), enabled_names(config_doc)
+    names = frozenset(n for n in names if NEEDS_CAPABILITY.get(n) not in capabilities_off)
     if not url or not names:
         return []
     servers = await McpServer.find(
@@ -222,7 +236,7 @@ async def refresh(config_doc: dict | None) -> dict:
 
     paths: dict[str, str] = {}
     keyed: set[str] = set()
-    for entry in entries[:MAX_INDEX_SERVERS]:
+    for position, entry in enumerate(entries[:MAX_INDEX_SERVERS]):
         name = entry["name"]
         # An address outside the index would carry people's requests to
         # another host; such an entry is not a server of this index.
@@ -243,6 +257,7 @@ async def refresh(config_doc: dict | None) -> dict:
                 "description": one_line(entry.get("description"), _DESCRIPTION_CHARS),
                 "institution": institution or None,
                 "mcp_path": entry["mcp"],
+                "position": position,
                 "key_required": key_required,
                 "index_tools": [
                     t[:200] for t in (tools if isinstance(tools, list) else []) if isinstance(t, str)
@@ -264,10 +279,31 @@ async def refresh(config_doc: dict | None) -> dict:
     return {"ok": True, "servers": len(paths)}
 
 
-async def listed_names(config_doc: dict | None) -> frozenset[str]:
-    """Names the current address's index lists, as last read."""
-    servers = await McpServer.find({"base_url": base_url(config_doc), "listed": True}).to_list()
-    return frozenset(s.name for s in servers)
+async def save_settings(settings: dict, updated_by: str | None = None) -> None:
+    """Store ``mcp_config`` alone, so a save here cannot overwrite another
+    administrator's edit to the rest of System Config made in the meantime."""
+    from app.models.system_config import SystemConfig
+
+    changes: dict = {"mcp_config": settings}
+    if updated_by is not None:
+        changes.update(updated_at=_now(), updated_by=updated_by)
+    await SystemConfig.get_motor_collection().update_one({}, {"$set": changes})
+
+
+async def refresh_and_prune(config_doc: dict | None) -> dict:
+    """``refresh``, then forget switched-on names the index no longer lists,
+    so a server that left the index does not come back on by itself. An
+    index that could not be read switches nothing off."""
+    result = await refresh(config_doc)
+    if result.get("ok"):
+        settings = dict((config_doc or {}).get("mcp_config") or {})
+        servers = await McpServer.find({"base_url": base_url(config_doc), "listed": True}).to_list()
+        listed = {s.name for s in servers}
+        chosen = [n for n in settings.get("enabled") or [] if isinstance(n, str)]
+        kept = [n for n in chosen if n in listed]
+        if kept != chosen:
+            await save_settings({**settings, "enabled": kept})
+    return result
 
 
 async def describe(config_doc: dict | None) -> dict:
@@ -279,8 +315,12 @@ async def describe(config_doc: dict | None) -> dict:
     live = [s for s in servers if s.name in enabled and s.status == "ok" and unavailable_reason(s) is None]
     given = {s.name for s in within_limit(live, reserved)}
     live_names = {s.name for s in live}
+    from app.services import assistant_capabilities
+
+    capability_labels = {c.id: c.label for c in assistant_capabilities.CAPABILITIES}
     rows = []
-    for server in sorted(servers, key=lambda s: (s.institution or "", s.label.lower())):
+    # The index's own order: it is the order its maintainers chose for a picker.
+    for server in sorted(servers, key=lambda s: (s.position, s.name)):
         usable = [tool["name"] for tool in usable_tools(server, reserved)]
         rows.append({
             "name": server.name,
@@ -289,6 +329,9 @@ async def describe(config_doc: dict | None) -> dict:
             "institution": server.institution,
             "enabled": server.name in enabled,
             "unavailable_reason": unavailable_reason(server),
+            # The Assistant-page capability a person must have on to get this
+            # server ("Read a web page"), or None.
+            "needs_capability": capability_labels.get(NEEDS_CAPABILITY.get(server.name, "")),
             # What chat has from this server right now; empty unless it is
             # switched on, answering, and within the limit.
             "tools": usable if server.name in given else [],

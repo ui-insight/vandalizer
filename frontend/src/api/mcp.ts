@@ -10,6 +10,8 @@ export interface McpServerRow {
   enabled: boolean
   /** Why chat cannot use it at all (it needs each person's own key), or null. */
   unavailable_reason: string | null
+  /** The Assistant-page capability a person must have on to get this server, or null. */
+  needs_capability: string | null
   /** The tools chat has from it right now; empty unless it is switched on, answering and within the limit. */
   tools: string[]
   /** The tool names the index says the server has. */

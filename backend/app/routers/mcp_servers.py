@@ -1,6 +1,5 @@
 """Admin: the deployment's MCP servers (Admin > System Config > MCP servers)."""
 
-import datetime
 from typing import Annotated, Optional
 from urllib.parse import urlsplit
 
@@ -69,18 +68,11 @@ def _address(value: str, config: SystemConfig) -> str:
     return url
 
 
-async def _refresh(config: SystemConfig) -> dict:
-    """Re-read the address, then forget switched-on names its index no longer lists,
-    so a server that left the index does not come back on by itself."""
-    result = await mcp_registry.refresh(config.model_dump())
-    if result.get("ok"):
-        current = dict(config.mcp_config or {})
-        listed = await mcp_registry.listed_names(config.model_dump())
-        kept = [name for name in current.get("enabled") or [] if name in listed]
-        if kept != (current.get("enabled") or []):
-            config.mcp_config = {**current, "enabled": kept}
-            await config.save()
-    return result
+async def _refresh() -> tuple[SystemConfig, dict]:
+    """Re-read the address; the config is read again after, since a server
+    that left the index may have been switched off."""
+    result = await mcp_registry.refresh_and_prune((await SystemConfig.get_config()).model_dump())
+    return await SystemConfig.get_config(), result
 
 
 @router.put("", response_model=None)
@@ -104,10 +96,7 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
         if after["base_url"] != (before.get("base_url") or ""):
             after["enabled"] = []
             await mcp_registry.forget()
-    config.mcp_config = after
-    config.updated_at = datetime.datetime.now(datetime.timezone.utc)
-    config.updated_by = user.user_id
-    await config.save()
+    await mcp_registry.save_settings(after, updated_by=user.user_id)
     if after != before:
         # Its own entry: this decides which outside services chat sends
         # people's questions to.
@@ -118,13 +107,12 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
             payload={"before": before, "after": after},
         ).insert()
     if not after.get("base_url"):
-        return await _page(config, {"ok": True, "servers": 0})
-    return await _page(config, await _refresh(config))
+        return await _page(await SystemConfig.get_config(), {"ok": True, "servers": 0})
+    return await _page(*await _refresh())
 
 
 @router.post("/refresh", response_model=None)
 async def refresh_mcp_servers(user: User = Depends(get_current_user)) -> dict:
     """Re-read the index and the enabled servers' tools now."""
     _admin(user)
-    config = await SystemConfig.get_config()
-    return await _page(config, await _refresh(config))
+    return await _page(*await _refresh())

@@ -15,7 +15,7 @@ vi.mock('../../../api/mcp', () => ({
 
 const row = (over: Record<string, unknown>) => ({
   name: 'ecfr', label: 'eCFR', description: 'Federal regulations.', institution: null, enabled: false,
-  unavailable_reason: null, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [],
+  unavailable_reason: null, needs_capability: null, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [],
   over_limit: false, status: 'unknown', last_checked_at: null, last_error: null, ...over,
 })
 
@@ -26,7 +26,7 @@ const PAGE = {
     row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00+00:00' }),
     row({ name: 'grants', label: 'Grants.gov', index_tools: ['grants_gov_search'], enabled: true, status: 'down', last_error: 'The MCP server answered HTTP 502.' }),
     row({ name: 'perdiem', label: 'GSA per diem', index_tools: ['gsa_perdiem_rates'], unavailable_reason: 'Needs each person’s own API key.' }),
-    row({ name: 'general', label: 'General', index_tools: ['web_search', 'fetch_document'], status: 'ok', withheld_tools: ['web_search'] }),
+    row({ name: 'general', label: 'General', index_tools: ['web_search', 'fetch_document'], status: 'ok', withheld_tools: ['web_search'], needs_capability: 'Read a web page', institution: 'University of Idaho' }),
     row({ name: 'nih', label: 'NIH RePORTER', enabled: true, status: 'ok', over_limit: true, index_tools: ['nih_project'] }),
   ],
 }
@@ -53,6 +53,8 @@ describe('McpServersPanel', () => {
     expect(screen.getByLabelText('GSA per diem')).toBeDisabled()
     expect(details('GSA per diem')).toHaveTextContent('Needs each person’s own API key.')
     expect(details('General')).toHaveTextContent('Not given to chat: web_search.')
+    expect(details('General')).toHaveTextContent('Only for people who have “Read a web page” on in their Assistant settings.')
+    expect(screen.getByText('University of Idaho')).toBeInTheDocument()
     expect(details('NIH RePORTER')).toHaveTextContent('with it, chat would have more than 50 tools')
     // Only what chat really has is counted.
     expect(screen.getByText(/Chat has 2 tools from these servers now, and is given at most 50/)).toBeInTheDocument()

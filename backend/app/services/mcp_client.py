@@ -6,8 +6,9 @@ kept. A server that answers the same call as a one-message event stream is
 read too.
 
 Nothing the other end sends is trusted. Every address is checked against the
-outbound URL policy, redirects are not followed, a server's address must sit
-under the index it came from, a response is read up to a size limit, and
+outbound URL policy, redirects are not followed, the connection goes to the very address that
+passed that check (the name is not resolved a second time), a server's
+address must sit under the index it came from, a response is read up to a size limit, and
 whatever goes wrong (transport, encoding, an answer of the wrong shape) is
 raised as ``McpError`` and nothing else.
 """
@@ -18,10 +19,11 @@ import asyncio
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from app.utils.url_validation import validate_outbound_url
+from app.utils.url_validation import validated_addresses
 
 INDEX_TIMEOUT_S = 10.0
 LIST_TIMEOUT_S = 10.0
@@ -75,28 +77,51 @@ def server_url(base_url: str, mcp_path: str) -> str:
     return index_url(base_url) + mcp_path
 
 
-async def _checked(url: str, allowed_hosts: frozenset[str] | None) -> None:
+def _resolve(url: str, allowed_hosts: frozenset[str] | None) -> list[str]:
+    return validated_addresses(url, allowed_hosts)
+
+
+async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Where to connect for *url*, and the headers and TLS name that go with it.
+
+    The name is resolved and checked against the outbound policy once, and
+    the request is sent to an address from that check: resolving again at
+    connect time would let the name be re-pointed at a blocked address in
+    between. The ``Host`` header and the TLS server name stay the original
+    host, so routing and certificate checks are unchanged.
+    """
     try:
         # Resolves the name, so off the event loop.
-        await asyncio.to_thread(validate_outbound_url, url, allowed_hosts)
+        addresses = await asyncio.to_thread(_resolve, url, allowed_hosts)
     except ValueError as e:
         raise McpError(f"MCP address rejected: {e}") from e
+    parts = urlsplit(url)
+    if not addresses or not parts.hostname:
+        raise McpError("MCP address rejected: it did not resolve to an address.")
+    address = f"[{addresses[0]}]" if ":" in addresses[0] else addresses[0]
+    port = f":{parts.port}" if parts.port else ""
+    connect = urlunsplit((parts.scheme, address + port, parts.path, parts.query, ""))
+    extensions = {"sni_hostname": parts.hostname} if parts.scheme == "https" else {}
+    return connect, {"Host": parts.hostname + port}, extensions
 
 
 def _decode(body: bytes, content_type: str) -> Any:
     """The JSON body, or the last JSON ``data:`` message of an event stream."""
     text = body.decode("utf-8", "replace")
     if "text/event-stream" in content_type.lower():
-        message = None
+        messages = []
         for line in text.splitlines():
             if line.startswith("data:"):
                 try:
-                    message = json.loads(line[5:].strip())
+                    messages.append(json.loads(line[5:].strip()))
                 except ValueError:
                     continue
-        if message is None:
+        if not messages:
             raise McpError("The MCP server sent an event stream with no message in it.")
-        return message
+        # The answer to this request (id 1) if the stream also carried
+        # notifications; otherwise the last message.
+        answers = [m for m in messages if isinstance(m, dict) and m.get("id") == 1 and ("result" in m or "error" in m)]
+        return (answers or messages)[-1]
     try:
         return json.loads(text)
     except ValueError as e:
@@ -106,14 +131,14 @@ def _decode(body: bytes, content_type: str) -> Any:
 async def _send(
     method: str, url: str, *, timeout: float, allowed_hosts: frozenset[str] | None, body: dict | None = None,
 ) -> Any:
-    await _checked(url, allowed_hosts)
+    connect, host_header, extensions = await _pinned(url, allowed_hosts)
     try:
         content = None if body is None else json.dumps(body, allow_nan=False).encode()
     except (ValueError, TypeError, RecursionError) as e:
         raise McpError(f"The request could not be sent as JSON: {e}") from e
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=_HEADERS) as client:
-            async with client.stream(method, url, content=content) as response:
+            async with client.stream(method, connect, content=content, headers=host_header, extensions=extensions) as response:
                 if response.is_redirect:
                     raise McpError(
                         f"The MCP address redirects (HTTP {response.status_code}); set the final address instead."

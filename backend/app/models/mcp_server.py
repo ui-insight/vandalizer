@@ -22,6 +22,8 @@ class McpServer(Document):
     label: str = ""
     description: str = ""
     institution: Optional[str] = None
+    # Its place in the index, which lists servers in the order a picker shows them.
+    position: int = 0
     # Relative to the index address, e.g. "ecfr/mcp".
     mcp_path: str = ""
     # None: the server takes no key. True: every call needs the person's own
