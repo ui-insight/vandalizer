@@ -4,6 +4,7 @@ import datetime
 from typing import Optional
 
 from beanie import Document
+from pymongo import IndexModel
 
 
 class McpServer(Document):
@@ -15,6 +16,9 @@ class McpServer(Document):
     """
 
     name: str  # the index's name, e.g. "ecfr"; unique
+    # The MCP address this record was read from. A record from another
+    # address is never offered to chat (mcp_registry.offered).
+    base_url: str = ""
     label: str = ""
     description: str = ""
     institution: Optional[str] = None
@@ -39,4 +43,4 @@ class McpServer(Document):
 
     class Settings:
         name = "mcp_server"
-        indexes = ["name"]
+        indexes = [IndexModel("name", unique=True)]

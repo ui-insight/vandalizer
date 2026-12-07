@@ -70,7 +70,7 @@ const mockGetThemeConfig = vi.fn()
 const mockUpdateThemeConfig = vi.fn()
 
 vi.mock('../../api/mcp', () => ({
-  getMcpServers: () => Promise.resolve({ base_url: '', servers: [] }),
+  getMcpServers: () => Promise.resolve({ base_url: '', tool_limit: 50, servers: [] }),
   updateMcpServers: vi.fn(),
   refreshMcpServers: vi.fn(),
 }))
@@ -227,6 +227,13 @@ describe('ConfigTab — panel inventory', () => {
     ]) {
       expect(await screen.findByText(heading, { selector: 'div, summary' })).toBeInTheDocument()
     }
+  })
+
+  it('includes the MCP servers panel and links to it from the section nav', async () => {
+    await renderConfigTab()
+    expect(await screen.findByLabelText('MCP address')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'MCP servers' })).toHaveAttribute('href', '#cfg-mcp')
+    expect(document.getElementById('cfg-mcp')).not.toBeNull()
   })
 
   it('renders each configured model and OAuth provider', async () => {

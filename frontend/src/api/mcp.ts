@@ -10,8 +10,12 @@ export interface McpServerRow {
   enabled: boolean
   /** Why chat cannot use it at all (it needs each person's own key), or null. */
   unavailable_reason: string | null
-  /** The tools chat gets; before the server is switched on, the names its index lists. */
+  /** The tools chat has from it right now; empty unless it is switched on, answering and within the limit. */
   tools: string[]
+  /** The tool names the index says the server has. */
+  index_tools: string[]
+  /** Switched on and answering, but its tools would take chat past the limit, so none are given. */
+  over_limit: boolean
   /** Tools chat is not given: ones that can write, or whose name chat already uses. */
   withheld_tools: string[]
   status: 'unknown' | 'ok' | 'down'
@@ -21,6 +25,8 @@ export interface McpServerRow {
 
 export interface McpServersPage {
   base_url: string
+  /** The most tools chat is given from all servers together. */
+  tool_limit: number
   servers: McpServerRow[]
   /** Present after a save or a check: whether the address could be read. */
   refresh?: { ok: boolean; servers?: number; error?: string }

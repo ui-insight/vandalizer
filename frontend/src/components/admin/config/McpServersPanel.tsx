@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { Plug } from 'lucide-react'
 import { getMcpServers, refreshMcpServers, updateMcpServers } from '../../../api/mcp'
 import type { McpServerRow, McpServersPage } from '../../../api/mcp'
+import { ConfigDraftContext } from './configDrafts'
 import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputStyle, checkStyle, hintStyle } from './styles'
 
 // ──────────────────────────────────────────
@@ -11,13 +12,24 @@ import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputSt
 // One address (an MCP index such as ui-insight/ai4ra-mcp) and a switch per
 // server it lists. Saves through its own endpoint, apart from the page's Save
 // button: saving also re-reads the address, and the answer is the new list.
+//
+// What a row says about a server (working, how many tools chat has) is always
+// the saved state. A switch that has been flipped but not saved says so
+// instead of borrowing a status it has not earned.
 
-function statusText(server: McpServerRow): { text: string; color: string } {
+const count = (n: number) => `${n} ${n === 1 ? 'tool' : 'tools'}`
+
+function status(server: McpServerRow): { text: string; color: string } {
   if (server.unavailable_reason) return { text: 'Not available', color: '#6b7280' }
   if (!server.enabled) return { text: 'Off', color: '#6b7280' }
   if (server.status === 'ok') return { text: 'Working', color: '#15803d' }
   if (server.status === 'down') return { text: 'Not responding', color: '#b91c1c' }
   return { text: 'Not checked yet', color: '#92400e' }
+}
+
+function checkedAt(value: string | null): string {
+  const date = value ? new Date(value) : null
+  return date && !Number.isNaN(date.getTime()) ? ` Checked ${date.toLocaleString()}.` : ''
 }
 
 const buttonStyle = {
@@ -27,33 +39,54 @@ const buttonStyle = {
 
 export function McpServersPanel() {
   const [page, setPage] = useState<McpServersPage | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [address, setAddress] = useState('')
-  const [enabled, setEnabled] = useState<Set<string>>(new Set())
+  const [enabled, setEnabled] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  /** Show the saved state, replacing whatever was being edited. */
   const show = useCallback((next: McpServersPage) => {
     setPage(next)
     setAddress(next.base_url)
-    setEnabled(new Set(next.servers.filter(s => s.enabled).map(s => s.name)))
+    setEnabled(next.servers.filter(s => s.enabled).map(s => s.name).sort())
   }, [])
 
-  useEffect(() => {
-    let current = true
-    getMcpServers()
-      .then(next => { if (current) show(next) })
-      .catch(e => { if (current) setError(e instanceof Error ? e.message : 'Could not load the MCP servers.') })
-    return () => { current = false }
+  const load = useCallback(() => {
+    setLoadError(null)
+    getMcpServers().then(show).catch(e => setLoadError(e instanceof Error ? e.message : 'Could not load the MCP servers.'))
   }, [show])
 
-  const run = async (request: () => Promise<McpServersPage>, done: string) => {
+  useEffect(() => { load() }, [load])
+
+  const save = async () => {
     setBusy(true); setError(null); setNotice(null)
     try {
-      const next = await request()
+      const next = await updateMcpServers({ base_url: address.trim(), enabled })
       show(next)
+      if (next.refresh && !next.refresh.ok) {
+        setError(`Saved, but the address could not be read: ${next.refresh.error || 'no answer'}`)
+      } else {
+        setNotice(next.base_url ? 'Saved.' : 'Saved. Chat is disconnected from MCP servers.')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not save. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Re-read the saved address. Updates what the rows report; edits in progress stay. */
+  const check = async () => {
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const next = await refreshMcpServers()
+      setPage(next)
+      const listed = new Set(next.servers.map(s => s.name))
+      setEnabled(current => current.filter(name => listed.has(name)))
       if (next.refresh && !next.refresh.ok) setError(next.refresh.error || 'The MCP address could not be read.')
-      else setNotice(done)
+      else setNotice('Checked.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That did not work. Try again.')
     } finally {
@@ -63,16 +96,22 @@ export function McpServersPanel() {
 
   const toggle = (name: string) => {
     setNotice(null)
-    setEnabled(current => {
-      const next = new Set(current)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
+    setEnabled(current => (current.includes(name) ? current.filter(n => n !== name) : [...current, name].sort()))
   }
 
+  const ready = page !== null
   const servers = page?.servers ?? []
-  const toolCount = servers.filter(s => enabled.has(s.name) && !s.unavailable_reason).reduce((n, s) => n + s.tools.length, 0)
+  const given = servers.reduce((n, s) => n + s.tools.length, 0)
+  const addressChanged = ready && address.trim() !== page.base_url
+  // Unsaved edits, measured against what the server last answered (not a
+  // remembered snapshot: the answer to a save can differ from what was sent,
+  // as when a new address switches every server off). Reported to the Config
+  // tab so leaving with edits in progress asks first, as its other sections do.
+  const saved = servers.filter(s => s.enabled).map(s => s.name).sort()
+  const dirty = ready && (addressChanged || enabled.join('\n') !== saved.join('\n'))
+  const report = useContext(ConfigDraftContext)?.report
+  useEffect(() => { report?.('MCP servers', dirty) }, [report, dirty])
+  useEffect(() => () => report?.('MCP servers', false), [report])
 
   return (
     <div id="cfg-mcp" style={sectionStyle}>
@@ -80,9 +119,15 @@ export function McpServersPanel() {
         <Plug size={18} color="#6b7280" /> MCP servers
       </div>
       <div style={sectionBodyStyle}>
+        {loadError && (
+          <div role="alert" style={{ fontSize: 13, color: '#b91c1c', marginBottom: 12 }}>
+            The MCP settings could not be loaded: {loadError}{' '}
+            <button type="button" onClick={load} style={{ textDecoration: 'underline', fontSize: 13 }}>Try again</button>
+          </div>
+        )}
         <label style={labelStyle} htmlFor="mcp-address">MCP address</label>
         <input
-          id="mcp-address" type="url" spellCheck={false} value={address}
+          id="mcp-address" type="url" spellCheck={false} value={address} disabled={!ready || busy}
           onChange={e => { setAddress(e.target.value); setNotice(null) }}
           placeholder="https://mcp.example.edu/mcp/"
           style={{ ...inputStyle, maxWidth: 500 }}
@@ -92,68 +137,83 @@ export function McpServersPanel() {
           you switch on below: regulations, funding opportunities, award records and the like. Chat sends the
           person’s request to these servers when it uses one. Leave the address empty to disconnect.
         </div>
+        {addressChanged && servers.length > 0 && (
+          <div style={{ ...hintStyle, color: '#92400e' }}>
+            Saving a different address switches every server off. You choose again from the new address’s list.
+          </div>
+        )}
 
         {servers.length > 0 && (
-          <div style={{ marginTop: 20 }}>
-            <div style={labelStyle}>Servers chat may use</div>
+          <fieldset style={{ marginTop: 20, border: 'none', padding: 0, minWidth: 0 }} disabled={busy || addressChanged}>
+            <legend style={{ ...labelStyle, padding: 0 }}>Servers chat may use</legend>
             <div style={hintStyle}>
-              {toolCount} {toolCount === 1 ? 'tool' : 'tools'} from the servers switched on. Chat chooses better
-              from a short list, so switch on the ones your office uses.
+              Chat has {count(given)} from these servers now, and is given at most {page?.tool_limit}. It chooses
+              better from a short list, so switch on the ones your office uses.
             </div>
-            <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <ul role="list" style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {servers.map(server => {
-                const status = statusText({ ...server, enabled: enabled.has(server.name) })
+                const on = enabled.includes(server.name)
+                const state = status(server)
+                const pending = on !== server.enabled && !server.unavailable_reason
+                const live = server.enabled && server.status === 'ok' && !server.unavailable_reason
+                const detailsId = `mcp-server-${server.name}-details`
                 return (
                   <li key={server.name} style={{ display: 'flex', gap: 4, alignItems: 'flex-start' }}>
                     <input
                       id={`mcp-server-${server.name}`} type="checkbox" style={{ ...checkStyle, marginTop: 3 }}
-                      checked={enabled.has(server.name) && !server.unavailable_reason}
-                      disabled={busy || !!server.unavailable_reason}
+                      checked={on && !server.unavailable_reason}
+                      disabled={!!server.unavailable_reason}
+                      aria-describedby={detailsId}
                       onChange={() => toggle(server.name)}
                     />
                     <div style={{ minWidth: 0 }}>
                       <label htmlFor={`mcp-server-${server.name}`} style={{ fontSize: 14, fontWeight: 500, color: '#111827' }}>
                         {server.label}
                       </label>
-                      <span style={{ fontSize: 12, color: status.color, marginLeft: 8 }}>{status.text}</span>
-                      <div style={{ fontSize: 12, color: '#4b5563', lineHeight: 1.5 }}>
-                        {server.description}
-                        {server.tools.length > 0 && <> {server.tools.length} {server.tools.length === 1 ? 'tool' : 'tools'}.</>}
+                      <div id={detailsId} style={{ fontSize: 12, color: '#4b5563', lineHeight: 1.5 }}>
+                        <span style={{ color: state.color, fontWeight: 500 }}>{state.text}.</span>
+                        {pending && <span style={{ color: '#92400e' }}> Will be switched {on ? 'on' : 'off'} when you save.</span>}
+                        {server.enabled && checkedAt(server.last_checked_at)}
+                        {' '}{server.description}
+                        {live && !server.over_limit && <> Chat has {count(server.tools.length)} from it.</>}
+                        {!live && server.index_tools.length > 0 && <> Lists {count(server.index_tools.length)}.</>}
+                        {server.over_limit && (
+                          <span style={{ color: '#b91c1c' }}>
+                            {' '}Not given to chat: with it, chat would have more than {page?.tool_limit} tools from
+                            these servers. Switch another server off.
+                          </span>
+                        )}
+                        {server.unavailable_reason && <> {server.unavailable_reason}</>}
+                        {server.enabled && server.status === 'down' && server.last_error && (
+                          <span style={{ color: '#b91c1c' }}> {server.last_error}</span>
+                        )}
+                        {server.withheld_tools.length > 0 && <> Not given to chat: {server.withheld_tools.join(', ')}.</>}
                       </div>
-                      {server.unavailable_reason && (
-                        <div style={{ fontSize: 12, color: '#6b7280' }}>{server.unavailable_reason}</div>
-                      )}
-                      {server.enabled && server.status === 'down' && server.last_error && (
-                        <div style={{ fontSize: 12, color: '#b91c1c' }}>{server.last_error}</div>
-                      )}
-                      {server.withheld_tools.length > 0 && (
-                        <div style={{ fontSize: 12, color: '#6b7280' }}>
-                          Not given to chat: {server.withheld_tools.join(', ')}.
-                        </div>
-                      )}
                     </div>
                   </li>
                 )
               })}
             </ul>
-          </div>
+          </fieldset>
         )}
 
         <div style={{ marginTop: 20, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
           <button
-            type="button" disabled={busy} style={{ ...buttonStyle, opacity: busy ? 0.6 : 1 }}
-            onClick={() => run(() => updateMcpServers({ base_url: address.trim(), enabled: [...enabled] }), 'Saved.')}
+            type="button" disabled={!ready || busy} onClick={save}
+            style={{ ...buttonStyle, opacity: !ready || busy ? 0.6 : 1, cursor: !ready || busy ? 'default' : 'pointer' }}
           >
             {busy ? 'Working...' : 'Save MCP servers'}
           </button>
           {page?.base_url && (
             <button
-              type="button" disabled={busy} style={{ textDecoration: 'underline', fontSize: 13 }}
-              onClick={() => run(refreshMcpServers, 'Checked.')}
+              type="button" disabled={busy || addressChanged} onClick={check}
+              title={addressChanged ? 'Save the new address first' : undefined}
+              style={{ textDecoration: 'underline', fontSize: 13, opacity: busy || addressChanged ? 0.5 : 1 }}
             >
               Check servers now
             </button>
           )}
+          {dirty && !busy && <span style={{ fontSize: 13, color: '#92400e' }}>Not saved yet.</span>}
           {notice && <span role="status" aria-live="polite" style={{ fontSize: 13, color: '#15803d' }}>{notice}</span>}
           {error && <span role="alert" style={{ fontSize: 13, color: '#b91c1c' }}>{error}</span>}
         </div>

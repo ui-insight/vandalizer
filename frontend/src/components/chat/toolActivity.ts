@@ -90,6 +90,20 @@ export function getToolMeta(name: string) {
   return TOOL_META[name] || { label: name.replace(/_/g, ' '), category: 'read' as ToolCategory }
 }
 
+const EXTERNAL_SOURCE = ' (external source)'
+
+/**
+ * The outside source a tool result came from ("eCFR (external source)"), for
+ * a tool from one of the deployment's MCP servers; null for chat's own tools.
+ * The card names it so the person can see the request left Vandalizer.
+ */
+export function externalSource(content: unknown): string | null {
+  const source = content && typeof content === 'object' && !Array.isArray(content)
+    ? (content as Record<string, unknown>).source
+    : null
+  return typeof source === 'string' && source.endsWith(EXTERNAL_SOURCE) && source.length > EXTERNAL_SOURCE.length ? source : null
+}
+
 
 /** Only show short, user-facing targets. Never display generated HTML or tool instructions. */
 export function toolTarget(call: ToolCallInfo, names: Record<string, string>): string {
