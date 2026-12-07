@@ -269,10 +269,10 @@ async def test_a_long_result_is_cut_and_says_so(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(monkeypatch):
-    async def none(config, capabilities_off):
+    async def none(config, capabilities_off, own_servers_off):
         return []
 
-    async def broken(config, capabilities_off):
+    async def broken(config, capabilities_off, own_servers_off):
         raise RuntimeError("database not ready")
 
     monkeypatch.setattr(mcp_registry, "offered", none)
@@ -280,12 +280,14 @@ async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(mo
     monkeypatch.setattr(mcp_registry, "offered", broken)
     assert await chat_mcp_tools.toolset_for_turn({}) is None
 
-    async def some(config, capabilities_off):
-        assert capabilities_off == frozenset({"web_pages"})
+    async def some(config, capabilities_off, own_servers_off):
+        assert (capabilities_off, own_servers_off) == (frozenset({"web_pages"}), frozenset({"bls"}))
         return _given(_server())
 
     monkeypatch.setattr(mcp_registry, "offered", some)
-    toolset = await chat_mcp_tools.toolset_for_turn({"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}))
+    toolset = await chat_mcp_tools.toolset_for_turn(
+        {"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}), frozenset({"bls"}),
+    )
     assert toolset is not None and toolset.tool_names == frozenset({"ecfr_search"})
 
 
@@ -335,7 +337,7 @@ async def test_a_chat_turn_offers_the_mcp_tools_and_streams_a_call(chat_harness,
         "source": "eCFR (external source)",
         "result": '{"results": [{"link": "https://www.ecfr.gov/current/title-2/section-200.403"}]}',
     }
-    mcp_registry.offered.assert_awaited_once_with(config, frozenset())
+    mcp_registry.offered.assert_awaited_once_with(config, frozenset(), frozenset())
 
 
 async def test_a_certification_chat_gets_no_mcp_tools(chat_harness, monkeypatch):  # noqa: F811

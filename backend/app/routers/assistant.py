@@ -1,5 +1,7 @@
 """The Assistant page: what chat can use, and the switches for it."""
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -7,7 +9,7 @@ from app.dependencies import get_current_user
 from app.models.system_config import SystemConfig
 from app.models.user import User
 from app.schemas.skills import SkillSnapshot
-from app.services import assistant_capabilities, skill_service
+from app.services import assistant_capabilities, mcp_registry, skill_service
 
 router = APIRouter()
 
@@ -39,8 +41,11 @@ def _toggle(capability_id: str, on: bool) -> dict:
 
 
 async def _page(user: User, config: SystemConfig) -> dict:
-    page = assistant_capabilities.describe(user, config.model_dump())
+    config_doc = config.model_dump()
+    page = assistant_capabilities.describe(user, config_doc)
     page["can_set_limits"] = bool(user.is_admin)
+    # Outside reference sources (MCP servers) an administrator enabled.
+    page["sources"] = await mcp_registry.describe_for_person(user, config_doc)
     return page
 
 
@@ -54,6 +59,21 @@ async def set_capability(capability_id: str, body: Switch, user: User = Depends(
     """A person's own switch. It applies from their next message."""
     await user.update(_toggle(_known(capability_id), body.on))
     return await _page(user, await SystemConfig.get_config())
+
+
+@router.put("/sources/{name}", response_model=None)
+async def set_source(name: str, body: Switch, user: User = Depends(get_current_user)) -> dict:
+    """A person's own switch for one outside reference source. It applies
+    from their next message. Which sources exist is an administrator's choice."""
+    config = await SystemConfig.get_config()
+    # Switching one back on only removes the person's own "off", so it needs
+    # no more than a well-formed name; switching off must name a real source.
+    if not re.fullmatch(mcp_registry.SERVER_NAME_PATTERN, name) or (
+        not body.on and name not in mcp_registry.enabled_names(config.model_dump())
+    ):
+        raise HTTPException(status_code=422, detail="Unknown source.")
+    await user.update({"$pull" if body.on else "$addToSet": {"mcp_servers_off": name}})
+    return await _page(user, config)
 
 
 @router.put("/capabilities/{capability_id}/limit", response_model=None)

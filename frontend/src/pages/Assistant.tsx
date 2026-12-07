@@ -5,9 +5,16 @@ import { PageLayout } from '../components/layout/PageLayout'
 import { CoreSkillsSection } from '../components/assistant/CoreSkillsSection'
 import { useConfirm } from '../components/shared/useConfirm'
 import {
-  getAssistantCapabilities, setAssistantCapability, setAssistantCapabilityLimit,
-  type AssistantCapability, type AssistantPage,
+  getAssistantCapabilities, setAssistantCapability, setAssistantCapabilityLimit, setAssistantSource,
+  type AssistantCapability, type AssistantPage, type AssistantSource,
 } from '../api/assistant'
+
+// A reference source goes through the same confirm-and-save path as a
+// capability; its id is marked so the save reaches the source's own switch.
+const SOURCE = 'source:'
+function asSwitch(s: AssistantSource): AssistantCapability {
+  return { id: SOURCE + s.name, label: s.label, description: s.description, enabled: s.enabled, allowed: true, available: true, active: s.active }
+}
 
 function Switch({ on, busy, unavailable, muted, label, describedBy, onChange }: {
   on: boolean; busy?: boolean; unavailable?: boolean; muted?: boolean; label: string; describedBy?: string; onChange: (next: boolean) => void
@@ -105,7 +112,10 @@ export default function Assistant() {
       ? `${c.label} is ${next ? 'allowed' : 'blocked'} for all users. Each person’s saved choice still applies.`
       : `${c.label}: your saved choice is ${next ? 'On' : 'Off'}. Changes apply from your next message.`
     try {
-      const saved = await (everyone ? setAssistantCapabilityLimit(c.id, next) : setAssistantCapability(c.id, next))
+      const saved = await (
+        c.id.startsWith(SOURCE) ? setAssistantSource(c.id.slice(SOURCE.length), next)
+          : everyone ? setAssistantCapabilityLimit(c.id, next) : setAssistantCapability(c.id, next)
+      )
       setPage(saved); setVerified(true); setNotice(`Saved. ${success}`)
     } catch {
       setVerified(false)
@@ -113,7 +123,8 @@ export default function Assistant() {
       const saved = await load()
       if (saved) {
         const row = saved.capabilities.find(row => row.id === c.id)
-        const confirmed = row && (everyone ? row.allowed : row.enabled) === next
+        const source = saved.sources.find(s => SOURCE + s.name === c.id)
+        const confirmed = source ? source.enabled === next : row && (everyone ? row.allowed : row.enabled) === next
         setNotice(confirmed ? `Saved. ${success}` : 'The change was not saved. Your saved settings are shown below. Try again.')
       }
     } finally {
@@ -140,7 +151,10 @@ export default function Assistant() {
   }
 
   const busy = saving !== null || refreshing
-  const savingRow = saving ? page?.capabilities.find(c => saving.endsWith(`:${c.id}`)) : null
+  const savingRow = saving
+    ? page?.capabilities.find(c => saving === `own:${c.id}` || saving === `limit:${c.id}`)
+      ?? page?.sources.map(asSwitch).find(c => saving === `own:${c.id}`)
+    : null
 
   return <PageLayout>
     <div className="mx-auto max-w-[820px]">
@@ -189,6 +203,30 @@ export default function Assistant() {
           })}
         </ul>}
       </section>
+
+      {page && page.sources.length > 0 && <section aria-labelledby="assistant-sources" className="mb-6">
+        <h2 id="assistant-sources" className="mb-2 text-base font-semibold text-gray-900">Reference sources</h2>
+        <p className="mb-3 text-sm text-gray-600">Outside sources your administrator has connected. Chat can look things up in them but cannot change anything there, and it says which source an answer came from. Turn one off to keep it out of your own chats.</p>
+        <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
+          {page.sources.map(s => {
+            const c = asSwitch(s)
+            const held = s.enabled && !s.active
+            return <li key={s.name} className="flex items-start gap-3 p-4 sm:gap-5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-gray-900">{s.label}</div>
+                <p id={`assistant-source-${s.name}`} className="mt-1 text-sm text-gray-600">{s.description}{s.institution && <> From {s.institution}.</>}</p>
+                {s.note && <p id={`assistant-source-note-${s.name}`} className="mt-2 text-sm text-amber-800"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{s.note}{s.enabled ? '' : ' Your saved choice is Off as well.'}</p>}
+              </div>
+              <div className="shrink-0 text-right">
+                <span className="block text-xs text-gray-600">{saving === `own:${c.id}` ? 'Saving…' : !verified ? 'Unconfirmed' : held ? 'Not in use' : 'Saved choice'}</span>
+                <Switch on={s.enabled} busy={busy} unavailable={!verified} muted={held} label={s.label}
+                  describedBy={[`assistant-source-${s.name}`, s.note ? `assistant-source-note-${s.name}` : '', loadError ? 'assistant-settings-unconfirmed' : '', busy ? 'assistant-settings-status' : ''].filter(Boolean).join(' ')}
+                  onChange={next => void change(c, next, false)} />
+              </div>
+            </li>
+          })}
+        </ul>
+      </section>}
 
       {page?.can_set_limits && <details className="mb-6 rounded-lg border border-gray-300 bg-white p-4">
         <summary className="cursor-pointer font-semibold text-gray-900">Settings for all users — administrators</summary>

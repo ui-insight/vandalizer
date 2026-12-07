@@ -10,10 +10,11 @@ vi.mock('../api/assistant', () => ({
   getAssistantCapabilities: vi.fn(),
   setAssistantCapability: vi.fn(),
   setAssistantCapabilityLimit: vi.fn(),
+  setAssistantSource: vi.fn(),
 }))
 
 import Assistant from './Assistant'
-import { getAssistantCapabilities, setAssistantCapability, setAssistantCapabilityLimit } from '../api/assistant'
+import { getAssistantCapabilities, setAssistantCapability, setAssistantCapabilityLimit, setAssistantSource } from '../api/assistant'
 
 function page(overrides: Partial<AssistantPage> = {}): AssistantPage {
   const row = (id: string, label: string, extra = {}) => ({
@@ -25,6 +26,7 @@ function page(overrides: Partial<AssistantPage> = {}): AssistantPage {
       row('pages', 'Pages', { enabled: false, active: false }),
       row('workflows', 'Workflows', { allowed: false, active: false }),
     ],
+    sources: [],
     always_on: [{ id: 'files', label: 'Read your files', description: 'Reads files.' }],
     can_set_limits: false,
     ...overrides,
@@ -192,5 +194,64 @@ describe('Assistant settings page', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Search the web' }))
     await waitFor(() => expect(confirm).toHaveBeenCalled())
     expect(confirm.mock.calls[0][0].message).toContain('It isn’t set up on this site yet')
+  })
+
+  describe('reference sources', () => {
+    const sources = [
+      { name: 'ecfr', label: 'eCFR', description: 'The Code of Federal Regulations.', institution: null, enabled: true, active: true, note: null },
+      { name: 'bls', label: 'BLS', description: 'Labor statistics.', institution: 'University of Idaho', enabled: false, active: false, note: null },
+      { name: 'general', label: 'General', description: 'Reads pages.', institution: null, enabled: true, active: false, note: 'Needs “Read a web page”, which is off in your settings above.' },
+    ]
+
+    it('is not shown on a site with no outside sources', async () => {
+      render(<Assistant />)
+      await screen.findByRole('switch', { name: 'Search the web' })
+      expect(screen.queryByRole('heading', { name: 'Reference sources' })).toBeNull()
+    })
+
+    it('shows each source with the person’s choice and why one that is on is not in use', async () => {
+      vi.mocked(getAssistantCapabilities).mockResolvedValue(page({ sources }))
+      render(<Assistant />)
+      expect(await screen.findByRole('switch', { name: 'eCFR' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'BLS' })).toHaveAttribute('aria-checked', 'false')
+      expect(screen.getByText('From University of Idaho.', { exact: false })).toBeTruthy()
+      const held = screen.getByRole('switch', { name: 'General' })
+      expect(held).toHaveAttribute('aria-checked', 'true')
+      expect(held).toHaveAccessibleDescription(/Needs “Read a web page”, which is off in your settings above/)
+    })
+
+    it('asks first, then switches only that source, for the person’s own chats', async () => {
+      vi.mocked(getAssistantCapabilities).mockResolvedValue(page({ sources }))
+      vi.mocked(setAssistantSource).mockResolvedValue(page({ sources: [{ ...sources[0], enabled: false, active: false }, ...sources.slice(1)] }))
+      render(<Assistant />)
+      fireEvent.click(await screen.findByRole('switch', { name: 'eCFR' }))
+      await waitFor(() => expect(setAssistantSource).toHaveBeenCalledExactlyOnceWith('ecfr', false))
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+        title: 'Turn off “eCFR”?',
+        message: 'Are you sure you want to turn this off? This changes your own chats only, starting with your next message.',
+      }))
+      expect(setAssistantCapability).not.toHaveBeenCalled()
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'eCFR' })).toHaveAttribute('aria-checked', 'false'))
+      expect(await screen.findByText('Saved. eCFR: your saved choice is Off. Changes apply from your next message.')).toBeTruthy()
+    })
+
+    it('changes nothing when the confirmation is declined', async () => {
+      confirm.mockResolvedValue(false)
+      vi.mocked(getAssistantCapabilities).mockResolvedValue(page({ sources }))
+      render(<Assistant />)
+      fireEvent.click(await screen.findByRole('switch', { name: 'BLS' }))
+      await waitFor(() => expect(confirm).toHaveBeenCalled())
+      expect(setAssistantSource).not.toHaveBeenCalled()
+    })
+
+    it('confirms a save whose response was lost by reading the source back', async () => {
+      vi.mocked(getAssistantCapabilities)
+        .mockResolvedValueOnce(page({ sources }))
+        .mockResolvedValue(page({ sources: [sources[0], { ...sources[1], enabled: true, active: true }, sources[2]] }))
+      vi.mocked(setAssistantSource).mockRejectedValue(new Error('network'))
+      render(<Assistant />)
+      fireEvent.click(await screen.findByRole('switch', { name: 'BLS' }))
+      expect(await screen.findByText(/^Saved\. BLS: your saved choice is On\./, {}, { timeout: 3000 })).toBeTruthy()
+    })
   })
 })

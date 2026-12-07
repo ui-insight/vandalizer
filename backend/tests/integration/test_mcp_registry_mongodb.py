@@ -491,3 +491,94 @@ async def test_a_trailing_slash_is_the_same_address_and_stray_marks_are_refused(
             await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(base_url=url), admin)
         assert refused.value.status_code == 400
     assert (await SystemConfig.get_config()).mcp_config == {"base_url": BASE, "enabled": ["ecfr"]}
+
+
+# ── A person's own switch (Assistant settings) ──────────────────────────────
+
+async def _person(**fields):
+    user = User(user_id="pat", email="pat@example.edu", **fields)
+    await user.insert()
+    return user
+
+
+async def test_a_person_switches_a_source_off_for_their_own_chats_only(mongo_client, mcp_host):
+    from app.routers import assistant
+    from app.services import chat_mcp_tools
+
+    admin = User(user_id="admin", is_admin=True)
+    await _connect(admin, "ecfr", "bls")
+    pat = await _person()
+    page = await assistant.get_capabilities(pat)
+    assert [(s["name"], s["enabled"], s["active"], s["note"]) for s in page["sources"]] == [
+        ("ecfr", True, True, None), ("bls", True, True, None),
+    ]
+
+    page = await assistant.set_source("bls", assistant.Switch(on=False), pat)
+    assert [(s["name"], s["enabled"], s["active"]) for s in page["sources"]] == [("ecfr", True, True), ("bls", False, False)]
+    assert (await User.find_one({"user_id": "pat"})).mcp_servers_off == ["bls"]
+    config = await _config_doc()
+    # Their chat goes without it and is told why; everyone else's is unchanged.
+    off = mcp_registry.servers_off(await User.find_one({"user_id": "pat"}))
+    assert _names(await mcp_registry.offered(config, frozenset(), off)) == ["ecfr"]
+    assert _names(await mcp_registry.offered(config)) == ["bls", "ecfr"]
+    note = await chat_mcp_tools.switched_off_note(config, off)
+    assert "switched off these external reference sources" in note and "BLS" in note and "eCFR" not in note
+    assert await chat_mcp_tools.switched_off_note(config, frozenset()) == ""
+    # The administrator's setting is not touched by a person's switch.
+    assert (await SystemConfig.get_config()).mcp_config["enabled"] == ["bls", "ecfr"]
+
+    # Twice off is one entry; back on restores it.
+    await assistant.set_source("bls", assistant.Switch(on=False), pat)
+    assert (await User.find_one({"user_id": "pat"})).mcp_servers_off == ["bls"]
+    page = await assistant.set_source("bls", assistant.Switch(on=True), pat)
+    assert all(s["enabled"] and s["active"] for s in page["sources"])
+
+
+async def test_a_person_cannot_switch_on_what_an_administrator_has_not(mongo_client, mcp_host):
+    from app.routers import assistant
+
+    await _connect(User(user_id="admin", is_admin=True), "ecfr")
+    pat = await _person()
+    # Not enabled by an administrator: not on the page, and "on" gives nothing.
+    page = await assistant.set_source("bls", assistant.Switch(on=True), pat)
+    assert [s["name"] for s in page["sources"]] == ["ecfr"]
+    assert _names(await mcp_registry.offered(await _config_doc(), frozenset(), mcp_registry.servers_off(pat))) == ["ecfr"]
+    for name in ("bls", "nope", "bad name", "$where"):
+        with pytest.raises(HTTPException) as refused:
+            await assistant.set_source(name, assistant.Switch(on=False), pat)
+        assert refused.value.status_code == 422
+    assert (await User.find_one({"user_id": "pat"})).mcp_servers_off == []
+
+
+async def test_the_assistant_page_says_why_a_source_that_is_on_is_not_in_use(mongo_client, mcp_host):
+    from app.routers import assistant
+
+    await _connect(User(user_id="admin", is_admin=True), "ecfr", "bls", "general")
+    pat = await _person(assistant_capabilities_off=["web_pages"])
+    by_name = lambda page: {s["name"]: s for s in page["sources"]}  # noqa: E731
+    general = by_name(await assistant.get_capabilities(pat))["general"]
+    assert (general["enabled"], general["active"]) == (True, False)
+    assert general["note"] == "Needs “Read a web page”, which is off in your settings above."
+
+    await SystemConfig.get_motor_collection().update_one({}, {"$set": {"assistant_capabilities_off": ["web_pages"]}})
+    general = by_name(await assistant.get_capabilities(pat))["general"]
+    assert general["note"] == "Needs “Read a web page”, which an administrator has blocked for all users."
+
+    # A source that stopped answering stays on the page, marked.
+    mcp_host["down"] = {"ecfr/mcp"}
+    await mcp_registry.refresh(await _config_doc())
+    await mcp_registry.refresh(await _config_doc())
+    ecfr = by_name(await assistant.get_capabilities(pat))["ecfr"]
+    assert (ecfr["enabled"], ecfr["active"]) == (True, False) and ecfr["note"].startswith("Not answering right now.")
+
+    # One that needs a personal key, or left the index, is not offered to people at all.
+    mcp_host["down"] = set()
+    mcp_host["index"] = [dict(e, key={"required": True}) if e["name"] == "bls" else e for e in INDEX if e["name"] != "ecfr"]
+    await mcp_registry.refresh(await _config_doc())
+    assert list(by_name(await assistant.get_capabilities(pat))) == ["general"]
+
+
+async def test_a_site_with_no_sources_has_none_on_the_assistant_page(mongo_client):
+    from app.routers import assistant
+
+    assert (await assistant.get_capabilities(await _person()))["sources"] == []
