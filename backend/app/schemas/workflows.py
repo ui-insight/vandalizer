@@ -94,8 +94,20 @@ class UpdateTaskRequest(BaseModel):
 # Execution
 # ---------------------------------------------------------------------------
 
+class InlineWorkflowInput(BaseModel):
+    """Content sent with a run request instead of uploaded as a document.
+
+    ``content`` is plain text or any JSON value; the run stores it and the
+    steps read it the way they read a document's text.
+    """
+
+    content: Any
+    label: Optional[str] = None
+
+
 class RunWorkflowRequest(BaseModel):
     document_uuids: list[str] = []
+    inline_inputs: list[InlineWorkflowInput] = []
     folder_uuids: list[str] = []
     model: Optional[str] = None
     batch_mode: bool = False
@@ -217,10 +229,6 @@ class UpdateValidationInputsRequest(BaseModel):
 
 class ValidationInputsResponse(BaseModel):
     inputs: list[ValidationInputDefinition]
-
-
-class CreateTempDocumentsRequest(BaseModel):
-    texts: list[dict]  # [{"text": "...", "label": "..."}]
 
 
 class ValidationCheckResult(BaseModel):

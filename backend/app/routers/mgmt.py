@@ -18,6 +18,7 @@ from app.models.activity import ActivityEvent
 from app.models.api_key import ApiKey
 from app.models.audit_log import AuditLog
 from app.models.document import SmartDocument
+from app.schemas.workflows import InlineWorkflowInput
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.search_set import SearchSet
 from app.models.system_config import SystemConfig
@@ -1066,7 +1067,10 @@ class RunValidationBody(BaseModel):
 
 
 class RunWorkflowBody(BaseModel):
-    document_uuids: list[str]
+    document_uuids: list[str] = []
+    # Text or JSON to run on directly, without uploading it first. Stored on
+    # the run; see services/workflow_inputs.py.
+    inline_inputs: list[InlineWorkflowInput] = []
     model: Optional[str] = None
     batch_mode: bool = False
 
@@ -1121,6 +1125,14 @@ async def run_workflow_endpoint(
     from app.services import workflow_service as wf_svc
     from app.services.access_control import get_authorized_workflow
 
+    from app.services.workflow_inputs import InlineInputError, normalize_inline_inputs
+
+    try:
+        inline_inputs = normalize_inline_inputs(
+            [e.model_dump() for e in body.inline_inputs], batch_mode=body.batch_mode,
+        )
+    except InlineInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     user = await _user_for_key(api_key)
     wf = await get_authorized_workflow(workflow_id, user)
     if not wf:
@@ -1154,6 +1166,7 @@ async def run_workflow_endpoint(
             body.model,
             activity_id=str(activity.id),
             user=user,
+            inline_inputs=inline_inputs,
         )
         activity.workflow_session_id = session_id
         await activity.save()
@@ -1163,6 +1176,33 @@ async def run_workflow_endpoint(
             activity.id, ActivityStatus.FAILED, error=str(e)
         )
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/workflows/runs/{session_id}")
+async def get_workflow_run(
+    session_id: str,
+    api_key: ApiKey = Depends(require_mgmt_scope("workflows:run")),
+):
+    """Status and results of one run, by the session_id a run call returned.
+
+    Same payload the app's status poll returns, narrowed to runs the key's
+    issuer started: access to a workflow is not access to every run of it.
+    On a shared team workflow, a teammate's run carries their documents'
+    content, and a long-lived key should not be able to read it by id.
+    """
+    from app.services import workflow_service as wf_svc
+
+    user = await _user_for_key(api_key)
+    started_by_issuer = await ActivityEvent.find_one(
+        ActivityEvent.workflow_session_id == session_id,
+        ActivityEvent.user_id == user.user_id,
+    )
+    if not started_by_issuer:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+    status = await wf_svc.get_workflow_status(session_id, user=user)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+    return status
 
 
 @router.post("/extractions/run")

@@ -573,8 +573,14 @@ async def run_workflow(
     activity_id: str | None = None,
     user: User | None = None,
     share_token: str | None = None,
+    inline_inputs: list[dict] | None = None,
 ) -> str:
-    """Start workflow execution. Returns session_id for polling."""
+    """Start workflow execution. Returns session_id for polling.
+
+    ``inline_inputs`` is content sent with the request instead of uploaded
+    (already normalized by ``workflow_inputs.normalize_inline_inputs``). It is
+    stored on the run and fed to the steps alongside the documents' text.
+    """
     if user is not None:
         wf = await get_authorized_workflow(workflow_id, user, share_token=share_token)
         if not wf:
@@ -614,25 +620,32 @@ async def run_workflow(
     # It is the handle the cancel endpoint uses to revoke/terminate the run.
     celery_task_id = str(uuid_mod.uuid4())
 
+    # The run's input record. The resume path rebuilds the trigger data from
+    # input_context, so anything the steps need must be in here.
+    trigger_step_data: dict = {"doc_uuids": document_uuids}
+    if inline_inputs:
+        trigger_step_data["inline_inputs"] = inline_inputs
+
     result = WorkflowResult(
         workflow=wf.id,
         session_id=session_id,
         status="queued",
         num_steps_total=len(wf.steps),
-        input_context={"doc_uuids": document_uuids},
+        input_context=dict(trigger_step_data),
         model=model,
         celery_task_id=celery_task_id,
     )
     await result.insert()
-
-    trigger_step_data = {"doc_uuids": document_uuids}
 
     celery_app.send_task(
         "tasks.workflow_next.execution",
         kwargs={
             "workflow_result_id": str(result.id),
             "workflow_id": str(wf.id),
-            "trigger_step_data": trigger_step_data,
+            # Document ids only: inline inputs can be megabytes, so the
+            # worker reads them from the run's input_context instead of the
+            # broker message.
+            "trigger_step_data": {"doc_uuids": document_uuids},
             "model": model,
             "activity_id": activity_id,
         },
@@ -1532,35 +1545,6 @@ async def update_validation_inputs(workflow_id: str, inputs: list[dict], user: U
     return wf.validation_inputs
 
 
-async def create_temp_documents_from_text(texts: list[dict], user_id: str) -> list[str]:
-    """Create temporary SmartDocument records with raw_text pre-filled.
-
-    Each entry in *texts* should have ``text`` and optionally ``label``.
-    Returns the list of generated UUIDs.
-    """
-    from app.models.document import SmartDocument
-
-    uuids: list[str] = []
-    for entry in texts:
-        uid = uuid_mod.uuid4().hex.upper()
-        label = entry.get("label") or "Validation text input"
-        doc = SmartDocument(
-            title=label,
-            processing=False,
-            valid=True,
-            raw_text=entry.get("text", ""),
-            path="",
-            downloadpath="",
-            extension="txt",
-            uuid=uid,
-            user_id=user_id,
-            folder="0",
-        )
-        await doc.insert()
-        uuids.append(uid)
-    return uuids
-
-
 # ---------------------------------------------------------------------------
 # Expected Output (ground-truth storage for deterministic validation)
 # ---------------------------------------------------------------------------
@@ -2206,11 +2190,15 @@ def _input_doc_key(result) -> str:
     documents — so comparing their outputs measures workflow nondeterminism,
     not document variance.
     """
+    from app.services.workflow_inputs import inline_input_fingerprint, inline_inputs_of
+
     ctx = getattr(result, "input_context", None) or {}
     uuids = ctx.get("doc_uuids") or []
     if not isinstance(uuids, list):
         return ""
-    return "|".join(sorted(str(u) for u in uuids))
+    keys = [str(u) for u in uuids]
+    keys += [inline_input_fingerprint(e) for e in inline_inputs_of(ctx)]
+    return "|".join(sorted(keys))
 
 
 def _compute_output_stability(results: list) -> dict:
@@ -2969,6 +2957,11 @@ async def _resolve_run_source_text(result) -> str:
             doc = None
         if doc and getattr(doc, "raw_text", ""):
             parts.append(doc.raw_text)
+    # Content sent with the run request is source text too.
+    from app.services.workflow_inputs import inline_inputs_of
+
+    if isinstance(ic, dict):
+        parts.extend(e["text"] for e in inline_inputs_of(ic))
     for s in (getattr(result, "retrieved_sources", None) or []):
         cp = s.get("content_preview") if isinstance(s, dict) else None
         if cp:

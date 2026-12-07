@@ -57,7 +57,7 @@ A key authorizes only what its scopes list includes. The wildcard `*` grants eve
 | `validation:read` | `GET /validation/runs`, `/validation/test-cases`, `/validation/extractions/{ss}/plan`, `/validation/workflows/{wf}/plan` |
 | `validation:write` | `POST/PUT/DELETE` on test cases; `PUT` on cross-field rules and workflow validation plans |
 | `validation:run` | `POST /validation/run` (spends LLM tokens) |
-| `workflows:run` | `POST /workflows/{id}/run` (spends LLM tokens, kicks off Celery work) |
+| `workflows:run` | `POST /workflows/{id}/run` (spends LLM tokens, kicks off Celery work); `GET /workflows/runs/{session_id}` for runs the key's issuer started |
 | `extractions:run` | `POST /extractions/run` (spends LLM tokens) |
 
 ## Rate limits
@@ -161,6 +161,47 @@ curl -X POST "$BASE/api/mgmt/v1/extractions/run" \
   -H "X-API-Key: $K" -H "Content-Type: application/json" \
   -d '{"search_set_uuid": "'"$SS"'", "document_uuids": ["'"$DOC"'"]}'
 ```
+
+### Run a workflow on JSON data
+
+A workflow can run on data sent with the request, with nothing uploaded first.
+Put each piece of data in `inline_inputs`: `content` is a string or any JSON
+value, and `label` names it in the run's sources. The steps read it the way
+they read a document's text (JSON arrives pretty-printed), and it is stored
+with the run, not as a document. It can be combined with `document_uuids`,
+but not with `batch_mode`.
+
+```bash
+# 1. Send budget data to a budget-review workflow
+SESSION=$(curl -s -X POST "$BASE/api/mgmt/v1/workflows/$WORKFLOW_ID/run" \
+  -H "X-API-Key: $K" -H "Content-Type: application/json" \
+  -d '{
+    "inline_inputs": [{
+      "label": "FY27 budget",
+      "content": {
+        "personnel": [{"role": "PI", "effort_pct": 10, "salary": 120000}],
+        "travel": 6500,
+        "equipment": 0,
+        "indirect_rate": 0.48
+      }
+    }]
+  }' | jq -r .session_id)
+
+# 2. Check on it until status is completed (or error / failed)
+curl -s "$BASE/api/mgmt/v1/workflows/runs/$SESSION" -H "X-API-Key: $K" | jq .status
+
+# 3. Read the results
+curl -s "$BASE/api/mgmt/v1/workflows/runs/$SESSION" -H "X-API-Key: $K" | jq .final_output
+```
+
+Limits: at most 20 inputs and 2,000,000 characters per run. A blank input,
+or input plus documents too large for the selected model, is refused before
+any model call. `GET /workflows/runs/{session_id}` returns only runs the key's
+issuer started; any other id is a 404.
+
+Treat the data as you would a document: the model reads it, so free-text
+fields that come from outside parties can carry instructions to the model.
+See the security note in `services/workflow_inputs.py`.
 
 Authorization for run/write endpoints uses the **issuing admin's** access scope. If that admin is later deleted, the key returns `403 API key issuer no longer exists; revoke this key.` — revoke and reissue.
 

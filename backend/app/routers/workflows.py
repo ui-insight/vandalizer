@@ -27,7 +27,6 @@ from app.schemas.workflows import (
     AddStepRequest,
     AddTaskRequest,
     BatchStatusResponse,
-    CreateTempDocumentsRequest,
     CreateWorkflowRequest,
     ReorderStepsRequest,
     RunWorkflowRequest,
@@ -1071,6 +1070,18 @@ def _has_fixed_documents(input_config: object) -> bool:
     )
 
 
+def _normalize_inline_inputs_or_400(entries, batch_mode: bool) -> list[dict]:
+    """A run request's inline inputs in stored form, or a 400 saying why not."""
+    from app.services.workflow_inputs import InlineInputError, normalize_inline_inputs
+
+    try:
+        return normalize_inline_inputs(
+            [e.model_dump() for e in entries], batch_mode=batch_mode,
+        )
+    except InlineInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/{workflow_id}/run")
 @limiter.limit("20/minute")
 async def run_workflow(request: Request, workflow_id: str, req: RunWorkflowRequest, user: User = Depends(get_current_user)):
@@ -1091,6 +1102,7 @@ async def run_workflow(request: Request, workflow_id: str, req: RunWorkflowReque
             status_code=400,
             detail="This workflow has no steps yet — add at least one step before running it.",
         )
+    inline_inputs = _normalize_inline_inputs_or_400(req.inline_inputs, req.batch_mode)
     document_uuids = await _authorize_documents(req.document_uuids, user)
     if req.folder_uuids:
         from app.services import folder_service
@@ -1106,7 +1118,7 @@ async def run_workflow(request: Request, workflow_id: str, req: RunWorkflowReque
             if doc_uuid not in seen:
                 document_uuids.append(doc_uuid)
                 seen.add(doc_uuid)
-        if not document_uuids and not _has_fixed_documents(wf.input_config):
+        if not document_uuids and not inline_inputs and not _has_fixed_documents(wf.input_config):
             # Ticked folders with nothing in them: say so, rather than start a
             # run with no documents. A workflow with fixed documents still runs
             # on those, as it would with nothing ticked.
@@ -1146,6 +1158,7 @@ async def run_workflow(request: Request, workflow_id: str, req: RunWorkflowReque
                 activity_id=str(activity.id),
                 user=user,
                 share_token=req.share_token,
+                inline_inputs=inline_inputs,
             )
             activity.workflow_session_id = session_id
             await activity.save()
@@ -1519,17 +1532,6 @@ async def update_validation_inputs(
         return ValidationInputsResponse(inputs=inputs)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-
-
-@router.post("/{workflow_id}/create-temp-documents")
-async def create_temp_documents(
-    workflow_id: str, req: CreateTempDocumentsRequest, user: User = Depends(get_current_user),
-):
-    wf = await get_authorized_workflow(workflow_id, user)
-    if not wf:
-        raise HTTPException(status_code=404, detail="Workflow not found")
-    uuids = await svc.create_temp_documents_from_text(req.texts, user.user_id)
-    return {"document_uuids": uuids}
 
 
 @router.post("/{workflow_id}/validate", response_model=ValidateWorkflowResponse)
