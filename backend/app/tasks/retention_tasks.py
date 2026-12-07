@@ -227,3 +227,13 @@ async def _cleanup_ancillary():
     ).delete()
     if wf_result and wf_result.deleted_count:
         logger.info("Deleted %d old workflow results", wf_result.deleted_count)
+
+    # API knowledge-base queries keep the caller's context beside the answer,
+    # like a workflow run keeps its inputs, so they expire on the same clock.
+    from app.models.knowledge_query import KnowledgeQuery
+
+    kq_result = await KnowledgeQuery.find(
+        KnowledgeQuery.created_at <= wf_cutoff,
+    ).delete()
+    if kq_result and kq_result.deleted_count:
+        logger.info("Deleted %d old knowledge-base queries", kq_result.deleted_count)

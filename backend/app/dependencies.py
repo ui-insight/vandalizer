@@ -29,6 +29,7 @@ MGMT_SCOPES: frozenset[str] = frozenset({
     "validation:run",
     "workflows:run",
     "extractions:run",
+    "knowledge:query",
 })
 
 

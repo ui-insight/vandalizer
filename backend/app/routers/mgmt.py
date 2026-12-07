@@ -1075,6 +1075,16 @@ class RunWorkflowBody(BaseModel):
     batch_mode: bool = False
 
 
+class KBQueryBody(BaseModel):
+    question: str
+    # Context for the question: text/JSON sent inline and/or documents
+    # already in Vandalizer. Retrieval runs on the question alone.
+    inline_inputs: list[InlineWorkflowInput] = []
+    document_uuids: list[str] = []
+    model: Optional[str] = None
+    k: int = 8
+
+
 class RunExtractionBody(BaseModel):
     search_set_uuid: str
     document_uuids: list[str]
@@ -1272,3 +1282,78 @@ async def run_extraction(
             activity.id, ActivityStatus.FAILED, error=str(e)
         )
         raise
+
+
+# ---------------------------------------------------------------------------
+# /knowledge-bases — ask a knowledge base a question, with context
+# ---------------------------------------------------------------------------
+
+def _kb_query_payload(q) -> dict:
+    return {
+        "query_id": q.uuid,
+        "kb_uuid": q.kb_uuid,
+        "status": q.status,
+        "question": q.question,
+        "answer": q.answer,
+        "passages": q.passages,
+        "error": q.error,
+        "created_at": q.created_at,
+        "completed_at": q.completed_at,
+    }
+
+
+@router.post("/knowledge-bases/{kb_uuid}/query")
+@limiter.limit("30/minute", key_func=mgmt_key_func)
+async def submit_knowledge_base_query(
+    request: Request,
+    kb_uuid: str,
+    body: KBQueryBody,
+    api_key: ApiKey = Depends(require_mgmt_scope("knowledge:query")),
+):
+    """Queue a question for a knowledge base; poll the returned query_id.
+
+    The answer cites the knowledge base's passages, which come back with it.
+    Spends LLM tokens.
+    """
+    from app.services.knowledge_query_service import (
+        KBQueryNotFound,
+        KBQueryRejected,
+        submit_kb_query,
+    )
+    from app.services.workflow_inputs import InlineInputError
+
+    user = await _user_for_key(api_key)
+    try:
+        query = await submit_kb_query(
+            kb_uuid,
+            user,
+            question=body.question,
+            inline_inputs=[e.model_dump() for e in body.inline_inputs],
+            document_uuids=body.document_uuids,
+            model=body.model,
+            k=body.k,
+            api_key_id=str(api_key.id),
+        )
+    except KBQueryNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (KBQueryRejected, InlineInputError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"query_id": query.uuid, "status": query.status}
+
+
+@router.get("/knowledge-bases/queries/{query_id}")
+async def get_knowledge_base_query(
+    query_id: str,
+    api_key: ApiKey = Depends(require_mgmt_scope("knowledge:query")),
+):
+    """Status of a query and, once completed, its answer and passages.
+
+    Only queries the key's issuer submitted; any other id is a 404.
+    """
+    from app.services.knowledge_query_service import get_kb_query
+
+    user = await _user_for_key(api_key)
+    query = await get_kb_query(query_id, user)
+    if not query:
+        raise HTTPException(status_code=404, detail="Query not found")
+    return _kb_query_payload(query)

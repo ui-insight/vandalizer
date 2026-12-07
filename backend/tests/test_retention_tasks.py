@@ -182,7 +182,8 @@ class TestExecuteHardDeletes:
 class TestCleanupAncillary:
     @pytest.mark.asyncio
     async def test_deletes_old_activity_chats_workflow_results(self):
-        """Old activity events, chats, and workflow results are deleted."""
+        """Old activity events, chats, workflow results and API knowledge-base
+        queries are deleted."""
         mock_config = MagicMock()
         mock_config.get_retention_config.return_value = {
             "enabled": True,
@@ -204,13 +205,16 @@ class TestCleanupAncillary:
         mock_chat_query.delete = AsyncMock(return_value=chat_result)
         mock_wf_query = MagicMock()
         mock_wf_query.delete = AsyncMock(return_value=wf_result)
+        mock_kq_query = MagicMock()
+        mock_kq_query.delete = AsyncMock(return_value=MagicMock(deleted_count=1))
 
         with patch("app.database.init_db", new_callable=AsyncMock), \
              patch("app.config.Settings"), \
              patch("app.models.system_config.SystemConfig") as MockConfig, \
              patch("app.models.activity.ActivityEvent") as MockActivity, \
              patch("app.models.chat.ChatConversation") as MockChat, \
-             patch("app.models.workflow.WorkflowResult") as MockWF:
+             patch("app.models.workflow.WorkflowResult") as MockWF, \
+             patch("app.models.knowledge_query.KnowledgeQuery") as MockKQ:
             MockConfig.get_config = AsyncMock(return_value=mock_config)
             MockActivity.find = MagicMock(return_value=mock_activity_query)
             MockActivity.created_at = _Field()
@@ -218,6 +222,8 @@ class TestCleanupAncillary:
             MockChat.created_at = _Field()
             MockWF.find = MagicMock(return_value=mock_wf_query)
             MockWF.start_time = _Field()
+            MockKQ.find = MagicMock(return_value=mock_kq_query)
+            MockKQ.created_at = _Field()
 
             from app.tasks.retention_tasks import _cleanup_ancillary
             await _cleanup_ancillary()
@@ -225,6 +231,7 @@ class TestCleanupAncillary:
         mock_activity_query.delete.assert_awaited_once()
         mock_chat_query.delete.assert_awaited_once()
         mock_wf_query.delete.assert_awaited_once()
+        mock_kq_query.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_disabled_config_returns_early(self):
