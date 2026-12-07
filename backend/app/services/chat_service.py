@@ -2577,6 +2577,17 @@ async def chat_stream(
     # say why, or "use my browser" is quietly answered with the web reader.
     if user and team_access:
         capability_note += assistant_capabilities.browser_not_connected_note(capabilities_off, browser_available)
+    # The deployment's MCP servers (mcp_registry): read-only reference sources
+    # an administrator enabled. Built from stored records, so a slow MCP host
+    # costs nothing until a tool is called. A certification chat keeps to the
+    # course's own tools.
+    mcp_toolset = None
+    if user and team_access and not getattr(conversation, "is_certification", False):
+        from app.services import chat_mcp_tools
+
+        mcp_toolset = await chat_mcp_tools.toolset_for_turn(sys_config_doc)
+        if mcp_toolset is not None:
+            capability_note += chat_mcp_tools.instructions(mcp_toolset.servers)
     instructions_text += capability_note
     from app.services.skill_service import core_skill_instructions, core_skills, skill_instructions
 
@@ -3025,6 +3036,8 @@ async def chat_stream(
             iter_kwargs["instructions"] = conversation_instructions(
                 _brand_org_text(instruction_base, _org_name) + capability_note, core_skill_note,
             )
+            if mcp_toolset is not None:
+                iter_kwargs["toolsets"] = [mcp_toolset]
 
         async with agent.iter(prompt, **iter_kwargs) as agent_run:
             async for node in agent_run:

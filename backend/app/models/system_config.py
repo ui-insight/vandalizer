@@ -389,6 +389,11 @@ class SystemConfig(Document):
     # for themselves on the Assistant page, never back on past this.
     assistant_capabilities_off: list[str] = []
 
+    # MCP servers chat may use (app.services.mcp_registry): {"base_url": the
+    # address of an MCP index such as ui-insight/ai4ra-mcp, "enabled": the
+    # names of the servers switched on}.
+    mcp_config: dict = {}
+
     # Default team for new user auto-assignment
     default_team_id: Optional[str] = None
 

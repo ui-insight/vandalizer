@@ -21,6 +21,7 @@ import { AuthPanel } from './config/AuthPanel'
 import { ModelEditor } from './config/ModelEditor'
 import type { ModelEditorHandle } from './config/ModelEditor'
 import { ThemePanel } from './config/ThemePanel'
+import { McpServersPanel } from './config/McpServersPanel'
 import { ConfigDraftProvider, ConfigDraftStatus } from './config/ConfigDraftProvider'
 import { useConfigDraft } from './config/configDrafts'
 import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputStyle, checkStyle, hintStyle } from './config/styles'
@@ -1108,6 +1109,8 @@ ${playgroundResult.request.user_prompt}`}
           </div>
         </div>
       </div>
+
+      <McpServersPanel />
 
       <ThemePanel
         initialColor={cfg.highlight_color || '#eab308'}

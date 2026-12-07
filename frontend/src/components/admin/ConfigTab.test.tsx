@@ -69,6 +69,12 @@ vi.mock('../../api/admin', () => ({
 const mockGetThemeConfig = vi.fn()
 const mockUpdateThemeConfig = vi.fn()
 
+vi.mock('../../api/mcp', () => ({
+  getMcpServers: () => Promise.resolve({ base_url: '', servers: [] }),
+  updateMcpServers: vi.fn(),
+  refreshMcpServers: vi.fn(),
+}))
+
 vi.mock('../../api/config', () => ({
   getThemeConfig: (...a: unknown[]) => mockGetThemeConfig(...a),
   updateThemeConfig: (...a: unknown[]) => mockUpdateThemeConfig(...a),

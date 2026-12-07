@@ -1,0 +1,42 @@
+"""What Vandalizer last learned about each MCP server its deployment points at."""
+
+import datetime
+from typing import Optional
+
+from beanie import Document
+
+
+class McpServer(Document):
+    """One server from the MCP index, as last read.
+
+    Chat decides what to offer from these records, never from the network: a
+    slow or broken MCP host must not delay a turn before any tool is called.
+    ``mcp_registry.refresh`` writes them.
+    """
+
+    name: str  # the index's name, e.g. "ecfr"; unique
+    label: str = ""
+    description: str = ""
+    institution: Optional[str] = None
+    # Relative to the index address, e.g. "ecfr/mcp".
+    mcp_path: str = ""
+    # None: the server takes no key. True: every call needs the person's own
+    # key. False: a key is optional and only raises a quota.
+    key_required: Optional[bool] = None
+    # Tool names from the index, for a server whose tools were never listed.
+    index_tools: list[str] = []
+    # From tools/list: {"name", "description", "input_schema", "read_only"}.
+    tools: list[dict] = []
+    # False once a refresh no longer finds the server in the index.
+    listed: bool = True
+
+    # "unknown" until its tools are listed, then "ok" or "down".
+    status: str = "unknown"
+    last_checked_at: Optional[datetime.datetime] = None
+    last_ok_at: Optional[datetime.datetime] = None
+    last_error: Optional[str] = None
+    consecutive_failures: int = 0
+
+    class Settings:
+        name = "mcp_server"
+        indexes = ["name"]

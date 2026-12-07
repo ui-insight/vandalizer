@@ -22,6 +22,7 @@ from app.models.workflow import (
     WorkflowVersion,
 )
 from app.models.system_config import SystemConfig
+from app.models.mcp_server import McpServer
 from app.models.user_config import UserModelConfig
 from app.models.chat import ChatMessage, FileAttachment, UrlAttachment, ChatConversation
 from app.models.activity import ActivityEvent
@@ -101,6 +102,7 @@ ALL_MODELS: list[type[Document]] = [
     WorkflowArtifact,
     WorkflowVersion,
     SystemConfig,
+    McpServer,
     UserModelConfig,
     ChatMessage,
     FileAttachment,
