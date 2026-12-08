@@ -17,7 +17,7 @@ describe('ChatInput', () => {
     const add = vi.fn(), upload = vi.fn(), send = vi.fn()
     render(<ChatInput onSend={send} onAttachFile={upload} onAddExistingFiles={add} />)
     fireEvent.click(screen.getByRole('button', { name: /Add a source/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /From my files/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Add from my files/ }))
     expect(add).toHaveBeenCalledOnce()
     expect(upload).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
@@ -125,8 +125,23 @@ describe('composer controls explain themselves (#1014 items 45, 47)', () => {
   it('names what Add adds and what each source does', () => {
     render(<ChatInput onSend={vi.fn()} onAddKnowledge={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Add a source to this conversation/ }))
-    expect(screen.getByRole('menuitem', { name: /Add Website.*Reads the page at a link/ })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /Add Knowledge Base.*with references/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Upload files.*From your computer/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Add a website.*Paste a link to read/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Add a knowledge base.*with references/ })).toBeInTheDocument()
+    // The upload limits moved out of the row but are still stated.
+    expect(screen.getByText(/^Uploads: /)).toBeInTheDocument()
+  })
+
+  it.each(['Search the web', 'Build a workflow', 'Create an extraction', 'Create a page'])('starts a request from the + menu without sending it: %s', name => {
+    const send = vi.fn()
+    render(<ChatInput onSend={send} initialDraft="Keep my notes." />)
+    fireEvent.click(screen.getByRole('button', { name: /Add a source to this conversation/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }))
+    const draft = (screen.getByRole('textbox', { name: 'Message input' }) as HTMLTextAreaElement).value
+    expect(draft).toMatch(/^Keep my notes\.\n\n\S/)
+    expect(draft.length).toBeGreaterThan('Keep my notes.'.length + 30)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
-import { ArrowUp, Square, X, Plus, FileUp, FolderOpen, Globe, BookOpen, ChevronDown, Ellipsis, SquarePen } from 'lucide-react'
+import { ArrowUp, Square, X, Plus, FolderOpen, Globe, BookOpen, ChevronDown, Ellipsis, SquarePen, Paperclip, Search, Workflow, Table2, LayoutTemplate } from 'lucide-react'
 import { getModels } from '../../api/config'
 import type { ModelInfo } from '../../types/workflow'
 import { ModelEffortPicker } from '../ModelEffortPicker'
@@ -45,6 +45,14 @@ interface Props {
 
 const MIN_COMPOSER_TEXT_HEIGHT = 24
 
+// Requests the + menu can start. Text in (parentheses) is for the person to fill in.
+const STARTERS = [
+  { name: 'Search the web', description: 'Find current information, with links', icon: Search, prompt: 'Search the web for (your topic) and summarize what you find, with links.' },
+  { name: 'Build a workflow', description: 'Turn a recurring task into steps', icon: Workflow, prompt: 'Help me turn a recurring task into a workflow. Ask me what goes in, what should come out and who reviews it, then build it.' },
+  { name: 'Create an extraction', description: 'Capture the same fields from every file', icon: Table2, prompt: 'Create an extraction set from the document I attach: propose the fields worth capturing, show me the values you found, and save it so I can reuse it on similar documents.' },
+  { name: 'Create a page', description: 'A summary, checklist or timeline to share', icon: LayoutTemplate, prompt: 'Create a page that (describe what it should show), laid out to share with the team.' },
+]
+
 export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
@@ -61,6 +69,11 @@ export function ChatInput({
     onDraftChange?.(value)
   }
   const [showAddMenu, setShowAddMenu] = useState(false)
+  // Adds a starter request after whatever is already drafted, and waits for Send.
+  const startRequest = (prompt: string) => {
+    updateMessage([messageRef.current, prompt].filter(Boolean).join('\n\n'))
+    textareaRef.current?.focus()
+  }
   const [showLinkInput, setShowLinkInput] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
   const [showModelMenu, setShowModelMenu] = useState(false)
@@ -245,54 +258,34 @@ export function ChatInput({
             <Plus aria-hidden="true" />
           </button>
 
-            {showAddMenu && (
-              <div
-                role="menu"
-                className="absolute left-0 z-[1000] min-w-[220px] rounded-[var(--ui-radius)] border bg-white p-1.5"
-                style={{ bottom: 'calc(100% + 8px)', borderColor: 'rgba(0,0,0,0.14)', boxShadow: '0 10px 28px rgba(0,0,0,0.16)' }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setShowAddMenu(false)
-                }}
-              >
-                {onAddExistingFiles && <button
-                  role="menuitem"
-                  onClick={() => { onAddExistingFiles(); setShowAddMenu(false) }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm text-[#1f2937] hover:bg-black/[.04]"
-                >
-                  <FolderOpen className="h-4 w-4 shrink-0" />
-                  <span>From my files<span className="block text-xs text-gray-600">Use files already in Vandalizer</span></span>
-                </button>}
-                <button
-                  role="menuitem"
-                  onClick={() => { fileInputRef.current?.click(); setShowAddMenu(false) }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-left text-[#1f2937] hover:bg-black/[.04] transition-colors"
-                  style={{ minHeight: 40 }}
-                >
-                  <FileUp className="h-4 w-4 shrink-0" style={{ width: 18 }} />
-                  <span>Add Document<span style={{ display: 'block', fontSize: 'var(--workspace-font-meta)', color: '#58616d', lineHeight: 1.5 }}>{uploadPolicy.description}</span></span>
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => { setShowLinkInput(true); setShowAddMenu(false) }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-left text-[#1f2937] hover:bg-black/[.04] transition-colors"
-                  style={{ minHeight: 40 }}
-                >
-                  <Globe className="h-4 w-4 shrink-0" style={{ width: 18 }} />
-                  <span>Add Website<span style={{ display: 'block', fontSize: 'var(--workspace-font-meta)', color: '#58616d', lineHeight: 1.5 }}>Reads the page at a link you paste</span></span>
-                </button>
-                {onAddKnowledge && (
-                  <button
-                    role="menuitem"
-                    onClick={() => { onAddKnowledge(); setShowAddMenu(false) }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-left text-[#1f2937] hover:bg-black/[.04] transition-colors"
-                    style={{ minHeight: 40 }}
-                  >
-                    <BookOpen className="h-4 w-4 shrink-0" style={{ width: 18 }} />
-                    <span>Add Knowledge Base<span style={{ display: 'block', fontSize: 'var(--workspace-font-meta)', color: '#58616d', lineHeight: 1.5 }}>Answers from a collection, with references</span></span>
-                  </button>
-                )}
-              </div>
-            )}
+          {showAddMenu && (
+            <div
+              role="menu"
+              className="chat-add-menu"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setShowAddMenu(false)
+              }}
+            >
+              <button type="button" role="menuitem" onClick={() => { fileInputRef.current?.click(); setShowAddMenu(false) }}>
+                <Paperclip aria-hidden="true" /><strong>Upload files</strong><span>From your computer</span>
+              </button>
+              {onAddExistingFiles && <button type="button" role="menuitem" onClick={() => { onAddExistingFiles(); setShowAddMenu(false) }}>
+                <FolderOpen aria-hidden="true" /><strong>Add from my files</strong><span>Browse files already in {branding.appName}</span>
+              </button>}
+              <button type="button" role="menuitem" onClick={() => { setShowLinkInput(true); setShowAddMenu(false) }}>
+                <Globe aria-hidden="true" /><strong>Add a website</strong><span>Paste a link to read</span>
+              </button>
+              {onAddKnowledge && <button type="button" role="menuitem" onClick={() => { onAddKnowledge(); setShowAddMenu(false) }}>
+                <BookOpen aria-hidden="true" /><strong>Add a knowledge base</strong><span>Ask a collection, with references</span>
+              </button>}
+              <div role="separator" />
+              {/* Things chat can do. Each puts an editable request in the draft; nothing is sent. */}
+              {STARTERS.map(starter => <button type="button" role="menuitem" key={starter.name} onClick={() => { startRequest(starter.prompt); setShowAddMenu(false) }}>
+                <starter.icon aria-hidden="true" /><strong>{starter.name}</strong><span>{starter.description}</span>
+              </button>)}
+              <p>Uploads: {uploadPolicy.description}</p>
+            </div>
+          )}
           <input
             ref={fileInputRef}
             type="file"
