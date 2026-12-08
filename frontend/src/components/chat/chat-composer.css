@@ -1,5 +1,28 @@
 .chat-composer { position: relative; }
 
+/* One line: add, text, then model / more / send. Once the draft wraps, the
+   text takes the full width and the controls move to a row beneath it. */
+.chat-composer-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "add text actions";
+  align-items: center;
+  column-gap: 6px;
+  padding: 8px 8px 8px 10px;
+  border: 1px solid #dce1e5;
+  border-radius: 26px;
+  background: #fff;
+  box-shadow: 0 2px 10px #172b4d0f;
+}
+.chat-composer-editor[data-multiline] {
+  grid-template-areas: "text text text" "add . actions";
+  row-gap: 8px;
+  border-radius: 22px;
+}
+.chat-composer-add { grid-area: add; }
+.chat-composer-text { grid-area: text; min-width: 0; padding: 4px 6px; }
+.chat-composer-editor[data-multiline] .chat-composer-text { padding: 8px 10px 0; }
+
 .chat-composer-tool {
   display: inline-flex;
   flex-shrink: 0;
@@ -40,44 +63,126 @@
 }
 
 .chat-composer-actions {
+  grid-area: actions;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  max-width: 100%;
-  margin-inline-start: auto;
+  gap: 4px;
+  min-width: 0;
 }
 
 .chat-composer-icon {
-  min-width: 32px;
-  padding-inline: 7px;
+  position: relative;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+}
+.chat-composer-icon > svg { width: 20px; height: 20px; }
+.chat-composer-model { font-size: 13px; }
+
+/* A dot on More when something in its menu is waiting on the person. */
+.chat-composer-attention {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: #b45309;
 }
 
-.chat-composer-tool-group {
+/* The + menu: one line per row, name then a quiet description. */
+.chat-add-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 1000;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 2px;
-  min-width: 0;
-  max-width: 100%;
+  width: min(460px, calc(100vw - 32px));
+  width: min(460px, calc(100cqw - 48px));
+  max-height: min(480px, 70dvh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid rgba(0, 0, 0, .14);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16);
 }
-
-.chat-composer-tool-group:empty {
-  display: none;
+.chat-add-menu > button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  column-gap: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
 }
+.chat-add-menu > button:hover, .chat-add-menu > button:focus-visible { background: #1919190a; }
+.chat-add-menu > button > svg { align-self: center; flex-shrink: 0; width: 18px; height: 18px; color: #59616b; stroke-width: 1.75; }
+.chat-add-menu > button > strong { flex-shrink: 0; font-size: 14px; font-weight: 500; color: #1f2937; }
+.chat-add-menu > button > span { min-width: 0; overflow: hidden; font-size: 13px; color: #6b7280; text-overflow: ellipsis; white-space: nowrap; }
+.chat-add-menu > [role="separator"] { flex-shrink: 0; height: 1px; margin: 4px 8px; background: #eceff2; }
+.chat-add-menu > p { margin: 4px 0 0; padding: 6px 10px 2px; border-top: 1px solid #eceff2; font-size: 11px; line-height: 1.5; color: #6b7280; }
 
-.chat-composer-conversation-tools {
-  gap: 4px;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid #d2d7dd;
+.chat-composer-more-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 232px;
+  padding: 6px;
+  border: 1px solid rgba(0, 0, 0, .14);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16);
+}
+.chat-composer-more-panel[hidden] { display: none; }
+.chat-composer-more-panel .chat-composer-tool {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: #1f2937;
+  font-size: 13px;
+}
+.chat-composer-more-panel .chat-composer-tool-label { display: inline; }
+.chat-composer-more-panel .chat-composer-memory { position: static; }
+/* Memory opens over the menu it was chosen from. */
+.chat-composer-more-panel .chat-composer-memory-dialog { right: 0; bottom: 0 !important; max-width: calc(100vw - 32px); }
+.chat-composer-more-panel .chat-export-conversation { flex-direction: column; align-items: stretch; gap: 2px; }
+.chat-composer-more-meter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 4px 6px 2px 10px;
+  border-top: 1px solid #eceff2;
+  color: #59616b;
+  font-size: 12px;
 }
 
 .chat-composer-send {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
   width: 36px;
   height: 36px;
   margin-inline-start: 4px;
+  border-radius: 50%;
   cursor: pointer;
+  transition: opacity .15s;
 }
 
 @container chat (max-width: 620px) {
@@ -86,10 +191,17 @@
   .chat-composer-memory-dialog { right: 8px; max-width: calc(100% - 16px); }
 }
 
+/* A slim chat pane has no room for the text beside the controls. */
+@container chat (max-width: 480px) {
+  .chat-composer-editor { grid-template-areas: "text text text" "add . actions"; row-gap: 8px; border-radius: 22px; }
+  .chat-composer-text { padding: 8px 10px 0; }
+  /* The description moves under the name, lined up with it. */
+  .chat-add-menu > button { display: grid; grid-template-columns: 18px minmax(0, 1fr); row-gap: 1px; }
+  .chat-add-menu > button > span { grid-column: 2; white-space: normal; }
+}
+
 @container chat (max-width: 380px) {
-  .chat-composer-actions { column-gap: 4px; }
-  .chat-composer-conversation-tools { padding-inline-start: 0; border-inline-start: 0; }
-  .chat-composer-new-chat > svg { display: none; }
+  .chat-composer-model .chat-model-name { max-width: 84px; }
 }
 
 @media (pointer: coarse) {

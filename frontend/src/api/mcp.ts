@@ -16,11 +16,11 @@ export interface McpServerRow {
   needs_capability: string | null
   /** An administrator switched that capability off for everyone, so chat is not given this server. */
   capability_off: boolean
-  /** The tools chat has from it right now; empty unless it is switched on, answering and within the limit. */
+  /** The tools chat can use from it right now; empty unless it is switched on, answering and within the limit. */
   tools: string[]
   /** The tool names the index says the server has. */
   index_tools: string[]
-  /** Switched on and answering, but its tools would take chat past the limit, so none are given. */
+  /** Switched on and answering, but by itself it has more than one conversation can hold, so none are given. */
   over_limit: boolean
   /** Tools chat is not given: ones that can write, or whose name chat already uses. */
   withheld_tools: string[]
@@ -33,8 +33,14 @@ export interface McpServerRow {
 
 export interface McpServersPage {
   base_url: string
-  /** The most tools chat is given from all servers together. */
+  /** The most tools one conversation has open at a time. */
   tool_limit: number
+  /** With this many tools or fewer in all, chat has them in every message; over it, chat opens a server when a question needs it. */
+  direct_tool_limit: number
+  /** How many different tools chat can use in all; two servers can list the same one. */
+  chat_tool_count: number
+  /** Whether chat has them in every message, for a person with nothing switched off. */
+  chat_tools_direct: boolean
   /** The most tools read from any one server. */
   server_tool_limit: number
   /** Whether administrators are emailed when a source breaks or recovers. On when absent. */

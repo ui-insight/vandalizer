@@ -72,6 +72,8 @@ export interface ToolCallInfo {
   tool_name: string
   tool_call_id: string
   args: Record<string, unknown>
+  /** The outside reference source (an MCP server's label) this call reaches, or that open_source is opening. */
+  external_source?: string
 }
 
 export interface QualityMeta {
@@ -300,6 +302,8 @@ export interface ChatActivity {
   content?: string
   tool_name?: string
   tool_call_id?: string
+  /** The outside reference source the tool belongs to, when it has one. */
+  external_source?: string
 }
 
 export interface StreamChunk {
@@ -330,6 +334,8 @@ export interface StreamChunk {
   tool_name?: string
   tool_call_id?: string
   args?: Record<string, unknown>
+  /** tool_call only: the outside reference source this call reaches or opens. */
+  external_source?: string
   /** tool_call only: the server will wait for this browser call's result, so
    *  the page runs it in the extension. Absent for withheld tools and calls
    *  whose arguments failed validation — those never run. */

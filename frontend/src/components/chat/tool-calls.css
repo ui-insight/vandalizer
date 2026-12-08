@@ -48,8 +48,8 @@
 .provenance-pill[data-status=evaluated] { --pill-tint:#eef8f2; --pill-ink:#27664a; --pill-edge:#bfe0cd; }
 .provenance-pill[data-status=tried] { --pill-tint:#eef5ff; --pill-ink:#245a9c; --pill-edge:#c4d9f5; }
 .provenance-pill[data-status=sample] { --pill-tint:#f4f0ff; --pill-ink:#6748a3; --pill-edge:#d9cdf5; }
-.provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
-.provenance-pill[data-status=under_review] { --pill-tint:#fff1f2; --pill-ink:#a32d3d; --pill-edge:#f3c4cb; }
+.provenance-pill[data-status=mixed], .provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
+.provenance-pill[data-status=weak], .provenance-pill[data-status=under_review] { --pill-tint:#fff1f2; --pill-ink:#a32d3d; --pill-edge:#f3c4cb; }
 .provenance-pill > summary { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; max-width:100%; padding:4px 12px 4px 5px; border:1px solid var(--pill-edge); border-radius:999px; background:linear-gradient(180deg,#fff,var(--pill-tint)); color:var(--pill-ink); cursor:pointer; list-style:none; box-shadow:0 1px 2px #172b4d0a; transition:box-shadow .15s ease; }
 .provenance-pill > summary::-webkit-details-marker { display:none; }
 .provenance-pill > summary:hover { box-shadow:0 2px 6px #172b4d14; }

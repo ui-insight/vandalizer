@@ -31,7 +31,7 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
 }) {
   const canExport = scope === 'conversation' || messages.some(message => message.role !== 'user')
   const actionClass = scope === 'conversation'
-    ? 'chat-composer-tool chat-composer-icon disabled:opacity-50'
+    ? 'chat-composer-tool disabled:opacity-50'
     : 'rounded p-1.5 hover:bg-black/10 disabled:opacity-50'
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -97,7 +97,9 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
       setError(err instanceof Error && err.name !== 'AbortError' ? err.message : 'Export timed out. Please try again.')
     } finally { running.current = false; setBusy(false) }
   }
-  return <div className="relative flex flex-wrap items-center gap-1 text-inherit">
+  // The conversation's actions are rows in the composer's More menu, so they carry their names.
+  const label = (text: string) => scope === 'conversation' ? <span className="chat-composer-tool-label">{text}</span> : null
+  return <div className={`relative flex flex-wrap items-center gap-1 text-inherit${scope === 'conversation' ? ' chat-export-conversation' : ''}`}>
     <button type="button" className={actionClass} aria-label={`Copy ${scope}`} title={`Copy ${scope}`} disabled={disabled || busy} onClick={async () => {
       setError('')
       try {
@@ -105,7 +107,7 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
       } catch { setError('Could not copy. Select the text to copy it, or try again.') }
-    }}>{copied ? <Check size={16} /> : <Copy size={16} />}</button>
+    }}>{copied ? <Check size={16} /> : <Copy size={16} />}{label(copied ? 'Copied' : 'Copy conversation')}</button>
     {canExport && scope === 'message' && <button type="button" className={actionClass} aria-label="Email message" title="Email message" disabled={disabled || busy} onClick={async () => {
       // Opens the person's own email app with the reply as a draft. Nothing is sent from here.
       setError('')
@@ -120,7 +122,7 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
         openMailto(mailtoUrl(subject))
       } catch { setError('This reply is too long to pass to your email app. Use Copy, then paste it into an email.') }
     }}><Mail size={16} /></button>}
-    {canExport && <button ref={button} type="button" className={actionClass} aria-label={`Export ${scope}`} title={`Export ${scope}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled || busy} onClick={() => setOpen(!open)}><Download size={16} /></button>}
+    {canExport && <button ref={button} type="button" className={actionClass} aria-label={`Export ${scope}`} title={`Export ${scope}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled || busy} onClick={() => setOpen(!open)}><Download size={16} />{label('Export conversation')}</button>}
     {busy && <span role="status" className="text-xs">Preparing export…</span>}
     {emailNote && <p role="status" className="w-full text-xs">{emailNote}</p>}
     {canExport && open && createPortal(<div ref={menu} role="menu" style={position} className="fixed z-[1000] w-[236px] max-h-[90vh] overflow-auto rounded-lg border bg-white p-1.5 text-gray-800 shadow-lg" aria-label={`Export ${scope} format`} onBlur={e => {

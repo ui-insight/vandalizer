@@ -23,7 +23,7 @@ from app.models.catalog_evaluation import CatalogEvaluation, CatalogEvaluationIn
 from app.models.knowledge import KnowledgeBase
 from app.models.library import LibraryItem, LibraryItemKind
 from app.models.search_set import SearchSet
-from app.models.verification import VerifiedItemMetadata
+from app.models.verification import VerificationRequest, VerificationStatus, VerifiedItemMetadata
 from app.models.workflow import Workflow
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,8 @@ _NOUN = {"workflow": "workflow", "search_set": "extraction", "skill": "Skill", "
 HEADLINES = {
     "under_review": "Under review",
     "evaluated": "Formally evaluated",
+    "mixed": "Evaluated · mixed results",
+    "weak": "Evaluated · low results",
     "tried": "Tried by others",
     "sample": "Sample · not yet evaluated",
     "unreviewed": "Not yet evaluated",
@@ -77,11 +79,23 @@ def _measured(meta: Optional[VerifiedItemMetadata]) -> bool:
     return bool(meta and meta.quality_score is not None and (meta.test_case_count or 0) > 0)
 
 
-def _status(*, in_library: bool, formal: bool, tried: int, regression: bool) -> str:
+def _result(meta: Optional[VerifiedItemMetadata]) -> str:
+    """How a measured item did, by the tier the site's own thresholds gave
+    its score: being tested is not the same as doing well."""
+    from app.services.verification_service import normalize_tier
+
+    tier = normalize_tier(getattr(meta, "quality_tier", None))
+    if tier in ("excellent", "good"):
+        return "evaluated"
+    return "mixed" if tier == "fair" else "weak"
+
+
+def _status(*, in_library: bool, formal: str, tried: int, regression: bool) -> str:
+    """``formal`` is the status a formal evaluation gives, or empty without one."""
     if regression:
         return "under_review"
     if formal:
-        return "evaluated"
+        return formal
     if tried:
         return "tried"
     return "sample" if in_library else "unreviewed"
@@ -96,6 +110,7 @@ def describe(
     changes_requested: int = 0,
     based_on: Optional[dict[str, Any]] = None,
     named: Optional[list[str]] = None,
+    examiner_reviewed: bool = False,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
     noun = _NOUN.get(kind, "item")
@@ -104,7 +119,8 @@ def describe(
     measured = _measured(meta)
     baseline = bool(meta and meta.official_baseline_pinned_at)
     regression = bool(meta and meta.regression_pending_review)
-    status = _status(in_library=in_library, formal=measured or baseline, tried=tried, regression=regression)
+    formal = _result(meta) if measured else "evaluated" if baseline else ""
+    status = _status(in_library=in_library, formal=formal, tried=tried, regression=regression)
 
     lines: list[str] = []
     if regression:
@@ -113,10 +129,23 @@ def describe(
         line = f"Tested on {_plural(meta.test_case_count, 'example')}"
         when = _date(meta.last_validated_at)
         lines.append(f"{line}, last on {when}." if when else f"{line}.")
+        # The result, not only that it was tested: a low score is said as one.
+        score = f"It scored {round(meta.quality_score or 0)} out of 100"
+        if formal == "evaluated":
+            lines.append(f"{score}.")
+        elif formal == "mixed":
+            lines.append(f"{score}: right on some examples and wrong on others.")
+        else:
+            lines.append(f"{score}: wrong on many of its examples. Check its results before relying on them.")
     elif baseline:
         lines.append("An examiner recorded the results it is checked against.")
     if in_library:
-        lines.append("An examiner reviewed it before it joined the sample library.")
+        # Said only when a review is on record: samples that came with the
+        # site, or were made for a new team, joined without one.
+        lines.append(
+            "An examiner reviewed it before it joined the sample library." if examiner_reviewed
+            else "It is in the sample library."
+        )
     if tried:
         said = []
         if verdicts.get("useful"):
@@ -136,8 +165,8 @@ def describe(
         credit = ", ".join(part for part in (meta.credit_name, meta.credit_org) if part)
         lines.append(f"Written by {credit}.")
     if based_on and based_on.get("name"):
-        source = "the sample" if based_on.get("in_sample_library") else "a copy of"
-        lines.append(f'Based on {source} "{based_on["name"]}".')
+        source = "A copy of the sample" if based_on.get("in_sample_library") else "A copy of"
+        lines.append(f'{source} "{based_on["name"]}".')
     if status == "sample":
         lines.append(f"Nobody has reported on this {noun} yet. You would be among the first to try it.")
     if status == "unreviewed":
@@ -206,6 +235,13 @@ async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int, list[s
     return verdicts, changes, named
 
 
+async def _examiner_reviewed(kind: str, obj: Any) -> bool:
+    """Whether an examiner approved this item's request to be shared."""
+    return await VerificationRequest.find_one({
+        "item_kind": _LIBRARY_KIND[kind].value, "item_id": obj.id, "status": VerificationStatus.APPROVED.value,
+    }) is not None
+
+
 async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
     """The item a library copy was made from, when the copy recorded it."""
     row = await LibraryItem.find_one({"item_id": obj.id, "kind": _LIBRARY_KIND[kind].value, "cloned_from_id": {"$ne": None}})
@@ -250,6 +286,7 @@ async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
             changes_requested=changes,
             based_on=await _based_on(kind, obj),
             named=named,
+            examiner_reviewed=await _examiner_reviewed(kind, obj),
         )
     except Exception:
         logger.exception("Could not read provenance for %s %s", kind, ref)

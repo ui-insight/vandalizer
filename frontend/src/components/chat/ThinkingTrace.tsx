@@ -1,6 +1,8 @@
 import { useId, useState } from 'react'
 import { BrainCircuit, ChevronRight } from 'lucide-react'
 import './thinking-trace.css'
+import './chat-activity.css'
+import { WaitTimer } from './ChatActivityIndicator'
 
 /** A single disclosure for the model's trace; tool calls keep their own entries. */
 export function ThinkingTrace({ text, duration, status }: {
@@ -25,8 +27,9 @@ export function ThinkingTrace({ text, duration, status }: {
       aria-label={expanded ? 'Collapse thinking' : 'Expand thinking'}
     >
       <BrainCircuit size={16} className="thinking-trace-icon" aria-hidden="true" />
-      <span className="thinking-trace-label">{status || 'Reasoning'}</span>
-      {elapsed && <span className="thinking-trace-duration" aria-label={`Thinking time: ${elapsed}`}>{elapsed}</span>}
+      <span className={status ? 'thinking-trace-label chat-activity-shimmer' : 'thinking-trace-label'}>{status || 'Reasoning'}</span>
+      {/* While this line owns progress it counts the wait, as the plain progress line does. */}
+      {status ? <WaitTimer /> : elapsed && <span className="thinking-trace-duration" aria-label={`Thinking time: ${elapsed}`}>{elapsed}</span>}
       <ChevronRight size={14} className="thinking-trace-chevron" aria-hidden="true" />
     </button>
     <div id={id} hidden={!expanded} className="thinking-trace-body">

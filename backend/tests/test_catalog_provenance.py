@@ -11,7 +11,7 @@ from app.services import chat_tools
 
 def _meta(**overrides):
     base = dict(
-        quality_score=None, test_case_count=0, last_validated_at=None, official_baseline_pinned_at=None,
+        quality_score=None, quality_tier=None, test_case_count=0, last_validated_at=None, official_baseline_pinned_at=None,
         regression_pending_review=False, credit_name=None, credit_org=None,
     )
     return SimpleNamespace(**{**base, **overrides})
@@ -19,14 +19,15 @@ def _meta(**overrides):
 
 def test_an_item_measured_on_examples_is_formally_evaluated():
     pill = provenance.describe(
-        kind="workflow", in_library=True,
-        meta=_meta(quality_score=91.0, test_case_count=12,
+        kind="workflow", in_library=True, examiner_reviewed=True,
+        meta=_meta(quality_score=91.0, quality_tier="excellent", test_case_count=12,
                    last_validated_at=datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc),
                    credit_name="Jane Doe", credit_org="University of Idaho"),
     )
     assert pill["status"] == "evaluated" and pill["headline"] == "Formally evaluated"
     assert pill["lines"] == [
         "Tested on 12 examples, last on Dec 2, 2026.",
+        "It scored 91 out of 100.",
         "An examiner reviewed it before it joined the sample library.",
         "Written by Jane Doe, University of Idaho.",
     ]
@@ -75,15 +76,45 @@ def test_an_item_nobody_has_looked_at_says_so_and_points_to_the_samples():
 def test_a_copy_names_what_it_was_made_from_and_keeps_its_own_status():
     pill = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Award setup", "in_sample_library": True})
     assert pill["status"] == "unreviewed"  # the sample's evaluation is not the copy's
-    assert 'Based on the sample "Award setup".' in pill["lines"]
+    assert 'A copy of the sample "Award setup".' in pill["lines"]
     own = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Mine", "in_sample_library": False})
-    assert 'Based on a copy of "Mine".' in own["lines"]
+    assert 'A copy of "Mine".' in own["lines"]
 
 
 def test_a_validated_item_of_your_own_counts_as_evaluated_without_an_examiner():
-    pill = provenance.describe(kind="search_set", in_library=False, meta=_meta(quality_score=88.0, test_case_count=1))
+    pill = provenance.describe(kind="search_set", in_library=False, meta=_meta(quality_score=88.0, quality_tier="silver", test_case_count=1))
     assert pill["status"] == "evaluated"
-    assert pill["lines"] == ["Tested on 1 example."]
+    assert pill["lines"] == ["Tested on 1 example.", "It scored 88 out of 100."]
+
+
+def test_an_item_that_tested_badly_is_not_called_formally_evaluated():
+    """Being tested is not doing well: the pill and what chat is told to prefer go by the result."""
+    weak = provenance.describe(kind="workflow", in_library=False, meta=_meta(quality_score=12.0, quality_tier="poor", test_case_count=1))
+    assert (weak["status"], weak["headline"]) == ("weak", "Evaluated · low results")
+    assert weak["lines"][:2] == [
+        "Tested on 1 example.",
+        "It scored 12 out of 100: wrong on many of its examples. Check its results before relying on them.",
+    ]
+    # A score under every configured tier carries no tier at all.
+    assert provenance.describe(kind="workflow", in_library=True, meta=_meta(quality_score=30.0, test_case_count=4))["status"] == "weak"
+    mixed = provenance.describe(kind="workflow", in_library=True, meta=_meta(quality_score=61.0, quality_tier="fair", test_case_count=4))
+    assert (mixed["status"], mixed["headline"]) == ("mixed", "Evaluated · mixed results")
+    assert "It scored 61 out of 100: right on some examples and wrong on others." in mixed["lines"]
+    # Other people's good reports do not lift a low measured result.
+    assert provenance.describe(
+        kind="workflow", in_library=True, verdicts={"useful": 3}, meta=_meta(quality_score=12.0, test_case_count=2),
+    )["status"] == "weak"
+
+
+def test_an_examiner_review_is_claimed_only_when_one_is_on_record():
+    """Samples that came with the site are in the library with no review behind them."""
+    seeded = provenance.describe(kind="workflow", in_library=True)
+    assert "It is in the sample library." in seeded["lines"]
+    assert not any("examiner" in line.lower() for line in seeded["lines"])
+    reviewed = provenance.describe(kind="workflow", in_library=True, examiner_reviewed=True)
+    assert "An examiner reviewed it before it joined the sample library." in reviewed["lines"]
+    # Not in the library: nothing is said about either.
+    assert not any("library" in line and "sample library has" not in line for line in provenance.describe(kind="workflow", in_library=False, examiner_reviewed=True)["lines"])
 
 
 @pytest.mark.asyncio

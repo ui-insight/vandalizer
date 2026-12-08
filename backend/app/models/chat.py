@@ -320,6 +320,10 @@ class ChatConversation(Document):
     # are metered as "certification_chat", which a trial account's own token
     # budget doesn't count (see trial_budget.BUDGET_EXEMPT_FEATURES).
     is_certification: bool = False
+    # The outside reference sources (MCP servers, by name) this chat has
+    # used, oldest first. Later turns start with the most recent of them
+    # open, as many as fit (chat_mcp_tools).
+    mcp_sources_open: list[str] = []
     # Set when the chat was opened from a catalog evaluation invite: its turns
     # carry the evaluation interview and the evaluation tools.
     catalog_evaluation_uuid: Optional[str] = None
