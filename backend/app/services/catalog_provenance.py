@@ -146,9 +146,11 @@ def describe(
     regression = bool(meta and meta.regression_pending_review)
     formal = _result(meta) if measured else "evaluated" if baseline else ""
     copy = bool(based_on and based_on.get("name"))
+    # Marked as working, then edited: the mark was about the earlier text.
+    stale_mark = bool(mark and mark.get("changed"))
     status = _status(
         in_library=in_library, formal=formal, tried=tried or kept_by, regression=regression,
-        works=bool(mark), copy=copy,
+        works=bool(mark) and not stale_mark, copy=copy,
     )
 
     lines: list[str] = []
@@ -201,12 +203,14 @@ def describe(
     if mark:
         # An office's own word about its own copy, said as that.
         lines.append(_marked(mark))
-        if not formal:
+        if stale_mark:
+            lines.append("It has been changed since then, so that was about the earlier version.")
+        elif not formal:
             lines.append("That is their judgment from using it. It has not been tested on examples.")
     if status == "working_copy":
         # Another office's mark is theirs: not shown, and not denied either.
         lines.append(
-            "It has not been tested on examples." if marked_elsewhere
+            "It has not been tested on examples." if marked_elsewhere or stale_mark
             else "Nobody has marked this copy as working yet, and it has not been tested on examples."
         )
     if status == "sample":
@@ -334,7 +338,7 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
         from app.services.sample_outcome_service import pill_facts
 
         verdicts, changes, named = await _evaluations(kind, ref, getattr(obj, "user_id", None))
-        copies = await pill_facts(kind, ref, viewer)
+        copies = await pill_facts(kind, ref, viewer, obj)
         return describe(
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),

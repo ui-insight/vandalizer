@@ -213,3 +213,19 @@ def test_after_a_report_chat_offers_a_copy_that_fits_what_they_said():
     running = evaluation_block({"item_kind": "workflow", "item_name": "Award setup", "status": "in_progress",
                                 "report": {"verdict": "needs_fixes"}})
     assert "After the report" not in running
+
+
+def test_a_mark_made_before_the_copy_was_edited_is_not_shown_as_current():
+    from app.services.catalog_provenance import describe
+
+    pill = describe(
+        kind="skill", in_library=False, based_on={"name": "Budget review", "in_sample_library": True},
+        mark={"scope": "team", "by": "Rae RA", "at": None, "own": False, "changed": True},
+    )
+    assert pill["status"] == "working_copy"
+    assert pill["lines"] == [
+        'A copy of the sample "Budget review".',
+        "Rae RA marked this copy as working for your office.",
+        "It has been changed since then, so that was about the earlier version.",
+        "It has not been tested on examples.",
+    ]

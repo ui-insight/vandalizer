@@ -40,6 +40,9 @@ class SampleOutcome(Document):
     marked_by_user_id: Optional[str] = None
     marked_by_name: str = Field(default="", max_length=60)
     marked_at: Optional[datetime.datetime] = None
+    # What the copy read like when it was marked, so a later edit shows as
+    # "changed since" instead of carrying the mark onto text nobody tried.
+    marked_version: Optional[str] = None
     # Where it happened, for the catalog team's audit of the conversation.
     conversation_uuid: Optional[str] = None
     evaluation_uuid: Optional[str] = None

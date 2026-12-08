@@ -16,6 +16,8 @@ sample.
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import logging
 import uuid as uuid_mod
 from typing import Any, Optional
@@ -124,8 +126,29 @@ async def outcome_for(kind: str, ref: str) -> Optional[SampleOutcome]:
     return await SampleOutcome.find_one({"item_kind": kind, "item_ref": ref})
 
 
-async def existing_copy(user: User, kind: str, ref: str, team: Optional[Team]) -> Optional[SampleOutcome]:
-    """A copy of this item already made for the same place, if it is still there."""
+async def version_of(kind: str, obj: Any) -> str:
+    """A value that changes when the item is edited. Empty when unknown."""
+    if kind in ("search_set", "skill"):
+        items = await obj.get_items()
+        raw = json.dumps([
+            getattr(obj, "title", None),
+            [[i.searchphrase, i.title, i.searchtype, i.description, i.is_optional, i.enum_values] for i in items],
+            getattr(obj, "extraction_config", None),
+        ], sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+    updated = getattr(obj, "updated_at", None)
+    return updated.isoformat() if updated else ""
+
+
+async def existing_copy(
+    user: User, kind: str, ref: str, team: Optional[Team], source_id: Any = None,
+) -> Optional[dict[str, Any]]:
+    """A copy of this item already in the same place, if it is still there.
+
+    Copies made from chat have a ``SampleOutcome``; ones made from the
+    Library (share to team, add to my library) are found by the bookmark
+    that records what it was cloned from.
+    """
     query: dict[str, Any] = {"source_kind": kind, "source_ref": ref}
     if team is not None:
         query.update({"scope": "team", "team_id": str(team.id)})
@@ -136,7 +159,29 @@ async def existing_copy(user: User, kind: str, ref: str, team: Optional[Team]) -
             await load(row.item_kind, row.item_ref, user)
         except OutcomeError:
             continue  # deleted since, or no longer theirs to use
-        return row
+        return {"item_ref": row.item_ref, "name": row.item_name, "works": row.works}
+    if source_id is None or kind == "knowledge_base":
+        return None
+    from beanie.operators import In
+
+    from app.services import library_service
+
+    library = (
+        await library_service.get_or_create_team_library(user.user_id, str(team.id)) if team is not None
+        else await library_service.get_or_create_personal_library(user.user_id)
+    )
+    if not library.items:
+        return None
+    bookmarks = await LibraryItem.find(
+        In(LibraryItem.id, library.items), LibraryItem.cloned_from_id == source_id,
+    ).to_list()
+    for bookmark in bookmarks:
+        try:
+            copy_kind, copy = await _by_id(kind, bookmark.item_id)
+        except OutcomeError:
+            continue
+        row = await outcome_for(copy_kind, ref_of(copy_kind, copy))
+        return {"item_ref": ref_of(copy_kind, copy), "name": name_of(copy), "works": bool(row and row.works)}
     return None
 
 
@@ -152,17 +197,17 @@ async def plan_copy(user: User, kind: str, ref: str, destination: str) -> dict[s
         raise OutcomeError("destination must be \"mine\" or \"team\".")
     kind, source = await load(kind, ref, user)
     team = await current_team(user) if destination == "team" else None
-    existing = await existing_copy(user, kind, ref_of(kind, source), team)
     return {
         "kind": kind, "ref": ref_of(kind, source), "name": name_of(source),
         "is_sample": bool(getattr(source, "verified", False)),
-        "team_name": team.name if team else "",
-        "existing": {"item_ref": existing.item_ref, "name": existing.item_name, "works": existing.works} if existing else None,
+        "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
+        "existing": await existing_copy(user, kind, ref_of(kind, source), team, source.id),
     }
 
 
 async def save_copy(
     user: User, kind: str, ref: str, *, destination: str, works: bool = False, conversation: Any = None,
+    approved_team_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """Copy an item the person can use into their library or their team's.
 
@@ -177,6 +222,17 @@ async def save_copy(
     source_ref = ref_of(kind, source)
     team = await current_team(user) if destination == "team" else None
     team_id = str(team.id) if team else None
+    if destination == "team" and approved_team_id is not None and approved_team_id != team_id:
+        # The card named one team; the person has since switched to another.
+        raise OutcomeError(
+            "The team this person is working in changed after the card was shown, so nothing was saved.",
+            "Call save_copy_to_library again without confirmed so they see a card naming the right team.",
+        )
+    if await existing_copy(user, kind, source_ref, team, source.id) is not None:
+        raise OutcomeError(
+            f"A copy of this {NOUNS[kind]} is already there, so another was not made.",
+            "Call save_copy_to_library again without confirmed to get the existing copy's id.",
+        )
     library_kind = _LIBRARY_KIND[kind]
 
     # Never inserted: the clone only reads which object to copy.
@@ -220,6 +276,7 @@ async def save_copy(
         marked_by_user_id=user.user_id if works else None,
         marked_by_name=_marker_name(user) if works else "",
         marked_at=now if works else None,
+        marked_version=await version_of(copy_kind, copy) if works else None,
         conversation_uuid=getattr(conversation, "uuid", None),
         evaluation_uuid=getattr(conversation, "catalog_evaluation_uuid", None),
         created_at=now,
@@ -290,16 +347,26 @@ async def plan_mark(user: User, kind: str, ref: str) -> dict[str, Any]:
     outcome = await outcome_for(kind, ref_of(kind, obj))
     team_id = outcome.team_id if outcome and outcome.scope == "team" else await _shared_team_id(kind, obj, user)
     team = await _team_by_id(team_id)
+    version = await version_of(kind, obj)
     return {
         "kind": kind, "ref": ref_of(kind, obj), "name": name_of(obj),
         "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
-        "already": bool(outcome and outcome.works),
+        "version": version,
+        # Marked, and not edited since.
+        "already": bool(outcome and outcome.works and (outcome.marked_version or version) == version),
     }
 
 
-async def mark_works(user: User, kind: str, ref: str, *, conversation: Any = None) -> dict[str, Any]:
+async def mark_works(
+    user: User, kind: str, ref: str, *, conversation: Any = None, approved_team_id: Any = ...,
+) -> dict[str, Any]:
     """Record that a copy's owner says it works for them. Their word only."""
     plan = await plan_mark(user, kind, ref)
+    if approved_team_id is not ... and approved_team_id != plan["team_id"]:
+        raise OutcomeError(
+            "Who this copy is shared with changed after the card was shown, so nothing was marked.",
+            "Call mark_copy_as_working again without confirmed so they see an up-to-date card.",
+        )
     kind, ref = plan["kind"], plan["ref"]
     outcome = await outcome_for(kind, ref)
     now = _now()
@@ -310,8 +377,13 @@ async def mark_works(user: User, kind: str, ref: str, *, conversation: Any = Non
             conversation_uuid=getattr(conversation, "uuid", None),
             evaluation_uuid=getattr(conversation, "catalog_evaluation_uuid", None), created_at=now,
         )
+    if plan["team_id"]:
+        # A copy shared with the team after it was saved: the mark is the
+        # office's, as the card said.
+        outcome.scope, outcome.team_id = "team", plan["team_id"]
     outcome.item_name = plan["name"]
     outcome.works = True
+    outcome.marked_version = plan["version"]
     outcome.marked_by_user_id = user.user_id
     outcome.marked_by_name = _marker_name(user)
     outcome.marked_at = now
@@ -332,12 +404,43 @@ def _summary(outcome: SampleOutcome, team_name: str) -> dict[str, Any]:
     }
 
 
-async def pill_facts(kind: str, ref: str, viewer: Any = None) -> dict[str, Any]:
+async def _by_ref(kind: str, ref: str) -> Any:
+    from app.models.knowledge import KnowledgeBase
+    from app.models.search_set import SearchSet
+    from app.models.workflow import Workflow
+
+    try:
+        if kind == "workflow":
+            return await Workflow.get(PydanticObjectId(ref))
+        if kind == "knowledge_base":
+            return await KnowledgeBase.find_one(KnowledgeBase.uuid == ref)
+        return await SearchSet.find_one(SearchSet.uuid == ref)
+    except Exception:
+        return None
+
+
+async def _still_kept(rows: list[SampleOutcome]) -> list[SampleOutcome]:
+    """The rows whose copy still exists. A deleted copy's row is removed, so
+    a sample's count goes down when an office drops its copy."""
+    kept = []
+    for row in rows:
+        if await _by_ref(row.item_kind, row.item_ref) is None:
+            try:
+                await row.delete()
+            except Exception:
+                logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
+            continue
+        kept.append(row)
+    return kept
+
+
+async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -> dict[str, Any]:
     """What the provenance pill says about copies: where this one came from,
     whether its owner marked it as working, and how many kept a sample.
 
     The mark is an office's own word, so it shows only to that office: the
     person who made it, or (for a team copy) someone working in that team.
+    A mark made before the copy was last edited is reported as ``changed``.
     """
     outcome = await outcome_for(kind, ref)
     based_on = None
@@ -356,8 +459,15 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None) -> dict[str, Any]:
         own = bool(viewer_id) and viewer_id == outcome.marked_by_user_id
         in_team = outcome.scope == "team" and bool(viewer_team) and viewer_team == outcome.team_id
         if outcome.works and (in_team or (outcome.scope == "personal" and viewer_id == outcome.user_id)):
-            mark = {"scope": outcome.scope, "by": outcome.marked_by_name, "at": outcome.marked_at, "own": own}
-    kept = await SampleOutcome.find({"sample_kind": kind, "sample_ref": ref, "works": True}).to_list()
+            changed = False
+            if outcome.marked_version:
+                obj = obj if obj is not None else await _by_ref(kind, ref)
+                changed = obj is not None and await version_of(kind, obj) != outcome.marked_version
+            mark = {"scope": outcome.scope, "by": outcome.marked_by_name, "at": outcome.marked_at, "own": own,
+                    "changed": changed}
+    kept = await _still_kept(
+        await SampleOutcome.find({"sample_kind": kind, "sample_ref": ref, "works": True}).to_list()
+    )
     return {
         "based_on": based_on,
         "mark": mark,
@@ -369,5 +479,13 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None) -> dict[str, Any]:
 
 
 async def forget_user(user_id: str) -> None:
-    """Take a person's name off the copies they marked, when their account is deleted."""
-    await SampleOutcome.find({"marked_by_user_id": user_id}).update_many({"$set": {"marked_by_name": ""}})
+    """Remove a deleted account from the copy records.
+
+    Their own copies are deleted with the account, so those rows go. A team
+    copy stays with the team, without the person's id or name on it.
+    """
+    await SampleOutcome.find({"user_id": user_id, "scope": "personal"}).delete()
+    await SampleOutcome.find({"marked_by_user_id": user_id}).update_many(
+        {"$set": {"marked_by_name": "", "marked_by_user_id": None}}
+    )
+    await SampleOutcome.find({"user_id": user_id}).update_many({"$set": {"user_id": ""}})

@@ -31,6 +31,20 @@ def _where(team_name: str) -> str:
     return f"the {team_name} team library" if team_name else "your library"
 
 
+# The capability that owns each kind: a copy is that kind of work, so it is
+# refused when its capability is switched off.
+_CAPABILITY = {
+    "workflow": "workflows", "search_set": "extractions", "skill": "skills", "knowledge_base": "knowledge_bases",
+}
+
+
+def _active_skill_uuid(context: RunContext[AgenticChatDeps]) -> Optional[str]:
+    active = getattr(context.deps.conversation, "active_skill", None)
+    if isinstance(active, dict):
+        return active.get("uuid")
+    return getattr(active, "uuid", None)
+
+
 async def save_copy_to_library(
     context: RunContext[AgenticChatDeps], item_kind: str, item_ref: str, destination: str = "mine",
     works_for_them: bool = False, confirmed: bool = False,
@@ -60,6 +74,7 @@ async def save_copy_to_library(
         works_for_them: True only if they said it works for them as it is.
         confirmed: Must be true to save. If false, returns a preview for the person to approve.
     """
+    from app.services import assistant_capabilities
     from app.services.chat_tools import _confirm_gate, _with_provenance
 
     user = context.deps.user
@@ -67,8 +82,11 @@ async def save_copy_to_library(
         plan = await outcomes.plan_copy(user, item_kind, item_ref, destination)
     except OutcomeError as exc:
         return _refused(exc)
+    refused = assistant_capabilities.refusal(context, _CAPABILITY[plan["kind"]])
+    if refused is not None:
+        return refused
     noun, where = NOUNS[plan["kind"]], _where(plan["team_name"])
-    if plan["existing"] and not confirmed:
+    if plan["existing"]:
         existing = plan["existing"]
         return {
             "status": "already_saved", "item_kind": plan["kind"], "item_ref": existing["item_ref"],
@@ -88,7 +106,10 @@ async def save_copy_to_library(
         text += " It is a working copy you can change. The original stays as it is."
     if plan["kind"] == "knowledge_base":
         text += " Its sources are indexed again for the copy, which can take a few minutes."
-    key = {"kind": plan["kind"], "ref": plan["ref"], "destination": destination, "works": bool(works_for_them)}
+    # The team is part of what was approved: a card naming one team never
+    # saves into another the person switched to afterwards.
+    key = {"kind": plan["kind"], "ref": plan["ref"], "destination": destination, "works": bool(works_for_them),
+           "team_id": plan["team_id"]}
     preview: dict[str, Any] = await _with_provenance({
         "action": "save_copy_to_library",
         "title": f'Save a copy of "{plan["name"]}"',
@@ -102,11 +123,17 @@ async def save_copy_to_library(
     try:
         saved = await outcomes.save_copy(
             user, plan["kind"], plan["ref"], destination=destination, works=bool(works_for_them),
-            conversation=context.deps.conversation,
+            conversation=context.deps.conversation, approved_team_id=plan["team_id"],
         )
     except OutcomeError as exc:
         return _refused(exc)
     where = _where(saved["team_name"])
+    # Trying "it" again must run the copy, not the sample still pinned here.
+    reselect = (
+        f'This conversation is still using the original Skill: call select_skill with skill_uuid '
+        f'"{saved["item_ref"]}" so the copy is the one in use before trying it again. '
+        if saved["item_kind"] == "skill" and _active_skill_uuid(context) == plan["ref"] else ""
+    )
     return {
         "status": "saved", **saved,
         "message": f'Saved "{saved["name"]}" to {where}.',
@@ -114,6 +141,7 @@ async def save_copy_to_library(
             "Say in one or two lines that the copy is saved, its name, and that it is in "
             + ("the team's library, where teammates can use it" if saved["team_name"] else "their library")
             + " ([Library](/library)). Use this copy's item_ref from now on, not the original's. "
+            + reselect
             + (
                 "It is marked as working for them; say that is their own word and not an examiner's review "
                 "only if they ask what the mark means."
@@ -152,7 +180,7 @@ async def mark_copy_as_working(
     except OutcomeError as exc:
         return _refused(exc)
     label = _works_label(plan["team_name"])
-    if plan["already"] and not confirmed:
+    if plan["already"]:
         return {"status": "already_marked", "name": plan["name"],
                 "message": f'"{plan["name"]}" is already marked "{label}".'}
     preview = {
@@ -167,13 +195,17 @@ async def mark_copy_as_working(
         "needs_confirmation": True,
     }
     pending = await _confirm_gate(
-        context, tool_name="mark_copy_as_working", key={"kind": plan["kind"], "ref": plan["ref"]},
+        context, tool_name="mark_copy_as_working",
+        key={"kind": plan["kind"], "ref": plan["ref"], "team_id": plan["team_id"]},
         confirmed=confirmed, preview=preview,
     )
     if pending is not None:
         return pending
     try:
-        marked = await outcomes.mark_works(user, plan["kind"], plan["ref"], conversation=context.deps.conversation)
+        marked = await outcomes.mark_works(
+            user, plan["kind"], plan["ref"], conversation=context.deps.conversation,
+            approved_team_id=plan["team_id"],
+        )
     except OutcomeError as exc:
         return _refused(exc)
     return {
@@ -213,11 +245,17 @@ async def update_skill(
     """
     from app.models.search_set import SearchSet
     from app.services import access_control, audit_service, search_set_service, skill_service
-    from app.services.chat_tools import _confirm_gate
+    from app.services.chat_tools import _armed_stash, _confirm_gate
     from app.services.name_conflicts import DuplicateNameError
     from app.services.verification_service import check_and_flag_stale_verification
 
     user = context.deps.user
+    # One edit waits per Skill. Approving runs exactly what its card showed:
+    # a long text re-sent by the model need not match byte for byte.
+    key = {"skill_uuid": skill_uuid}
+    stash = _armed_stash(context, "update_skill", key) if confirmed else None
+    if stash:
+        instructions, title, when_to_use = stash.get("instructions"), stash.get("title"), stash.get("when_to_use")
     if instructions is None and title is None and when_to_use is None:
         return {"error": "Nothing to change. Pass the new instructions, title, or when_to_use."}
     skill: SearchSet | None = await access_control.get_authorized_search_set(skill_uuid, user, manage=True)
@@ -262,8 +300,10 @@ async def update_skill(
         preview["skill_instructions"] = instructions
     if when_to_use is not None:
         preview["when_to_use"] = when_to_use.strip()
-    key = {"skill_uuid": skill_uuid, "instructions": instructions, "title": title, "when_to_use": when_to_use}
-    pending = await _confirm_gate(context, tool_name="update_skill", key=key, confirmed=confirmed, preview=preview)
+    pending = await _confirm_gate(
+        context, tool_name="update_skill", key=key, confirmed=confirmed, preview=preview,
+        stash={"instructions": instructions, "title": title, "when_to_use": when_to_use},
+    )
     if pending is not None:
         return pending
 
@@ -294,16 +334,20 @@ async def update_skill(
         snapshot = await skill_service.snapshot_skill(skill_uuid, user)
     except HTTPException as exc:
         return {"status": "updated", "message": f"Skill updated, but it cannot be used yet: {exc.detail}"}
-    active = getattr(context.deps.conversation, "active_skill", None)
-    selected_here = bool(active and getattr(active, "uuid", None) == skill_uuid)
+    active_uuid = _active_skill_uuid(context)
+    copied = await outcomes.outcome_for("skill", skill_uuid)
+    # In use here, either as itself or as the sample this copy was made from.
+    selected_here = bool(active_uuid) and (
+        active_uuid == skill_uuid or bool(copied and copied.source_ref == active_uuid)
+    )
     return {
         "status": "updated", "skill_uuid": skill_uuid, "title": snapshot.title, "version": snapshot.version,
         "changed": changed,
         "message": f'Skill "{snapshot.title}" updated.',
         "assistant_instruction": (
             "Confirm in one line what changed. "
-            + ("This conversation still uses the version selected earlier: call select_skill for this Skill "
-               "so the new text applies here. " if selected_here else "")
+            + ("This conversation is not using this new text yet: call select_skill for this Skill "
+               f'(skill_uuid "{skill_uuid}") so it applies here before trying it again. ' if selected_here else "")
             + "If they are revising a copy of a sample, offer to try it again on their document."
         ),
     }

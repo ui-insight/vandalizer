@@ -215,3 +215,121 @@ async def test_deleting_an_account_takes_its_name_off_the_copies_it_marked(mongo
     await svc.forget_user("ra")
     pill = await provenance_for("workflow", saved["item_ref"], tam)
     assert pill["lines"][1].startswith("A teammate marked this copy as working for your office")
+
+
+async def test_a_personal_copy_shared_with_the_team_later_is_marked_for_the_office(mongo_client):
+    rae, tam, _, team, sample, _ = await _setup()
+    conversation = await _chat(rae)
+    _, saved = await _approve(tools.save_copy_to_library, conversation, rae, "workflow", str(sample.id))
+    copy = await Workflow.get(saved["item_ref"])
+    # Filed in the team library afterwards, from the Library.
+    team_library = await library_service.get_or_create_team_library("ra", str(team.id))
+    filed = LibraryItem(item_id=copy.id, kind=LibraryItemKind.WORKFLOW, added_by_user_id="ra")
+    await filed.insert()
+    team_library.items.append(filed.id)
+    await team_library.save()
+    card, marked = await _approve(tools.mark_copy_as_working, conversation, rae, "workflow", saved["item_ref"])
+    assert '"Works for our office"' in card["preview"]
+    outcome = await SampleOutcome.find_one({"item_ref": saved["item_ref"]})
+    assert (outcome.scope, outcome.team_id) == ("team", str(team.id))
+    # What the card promised: the teammate sees the office's mark.
+    assert (await provenance_for("workflow", saved["item_ref"], tam))["headline"] == "Works for our office"
+
+
+async def test_a_copy_goes_only_to_the_team_named_on_the_card(mongo_client):
+    rae, _, _, team, sample, _ = await _setup()
+    other = Team(uuid="team-b", name="Team B", owner_user_id="ra")
+    await other.insert()
+    await TeamMembership(team=other.id, user_id="ra", role="member").insert()
+    conversation = await _chat(rae)
+    card = await tools.save_copy_to_library(_ctx(conversation, rae, 1), "workflow", str(sample.id), destination="team")
+    assert "Sponsored Programs team library" in card["preview"]
+    # They switch teams in another tab, then approve the card.
+    rae.current_team = other.id
+    await rae.save()
+    after = await tools.save_copy_to_library(_ctx(conversation, rae, 2), "workflow", str(sample.id),
+                                             destination="team", confirmed=True)
+    assert after.get("needs_confirmation") is True and "Team B team library" in after["preview"]
+    assert await SampleOutcome.find().count() == 0 and await Workflow.find({"user_id": "ra"}).count() == 0
+    with pytest.raises(svc.OutcomeError):
+        await svc.save_copy(rae, "workflow", str(sample.id), destination="team", approved_team_id=str(team.id))
+
+
+async def test_an_existing_copy_is_found_however_it_was_made_or_asked_for(mongo_client):
+    rae, tam, _, team, sample, _ = await _setup()
+    # Tam shared the sample with the team from the Library: no outcome row.
+    catalog_row = await LibraryItem.find_one({"item_id": sample.id})
+    shared = await library_service.share_to_team(str(catalog_row.id), tam, str(team.id))
+    assert await SampleOutcome.find().count() == 0, shared
+    conversation = await _chat(rae)
+    # Even an eager confirmed=true gets "already saved", not a second card.
+    again = await tools.save_copy_to_library(_ctx(conversation, rae, 1), "workflow", str(sample.id),
+                                             destination="team", confirmed=True)
+    assert again["status"] == "already_saved"
+    assert (await Workflow.get(again["item_ref"])).name == again["name"]
+    assert await Workflow.find({"verified": {"$ne": True}}).count() == 1
+    with pytest.raises(svc.OutcomeError):
+        await svc.save_copy(rae, "workflow", str(sample.id), destination="team")
+
+
+async def test_a_deleted_copy_or_account_no_longer_counts_for_the_sample(mongo_client):
+    rae, tam, sam, _, sample, _ = await _setup()
+    mine = await svc.save_copy(sam, "workflow", str(sample.id), destination="mine", works=True)
+    team_copy = await svc.save_copy(rae, "workflow", str(sample.id), destination="team", works=True)
+    assert (await provenance_for("workflow", str(sample.id), tam))["kept_by"] == 2
+    await (await Workflow.get(team_copy["item_ref"])).delete()
+    assert (await provenance_for("workflow", str(sample.id), tam))["kept_by"] == 1
+    assert await SampleOutcome.find_one({"item_ref": team_copy["item_ref"]}) is None
+    await svc.forget_user("sam")
+    assert await SampleOutcome.find_one({"item_ref": mine["item_ref"]}) is None
+    assert (await provenance_for("workflow", str(sample.id), tam))["kept_by"] == 0
+    # A team copy outlives its author, without their id.
+    kept = await svc.save_copy(rae, "skill", "sample-skill", destination="team", works=True)
+    await svc.forget_user("ra")
+    row = await SampleOutcome.find_one({"item_ref": kept["item_ref"]})
+    assert (row.user_id, row.marked_by_user_id, row.marked_by_name) == ("", None, "")
+
+
+async def test_a_mark_is_about_the_text_that_was_marked(mongo_client):
+    rae, tam, _, _, _, _ = await _setup()
+    conversation = await _chat(rae)
+    saved = await svc.save_copy(rae, "skill", "sample-skill", destination="team", works=True)
+    copy_uuid = saved["item_ref"]
+    assert (await provenance_for("skill", copy_uuid, tam))["status"] == "works"
+    # A long text re-sent with a changed space still saves what the card showed.
+    card = await tools.update_skill(_ctx(conversation, rae, 1), copy_uuid, instructions="Check every line twice.")
+    assert card.get("needs_confirmation") is True
+    updated = await tools.update_skill(_ctx(conversation, rae, 2), copy_uuid,
+                                       instructions="Check every line  twice.", confirmed=True)
+    assert updated["status"] == "updated", updated
+    assert (await SearchSetItem.find_one({"searchset": copy_uuid})).searchphrase == "Check every line twice."
+    pill = await provenance_for("skill", copy_uuid, tam)
+    assert pill["status"] == "working_copy"
+    assert pill["lines"][1].startswith("Rae RA marked this copy as working for your office")
+    assert pill["lines"][2] == "It has been changed since then, so that was about the earlier version."
+    # It can be marked again, for the new text.
+    _, marked = await _approve(tools.mark_copy_as_working, conversation, rae, "skill", copy_uuid)
+    assert marked["status"] == "marked"
+    assert (await provenance_for("skill", copy_uuid, tam))["status"] == "works"
+
+
+async def test_trying_a_revised_copy_again_uses_the_copy(mongo_client):
+    rae, _, _, _, _, _ = await _setup()
+    conversation = await _chat(rae)
+    conversation.active_skill = await __import__("app.services.skill_service", fromlist=["x"]).snapshot_skill("sample-skill", rae)
+    await conversation.save()
+    _, saved = await _approve(tools.save_copy_to_library, conversation, rae, "skill", "sample-skill")
+    assert f'select_skill with skill_uuid "{saved["item_ref"]}"' in saved["assistant_instruction"]
+    _, updated = await _approve(tools.update_skill, conversation, rae, saved["item_ref"], instructions="New text.")
+    assert "call select_skill for this Skill" in updated["assistant_instruction"]
+
+
+async def test_a_copy_is_refused_when_its_capability_is_off(mongo_client):
+    rae, _, _, _, sample, _ = await _setup()
+    conversation = await _chat(rae)
+    ctx = _ctx(conversation, rae)
+    ctx.deps.capabilities_off = frozenset({"workflows"})
+    refused = await tools.save_copy_to_library(ctx, "workflow", str(sample.id))
+    assert "turned off" in refused["error"]
+    ctx.deps.capabilities_off = frozenset({"skills"})
+    assert (await tools.save_copy_to_library(ctx, "workflow", str(sample.id))).get("needs_confirmation") is True
