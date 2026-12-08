@@ -32,7 +32,8 @@ it('moves, and counts the seconds once a wait is long enough to wonder about', (
     expect(status.querySelectorAll('.chat-activity-dots > span')).toHaveLength(3)
     expect(status.querySelector('.chat-activity-dots')).toHaveAttribute('aria-hidden', 'true')
     act(() => { vi.advanceTimersByTime(4000) })
-    expect(status.querySelector('.chat-activity-elapsed')).toBeNull()
+    // Its room is held, empty, so the line does not jump when the count appears.
+    expect(status.querySelector('.chat-activity-wait')).toBeEmptyDOMElement()
     act(() => { vi.advanceTimersByTime(1000) })
     expect(screen.getByText('5s')).toHaveAttribute('aria-hidden', 'true')
     act(() => { vi.advanceTimersByTime(60000) })
@@ -43,6 +44,27 @@ it('moves, and counts the seconds once a wait is long enough to wonder about', (
     expect(screen.getByText('1:05')).toBeInTheDocument()
     view.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts the wait on the reasoning line while that line owns progress', async () => {
+  const { ThinkingTrace } = await import('./ThinkingTrace')
+  vi.useFakeTimers()
+  try {
+    const view = render(<ThinkingTrace text="Weighing the options." duration={null} status="Reviewing tool results" />)
+    const label = screen.getByText('Reviewing tool results')
+    expect(label).toHaveClass('chat-activity-shimmer')
+    act(() => { vi.advanceTimersByTime(12000) })
+    expect(screen.getByText('12s')).toHaveAttribute('aria-hidden', 'true')
+    // Once it is no longer the active line it shows how long the reasoning took, and stops counting.
+    view.rerender(<ThinkingTrace text="Weighing the options." duration={14} />)
+    expect(screen.getByText('Reasoning')).not.toHaveClass('chat-activity-shimmer')
+    expect(screen.getByLabelText('Thinking time: 14s')).toBeInTheDocument()
+    expect(screen.queryByText('12s')).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    view.unmount()
   } finally {
     vi.useRealTimers()
   }

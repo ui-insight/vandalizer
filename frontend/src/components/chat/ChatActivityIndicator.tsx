@@ -30,22 +30,26 @@ function PagePreparationTimer() {
   return <span className="chat-activity-elapsed" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} elapsed</span>
 }
 
-// A wait this long with nothing new on screen is when people start to
+// A line that has said the same thing this long is when people start to
 // wonder whether anything is happening; from here the count shows it is.
 const SHOW_ELAPSED_AFTER_S = 5
 
-/** How long the assistant has been working with nothing new to show, once that is long enough to notice. */
-function WaitTimer() {
+/**
+ * How long this progress line has been up, shown once that is long enough
+ * to notice. It counts from when the line appeared, not from the start of
+ * the turn: a tool card or the reasoning line takes over in between.
+ */
+export function WaitTimer() {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const started = Date.now()
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(timer)
   }, [])
-  if (seconds < SHOW_ELAPSED_AFTER_S) return null
-  // Kept out of live announcements, like the page timer.
-  return <span className="chat-activity-elapsed" aria-hidden="true">
-    {seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}
+  // Kept out of live announcements, like the page timer. Its room is held
+  // from the start, so the line does not jump when the count appears.
+  return <span className="chat-activity-elapsed chat-activity-wait" aria-hidden="true">
+    {seconds < SHOW_ELAPSED_AFTER_S ? '' : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}
   </span>
 }
 

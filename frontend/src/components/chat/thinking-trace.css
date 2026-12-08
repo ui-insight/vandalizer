@@ -42,7 +42,7 @@
   overflow-wrap: anywhere;
   animation: thinking-trace-reveal 160ms ease-out;
 }
-.thinking-trace[data-active=true] .thinking-trace-icon { color: var(--highlight-color, #f1b300); animation: thinking-trace-pulse 1.4s ease-in-out infinite; }
+.thinking-trace[data-active=true] .thinking-trace-icon { color: var(--highlight-on-light, #806600); animation: thinking-trace-pulse 1.4s ease-in-out infinite; }
 @keyframes thinking-trace-reveal { from { opacity: 0; } to { opacity: 1; } }
 @keyframes thinking-trace-pulse { 50% { opacity: .45; transform: scale(.88); } }
 @media (max-width: 600px) { .thinking-trace-toggle { min-height: 44px; } }
