@@ -86,6 +86,9 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   save_evaluation_progress:        { label: 'Saving your feedback so far',     category: 'write' },
   submit_catalog_evaluation:       { label: 'Submitting feedback',             category: 'write' },
   offer_sample_debrief:            { label: 'Offering a debrief',              category: 'read' },
+  save_copy_to_library:            { label: 'Saving your copy',                category: 'write' },
+  mark_copy_as_working:            { label: 'Marking your copy as working',    category: 'write' },
+  update_skill:                    { label: 'Updating Skill',                  category: 'write' },
 }
 
 export function getToolMeta(name: string) {

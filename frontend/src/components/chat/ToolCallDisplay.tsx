@@ -1516,6 +1516,9 @@ export function ToolStatusLine({
     ? (name === 'create_workflow' || name === 'update_workflow') && typeof obj.workflow_id === 'string' ? { label: 'Open workflow', open: () => openWorkflow(obj.workflow_id as string) }
       : name === 'create_extraction_from_document' && typeof obj.extraction_set_uuid === 'string' ? { label: 'Open extraction', open: () => openExtraction(obj.extraction_set_uuid as string) }
       : name === 'create_automation' && typeof obj.id === 'string' ? { label: 'Open automation', open: () => openAutomation(obj.id as string) }
+      // The copy just saved, so the next click is on it and not the original.
+      : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'workflow' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openWorkflow(obj.item_ref as string) }
+      : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'search_set' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openExtraction(obj.item_ref as string) }
       : null
     : null
 
@@ -1678,7 +1681,12 @@ export function ToolStatusLine({
           <strong>{decision === 'approved' ? 'Approval requested' : decision === 'canceled' ? (step?.heading ? 'Skip requested' : 'Cancellation requested')
             : step?.heading ? `${step.heading}: ${actionLabel}` : 'Your approval is needed'}</strong>
           {provenance && <ProvenancePill provenance={provenance} />}
-          {name === 'select_skill' && typeof obj?.when_to_use === 'string' && obj.when_to_use && <p className="break-words text-sm"><strong>When to use:</strong> {obj.when_to_use}</p>}
+          {(name === 'select_skill' || name === 'update_skill') && typeof obj?.when_to_use === 'string' && obj.when_to_use && <p className="break-words text-sm"><strong>When to use:</strong> {obj.when_to_use}</p>}
+          {/* An edit replaces the saved text, so the card shows all of it, open. */}
+          {name === 'update_skill' && typeof obj?.skill_instructions === 'string' && (
+            <div><p className="text-sm"><strong>New instructions</strong> (these replace the saved text):</p>
+              <pre tabIndex={0} aria-label="New Skill instructions" className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-sm">{obj.skill_instructions}</pre></div>
+          )}
           {name === 'select_skill' && typeof obj?.skill_instructions === 'string' && (obj?.needs_review === true
             // Approving accepts a Skill someone else wrote: its instructions are shown, not hidden behind a click.
             ? <div><p className="text-sm"><strong>Instructions to accept</strong> (someone else wrote this Skill; approving accepts these instructions for your chats):</p>

@@ -94,6 +94,9 @@ async def delete_user_account(user_id: str) -> None:
     from app.services import catalog_evaluation_service
 
     await catalog_evaluation_service.forget_credit(user_id)
+    from app.services import sample_outcome_service
+
+    await sample_outcome_service.forget_user(user_id)
 
     # 1. Delete documents + files from storage
     documents = await SmartDocument.find(SmartDocument.user_id == user_id).to_list()

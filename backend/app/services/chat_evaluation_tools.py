@@ -136,14 +136,18 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
         await evaluations.submit(evaluation)
     except HTTPException as exc:
         return {"error": str(exc.detail)}
+    from app.services.catalog_evaluation_prompt import after_report
+
+    offer = after_report(evaluation.report.verdict, context_info.get("item_kind"))
     return {"status": "submitted",
             "message": "Feedback submitted to the catalog team.",
             "assistant_instruction": (
                 "Close in two or three short lines: thank them; say who reads it (the catalog team that "
                 "maintains this item" + ("" if context_info.get("self_started") else ", plus the person who invited them")
                 + "), that it is used to decide what "
-                "to fix, and that the team may write back to them here; offer that they can try other catalog "
-                "items from Explore. Do not summarize it again."
+                "to fix, and that the team may write back to them here. Do not summarize it again. "
+                + (f"Then, as your last line: {offer}" if offer else
+                   "Offer that they can try other catalog items from Explore.")
             )}
 
 

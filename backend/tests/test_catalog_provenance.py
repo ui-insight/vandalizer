@@ -75,7 +75,7 @@ def test_an_item_nobody_has_looked_at_says_so_and_points_to_the_samples():
 
 def test_a_copy_names_what_it_was_made_from_and_keeps_its_own_status():
     pill = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Award setup", "in_sample_library": True})
-    assert pill["status"] == "unreviewed"  # the sample's evaluation is not the copy's
+    assert pill["status"] == "working_copy"  # the sample's evaluation is not the copy's
     assert 'A copy of the sample "Award setup".' in pill["lines"]
     own = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Mine", "in_sample_library": False})
     assert 'A copy of "Mine".' in own["lines"]
@@ -133,16 +133,83 @@ async def test_unknown_kinds_and_unreadable_records_give_no_pill(monkeypatch):
 async def test_a_card_keeps_its_preview_with_or_without_a_pill(monkeypatch):
     preview = {"action": "run_workflow", "preview": "Run it"}
 
-    async def none(kind, ref):
+    async def none(kind, ref, viewer=None):
         return None
 
     monkeypatch.setattr(provenance, "provenance_for", none)
     assert await chat_tools._with_provenance(preview, "workflow", "w1") == preview
 
-    async def some(kind, ref):
+    async def some(kind, ref, viewer=None):
         return {"status": "sample", "headline": "Sample · not yet evaluated", "lines": []}
 
     monkeypatch.setattr(provenance, "provenance_for", some)
     out = await chat_tools._with_provenance(preview, "workflow", "w1")
     assert out["provenance"]["status"] == "sample" and out["preview"] == "Run it"
     assert "provenance" not in preview
+
+
+def test_a_copy_its_office_marked_as_working_says_whose_word_that_is():
+    when = datetime.datetime(2026, 12, 8, tzinfo=datetime.timezone.utc)
+    team = provenance.describe(
+        kind="workflow", in_library=False, based_on={"name": "Award setup", "in_sample_library": True},
+        mark={"scope": "team", "by": "Rae RA", "at": when, "own": False},
+    )
+    assert team["status"] == "works" and team["headline"] == "Works for our office"
+    assert team["lines"] == [
+        'A copy of the sample "Award setup".',
+        "Rae RA marked this copy as working for your office on Dec 8, 2026.",
+        "That is their judgment from using it. It has not been tested on examples.",
+    ]
+    mine = provenance.describe(
+        kind="skill", in_library=False, mark={"scope": "personal", "by": "Rae RA", "at": when, "own": True},
+    )
+    assert mine["headline"] == "Works for me"
+    assert mine["lines"][0] == "You marked this copy as working for you on Dec 8, 2026."
+    # A name that was removed reads as a teammate, never as a blank.
+    unnamed = provenance.describe(kind="skill", in_library=False, mark={"scope": "team", "by": "", "at": None, "own": False})
+    assert unnamed["lines"][0] == "A teammate marked this copy as working for your office."
+
+
+def test_a_measured_result_outranks_an_offices_own_mark():
+    pill = provenance.describe(
+        kind="workflow", in_library=False, meta=_meta(quality_score=40.0, quality_tier="poor", test_case_count=5),
+        mark={"scope": "team", "by": "Rae RA", "at": None, "own": True},
+    )
+    assert pill["status"] == "weak"
+    assert "You marked this copy as working for your office." in pill["lines"]
+    assert not any("has not been tested" in line for line in pill["lines"])
+
+
+def test_a_copy_nobody_marked_is_a_working_copy_not_an_unreviewed_item():
+    pill = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Award setup", "in_sample_library": True})
+    assert pill["status"] == "working_copy" and pill["headline"] == "Working copy"
+    assert pill["lines"] == [
+        'A copy of the sample "Award setup".',
+        "Nobody has marked this copy as working yet, and it has not been tested on examples.",
+    ]
+
+
+def test_a_sample_says_how_many_kept_a_copy_that_works_for_them():
+    one = provenance.describe(kind="workflow", in_library=True, kept_by=1)
+    assert one["status"] == "tried" and one["kept_by"] == 1
+    assert "One person or team saved their own copy and said it works for them." in one["lines"]
+    assert not any("Nobody has reported" in line for line in one["lines"])
+    three = provenance.describe(kind="workflow", in_library=True, kept_by=3)
+    assert "3 people or teams saved their own copy and said it works for them." in three["lines"]
+
+
+def test_after_a_report_chat_offers_a_copy_that_fits_what_they_said():
+    from app.services.catalog_evaluation_prompt import after_report, evaluation_block
+
+    assert "works_for_them=true" in after_report("useful", "workflow")
+    fixes = after_report("needs_fixes", "skill")
+    assert "works_for_them=false" in fixes and "update_skill" in fixes and "mark_copy_as_working" in fixes
+    assert "edited in the Library" in after_report("not_useful", "search_set")
+    assert after_report(None, "workflow") == ""
+    block = evaluation_block({"item_kind": "workflow", "item_name": "Award setup", "status": "submitted",
+                              "report": {"verdict": "needs_fixes"}})
+    assert "After the report: They said it needs changes." in block
+    # Nothing is offered while the interview is still running.
+    running = evaluation_block({"item_kind": "workflow", "item_name": "Award setup", "status": "in_progress",
+                                "report": {"verdict": "needs_fixes"}})
+    assert "After the report" not in running

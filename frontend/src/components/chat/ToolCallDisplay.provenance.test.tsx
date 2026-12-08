@@ -45,3 +45,38 @@ it('shows the card without a pill when the server sent none or sent something el
   card({ status: 'made-up', headline: 'Trust me', lines: [] })
   expect(document.querySelector('.provenance-pill')).toBeNull()
 })
+
+it("shows an office's own mark on its copy as its word, not the examiner's tick", () => {
+  card({
+    status: 'works', headline: 'Works for our office', kept_by: 0,
+    lines: ['A copy of the sample "Award setup".', 'Rae RA marked this copy as working for your office on Dec 8, 2026.'],
+  })
+  const pill = document.querySelector('.provenance-pill')
+  expect(pill).toHaveAttribute('data-status', 'works')
+  expect(screen.getByText('Works for our office')).toBeInTheDocument()
+  expect(screen.getByText(/Rae RA marked this copy as working/)).toBeInTheDocument()
+})
+
+it('says a copy is still being worked on, and how many kept a sample', () => {
+  const { unmount } = card({ status: 'working_copy', headline: 'Working copy', lines: ['A copy of the sample "Award setup".'] })
+  expect(screen.getByText('Working copy')).toBeInTheDocument()
+  unmount()
+  card({ status: 'tried', headline: 'Tried by others', kept_by: 2, lines: ['2 people or teams saved their own copy and said it works for them.'] })
+  expect(screen.getByText('kept by 2')).toBeInTheDocument()
+})
+
+it('shows the whole new text on the card that asks to change a Skill', () => {
+  render(<ToolStatusLine
+    call={{ tool_name: 'update_skill', tool_call_id: 'c2', args: { skill_uuid: 's1' } }}
+    result={{ tool_name: 'update_skill', tool_call_id: 'c2', quality: null, content: {
+      needs_confirmation: true, approval_label: 'Update Skill', title: 'Budget review',
+      preview: 'Change the instructions of your Skill "Budget review".',
+      skill_instructions: 'Check every cost line against the sponsor cap.', when_to_use: 'Reviewing a budget',
+    } }}
+    onConfirm={vi.fn()}
+  />)
+  const approval = screen.getByLabelText('Review proposed action')
+  expect(within(approval).getByLabelText('New Skill instructions')).toHaveTextContent('Check every cost line against the sponsor cap.')
+  expect(within(approval).getByText('Reviewing a budget')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Update Skill' })).toBeInTheDocument()
+})
