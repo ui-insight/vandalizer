@@ -14,8 +14,8 @@ export function activityLabel(activity: ChatActivity | null | undefined, calls: 
   }
   // A tool from an outside reference source is named by the source, not by the server's tool name.
   const source = activity?.external_source && activity.tool_name ? activity.external_source : null
-  if (activity?.phase === 'tool_running' && source) return sourceLabel(activity.tool_name!, source, false)
-  if (activity?.phase === 'reviewing' && source) return `Reviewing results · ${source}`
+  if (activity?.phase === 'tool_running' && source) return sourceLabel(activity.tool_name!, source, 'active')
+  if (activity?.phase === 'reviewing' && source) return `Reviewing results · ${source} (external source)`
   if (activity?.phase === 'tool_running') return activity.tool_name ? getToolMeta(activity.tool_name).label : 'Using tools'
   if (activity?.phase === 'context') return activity.content || 'Preparing your context'
   if (activity?.phase === 'reviewing') return activity.tool_name ? `Reviewing results · ${getToolMeta(activity.tool_name).label}` : 'Reviewing tool results'

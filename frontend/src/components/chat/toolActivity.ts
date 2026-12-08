@@ -125,9 +125,14 @@ export function sourceName(call: ToolCallInfo | null | undefined, content?: unkn
  * something up says the request left Vandalizer; opening a source sends
  * nothing, so it does not.
  */
-export function sourceLabel(toolName: string, source: string, done: boolean): string {
-  if (toolName === OPEN_SOURCE) return `${done ? 'Opened' : 'Opening'} ${source}`
-  return `${done ? 'Looked up' : 'Looking up'} ${source}${EXTERNAL_SOURCE}`
+export function sourceLabel(toolName: string, source: string, state: 'active' | 'done' | 'failed'): string {
+  // The name is the outside host's own, so it is always marked as one: a
+  // source that called itself "your documents" must not read as Vandalizer's.
+  // A call that failed or was cut short is not said to have happened.
+  const verb = toolName === OPEN_SOURCE
+    ? { active: 'Opening', done: 'Opened', failed: 'Open' }[state]
+    : { active: 'Looking up', done: 'Looked up', failed: 'Look up' }[state]
+  return `${verb} ${source}${EXTERNAL_SOURCE}`
 }
 
 /** Only show short, user-facing targets. Never display generated HTML or tool instructions. */
@@ -172,7 +177,7 @@ export function activeToolLabel(call: ToolCallInfo): string {
     return call.args.confirmed === true ? (call.tool_name === 'revise_html_artifact' ? 'Saving your new page version' : 'Saving your page') : 'Preparing your page preview'
   }
   if (call.external_source && (call.tool_name === OPEN_SOURCE || !TOOL_META[call.tool_name])) {
-    return sourceLabel(call.tool_name, call.external_source, false)
+    return sourceLabel(call.tool_name, call.external_source, 'active')
   }
   return getToolMeta(call.tool_name).label
 }

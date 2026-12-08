@@ -15,9 +15,9 @@ it('names an outside source in the progress line, not the server’s tool name',
   const { rerender } = render(<ChatActivityIndicator activity={{ phase: 'tool_running', tool_name: 'ecfr_search', external_source: 'eCFR' }} />)
   expect(screen.getByRole('status')).toHaveTextContent('Looking up eCFR (external source)')
   rerender(<ChatActivityIndicator activity={{ phase: 'reviewing', tool_name: 'ecfr_search', external_source: 'eCFR' }} />)
-  expect(screen.getByRole('status')).toHaveTextContent('Reviewing results · eCFR')
+  expect(screen.getByRole('status')).toHaveTextContent('Reviewing results · eCFR (external source)')
   rerender(<ChatActivityIndicator activity={{ phase: 'tool_running', tool_name: 'open_source', external_source: 'NSF awards' }} />)
-  expect(screen.getByRole('status')).toHaveTextContent('Opening NSF awards')
+  expect(screen.getByRole('status')).toHaveTextContent('Opening NSF awards (external source)')
   expect(activityLabel(null, [
     { tool_name: 'nsf_award_search', tool_call_id: 'a', args: { keyword: 'quantum sensing' }, external_source: 'NSF awards' },
   ], {})).toBe('Looking up NSF awards (external source) · nsf award search · quantum sensing')

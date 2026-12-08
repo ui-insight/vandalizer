@@ -1444,7 +1444,7 @@ export function ToolStatusLine({
   const source = name === OPEN_SOURCE
     ? (typeof opened === 'string' && opened ? opened : call?.external_source ?? null)
     : TOOL_META[name] ? null : sourceName(call, result?.content)
-  const meta = source ? { ...getMeta(name), label: sourceLabel(name, source, true) } : getMeta(name)
+  let meta = getMeta(name)
   const ToolIcon = source ? (name === OPEN_SOURCE ? BookOpen : Globe) : name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
   const args = call?.args || {}
   const obj = (listErrorEntry(result?.content) ?? result?.content) as Record<string, unknown> | undefined
@@ -1452,6 +1452,8 @@ export function ToolStatusLine({
   const canceled = obj?.status === 'canceled' || obj?.status === 'cancelled'
   const isError = Boolean(certificationIssue) || (!canceled && (Boolean(obj?.error) || obj?.status === 'failed' || obj?.status === 'error'))
   const unconfirmed = !isActive && !!call && !result
+  // The title says the source was read only when it was: not for a call that failed, was canceled or never answered.
+  if (source) meta = { ...meta, label: sourceLabel(name, source, isError || canceled || unconfirmed ? 'failed' : 'done') }
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
   const selectedSkill = name === 'select_skill' ? completedSkillSelection(result?.content) : undefined

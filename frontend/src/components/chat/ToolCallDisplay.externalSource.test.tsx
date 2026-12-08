@@ -35,14 +35,14 @@ describe('a tool from an outside source', () => {
   it('says which source was opened, and that opening sent nothing to it', () => {
     const open = { tool_name: 'open_source', tool_call_id: 'o1', args: { source: 'nsf' }, external_source: 'NSF awards' }
     const view = render(<ToolStatusLine call={open} isActive />)
-    expect(screen.getByText('Opening NSF awards')).toBeInTheDocument()
+    expect(screen.getByText('Opening NSF awards (external source)')).toBeInTheDocument()
     // The slug chat passed is not shown beside the name.
     expect(view.container.querySelector('.agent-tool-target')).toBeNull()
     view.unmount()
     const { container } = render(<ToolStatusLine call={open} result={{ tool_name: 'open_source', tool_call_id: 'o1', quality: null, content: { opened: 'NSF awards', tools: ['a', 'b', 'c', 'd'], closed: ['eCFR'], note: 'model note' } }} />)
-    expect(screen.getByText('Opened NSF awards')).toBeInTheDocument()
+    expect(screen.getByText('Opened NSF awards (external source)')).toBeInTheDocument()
     expect(container).toHaveTextContent('4 tools ready. Nothing was sent to the source by opening it. Closed to make room: eCFR.')
-    expect(container).not.toHaveTextContent(/external source|model note/)
+    expect(container).not.toHaveTextContent(/model note/)
   })
 
   it('shows why a source could not be opened', () => {
@@ -50,6 +50,22 @@ describe('a tool from an outside source', () => {
     const { container } = render(<ToolStatusLine call={open} result={{ tool_name: 'open_source', tool_call_id: 'o1', quality: null, content: { error: 'There is no such source. Use a name from the list in your instructions.' } }} />)
     expect(container).toHaveTextContent('Opening a reference source')
     expect(container).toHaveTextContent('There is no such source.')
+  })
+
+  it('does not say a source was read or opened when the call failed or never answered', () => {
+    const named = { ...call, external_source: 'eCFR' }
+    const failed = render(<ToolStatusLine call={named} result={result({ source: SOURCE, error: 'eCFR could not be reached: Timed out after 45s.' })} />)
+    expect(screen.getByText('Look up eCFR (external source)')).toBeInTheDocument()
+    expect(failed.container).not.toHaveTextContent('Looked up')
+    failed.unmount()
+    // Interrupted: the call was sent and no result came back.
+    const cut = render(<ToolStatusLine call={named} />)
+    expect(screen.getByText('Look up eCFR (external source)')).toBeInTheDocument()
+    cut.unmount()
+    const open = { tool_name: 'open_source', tool_call_id: 'o1', args: { source: 'nsf' }, external_source: 'NSF awards' }
+    const { container } = render(<ToolStatusLine call={open} result={{ tool_name: 'open_source', tool_call_id: 'o1', quality: null, content: { error: 'Everything NSF awards offers is already among your tools, from another source.' } }} />)
+    expect(screen.getByText('Open NSF awards (external source)')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent('Opened')
   })
 
   it('shows the error without workflow recovery wording', () => {

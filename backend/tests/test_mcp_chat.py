@@ -734,6 +734,8 @@ async def test_a_closed_source_s_tool_is_still_callable_and_reopens_it(monkeypat
     tools = await step.get_tools(None)
     assert (await _open(step, "c"))["closed"] == ["a"]
     assert (await step.call_tool("a_1", {}, ctx, tools["a_1"]))["result"] == "found"
+    # The card names a closed source's tool by its source too.
+    assert _toolset(servers, used=["a", "b", "c"]).card_source("a_3", {}) == "a"
     # Only so many closed tools are kept; past that the longest closed are gone.
     crowded = _toolset([_many(n, 30) for n in "abcd"], used=["a", "b", "c", "d"])
     assert len(crowded.closed_tool_names) == chat_mcp_tools.CLOSED_TOOLS
