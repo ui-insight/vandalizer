@@ -993,6 +993,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       {isLoadingHistory && <div role="status" className="px-4 py-3 text-sm text-gray-600">Loading conversation…</div>}
       {/* Keep one composer mounted across home, source selection, and chat. */}
       <div className="chat-composer-slot">
+        {/* Floats centered over the end of the conversation, just above the composer. */}
+        {showScrollDown && !showHome && <button type="button" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Latest message" className="chat-scroll-down"><ArrowDown size={20} aria-hidden="true" /></button>}
         {projectSkillBlocked && <div className="flex gap-3 px-4 py-2 text-sm"><button className="underline" onClick={() => void initializeProjectSkill(activeProjectUuid, true)}>Retry default Skill</button><button className="underline" onClick={() => void selectSkill(null)}>Continue without Skill</button></div>}
         {showHome && <div className="home-compose-heading">
           <p className="home-eyebrow">{branding.orgName}{workspaceLabel ? ` · ${workspaceLabel}` : ''}</p>
@@ -1047,7 +1049,6 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             <AssistantSettingsLink pausedCount={coreSkillsNeedingAttention(coreSkills.page).length} unavailable={!!coreSkills.error} />
           </>}
           activityControl={<ChatActivityPanel conversationUuid={conversationUuid ?? null} refreshKey={`${messages.length}:${pendingApprovals.join(',')}`} busy={isStreaming || isLoadingHistory} onDecide={(m, pageApproval, decision) => handleSend(m, undefined, pageApproval, decision)} />}
-          navigationControl={showScrollDown ? <button type="button" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Latest message" className="chat-composer-tool chat-composer-icon"><ArrowDown size={16} /></button> : null}
           focusSignal={focusChatSignal}
           contextMeter={
             messages.length > 0 && (contextMeter || contextTokens > 0) ? (

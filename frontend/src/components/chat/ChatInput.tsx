@@ -34,7 +34,6 @@ interface Props {
   memoryControl?: ReactNode
   /** The chat's Activity button (approvals and what they did). */
   activityControl?: ReactNode
-  navigationControl?: ReactNode
   // Bumped by the workspace to pull focus into the composer (e.g. the file
   // browser's "Ask about folder" action).
   focusSignal?: number
@@ -46,7 +45,7 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, memoryControl, activityControl, navigationControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion,
+  contextMeter, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
@@ -365,7 +364,7 @@ export function ChatInput({
               {memoryControl}
             </div>
 
-            {hasMessages && (onNewChat || exportActions || navigationControl) && (
+            {hasMessages && (onNewChat || exportActions) && (
               <div className="chat-composer-tool-group chat-composer-conversation-tools" role="group" aria-label="Conversation tools">
                 {/* The rail's New chat is an unlabeled icon when the rail is
                     collapsed, so the chat offers its own (support ticket). */}
@@ -382,7 +381,6 @@ export function ChatInput({
                 )}
 
                 {exportActions}
-                {navigationControl}
               </div>
             )}
 
