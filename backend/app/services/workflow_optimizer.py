@@ -40,6 +40,7 @@ from app.services.budget_enforcer import BudgetEnforcer
 from app.services.config_service import get_user_model_name
 from app.services.optimization_common import build_apply_preview, pick_winner_variance_aware
 from app.services.optimizer_notifications import notify_run_terminal
+from app.services.workflow_inputs import inline_inputs_of
 from app.services.workflow_prompt_variants import PROMPT_VARIANTS
 
 logger = logging.getLogger(__name__)
@@ -663,20 +664,22 @@ async def _resolve_test_inputs(
 
     A test input is an ``expected_output`` entry on the workflow's
     ``validation_inputs``. Each entry references a past WorkflowResult by
-    ``session_id``; we use that result's ``input_context.doc_uuids`` as the
-    documents to feed the trial run.
+    ``session_id``; we use that result's ``input_context.doc_uuids`` and
+    ``input_context.inline_inputs`` (text or JSON sent with the run, e.g. the
+    editor's text mode) as the input to feed the trial run.
 
     Returns a list of:
         {
           "id": str,                  # validation_input entry id
           "session_id": str,
           "doc_uuids": list[str],     # source docs for the trial
+          "inline_inputs": list[dict],  # inline content the run was given
           "expected_output": str,     # captured expected output text
           "steps_output_snapshot": dict | None,
         }
 
-    Entries missing doc_uuids are filtered out — the optimizer can't run a
-    trial without input documents. So are entries whose documents have since
+    Entries with neither documents nor inline inputs are filtered out — the
+    optimizer can't run a trial without input. So are entries whose documents have since
     been deleted or lost their text (appended to ``unreadable`` when given):
     every trial would run the workflow on nothing and the judge would score
     that emptiness, spending the whole budget on numbers that mean nothing
@@ -701,9 +704,12 @@ async def _resolve_test_inputs(
         if not wr:
             continue
         doc_uuids = (wr.input_context or {}).get("doc_uuids") or []
-        if not doc_uuids:
+        # Text/JSON the run was given directly: its expected output was
+        # produced from it, so every trial must see it too.
+        inline_inputs = inline_inputs_of(wr.input_context)
+        if not doc_uuids and not inline_inputs:
             continue
-        readable = await _readable_document_uuids(doc_uuids)
+        readable = await _readable_document_uuids(doc_uuids) if doc_uuids else set()
         if any(u not in readable for u in doc_uuids):
             logger.warning(
                 "Skipping workflow %s test input %s — %d of %d document(s) "
@@ -718,6 +724,7 @@ async def _resolve_test_inputs(
             "id": inp.get("id", ""),
             "session_id": session_id,
             "doc_uuids": list(doc_uuids),
+            "inline_inputs": inline_inputs,
             "expected_output": inp.get("output_text", ""),
             "steps_output_snapshot": inp.get("steps_output_snapshot"),
         })
@@ -1188,6 +1195,7 @@ async def _execute_and_score(
         user_id=user_id,
         step_overrides=step_overrides,
         doc_uuids=test_input["doc_uuids"],
+        inline_inputs=test_input.get("inline_inputs") or [],
     )
 
     output_text = _serialize_for_judge(final_output)
@@ -1212,6 +1220,7 @@ async def _execute_workflow_inproc(
     user_id: str,
     step_overrides: dict[str, dict],
     doc_uuids: list[str],
+    inline_inputs: list[dict] | None = None,
 ) -> tuple[Any, dict, int, int]:
     """Execute the workflow synchronously in-process with the given overrides.
 
@@ -1266,9 +1275,10 @@ async def _execute_workflow_inproc(
         workflow_doc = db.workflow.find_one({"_id": ObjectId(wf_id)})
         if not workflow_doc:
             raise OptimizationInputError(f"Workflow {wf_id} not found")
-        steps_data, _ = build_steps_data(
-            db, workflow_doc, wf_id, {"doc_uuids": list(doc_uuids), "user_id": user_id},
-        )
+        trigger: dict = {"doc_uuids": list(doc_uuids), "user_id": user_id}
+        if inline_inputs:
+            trigger["inline_inputs"] = list(inline_inputs)
+        steps_data, _ = build_steps_data(db, workflow_doc, wf_id, trigger)
         return steps_data
 
     steps_data = await asyncio.to_thread(_build)

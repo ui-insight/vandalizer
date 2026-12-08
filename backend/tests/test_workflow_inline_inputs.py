@@ -15,6 +15,7 @@ from bson import ObjectId
 from app.services.workflow_inputs import (
     MAX_INLINE_INPUT_CHARS,
     MAX_INLINE_INPUTS,
+    MAX_INLINE_LABEL_CHARS,
     InlineInputError,
     normalize_inline_inputs,
 )
@@ -59,6 +60,13 @@ class TestNormalize:
     def test_too_large_rejected(self):
         with pytest.raises(InlineInputError, match="too large"):
             normalize_inline_inputs([{"content": "x" * (MAX_INLINE_INPUT_CHARS + 1)}])
+
+    def test_label_capped(self):
+        # A label is outside the content budget and becomes a prompt heading.
+        [entry] = normalize_inline_inputs([{"content": "x", "label": "L" * MAX_INLINE_LABEL_CHARS}])
+        assert len(entry["label"]) == MAX_INLINE_LABEL_CHARS
+        with pytest.raises(InlineInputError, match="label is too long"):
+            normalize_inline_inputs([{"content": "x", "label": "L" * (MAX_INLINE_LABEL_CHARS + 1)}])
 
 
 # ---------------------------------------------------------------------------

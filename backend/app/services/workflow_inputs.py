@@ -31,6 +31,9 @@ from typing import Any
 # a document at 16 MB. These limits keep the inputs well inside that.
 MAX_INLINE_INPUTS = 20
 MAX_INLINE_INPUT_CHARS = 2_000_000
+# A label is a title: it is stored on the run, returned in status payloads and
+# put in the model's prompt as a heading, outside the content's size budget.
+MAX_INLINE_LABEL_CHARS = 200
 
 INLINE_INPUT_KIND = "inline_input"
 
@@ -72,7 +75,12 @@ def normalize_inline_inputs(raw: list[dict] | None, *, batch_mode: bool = False)
         if not text.strip():
             raise InlineInputError(f"Input {i} is empty.")
         total += len(text)
-        label = (entry.get("label") or "").strip() or f"Input {i}"
+        label = str(entry.get("label") or "").strip() or f"Input {i}"
+        if len(label) > MAX_INLINE_LABEL_CHARS:
+            raise InlineInputError(
+                f"Input {i}'s label is too long: {len(label):,} characters "
+                f"(at most {MAX_INLINE_LABEL_CHARS})."
+            )
         normalized.append({"label": label, "format": fmt, "text": text})
 
     if total > MAX_INLINE_INPUT_CHARS:
