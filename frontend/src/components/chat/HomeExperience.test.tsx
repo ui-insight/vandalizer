@@ -153,7 +153,7 @@ describe('FirstSessionHome', () => {
 })
 
 describe('ReturningHome', () => {
-  it('helps returning users resume work and review issues', () => {
+  it('helps returning users resume work', () => {
     const onSendMessage = vi.fn()
     const onOpenActivity = vi.fn()
 
@@ -161,9 +161,7 @@ describe('ReturningHome', () => {
       <ReturningHome
         orgName="Vandalizer"
         brandIcon={null}
-        onRunDemo={vi.fn()}
         onAttachFiles={vi.fn()}
-        onChooseKnowledgeBase={vi.fn()}
         onFocusComposer={vi.fn()}
         onSendMessage={onSendMessage}
         onOpenActivity={onOpenActivity}
@@ -174,14 +172,12 @@ describe('ReturningHome', () => {
 
     expect(screen.getByRole('heading', { name: 'Your workspace' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Recent work' })).toBeInTheDocument()
-    expect(screen.getAllByText('Budget Review')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: /Run Budget Review/ })).not.toBeInTheDocument()
+    // Quality alerts in the status are no longer shown on the chat home.
+    expect(screen.queryByText('Budget Review')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Open results: Budget review workflow' }))
     expect(onOpenActivity).toHaveBeenCalledWith('act-workflow-1')
     expect(onSendMessage).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'View evaluation details' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Ask assistant about this warning' }))
-    expect(onSendMessage).toHaveBeenCalledWith(expect.stringContaining('Do not run this tool on documents.'))
   })
 
   it('reopens the last conversation from the resume card instead of prompting the agent', () => {
@@ -203,9 +199,7 @@ describe('ReturningHome', () => {
       <ReturningHome
         orgName="Vandalizer"
         brandIcon={null}
-        onRunDemo={vi.fn()}
         onAttachFiles={vi.fn()}
-        onChooseKnowledgeBase={vi.fn()}
         onFocusComposer={vi.fn()}
         onSendMessage={onSendMessage}
         onOpenActivity={onOpenActivity}
@@ -221,7 +215,6 @@ describe('ReturningHome', () => {
 
   it.each(['empty', 'knowledge', 'workflows', 'sample', 'unavailable'] as const)('offers useful work without requiring uploads: %s', (mode) => {
     const onFocusComposer = vi.fn()
-    const onChooseKnowledgeBase = vi.fn()
     const onSendMessage = vi.fn()
     const status = mode === 'unavailable' ? null : {
       ...baseStatus, has_documents: mode === 'sample', has_only_onboarding_docs: mode === 'sample',
@@ -229,41 +222,31 @@ describe('ReturningHome', () => {
       has_knowledge_base: mode === 'knowledge', recent_activity: [], active_alerts: [],
       unprocessed_doc_count: 0, suggestion_pills: [], daily_guidance: null,
     }
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()}
-      onAttachFiles={vi.fn()} onFocusComposer={onFocusComposer} onChooseKnowledgeBase={onChooseKnowledgeBase}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null}
+      onAttachFiles={vi.fn()} onFocusComposer={onFocusComposer}
       onSendMessage={onSendMessage} onOpenActivity={vi.fn()} status={status} suggestionPills={[]} />)
     expect(screen.queryByText('Getting started')).not.toBeInTheDocument()
-    if (mode === 'knowledge') {
-      fireEvent.click(screen.getByRole('button', { name: 'Choose a knowledge base' }))
-      expect(onChooseKnowledgeBase).toHaveBeenCalledOnce()
-    } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }))
-      expect(onFocusComposer).toHaveBeenCalledOnce()
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }))
+    expect(onFocusComposer).toHaveBeenCalledOnce()
   })
 
-  it('puts real work before notices and selects an explicit source without running anything', () => {
-    const onSelectDocument = vi.fn()
+  it('shows real work without source pickers, extra actions or quality notices', () => {
     const onSendMessage = vi.fn()
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={onSendMessage} onOpenActivity={vi.fn()}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={onSendMessage} onOpenActivity={vi.fn()}
       workQueue={<section aria-label="Project obligations">Project deadline</section>}
       status={{ ...baseStatus, recent_documents: [{ uuid: 'doc-1', title: 'Award notice.pdf' }] }}
-      suggestionPills={baseStatus.suggestion_pills} onSelectDocument={onSelectDocument} />)
-    const obligations = screen.getByRole('region', { name: 'Project obligations' })
-    const notices = screen.getByRole('region', { name: 'Tool quality notices' })
-    expect(obligations.compareDocumentPosition(notices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    fireEvent.click(screen.getByText('Choose from your sources'))
-    fireEvent.click(screen.getByRole('button', { name: 'Select document: Award notice.pdf' }))
-    expect(onSelectDocument).toHaveBeenCalledWith({ uuid: 'doc-1', title: 'Award notice.pdf' })
+      suggestionPills={baseStatus.suggestion_pills} />)
+    expect(screen.getByRole('region', { name: 'Project obligations' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Tool quality notices' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Choose from your sources')).not.toBeInTheDocument()
+    expect(screen.queryByText('More ways to work')).not.toBeInTheDocument()
     expect(onSendMessage).not.toHaveBeenCalled()
     expect(screen.queryByText(baseStatus.daily_guidance!)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /latest documents/i })).not.toBeInTheDocument()
   })
 
   it('separates an unfinished run from recent work without duplicating it', () => {
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={{ ...baseStatus, recent_activity: [{ ...baseStatus.recent_activity[0], status: 'running' }] }} suggestionPills={[]} />)
     expect(screen.getByRole('region', { name: 'Work in progress' })).toBeInTheDocument()
     expect(screen.getAllByText('Budget review workflow')).toHaveLength(1)
@@ -272,43 +255,31 @@ describe('ReturningHome', () => {
   })
 
   it('names the project a continuation row belongs to (#1014 item 30)', () => {
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={{ ...baseStatus, recent_activity: [{ ...baseStatus.recent_activity[0], project_title: 'NSF CAREER 2027' }] }} suggestionPills={[]} />)
     expect(screen.getByText(/^NSF CAREER 2027 · /)).toBeInTheDocument()
   })
 
   it('leaves the composer as the one way to start once there is work (#1014 items 40-41)', () => {
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={baseStatus} suggestionPills={[]} />)
     expect(screen.queryByRole('button', { name: 'Start a conversation' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Upload a document' })).toBeInTheDocument()
     expect(screen.queryByText(/Nothing runs until you send it/)).not.toBeInTheDocument()
   })
 
-  it('hides the task starters on request and brings them back (#1014 item 58)', () => {
-    localStorage.clear()
-    const home = () => <ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
-      onPrepareTask={vi.fn()} status={baseStatus} suggestionPills={[]} />
-    const view = render(home())
-    fireEvent.click(screen.getByRole('button', { name: /Hide task starters/ }))
-    expect(screen.queryByRole('region', { name: 'Start an RA task' })).not.toBeInTheDocument()
-    view.unmount()
-    render(home())
-    expect(screen.queryByRole('region', { name: 'Start an RA task' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Show task starters' }))
+  it('always shows the task starters, with no way to hide them', () => {
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+      onPrepareTask={vi.fn()} status={baseStatus} suggestionPills={[]} />)
     expect(screen.getByRole('region', { name: 'Start an RA task' })).toBeInTheDocument()
-    localStorage.clear()
+    expect(screen.queryByRole('button', { name: /Hide task starters/ })).not.toBeInTheDocument()
   })
 
   it('never offers results for a canceled run or an unknown status', () => {
     // #1014 item 32: a canceled run has no results to open, and an unknown
     // status is not shown as if it were a state.
     const run = baseStatus.recent_activity[0]
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={{ ...baseStatus, recent_activity: [
         { ...run, status: 'canceled' },
         { ...run, id: 'run-2', title: 'Award intake', status: 'paused_somewhere' },
@@ -329,9 +300,7 @@ describe('ReturningHome', () => {
       <ReturningHome
         orgName="Vandalizer"
         brandIcon={null}
-        onRunDemo={vi.fn()}
         onAttachFiles={vi.fn()}
-        onChooseKnowledgeBase={vi.fn()}
         onFocusComposer={vi.fn()}
         onSendMessage={onSendMessage}
         onOpenActivity={vi.fn()}
@@ -354,9 +323,7 @@ describe('ReturningHome', () => {
       <ReturningHome
         orgName="Vandalizer"
         brandIcon={null}
-        onRunDemo={vi.fn()}
         onAttachFiles={vi.fn()}
-        onChooseKnowledgeBase={vi.fn()}
         onFocusComposer={vi.fn()}
         onSendMessage={vi.fn()}
         onOpenActivity={vi.fn()}
@@ -391,8 +358,7 @@ describe('selected certification course on home', () => {
   })
 
   function home() {
-    return render(withCert(<ReturningHome orgName="Vandalizer" brandIcon={null} onRunDemo={vi.fn()} onAttachFiles={vi.fn()}
-      onChooseKnowledgeBase={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+    return render(withCert(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={baseStatus} suggestionPills={[]} />))
   }
 

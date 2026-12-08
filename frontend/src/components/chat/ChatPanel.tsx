@@ -129,7 +129,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     announceChatWrite(result)
   } })
 
-  const { setWorkspaceMode, openWorkflow, openExtraction, workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, bumpActivitySignal, processingDoc, selectedDocsProcessing, selectedDocUuids, setSelectedDocUuids, selectedDocNames, setSelectedDocNames, selectedFolderUuids, setSelectedFolderUuids, selectedFolderNames, setSelectedFolderNames, activeKBs, activeKBUuid, activeKBTitle, activateKB, attachKBs, replaceKBs, detachKB, activeProjectUuid, activeProjectTitle, activeProjectRole, exitProject, setCurrentConversationUuid, focusChatSignal, focusChat, triggerNewChat, reapplyRestoredAttachments } = useWorkspace()
+  const { setWorkspaceMode, workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, bumpActivitySignal, processingDoc, selectedDocsProcessing, selectedDocUuids, setSelectedDocUuids, selectedDocNames, setSelectedDocNames, selectedFolderUuids, setSelectedFolderUuids, selectedFolderNames, setSelectedFolderNames, activeKBs, activeKBUuid, activeKBTitle, activateKB, attachKBs, replaceKBs, detachKB, activeProjectUuid, activeProjectTitle, activeProjectRole, exitProject, setCurrentConversationUuid, focusChatSignal, focusChat, triggerNewChat, reapplyRestoredAttachments } = useWorkspace()
 
   // When scoped to a project, surface its file/index status so the empty state
   // reflects the project (not a generic assistant) and sets honest expectations.
@@ -155,7 +155,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const { toast } = useToast()
   const { openActivityById } = useOpenActivity()
   const shareLink = useShareLink()
-  const { pills: onboardingPills, isFirstSession, loading: onboardingLoading, status: onboardingStatus, refetchStatus } = useOnboarding()
+  const { pills: onboardingPills, isFirstSession, loading: onboardingLoading, status: onboardingStatus } = useOnboarding()
   // Lock the first-session flag once it's set so remounts/refetches can't
   // flip it mid-conversation (markFirstSessionComplete fires early).
   const lockedFirstSession = useRef<boolean | null>(null)
@@ -1111,10 +1111,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               orgName={branding.orgName}
               brandIcon={brandIcon}
               disabled={homeActionsDisabled}
-              onRunDemo={handleRunDemo}
               onAttachFiles={handleAttachFile}
               onFocusComposer={focusChat}
-              onChooseKnowledgeBase={() => setShowAttachKB(true)}
               onSendMessage={(msg) => handleSend(msg)}
               onOpenActivity={openActivityById}
               status={onboardingStatus}
@@ -1132,21 +1130,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt }))
                 focusChat()
               }}
-              onNoticeChanged={refetchStatus}
               onChooseDocuments={() => setWorkspaceMode('files')}
-              onSelectDocument={doc => {
-                setSelectedDocUuids([doc.uuid])
-                setSelectedDocNames({ [doc.uuid]: doc.title })
-                setSelectedFolderUuids([])
-                setSelectedFolderNames({})
-                focusChat()
-              }}
-              onOpenTool={alert => {
-                if (!alert.item_id) return
-                if (alert.item_kind === 'search_set') openExtraction(alert.item_id)
-                else if (alert.item_kind === 'workflow') openWorkflow(alert.item_id)
-                else if (alert.item_kind === 'knowledge_base') activateKB(alert.item_id, alert.item_name)
-              }}
             />
           </div>
         )}

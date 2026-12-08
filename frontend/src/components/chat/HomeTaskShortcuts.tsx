@@ -11,13 +11,11 @@ const TASKS = [
 
 export interface TaskDocument { uuid: string; title: string }
 
-export function HomeTaskShortcuts({ documents, disabled, onPrepare, onChooseDocuments, onHide }: {
+export function HomeTaskShortcuts({ documents, disabled, onPrepare, onChooseDocuments }: {
   documents: TaskDocument[]
   disabled?: boolean
   onPrepare: (prompt: string, document?: TaskDocument) => void
   onChooseDocuments?: () => void
-  /** Hides the starters on this browser; "More ways to work" brings them back. */
-  onHide?: () => void
 }) {
   const descriptionId = useId()
   const [task, setTask] = useState<(typeof TASKS)[number] | null>(null)
@@ -30,7 +28,7 @@ export function HomeTaskShortcuts({ documents, disabled, onPrepare, onChooseDocu
     if (chooseInFiles) onChooseDocuments?.()
   }
   return <section className="home-tasks" aria-label="Start an RA task">
-    <div className="home-section-heading"><h3>Start a task</h3>{onHide && <button type="button" className="home-text-action" onClick={onHide} aria-label="Hide task starters. You can show them again under More ways to work.">Hide</button>}</div>
+    <div className="home-section-heading"><h3>Start a task</h3></div>
     <div className="home-task-buttons">{TASKS.map((item, index) => <button type="button" key={item.title} aria-label={item.title} aria-describedby={`${descriptionId}-${index}`} disabled={disabled} onClick={() => { setDocumentUuid(''); setTask(item) }}>
       <item.icon size={20} aria-hidden="true" />
       <strong>{item.title}</strong>

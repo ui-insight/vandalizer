@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useRef, type ChangeEvent, type ReactNode } from 'react'
 import {
   Award,
   BookOpen,
@@ -10,13 +10,12 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
-import type { ActiveAlertItem, OnboardingStatus, RecentActivityItem } from '../../api/config'
+import type { OnboardingStatus, RecentActivityItem } from '../../api/config'
 import { useCertificationPanelOptional } from '../../contexts/CertificationPanelContext'
 import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
 import { ConceptStrip } from './ConceptTip'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
-import { HomeQualityAlerts } from './HomeQualityAlerts'
 import { HomeTaskShortcuts, type TaskDocument } from './HomeTaskShortcuts'
 import { CertificationRefreshNotice } from '../certification/CertificationRefreshNotice'
 import { HomePinnedProjects } from './HomePinnedProjects'
@@ -340,16 +339,6 @@ function SurfaceCard({
   )
 }
 
-// Per-browser Home preferences. Storage can be unavailable (private mode,
-// blocked site data); Home then simply shows its defaults.
-const HIDE_TASKS_KEY = 'vandalizer:home:hide-task-starters'
-function readFlag(key: string): boolean {
-  try { return localStorage.getItem(key) === '1' } catch { return false }
-}
-function writeFlag(key: string, on: boolean) {
-  try { if (on) localStorage.setItem(key, '1'); else localStorage.removeItem(key) } catch { /* keep the in-page choice */ }
-}
-
 function activityLabel(item: RecentActivityItem): string {
   if (item.pending_review) return 'Awaiting review'
   if (item.type === 'conversation') return 'Conversation'
@@ -420,20 +409,16 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   )
 }
 
-export function ReturningHome({ embedded, orgName, brandIcon, disabled, onRunDemo, onAttachFiles, onFocusComposer, onChooseKnowledgeBase, onSendMessage, onOpenActivity, onOpenTool, onSelectDocument, onChooseDocuments, onNoticeChanged, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: SharedHomeProps & {
+export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttachFiles, onFocusComposer, onSendMessage, onOpenActivity, onChooseDocuments, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
   onOpenActivity: (activityId: string) => void
-  onOpenTool?: (alert: ActiveAlertItem) => void
-  onSelectDocument?: (document: { uuid: string; title: string }) => void
   onChooseDocuments?: () => void
   status: OnboardingStatus | null
   suggestionPills: string[] // Older callers may still provide these; unscoped run prompts are not rendered.
-  onNoticeChanged?: () => void
   workQueue?: ReactNode
   workspaceLabel?: string
   onOpenProjects?: () => void
   onPrepareTask?: (prompt: string, document?: TaskDocument) => void
 }) {
-  const openTour = useWorkspaceTour()
   const activities = [...new Map((status?.recent_activity || []).filter(item => item.type !== 'quality_alert').map(item => [item.id, item])).values()]
   const unfinished = activities.filter(item => item.type !== 'conversation' && (item.pending_review || ['running', 'queued', 'failed'].includes(item.status)))
   const recent = activities.filter(item => !unfinished.includes(item))
@@ -441,8 +426,6 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onRunDem
   // Once there is real work on the page, the composer is the one dominant
   // action; a "Start a conversation" button beside it only repeats it.
   const hasWork = activities.length > 0 || documents.length > 0
-  const [tasksHidden, setTasksHidden] = useState(() => readFlag(HIDE_TASKS_KEY))
-  const toggleTasks = (hidden: boolean) => { writeFlag(HIDE_TASKS_KEY, hidden); setTasksHidden(hidden) }
   const activityRow = (item: RecentActivityItem) => {
     const Icon = item.type === 'conversation' ? MessageSquare : item.type === 'workflow_run' ? Workflow : FileSearch
     const label = item.pending_review ? 'Review submission' : item.type === 'conversation' ? 'Continue chat' : item.status === 'failed' ? 'Inspect failed run' : item.status === 'canceled' ? 'View canceled run' : ['running', 'queued'].includes(item.status) ? 'View progress' : item.status === 'completed' ? 'Open results' : 'View details'
@@ -468,7 +451,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onRunDem
           <UploadPillButton label="Upload a document" disabled={disabled} onAttachFiles={onAttachFiles} />
           {onOpenProjects && <button type="button" className="home-text-action" onClick={onOpenProjects}>Open projects</button>}
         </div>
-        {onPrepareTask && !tasksHidden && <HomeTaskShortcuts documents={documents} disabled={disabled} onPrepare={onPrepareTask} onChooseDocuments={onChooseDocuments} onHide={() => toggleTasks(true)} />}
+        {onPrepareTask && <HomeTaskShortcuts documents={documents} disabled={disabled} onPrepare={onPrepareTask} onChooseDocuments={onChooseDocuments} />}
       </div>
       {onOpenProjects && <HomePinnedProjects disabled={disabled} />}
       {recent.length > 0 && <section className="home-activity" aria-label="Recent work">
@@ -477,25 +460,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onRunDem
       </section>}
       <HomeEvaluationRequests disabled={disabled} />
       {!status && <p className="home-meta" role="status">Workspace activity is unavailable. You can still start a conversation or upload a document.</p>}
-      <HomeQualityAlerts alerts={status?.active_alerts || []} recentActivity={activities} onOpenActivity={onOpenActivity} onOpenTool={onOpenTool} onSendMessage={onSendMessage} onNoticeChanged={onNoticeChanged} disabled={disabled} />
       <div className="home-utilities">
-        {(documents.length > 0 || status?.has_ready_knowledge_base || status?.has_documents) && <details className="home-sources">
-          <summary>Choose from your sources</summary>
-          {documents.length > 0 && <>
-            <p className="home-meta">Select a document to attach to your next question.</p>
-            <ul>{documents.map(doc => <li key={doc.uuid}><FileSearch size={16} aria-hidden="true" /><span>{doc.title}</span><button className="home-text-action" type="button" disabled={disabled || !onSelectDocument} aria-label={`Select document: ${doc.title}`} onClick={() => onSelectDocument?.(doc)}>Select document</button></li>)}</ul>
-            {onChooseDocuments && <button type="button" className="home-text-action" onClick={onChooseDocuments}>Choose other documents</button>}
-          </>}
-          {status?.has_ready_knowledge_base && <div className="home-knowledge-action"><button type="button" className="home-text-action" disabled={disabled} onClick={onChooseKnowledgeBase}>Choose a knowledge base</button><p className="home-meta">Select the sources for a question across documents.</p></div>}
-          {status?.has_documents && documents.length === 0 && onChooseDocuments && <button type="button" className="home-text-action" onClick={onChooseDocuments}>Choose documents to work with</button>}
-        </details>}
-        <details className="home-other-actions"><summary>More ways to work</summary>
-          {onPrepareTask && tasksHidden && <button type="button" className="home-text-action" onClick={() => toggleTasks(false)}>Show task starters</button>}
-          {!status?.has_ready_knowledge_base && <ActionPillButton label="Choose a knowledge base" icon={BookOpen} disabled={disabled} onClick={onChooseKnowledgeBase} />}
-          <ActionPillButton label="Build a workflow" icon={Workflow} disabled={disabled} onClick={() => onSendMessage('Help me turn a recurring task into a workflow.')} />
-          {!status?.has_documents && <ActionPillButton label="Run sample demo" icon={Zap} disabled={disabled} onClick={onRunDemo} />}
-          {openTour && <button className="home-learning-link" type="button" onClick={openTour}>Take a quick tour</button>}
-        </details>
         <CertificationHomeActions disabled={disabled} onSendMessage={onSendMessage} />
       </div>
     </div>
