@@ -43,6 +43,9 @@ async def _page(config: SystemConfig, refreshed: dict | None = None) -> dict:
     page = await mcp_registry.describe(config.model_dump())
     if refreshed is not None:
         page["refresh"] = refreshed
+        if refreshed.get("ok"):
+            # It answered just now; the scheduled checks will say so in their turn.
+            page["index_problem"] = None
     return page
 
 
@@ -118,7 +121,8 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
         await AdminAuditLog(
             user_id=user.user_id, action="update_mcp_servers",
             detail="Changed the MCP servers chat may use: "
-            f"{', '.join(after.get('enabled') or []) or '(none)'} at {after.get('base_url') or '(no address)'}",
+            f"{', '.join(after.get('enabled') or []) or '(none)'} at {after.get('base_url') or '(no address)'}"
+            f"; alert emails {'off' if after.get('alert_email') is False else 'on'}",
             payload={"before": before, "after": after},
         ).insert()
     if not after.get("base_url"):

@@ -1,25 +1,31 @@
 """Tell administrators when a chat reference source breaks, and when it is back.
 
 ``mcp_registry.refresh`` keeps the stored ``McpServer`` records current and
-withholds a broken server from chat, but until now it told nobody: a source
-could be gone for weeks and the only sign was chat saying it had no such
-tool. ``report`` runs after each scheduled refresh and compares what the
-records say with what administrators were last told.
+withholds a broken server from chat, but it tells nobody: a source could be
+gone for weeks and the only sign was chat saying it had no such tool.
+``report`` runs after each scheduled refresh and compares what the records
+say with what administrators were last told.
 
 What counts as broken, for a server an administrator switched on:
 
-* it has failed ``mcp_registry.FAILURES_BEFORE_DOWN`` checks in a row;
+* chat has lost it because it stopped answering (``status == "down"``: two
+  failed checks in a row for one that was answering, one for a server that
+  never has);
 * the MCP address no longer lists it;
-* it now needs each person's own API key, which Vandalizer cannot take.
+* it needs each person's own API key, which Vandalizer cannot take.
 
 And for the whole address: the index could not be read
 ``INDEX_FAILURES_BEFORE_ALERT`` checks in a row.
 
-Each of these is announced once when it starts and once when it ends, not
-on every check: what was announced is stored (``McpServer.alerted_problem``,
-``SystemConfig.mcp_health``) and claimed atomically, so two workers running
-at once, or a retry, send one alert. A manual "Check servers now" only
-updates the records; the next scheduled run announces whatever changed.
+Each is announced once when it starts and once when it ends, not on every
+check. "Ended" means ``RECOVERY_CHECKS`` good checks in a row, so a source
+that flaps is one alert, not one every half hour. What was announced is
+stored (``McpServer.alerted_problem``; the ``mcp_health`` collection for the
+address, kept out of ``SystemConfig`` because that document is saved whole
+from many places) and claimed atomically, so two workers at once send one
+alert. A claim is given back if nobody could be told, so the next check
+tries again. A manual "Check servers now" only updates the records; the
+next scheduled run announces whatever changed.
 
 Administrators get a bell notification, and an email unless that is
 switched off on the MCP servers panel (``mcp_config["alert_email"]``).
@@ -30,6 +36,7 @@ from __future__ import annotations
 
 import html
 import logging
+from typing import Any
 
 from app.models.mcp_server import McpServer
 from app.services import mcp_registry
@@ -37,14 +44,17 @@ from app.services import mcp_registry
 logger = logging.getLogger(__name__)
 
 INDEX_FAILURES_BEFORE_ALERT = 2
-ADMIN_LINK = "/admin?tab=config#cfg-mcp"
+RECOVERY_CHECKS = 3
+# The bell opens the tab (its links carry no fragment); the email goes to the panel.
+BELL_LINK = "/admin?tab=config"
+EMAIL_LINK = "/admin?tab=config#cfg-mcp"
 _ERROR_CHARS = 200
 _COALESCE_KEY = "mcp-health"
 
 _PROBLEMS = {
     "down": "is not answering",
     "unlisted": "is no longer listed at the MCP address",
-    "needs_key": "now needs each person's own API key, which Vandalizer cannot take yet",
+    "needs_key": "needs each person's own API key, which Vandalizer cannot take yet",
 }
 
 
@@ -61,19 +71,22 @@ def emails_on(config_doc: dict | None) -> bool:
     return ((config_doc or {}).get("mcp_config") or {}).get("alert_email") is not False
 
 
-def index_problem(config_doc: dict | None) -> str | None:
+def _state() -> Any:
+    """One document per address: ``{"_id": url, "failures", "alerted", "error", "ok_checks"}``."""
+    return McpServer.get_motor_collection().database["mcp_health"]
+
+
+async def index_problem(url: str) -> str | None:
     """What the admin page says while the address itself is not answering."""
-    health = (config_doc or {}).get("mcp_health") or {}
-    if not health.get("index_alerted"):
+    state = await _state().find_one({"_id": url}) if url else None
+    if not state or not state.get("alerted") or state.get("ok_checks"):
         return None
-    return mcp_registry.one_line(health.get("index_error"), _ERROR_CHARS) or "It did not answer."
+    return mcp_registry.one_line(state.get("error"), _ERROR_CHARS) or "It did not answer."
 
 
 async def reset() -> None:
     """The address changed or was cleared: what was announced about the old one no longer applies."""
-    from app.models.system_config import SystemConfig
-
-    await SystemConfig.get_motor_collection().update_one({}, {"$set": {"mcp_health": {}}})
+    await _state().delete_many({})
 
 
 def _label(server: McpServer) -> str:
@@ -86,61 +99,118 @@ def _server_line(server: McpServer, kind: str) -> str:
     return f"{line} ({error.rstrip('.')})." if kind == "down" and error else f"{line}."
 
 
-async def _index_changes(url: str, result: dict) -> tuple[str | None, bool]:
-    """(the error to announce, or None; whether the address just recovered)."""
+def _index_line(url: str, error: object) -> str:
+    detail = (mcp_registry.one_line(error, _ERROR_CHARS) or "It did not answer").rstrip(".")
+    return f"The MCP address {url} could not be read on the last {INDEX_FAILURES_BEFORE_ALERT} checks ({detail})."
+
+
+class _Claims:
+    """What this run claimed the right to announce, and how to give it back."""
+
+    def __init__(self) -> None:
+        self.index_broken = False
+        self.index_recovered: dict | None = None  # the state document, to restore
+        self.broken: list[tuple[McpServer, str | None, str]] = []  # server, told before, problem now
+        self.recovered: list[tuple[McpServer, str]] = []  # server, what it had been told
+
+    async def release_broken(self, url: str) -> None:
+        if self.index_broken:
+            await _state().update_one({"_id": url}, {"$set": {"alerted": False}})
+        for server, told, now in self.broken:
+            await McpServer.get_motor_collection().update_one(
+                {"_id": server.id, "alerted_problem": now}, {"$set": {"alerted_problem": told}},
+            )
+
+    async def release_recovered(self, url: str) -> None:
+        if self.index_recovered:
+            await _state().replace_one({"_id": url}, self.index_recovered, upsert=True)
+        for server, told in self.recovered:
+            await McpServer.get_motor_collection().update_one(
+                {"_id": server.id, "alerted_problem": None},
+                {"$set": {"alerted_problem": told, "alert_ok_checks": RECOVERY_CHECKS - 1}},
+            )
+
+
+async def _index_changes(url: str, result: dict, claims: _Claims) -> None:
     from pymongo import ReturnDocument
 
-    from app.models.system_config import SystemConfig
-
-    collection = SystemConfig.get_motor_collection()
-    same_address = {"mcp_config.base_url": {"$in": [url, url + "/"]}}
+    state = _state()
     if result.get("ok"):
-        before = await collection.find_one_and_update(
-            {**same_address, "mcp_health.index_failures": {"$gt": 0}},
-            {"$set": {"mcp_health": {"index_failures": 0, "index_alerted": False, "index_error": None}}},
-            return_document=ReturnDocument.BEFORE,
+        after = await state.find_one_and_update(
+            {"_id": url, "alerted": True}, {"$inc": {"ok_checks": 1}, "$set": {"failures": 0}},
+            return_document=ReturnDocument.AFTER,
         )
-        return None, bool(((before or {}).get("mcp_health") or {}).get("index_alerted"))
+        if after is None:
+            await state.update_one({"_id": url}, {"$set": {"failures": 0}})
+        elif after.get("ok_checks", 0) >= RECOVERY_CHECKS:
+            deleted = await state.delete_one({"_id": url, "alerted": True, "ok_checks": {"$gte": RECOVERY_CHECKS}})
+            if deleted.deleted_count:
+                claims.index_recovered = after
+        return
     if result.get("superseded"):
         # The address was changed mid-check: not a failure of either address.
-        return None, False
+        return
     error = mcp_registry.one_line(result.get("error"), _ERROR_CHARS) or "It did not answer."
-    await collection.update_one(
-        same_address, {"$inc": {"mcp_health.index_failures": 1}, "$set": {"mcp_health.index_error": error}},
+    await state.update_one(
+        {"_id": url}, {"$inc": {"failures": 1}, "$set": {"error": error, "ok_checks": 0}}, upsert=True,
     )
-    claimed = await collection.update_one(
-        {**same_address, "mcp_health.index_failures": {"$gte": INDEX_FAILURES_BEFORE_ALERT},
-         "mcp_health.index_alerted": {"$ne": True}},
-        {"$set": {"mcp_health.index_alerted": True}},
+    claimed = await state.update_one(
+        {"_id": url, "failures": {"$gte": INDEX_FAILURES_BEFORE_ALERT}, "alerted": {"$ne": True}},
+        {"$set": {"alerted": True}},
     )
-    return (error, False) if claimed.modified_count else (None, False)
+    claims.index_broken = bool(claimed.modified_count)
 
 
-async def _server_changes(url: str, enabled: frozenset[str]) -> tuple[list[str], list[str]]:
-    """(lines for servers that just broke, labels of servers that just recovered)."""
+async def _server_changes(url: str, enabled: frozenset[str], claims: _Claims) -> None:
+    from pymongo import ReturnDocument
+
     collection = McpServer.get_motor_collection()
-    # A server an administrator switched off is nobody's problem any more.
+    # A server an administrator switched off is nobody's problem any more:
+    # switching it back on later must not announce a "recovery".
     await collection.update_many(
-        {"name": {"$nin": sorted(enabled)}, "alerted_problem": {"$ne": None}}, {"$set": {"alerted_problem": None}},
+        {"name": {"$nin": sorted(enabled)}, "alerted_problem": {"$ne": None}},
+        {"$set": {"alerted_problem": None, "alert_ok_checks": 0}},
     )
-    broken: list[str] = []
-    recovered: list[str] = []
     servers = await McpServer.find({"name": {"$in": sorted(enabled)}, "base_url": url}).to_list()
     for server in sorted(servers, key=lambda s: (s.position, s.name)):
         now, told = problem(server), server.alerted_problem
+        mine = {"_id": server.id, "alerted_problem": told}
         if now == told:
-            continue
-        # Only the run that changes the stored value announces it.
-        claimed = await collection.update_one(
-            {"_id": server.id, "alerted_problem": told}, {"$set": {"alerted_problem": now}},
-        )
-        if not claimed.modified_count:
-            continue
-        if now:
-            broken.append(_server_line(server, now))
+            if told and server.alert_ok_checks:
+                # Broken again before the good run was long enough: start over.
+                await collection.update_one(mine, {"$set": {"alert_ok_checks": 0}})
+        elif now is None:
+            after = await collection.find_one_and_update(
+                mine, {"$inc": {"alert_ok_checks": 1}}, return_document=ReturnDocument.AFTER,
+            )
+            if after and after.get("alert_ok_checks", 0) >= RECOVERY_CHECKS:
+                claimed = await collection.update_one(
+                    {**mine, "alert_ok_checks": {"$gte": RECOVERY_CHECKS}},
+                    {"$set": {"alerted_problem": None, "alert_ok_checks": 0}},
+                )
+                if claimed.modified_count and told:
+                    claims.recovered.append((server, told))
         else:
-            recovered.append(_label(server))
-    return broken, recovered
+            # Only the run that changes the stored value announces it.
+            claimed = await collection.update_one(mine, {"$set": {"alerted_problem": now, "alert_ok_checks": 0}})
+            if claimed.modified_count:
+                claims.broken.append((server, told, now))
+
+
+async def _still_broken(url: str, enabled: frozenset[str]) -> list[str]:
+    """Everything administrators have been told is broken and still is, the address first."""
+    lines: list[str] = []
+    state = await _state().find_one({"_id": url})
+    if state and state.get("alerted") and not state.get("ok_checks"):
+        lines.append(_index_line(url, state.get("error")))
+    servers = await McpServer.find(
+        {"name": {"$in": sorted(enabled)}, "base_url": url, "alerted_problem": {"$ne": None}},
+    ).to_list()
+    for server in sorted(servers, key=lambda s: (s.position, s.name)):
+        kind = problem(server)
+        if kind:
+            lines.append(_server_line(server, kind))
+    return lines
 
 
 def _email(heading: str, lines: list[str], closing: str, frontend_url: str) -> str:
@@ -154,83 +224,128 @@ def _email(heading: str, lines: list[str], closing: str, frontend_url: str) -> s
       <h1>{html.escape(heading)}</h1>
       <ul style="font-size:15px;line-height:1.6;color:#9ca3af;padding-left:20px">{items}</ul>
       <p>{html.escape(closing)}</p>
-      <p style="margin-top:24px"><a class="btn" href="{html.escape(frontend_url.rstrip('/') + ADMIN_LINK)}">Open MCP servers</a></p>
-      <div class="footer">Sent to administrators of this Vandalizer site. Turn these emails off under Admin → Configuration → MCP servers.</div>
+      <p style="margin-top:24px"><a class="btn" href="{html.escape(frontend_url.rstrip('/') + EMAIL_LINK)}">Open MCP servers</a></p>
+      <div class="footer">Vandalizer &middot; Sent to this site's administrators. To stop these emails, clear the checkbox under Admin &rarr; Configuration &rarr; MCP servers.</div>
     </div></div></body></html>"""
 
 
-async def _announce(kind: str, title: str, lines: list[str], closing: str, *, email: bool) -> int:
+async def _announce(kind: str, title: str, lines: list[str], closing: str, *, email: bool) -> None:
+    """Tell every administrator. Raises only if nobody could be looked up."""
     from app.config import Settings
     from app.models.user import User
-    from app.services import notification_service
-    from app.services.email_service import send_email
+    from app.services import email_service, notification_service
 
-    admins = await User.find({"$or": [{"is_admin": True}, {"is_staff": True}]}).to_list()
+    # Administrators: the only people who can open the MCP servers panel.
+    admins = await User.find({"is_admin": True}).to_list()
     body = " ".join(lines + [closing])
     settings = Settings()
     for admin in admins:
         try:
             await notification_service.create_notification(
-                user_id=admin.user_id, kind=kind, title=title, body=body, link=ADMIN_LINK,
-                # A second break before the first is read updates that entry.
+                user_id=admin.user_id, kind=kind, title=title, body=body, link=BELL_LINK,
+                # Until it is read, one entry holds everything that is broken.
                 coalesce_key=_COALESCE_KEY if kind == "mcp_source_broken" else None,
             )
         except Exception:  # noqa: BLE001
             logger.warning("MCP health notification failed for %s", admin.user_id, exc_info=True)
         if email and admin.email:
             try:
-                await send_email(
+                await email_service.send_email(
                     admin.email, title, _email(title, lines, closing, settings.frontend_url),
                     settings=settings, email_type="mcp_health",
                 )
             except Exception:  # noqa: BLE001
                 logger.warning("MCP health email failed for %s", admin.user_id, exc_info=True)
-    return len(admins)
+
+
+async def _settle_bell() -> None:
+    """Nothing is broken any more: the unread "not working" entries are history."""
+    from app.models.notification import Notification
+
+    await Notification.get_motor_collection().update_many(
+        {"coalesce_key": _COALESCE_KEY, "read": False}, {"$set": {"read": True}},
+    )
 
 
 async def report(config_doc: dict | None, result: dict) -> dict:
     """Announce what changed since administrators were last told. Never raises."""
-    summary: dict = {"broken": 0, "recovered": 0}
+    summary = {"broken": 0, "recovered": 0}
     try:
+        from app.models.system_config import SystemConfig
+
         url = mcp_registry.base_url(config_doc)
-        if not url:
+        # The settings as they are now, not as they were when the check began:
+        # a server switched off meanwhile is not announced, nor an old address.
+        current = await SystemConfig.get_motor_collection().find_one({}, {"mcp_config": 1})
+        if not url or mcp_registry.base_url(current) != url:
             return summary
-        index_error, index_recovered = await _index_changes(url, result)
-        broken: list[str] = []
-        recovered: list[str] = []
-        if index_error:
-            broken.append(
-                f"The MCP address {url} could not be read on the last {INDEX_FAILURES_BEFORE_ALERT} checks ({index_error.rstrip('.')})."
-            )
-        if index_recovered:
-            recovered.append("The MCP address")
+        enabled, email = mcp_registry.enabled_names(current), emails_on(current)
+        claims = _Claims()
+        await _index_changes(url, result, claims)
         if result.get("ok"):
             # With the address unreadable the records are stale: say nothing about servers.
-            lines, names = await _server_changes(url, mcp_registry.enabled_names(config_doc))
-            broken += lines
-            recovered += names
-        email = emails_on(config_doc)
-        if broken:
-            title = (
-                "A chat reference source is not working" if len(broken) == 1
-                else f"{len(broken)} chat reference sources are not working"
-            )
-            closing = (
-                "Chat still offers the sources it last read, but calls to them may fail."
-                if index_error else "Chat is not offering it until this is resolved."
-                if len(broken) == 1 else "Chat is not offering them until this is resolved."
-            )
-            await _announce("mcp_source_broken", title, broken, closing, email=email)
-        if recovered:
-            title = (
-                f"{recovered[0]} is working again" if len(recovered) == 1
-                else f"{len(recovered)} chat reference sources are working again"
-            )
-            await _announce(
-                "mcp_source_recovered", title, [f"{name} is answering again." for name in recovered],
-                "Chat is offering it again." if len(recovered) == 1 else "Chat is offering them again.", email=email,
-            )
-        summary = {"broken": len(broken), "recovered": len(recovered)}
+            await _server_changes(url, enabled, claims)
+
+        new = len(claims.broken) + int(claims.index_broken)
+        if new:
+            try:
+                # Everything that is broken, so the one bell entry stays whole.
+                lines = await _still_broken(url, enabled)
+                only_address = claims.index_broken and len(lines) == 1
+                title = (
+                    "The chat reference sources' address is not answering" if only_address
+                    else "A chat reference source is not working" if len(lines) == 1
+                    else f"{len(lines)} chat reference sources are not working"
+                )
+                closing = (
+                    "Chat still offers the sources it last read, but calls to them may fail."
+                    if only_address else "Chat is not offering it until this is resolved."
+                    if len(lines) == 1 else "Chat is not offering these until this is resolved."
+                )
+                await _announce("mcp_source_broken", title, lines, closing, email=email)
+                summary["broken"] = new
+            except Exception:  # noqa: BLE001 - nobody was told: let the next check try again
+                logger.warning("Could not announce broken MCP sources", exc_info=True)
+                await claims.release_broken(url)
+
+        back = [_label(server) for server, _ in claims.recovered]
+        if claims.index_recovered:
+            back.insert(0, "The MCP address")
+        if back:
+            try:
+                remaining = await _still_broken(url, enabled)
+                title = f"{back[0]} is available again" if len(back) == 1 else (
+                    f"{len(back)} chat reference sources are available again"
+                )
+                closing = (
+                    "No other problems are reported." if not remaining
+                    else "Still not working: " + " ".join(remaining)
+                )
+                await _announce(
+                    "mcp_source_recovered", title, [f"{name} is available again." for name in back], closing, email=email,
+                )
+                if not remaining:
+                    await _settle_bell()
+                summary["recovered"] = len(back)
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not announce recovered MCP sources", exc_info=True)
+                await claims.release_recovered(url)
     except Exception:  # noqa: BLE001 - an alert that cannot be sent must not fail the refresh
         logger.warning("Could not report MCP server health", exc_info=True)
     return summary
+
+
+async def scheduled_check() -> dict:
+    """What ``tasks.mcp.refresh_servers`` runs: re-read the servers, then report."""
+    from app.models.system_config import SystemConfig
+
+    config_doc = (await SystemConfig.get_config()).model_dump()
+    if not mcp_registry.base_url(config_doc):
+        return {"ok": True, "servers": 0, "skipped": "no MCP address"}
+    # Writes records only. Which servers are switched on is the
+    # administrator's setting; nothing here changes it.
+    result = await mcp_registry.refresh(config_doc)
+    if not result.get("ok"):
+        logger.warning("Scheduled MCP refresh could not read the index: %s", result.get("error"))
+    result["alerts"] = await report(config_doc, result)
+    return result

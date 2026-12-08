@@ -765,3 +765,24 @@ async def test_an_ipv6_literal_host_keeps_its_brackets(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     await mcp_client.call_tool("https://[2001:db8::7]:8443/ecfr/mcp", "t", {})
     assert seen["host"] == "[2001:db8::7]:8443"
+
+
+def test_the_scheduled_task_runs_the_check_that_reports(monkeypatch):
+    """The beat task is the only thing that tells administrators: it must call the reporting check."""
+    from app import database
+    from app.services import mcp_health
+    from app.tasks import mcp_tasks
+
+    ran = []
+
+    async def init_db(settings, skip_indexes=False):
+        ran.append(("init", skip_indexes))
+
+    async def scheduled_check():
+        ran.append("check")
+        return {"ok": True, "servers": 2, "alerts": {"broken": 1, "recovered": 0}}
+
+    monkeypatch.setattr(database, "init_db", init_db)
+    monkeypatch.setattr(mcp_health, "scheduled_check", scheduled_check)
+    assert mcp_tasks.refresh_mcp_servers_task.run() == {"ok": True, "servers": 2, "alerts": {"broken": 1, "recovered": 0}}
+    assert ran == [("init", True), "check"]

@@ -486,7 +486,7 @@ async def describe(config_doc: dict | None) -> dict:
         # (they get a bell notification either way).
         "alert_email": mcp_health.emails_on(config_doc),
         # Set while the address itself has stopped answering scheduled checks.
-        "index_problem": mcp_health.index_problem(config_doc) if url else None,
+        "index_problem": await mcp_health.index_problem(url),
     }
 
 

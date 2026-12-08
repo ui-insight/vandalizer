@@ -145,9 +145,9 @@ export function McpServersPanel() {
           person’s request to these servers when it uses one. Leave the address empty to disconnect.
         </div>
         {page?.index_problem && !addressChanged && (
-          <div role="alert" style={{ ...hintStyle, color: '#b91c1c' }}>
+          <div role="status" style={{ ...hintStyle, color: '#b91c1c' }}>
             This address has stopped answering scheduled checks ({page.index_problem}). Chat still offers the
-            servers it last read, but calls to them may fail. Administrators have been notified.
+            servers it last read, but calls to them may fail.
           </div>
         )}
         {addressChanged && servers.length > 0 && (
@@ -234,7 +234,7 @@ export function McpServersPanel() {
             <div style={hintStyle}>
               Servers are checked every ten minutes. A server that fails two checks in a row, leaves the address’s
               list or starts needing a personal key is withheld from chat, and administrators get a notification
-              in the bell: once when it breaks and once when it is back, not on every check.
+              in the bell: once when it breaks, and once after it has passed three checks in a row again.
             </div>
           </div>
         )}

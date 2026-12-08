@@ -35,21 +35,10 @@ def refresh_mcp_servers_task(self: Task) -> dict:
     async def _run() -> dict:
         from app.config import Settings
         from app.database import init_db
-        from app.models.system_config import SystemConfig
-        from app.services import mcp_health, mcp_registry
+        from app.services import mcp_health
 
         # Indexes are ensured at app startup; skip the per-collection round-trips.
         await init_db(Settings(), skip_indexes=True)
-        config_doc = (await SystemConfig.get_config()).model_dump()
-        if not mcp_registry.base_url(config_doc):
-            return {"ok": True, "servers": 0, "skipped": "no MCP address"}
-        # Writes records only. Which servers are switched on is the
-        # administrator's setting; nothing here changes it.
-        result = await mcp_registry.refresh(config_doc)
-        if not result.get("ok"):
-            logger.warning("Scheduled MCP refresh could not read the index: %s", result.get("error"))
-        # Tell administrators what broke or recovered since they were last told.
-        result["alerts"] = await mcp_health.report(config_doc, result)
-        return result
+        return await mcp_health.scheduled_check()
 
     return run_task_async(_run())
