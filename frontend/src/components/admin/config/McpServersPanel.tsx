@@ -213,6 +213,12 @@ export function McpServersPanel() {
                           <span style={{ color: '#b91c1c' }}> {server.last_error}</span>
                         )}
                         {server.withheld_tools.length > 0 && <> Not given to chat: {server.withheld_tools.join(', ')}.</>}
+                        {server.unread_tools > 0 && (
+                          <span style={{ color: '#b91c1c' }}>
+                            {' '}It lists {server.unread_tools} more than the {page?.server_tool_limit} read from one
+                            server; chat cannot use those.
+                          </span>
+                        )}
                       </div>
                     </div>
                   </li>

@@ -15,19 +15,19 @@ vi.mock('../../../api/mcp', () => ({
 
 const row = (over: Record<string, unknown>) => ({
   name: 'ecfr', label: 'eCFR', description: 'Federal regulations.', institution: null, enabled: false,
-  listed: true, unavailable_reason: null, needs_capability: null, capability_off: false, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [],
+  listed: true, unavailable_reason: null, needs_capability: null, capability_off: false, tools: [], index_tools: ['ecfr_search', 'ecfr_get_regulation'], withheld_tools: [], unread_tools: 0,
   over_limit: false, status: 'unknown', last_checked_at: null, last_error: null, ...over,
 })
 
 const ADDRESS = 'https://mcp.example.edu/mcp'
 const PAGE = {
-  base_url: ADDRESS, tool_limit: 50,
+  base_url: ADDRESS, tool_limit: 50, server_tool_limit: 40,
   servers: [
     row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00Z' }),
     row({ name: 'grants', label: 'Grants.gov', index_tools: ['grants_gov_search'], enabled: true, status: 'down', last_error: 'The MCP server answered HTTP 502.' }),
     row({ name: 'perdiem', label: 'GSA per diem', index_tools: ['gsa_perdiem_rates'], unavailable_reason: 'Needs each person’s own API key.' }),
     row({ name: 'general', label: 'General', index_tools: ['web_search', 'fetch_document'], status: 'ok', withheld_tools: ['web_search'], needs_capability: 'Read a web page', institution: 'University of Idaho' }),
-    row({ name: 'nih', label: 'NIH RePORTER', enabled: true, status: 'ok', over_limit: true, index_tools: ['nih_project'] }),
+    row({ name: 'nih', label: 'NIH RePORTER', enabled: true, status: 'ok', over_limit: true, unread_tools: 59, index_tools: ['nih_project'] }),
   ],
 }
 
@@ -56,6 +56,9 @@ describe('McpServersPanel', () => {
     expect(details('General')).toHaveTextContent('Only for people who have “Read a web page” on in their Assistant settings.')
     expect(screen.getByText('University of Idaho')).toBeInTheDocument()
     expect(details('NIH RePORTER')).toHaveTextContent('with it, chat would have more than 50 tools')
+    // Tools past the per-server cut are counted, not dropped silently.
+    expect(details('NIH RePORTER')).toHaveTextContent('It lists 59 more than the 40 read from one server; chat cannot use those.')
+    expect(details('eCFR')).not.toHaveTextContent('read from one server')
     // Only what chat really has is counted.
     expect(screen.getByText(/Chat has 2 tools from these servers now, and is given at most 50/)).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Servers chat may use' })).toBeInTheDocument()
@@ -88,7 +91,7 @@ describe('McpServersPanel', () => {
   })
 
   it('shows what is saved when the address was changed elsewhere during a check', async () => {
-    mockRefresh.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, servers: [], refresh: { ok: true, servers: 0 } })
+    mockRefresh.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
     render(<McpServersPanel />)
     fireEvent.click(await screen.findByLabelText('General'))
     fireEvent.click(screen.getByRole('button', { name: 'Check servers now' }))
@@ -197,7 +200,7 @@ describe('McpServersPanel', () => {
   })
 
   it('says when settings were saved but the address could not be read, and when a request fails', async () => {
-    mockUpdate.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, servers: [], refresh: { ok: false, error: 'Could not reach the MCP server: ConnectError' } })
+    mockUpdate.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: false, error: 'Could not reach the MCP server: ConnectError' } })
     render(<McpServersPanel />)
     await screen.findByLabelText('eCFR')
     fireEvent.change(screen.getByLabelText('MCP address'), { target: { value: ' https://other.example.org/mcp ' } })
@@ -212,7 +215,7 @@ describe('McpServersPanel', () => {
   })
 
   it('disconnects without an error when the address is cleared', async () => {
-    mockUpdate.mockResolvedValueOnce({ base_url: '', tool_limit: 50, servers: [], refresh: { ok: true, servers: 0 } })
+    mockUpdate.mockResolvedValueOnce({ base_url: '', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
     render(<McpServersPanel />)
     await screen.findByLabelText('eCFR')
     fireEvent.change(screen.getByLabelText('MCP address'), { target: { value: '' } })

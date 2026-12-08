@@ -24,6 +24,8 @@ export interface McpServerRow {
   over_limit: boolean
   /** Tools chat is not given: ones that can write, or whose name chat already uses. */
   withheld_tools: string[]
+  /** How many more tools the server listed than are read from one server; chat cannot be given those. */
+  unread_tools: number
   status: 'unknown' | 'ok' | 'down'
   last_checked_at: string | null
   last_error: string | null
@@ -33,6 +35,8 @@ export interface McpServersPage {
   base_url: string
   /** The most tools chat is given from all servers together. */
   tool_limit: number
+  /** The most tools read from any one server. */
+  server_tool_limit: number
   /** Whether administrators are emailed when a source breaks or recovers. On when absent. */
   alert_email?: boolean
   /** Set while the address itself has stopped answering scheduled checks. */

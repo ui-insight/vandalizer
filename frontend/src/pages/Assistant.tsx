@@ -39,7 +39,7 @@ function status(c: AssistantCapability): string | null {
 
 /** What the confirmation says before a switch is saved: which feature, which
  *  way, and whose chats it changes. */
-export function changeConfirmation(c: AssistantCapability, next: boolean, everyone: boolean) {
+export function changeConfirmation(c: AssistantCapability, next: boolean, everyone: boolean, sourceNote?: string | null) {
   if (everyone) {
     return {
       title: `${next ? 'Allow' : 'Block'} “${c.label}” for all users?`,
@@ -52,7 +52,9 @@ export function changeConfirmation(c: AssistantCapability, next: boolean, everyo
   }
   const held = !c.allowed
     ? ' An administrator has blocked it for all users, so it stays off until they allow it.'
-    : !c.available ? ' It isn’t set up on this site yet, so it stays off until an administrator sets it up.' : ''
+    : !c.available ? ' It isn’t set up on this site yet, so it stays off until an administrator sets it up.'
+    // A reference source that something else withholds: the server's own reason.
+    : sourceNote ? ` Chat will not have it yet. ${sourceNote}` : ''
   return {
     title: `Turn ${next ? 'on' : 'off'} “${c.label}”?`,
     message: `Are you sure you want to turn this ${next ? 'on' : 'off'}? This changes your own chats only, starting with your next message.${next ? held : ''}`,
@@ -142,7 +144,8 @@ export default function Assistant() {
     confirming.current = true
     let confirmed = false
     try {
-      confirmed = await confirm(changeConfirmation(c, next, everyone))
+      const source = c.id.startsWith(SOURCE) ? page?.sources.find(s => SOURCE + s.name === c.id) : undefined
+      confirmed = await confirm(changeConfirmation(c, next, everyone, source?.note))
     } finally {
       confirming.current = false
     }

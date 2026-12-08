@@ -309,11 +309,10 @@ async def _list_tools(name: str, mcp_path: str, url: str, allowed_hosts: frozens
     async with gate:
         checked = _now()
         try:
-            tools = _stored_tools(
-                await mcp_client.list_tools(mcp_client.server_url(url, mcp_path), allowed_hosts=allowed_hosts)
-            )
+            listed = await mcp_client.list_tools(mcp_client.server_url(url, mcp_path), allowed_hosts=allowed_hosts)
             await collection.update_one(record, {"$set": {
-                "tools": tools, "status": "ok", "last_checked_at": checked, "last_ok_at": checked,
+                "tools": _stored_tools(listed), "tools_unread": max(0, len(listed) - MAX_TOOLS_PER_SERVER),
+                "status": "ok", "last_checked_at": checked, "last_ok_at": checked,
                 "last_error": None, "consecutive_failures": 0,
             }})
         except Exception as e:  # noqa: BLE001 - one server's bad answer must not stop the others
@@ -329,6 +328,27 @@ async def _list_tools(name: str, mcp_path: str, url: str, allowed_hosts: frozens
                 {**record, "$or": [{"status": {"$ne": "ok"}}, {"consecutive_failures": {"$gte": FAILURES_BEFORE_DOWN}}]},
                 {"$set": {"status": "down"}},
             )
+
+
+async def drop_duplicate_records(collection) -> int:
+    """Leave one record per server name, the one checked most recently.
+
+    Runs before the unique index on ``name`` is built: a database that held
+    records from before that index would otherwise fail the build, and with
+    it every process at startup. Returns how many records were removed.
+    """
+    removed = 0
+    repeated = collection.aggregate([
+        {"$group": {"_id": "$name", "count": {"$sum": 1}}}, {"$match": {"count": {"$gt": 1}}},
+    ])
+    async for group in repeated:
+        records = await collection.find(
+            {"name": group["_id"]}, {"_id": 1},
+        ).sort([("last_checked_at", -1), ("_id", -1)]).to_list(None)
+        extra = [record["_id"] for record in records[1:]]
+        if extra:
+            removed += (await collection.delete_many({"_id": {"$in": extra}})).deleted_count
+    return removed
 
 
 async def forget() -> None:
@@ -472,6 +492,9 @@ async def describe(config_doc: dict | None) -> dict:
             "withheld_tools": [
                 tool["name"] for tool in server.tools if isinstance(tool, dict) and tool.get("name") not in usable
             ],
+            # Tools the server listed past the most that are read from one
+            # server; chat cannot be given them.
+            "unread_tools": server.tools_unread,
             # Switched on and answering, but its tools would pass a limit.
             "over_limit": server.name in live_names and bool(usable) and server.name not in given,
             "status": server.status,
@@ -481,7 +504,7 @@ async def describe(config_doc: dict | None) -> dict:
     from app.services import mcp_health
 
     return {
-        "base_url": url, "tool_limit": MAX_TOOLS, "servers": rows,
+        "base_url": url, "tool_limit": MAX_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows,
         # Whether administrators are emailed when a source breaks or recovers
         # (they get a bell notification either way).
         "alert_email": mcp_health.emails_on(config_doc),
