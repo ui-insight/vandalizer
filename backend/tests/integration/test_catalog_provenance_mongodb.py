@@ -83,7 +83,7 @@ async def test_a_skill_is_read_as_a_skill_whichever_kind_the_caller_names(mongo_
 async def test_a_personal_copy_of_a_sample_workflow_names_the_sample_but_is_not_evaluated(mongo_client):
     sample = Workflow(name="Award setup", user_id="system", verified=True)
     await sample.insert()
-    await VerifiedItemMetadata(item_kind="workflow", item_id=str(sample.id), quality_score=90.0, test_case_count=4, last_validated_at=NOW).insert()
+    await VerifiedItemMetadata(item_kind="workflow", item_id=str(sample.id), quality_score=90.0, quality_tier="good", test_case_count=4, last_validated_at=NOW).insert()
     copy = Workflow(name="Award setup (Copy)", user_id="ra1")
     await copy.insert()
     await LibraryItem(item_id=copy.id, kind=LibraryItemKind.WORKFLOW, added_by_user_id="ra1", cloned_from_id=sample.id).insert()
