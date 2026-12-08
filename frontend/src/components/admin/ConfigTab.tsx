@@ -21,6 +21,7 @@ import { AuthPanel } from './config/AuthPanel'
 import { ModelEditor } from './config/ModelEditor'
 import type { ModelEditorHandle } from './config/ModelEditor'
 import { ThemePanel } from './config/ThemePanel'
+import { McpServersPanel } from './config/McpServersPanel'
 import { ConfigDraftProvider, ConfigDraftStatus } from './config/ConfigDraftProvider'
 import { useConfigDraft } from './config/configDrafts'
 import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputStyle, checkStyle, hintStyle } from './config/styles'
@@ -686,11 +687,11 @@ function ConfigEditor() {
 
       <p style={{ fontSize: 13, color: '#4b5563', margin: 0 }}>
         Save Processing Settings applies to OCR, web search, extraction, and quality gates.
-        Models, authentication, branding, contacts, compliance, and retention save in their own sections.
+        Models, authentication, MCP servers, branding, contacts, compliance, and retention save in their own sections.
       </p>
 
       <nav aria-label="Configuration sections" className="config-section-links">
-        {Object.entries({ models: 'Models', playground: 'Prompt playground', auth: 'Authentication', ocr: 'OCR and search', branding: 'Branding', extraction: 'Extraction', quality: 'Quality gates', contacts: 'Support contacts', compliance: 'Compliance', retention: 'Retention' }).map(([id, label]) => <a key={id} href={`#cfg-${id}`}>{label}</a>)}
+        {Object.entries({ models: 'Models', playground: 'Prompt playground', auth: 'Authentication', ocr: 'OCR and search', mcp: 'MCP servers', branding: 'Branding', extraction: 'Extraction', quality: 'Quality gates', contacts: 'Support contacts', compliance: 'Compliance', retention: 'Retention' }).map(([id, label]) => <a key={id} href={`#cfg-${id}`}>{label}</a>)}
       </nav>
       {error && (
         <div role="alert" style={{ padding: '10px 16px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 'var(--ui-radius, 12px)', color: '#991b1b', fontSize: 13 }}>
@@ -1108,6 +1109,8 @@ ${playgroundResult.request.user_prompt}`}
           </div>
         </div>
       </div>
+
+      <McpServersPanel />
 
       <ThemePanel
         initialColor={cfg.highlight_color || '#eab308'}

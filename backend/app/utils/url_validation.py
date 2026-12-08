@@ -140,6 +140,21 @@ async def load_allowed_hosts() -> frozenset[str]:
 def validate_outbound_url(url: str, allowed_hosts: frozenset[str] | None = None) -> str:
     """Validate that *url* is safe for server-side HTTP requests.
 
+    Returns *url*. A caller that must connect to exactly what was checked
+    here uses ``validated_addresses`` instead and connects to one of those.
+    """
+    validated_addresses(url, allowed_hosts)
+    return url
+
+
+def validated_addresses(url: str, allowed_hosts: frozenset[str] | None = None) -> list[str]:
+    """The IP addresses *url*'s host resolves to, once every one has passed the policy.
+
+    The same checks as ``validate_outbound_url`` (which calls this). Connecting
+    to a returned address, rather than resolving the name a second time, closes
+    the gap in which the name could be re-pointed at a blocked address between
+    the check and the request.
+
     Blocks private/loopback/link-local IPs, non-HTTP(S) schemes, and
     cloud metadata endpoints.  Raises ``ValueError`` on rejection.
 
@@ -189,7 +204,7 @@ def validate_outbound_url(url: str, allowed_hosts: frozenset[str] | None = None)
                 "hosts (or an operator via OUTBOUND_URL_ALLOWED_HOSTS)."
             )
 
-    return url
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
 async def safe_get(

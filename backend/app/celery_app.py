@@ -44,6 +44,7 @@ celery.conf.task_routes = {
     "tasks.demo.*": {"queue": "default"},
     "tasks.retention.*": {"queue": "default"},
     "tasks.approvals.*": {"queue": "default"},
+    "tasks.mcp.*": {"queue": "default"},
     "tasks.project.*": {"queue": "documents"},
     "tasks.obligations.*": {"queue": "default"},
 }
@@ -101,6 +102,11 @@ celery.conf.beat_schedule = {
     "retention-cleanup-ancillary": {
         "task": "tasks.retention.cleanup_ancillary",
         "schedule": crontab(hour=5, minute=0),  # daily at 5am
+    },
+    # Keep what chat is offered from MCP servers current (app.services.mcp_registry)
+    "mcp-refresh-servers": {
+        "task": "tasks.mcp.refresh_servers",
+        "schedule": 600.0,  # every 10 minutes
     },
     # Approval timeouts
     "approvals-expire-overdue": {

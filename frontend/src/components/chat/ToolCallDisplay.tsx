@@ -2,7 +2,7 @@ import './tool-calls.css'
 import { BrowserRun } from './BrowserRun'
 import { browserSite } from './BrowserActivity'
 import { groupBrowserSegments, isBrowserTool } from './browserToolGroups'
-import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel } from './toolActivity'
+import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource } from './toolActivity'
 import { qualityPresentation } from '../../lib/qualityLabels'
 import { completedSkillSelection } from '../../lib/skillSelection'
 import { SkillInstructions } from '../assistant/SkillInstructions'
@@ -571,7 +571,8 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
  * values, as readable "Field: value" lines, because they are the answer.
  */
 export function toolResultExportText(toolName: string, content: unknown): string {
-  const label = TOOL_META[toolName]?.label ?? 'Looked up workspace data'
+  const external = externalSource(content)
+  const label = TOOL_META[toolName]?.label ?? (external ? `Looked up ${external}` : 'Looked up workspace data')
   const { text } = summarizeResult(toolName, content, null)
   const lines = [text ? `${label} · ${text}` : label]
   const obj = (content ?? {}) as Record<string, unknown>
@@ -1423,7 +1424,9 @@ export function ToolStatusLine({
 }) {
   const { viewDocument, setHighlightTerms, setWorkspaceMode, setVerificationSession, openWorkflow, openExtraction, openAutomation } = useWorkspace()
   const name = result?.tool_name || call?.tool_name || 'unknown'
-  const meta = getMeta(name)
+  // A tool from an MCP server has no entry of its own: name the source it reached.
+  const external = TOOL_META[name] ? null : externalSource(result?.content)
+  const meta = external ? { ...getMeta(name), label: `${external} · ${getMeta(name).label}` } : getMeta(name)
   const ToolIcon = name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
   const args = call?.args || {}
   const obj = (listErrorEntry(result?.content) ?? result?.content) as Record<string, unknown> | undefined
@@ -1623,7 +1626,8 @@ export function ToolStatusLine({
       )}
 
       {certificationIssue && <CertificationResponseRecovery />}
-      {isError && !certificationIssue && <div className="agent-tool-recovery">
+      {external && !isError && obj?.truncated === true && <div className="agent-tool-recovery"><p>This result was cut off because it was long. Ask for something narrower to see the rest.</p></div>}
+      {isError && !certificationIssue && !external && <div className="agent-tool-recovery">
         {typeof obj?.hint === 'string' && <p>{obj.hint}</p>}
         {typeof obj?.error_detail === 'string' && <p>{obj.error_detail}</p>}
         {onConfirm ? <button type="button" className="chat-action-btn" onClick={() => onConfirm(`Help me recover the failed ${name.replaceAll('_', ' ')} step. Review the existing results and explain the next action. Do not repeat completed changes without my approval.`)}>Review recovery options</button> : <p>Ask the Assistant to review this failed step. Keep completed results when deciding what to retry.</p>}

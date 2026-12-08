@@ -22,6 +22,7 @@ from app.models.workflow import (
     WorkflowVersion,
 )
 from app.models.system_config import SystemConfig
+from app.models.mcp_server import McpServer
 from app.models.user_config import UserModelConfig
 from app.models.chat import ChatMessage, FileAttachment, UrlAttachment, ChatConversation
 from app.models.activity import ActivityEvent
@@ -101,6 +102,7 @@ ALL_MODELS: list[type[Document]] = [
     WorkflowArtifact,
     WorkflowVersion,
     SystemConfig,
+    McpServer,
     UserModelConfig,
     ChatMessage,
     FileAttachment,
@@ -249,6 +251,21 @@ async def _run_pre_index_migrations(db: AsyncIOMotorDatabase) -> None:
     except Exception:
         logger.warning(
             "Pre-index dedup of KB test-query IDs failed; the unique index build "
+            "will fail if duplicates remain",
+            exc_info=True,
+        )
+
+    from app.services.mcp_registry import drop_duplicate_records
+
+    try:
+        removed = await drop_duplicate_records(db[McpServer.Settings.name])
+        if removed:
+            logger.warning(
+                "Removed %d duplicate MCP server record(s) before building the unique index on name", removed,
+            )
+    except Exception:
+        logger.warning(
+            "Pre-index dedup of MCP server records failed; the unique index build "
             "will fail if duplicates remain",
             exc_info=True,
         )
