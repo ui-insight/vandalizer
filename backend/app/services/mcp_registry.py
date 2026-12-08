@@ -532,6 +532,9 @@ async def describe_for_person(user: object, config_doc: dict | None) -> list[dic
             note = f"Needs “{labels[capability]}”, which an administrator has blocked for all users."
         elif capability in capabilities_off:
             note = f"Needs “{labels[capability]}”, which is off in your settings above."
+        elif server.status == "unknown":
+            # Switched on by an administrator but never read yet.
+            note = "Not checked yet, so chat cannot use it. It is checked within ten minutes."
         elif server.status != "ok":
             note = "Not answering right now, so chat cannot use it."
         elif on and server.name not in given:

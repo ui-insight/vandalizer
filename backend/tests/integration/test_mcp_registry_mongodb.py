@@ -595,6 +595,12 @@ async def test_the_assistant_page_says_why_a_source_that_is_on_is_not_in_use(mon
     general = by_name(await assistant.get_capabilities(pat))["general"]
     assert general["note"] == "Needs “Read a web page”, which an administrator has blocked for all users."
 
+    # One an administrator switched on that has not been read yet is not called broken.
+    await McpServer.get_motor_collection().update_one({"name": "ecfr"}, {"$set": {"status": "unknown"}})
+    unread = by_name(await assistant.get_capabilities(pat))["ecfr"]
+    assert (unread["active"], unread["note"]) == (False, "Not checked yet, so chat cannot use it. It is checked within ten minutes.")
+    await McpServer.get_motor_collection().update_one({"name": "ecfr"}, {"$set": {"status": "ok"}})
+
     # A source that stopped answering stays on the page, marked.
     mcp_host["down"] = {"ecfr/mcp"}
     await mcp_registry.refresh(await _config_doc())
