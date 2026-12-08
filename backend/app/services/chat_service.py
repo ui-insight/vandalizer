@@ -3137,6 +3137,13 @@ async def chat_stream(
                                     "tool_call_id": tool_event.part.tool_call_id,
                                     "args": args,
                                 }
+                                # A call to an outside reference source, or one
+                                # that opens it: the card names the source from
+                                # the start, not only once the result is back.
+                                if mcp_toolset is not None:
+                                    card_source = mcp_toolset.card_source(tool_event.part.tool_name, args)
+                                    if card_source:
+                                        call_data["external_source"] = card_source
                                 # The chat page runs browser calls in the extension
                                 # only when marked: a withheld tool or bad arguments
                                 # still stream a call event but never run here.

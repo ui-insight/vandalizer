@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ChatActivity, ToolCallInfo } from '../../types/chat'
 import { isPagePreparation } from '../../lib/chatProgress'
-import { activeToolLabel, getToolMeta, toolTarget } from './toolActivity'
+import { activeToolLabel, getToolMeta, sourceLabel, toolTarget } from './toolActivity'
 import './chat-activity.css'
 
 export function activityLabel(activity: ChatActivity | null | undefined, calls: ToolCallInfo[], names: Record<string, string>, compaction?: string | null): string {
@@ -12,6 +12,10 @@ export function activityLabel(activity: ChatActivity | null | undefined, calls: 
     if (activity.tool_name === 'revise_html_artifact') return 'Revising your page'
     return activity.tool_name ? `Preparing tool · ${getToolMeta(activity.tool_name).label}` : 'Preparing the next tool call'
   }
+  // A tool from an outside reference source is named by the source, not by the server's tool name.
+  const source = activity?.external_source && activity.tool_name ? activity.external_source : null
+  if (activity?.phase === 'tool_running' && source) return sourceLabel(activity.tool_name!, source, 'active')
+  if (activity?.phase === 'reviewing' && source) return `Reviewing results · ${source} (external source)`
   if (activity?.phase === 'tool_running') return activity.tool_name ? getToolMeta(activity.tool_name).label : 'Using tools'
   if (activity?.phase === 'context') return activity.content || 'Preparing your context'
   if (activity?.phase === 'reviewing') return activity.tool_name ? `Reviewing results · ${getToolMeta(activity.tool_name).label}` : 'Reviewing tool results'
