@@ -24,7 +24,10 @@ taken as given. Whatever an administrator enables:
   tool definitions from all servers together;
 * a record is offered only under the address it was read from;
 * a server that does the work of one of chat's own capabilities is withheld
-  from a person for whom that capability is off (``NEEDS_CAPABILITY``).
+  from a person for whom that capability is off (``NEEDS_CAPABILITY``);
+* a person can switch any server off for their own chats on the Assistant
+  page (``User.mcp_servers_off``); nobody can switch on one an administrator
+  has not.
 
 The records are re-read on a schedule (``tasks.mcp.refresh_servers``), so a
 server that stops answering, changes a tool or starts asking for a key is
@@ -95,6 +98,12 @@ def base_url(config_doc: dict | None) -> str:
 
 def enabled_names(config_doc: dict | None) -> frozenset[str]:
     names = ((config_doc or {}).get("mcp_config") or {}).get("enabled")
+    return frozenset(n for n in names if isinstance(n, str)) if isinstance(names, list) else frozenset()
+
+
+def servers_off(user: object) -> frozenset[str]:
+    """Servers this person switched off for their own chats."""
+    names = getattr(user, "mcp_servers_off", None)
     return frozenset(n for n in names if isinstance(n, str)) if isinstance(names, list) else frozenset()
 
 
@@ -273,16 +282,21 @@ def within_limit(servers: list[McpServer], reserved: frozenset[str]) -> list[Giv
     return given
 
 
-async def offered(config_doc: dict | None, capabilities_off: frozenset[str] = frozenset()) -> list[Given]:
+async def offered(
+    config_doc: dict | None, capabilities_off: frozenset[str] = frozenset(),
+    own_servers_off: frozenset[str] = frozenset(),
+) -> list[Given]:
     """What chat may use this turn, in name order.
 
     Servers that are enabled, read from the current address, still in the
-    index, keyless, answering when last checked, not standing in for a
-    capability that is off for this person, and within the limits. Reads
-    only the stored records.
+    index, keyless, answering when last checked, not switched off by this
+    person, not standing in for a capability that is off for them, and
+    within the limits. Reads only the stored records.
     """
     url, names = base_url(config_doc), enabled_names(config_doc)
-    names = frozenset(n for n in names if NEEDS_CAPABILITY.get(n) not in capabilities_off)
+    names = frozenset(
+        n for n in names if n not in own_servers_off and NEEDS_CAPABILITY.get(n) not in capabilities_off
+    )
     if not url or not names:
         return []
     servers = await McpServer.find(
@@ -515,3 +529,66 @@ async def describe(config_doc: dict | None) -> dict:
             "last_error": server.last_error,
         })
     return {"base_url": url, "tool_limit": MAX_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows}
+
+
+async def describe_for_person(user: object, config_doc: dict | None) -> list[dict]:
+    """The Assistant page: the sources an administrator enabled, this
+    person's switch for each, and whether their chat has it right now."""
+    from app.services import assistant_capabilities
+
+    url, enabled = base_url(config_doc), enabled_names(config_doc)
+    if not url or not enabled:
+        return []
+    records = await McpServer.find({"name": {"$in": sorted(enabled)}, "base_url": url, "listed": True}).to_list()
+    records = [r for r in records if unavailable_reason(r) is None]
+    if not records:
+        return []
+    own_off = servers_off(user)
+    admin_off = assistant_capabilities.admin_off(config_doc)
+    capabilities_off = assistant_capabilities.off_for(user, config_doc)
+    labels = {c.id: c.label for c in assistant_capabilities.CAPABILITIES}
+    offer = await offered(config_doc, capabilities_off, own_off)
+    given = {g.server.name for g in offer}
+    taken = {tool["name"] for g in offer for tool in g.tools}
+    reserved = builtin_tool_names()
+    rows = []
+    for server in sorted(records, key=lambda s: (s.position, s.name)):
+        on = server.name not in own_off
+        capability = NEEDS_CAPABILITY.get(server.name, "")
+        # Why chat does not have a source that is switched on, if it doesn't.
+        note = None
+        if capability in admin_off:
+            note = f"Needs “{labels[capability]}”, which an administrator has blocked for all users."
+        elif capability in capabilities_off:
+            note = f"Needs “{labels[capability]}”, which is off in your settings above."
+        elif server.status == "unknown":
+            # Switched on by an administrator but never read yet.
+            note = "Not checked yet, so chat cannot use it. It is checked within ten minutes."
+        elif server.status != "ok":
+            note = "Not answering right now, so chat cannot use it."
+        elif on and server.name not in given:
+            usable = usable_tools(server, reserved)
+            if not usable:
+                note = "It has nothing chat can use right now."
+            elif not within_limit([server], reserved):
+                # Past a limit by itself: nothing this person switches off helps.
+                note = "Too large for chat to use. An administrator needs to look at it."
+            elif all(tool["name"] in taken for tool in usable):
+                note = "Everything it offers is already covered by another source that is on."
+            else:
+                note = (
+                    "Left out: chat has reached its limit of outside tools. "
+                    "Turning off a source you use less may make room."
+                )
+        rows.append({
+            "name": server.name,
+            "label": server.label,
+            "description": server.description,
+            "institution": server.institution,
+            # The person's own choice, kept while something else withholds it.
+            "enabled": on,
+            # What chat actually has right now.
+            "active": server.name in given,
+            "note": note,
+        })
+    return rows

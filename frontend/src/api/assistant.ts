@@ -23,8 +23,24 @@ export interface AssistantCapability {
   active: boolean
 }
 
+/** An outside reference source (an MCP server) an administrator enabled. */
+export interface AssistantSource {
+  name: string
+  label: string
+  description: string
+  institution: string | null
+  /** The person's own choice, kept while something else withholds the source. */
+  enabled: boolean
+  /** What chat actually has right now. */
+  active: boolean
+  /** Why chat does not have it although it is switched on, or null. */
+  note: string | null
+}
+
 export interface AssistantPage {
   capabilities: AssistantCapability[]
+  /** Empty when the site has no outside sources. */
+  sources: AssistantSource[]
   always_on: { id: string; label: string; description: string }[]
   can_set_limits: boolean
 }
@@ -36,6 +52,11 @@ export function getAssistantCapabilities() {
 /** A person's own switch for one capability. */
 export function setAssistantCapability(id: string, on: boolean) {
   return apiFetch<AssistantPage>(`/api/assistant/capabilities/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ on }) })
+}
+
+/** A person's own switch for one outside reference source. */
+export function setAssistantSource(name: string, on: boolean) {
+  return apiFetch<AssistantPage>(`/api/assistant/sources/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ on }) })
 }
 
 /** Admin only: whether one capability is allowed for everyone on this deployment. */

@@ -69,6 +69,10 @@ class User(Document):
     # Chat capabilities this person switched off on the Assistant page
     # (ids from app.services.assistant_capabilities). Empty: everything on.
     assistant_capabilities_off: list[str] = []
+    # Outside reference sources (MCP servers, by name) this person switched
+    # off on the Assistant page. Empty: every source an administrator
+    # enabled is on. A name no longer enabled is ignored.
+    mcp_servers_off: list[str] = []
     # Core Skills: Library Skills this person keeps available in every chat,
     # as ``{"uuid", "version"}``. The version is the Skill's text as the
     # person accepted it: an edit by anyone stops chat using the Skill until

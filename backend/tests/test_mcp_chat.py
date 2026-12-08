@@ -273,10 +273,10 @@ async def test_a_long_result_is_cut_and_says_so(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(monkeypatch):
-    async def none(config, capabilities_off):
+    async def none(config, capabilities_off, own_servers_off):
         return []
 
-    async def broken(config, capabilities_off):
+    async def broken(config, capabilities_off, own_servers_off):
         raise RuntimeError("database not ready")
 
     monkeypatch.setattr(mcp_registry, "offered", none)
@@ -284,12 +284,14 @@ async def test_no_toolset_without_servers_or_when_the_registry_cannot_be_read(mo
     monkeypatch.setattr(mcp_registry, "offered", broken)
     assert await chat_mcp_tools.toolset_for_turn({}) is None
 
-    async def some(config, capabilities_off):
-        assert capabilities_off == frozenset({"web_pages"})
+    async def some(config, capabilities_off, own_servers_off):
+        assert (capabilities_off, own_servers_off) == (frozenset({"web_pages"}), frozenset({"bls"}))
         return _given(_server())
 
     monkeypatch.setattr(mcp_registry, "offered", some)
-    toolset = await chat_mcp_tools.toolset_for_turn({"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}))
+    toolset = await chat_mcp_tools.toolset_for_turn(
+        {"mcp_config": {"base_url": BASE}}, frozenset({"web_pages"}), frozenset({"bls"}),
+    )
     assert toolset is not None and toolset.tool_names == frozenset({"ecfr_search"})
 
 
@@ -339,7 +341,59 @@ async def test_a_chat_turn_offers_the_mcp_tools_and_streams_a_call(chat_harness,
         "source": "eCFR (external source)",
         "result": '{"results": [{"link": "https://www.ecfr.gov/current/title-2/section-200.403"}]}',
     }
-    mcp_registry.offered.assert_awaited_once_with(config, frozenset())
+    mcp_registry.offered.assert_awaited_once_with(config, frozenset(), frozenset())
+
+
+async def _turn(chat, monkeypatch, user, offered, note=None):
+    """One chat turn with MCP configured; what the model was given."""
+    seen: dict = {}
+
+    async def respond(messages, info):
+        seen["tools"] = sorted(tool.name for tool in info.function_tools)
+        seen["instructions"] = info.instructions or ""
+        yield "Done."
+
+    async def fetch_url(url: str) -> str:
+        return url
+
+    monkeypatch.setattr(mcp_registry, "offered", offered)
+    if note is not None:
+        monkeypatch.setattr(chat_mcp_tools, "switched_off_note", note)
+    config = {"mcp_config": {"base_url": BASE, "enabled": ["ecfr", "bls"]}}
+    monkeypatch.setattr(chat.SystemConfig, "get_config", AsyncMock(return_value=SimpleNamespace(model_dump=lambda: config)))
+    agent = Agent(FunctionModel(stream_function=respond), deps_type=object, tools=[fetch_url])
+    monkeypatch.setattr(chat, "create_agentic_chat_agent", lambda *a, **k: agent)
+    chunks = [json.loads(chunk) async for chunk in chat.chat_stream(
+        "Hello.", [], "conversation", "user", user=user, team_access=SimpleNamespace(),
+    )]
+    assert not [c for c in chunks if c["kind"] == "error"], chunks
+    return seen, config
+
+
+async def test_a_chat_turn_honours_the_persons_own_source_switches(chat_harness, monkeypatch):  # noqa: F811
+    from app.services import chat_service as chat
+
+    user = SimpleNamespace(
+        current_team=None, organization_id=None, assistant_capabilities_off=["web_search"], mcp_servers_off=["bls"],
+    )
+    offered = AsyncMock(return_value=_given(_server()))
+    note = AsyncMock(return_value="\n\nSWITCHED-OFF-NOTE")
+    seen, config = await _turn(chat, monkeypatch, user, offered, note)
+    # The person's switches reach both what chat is offered and what it is told.
+    offered.assert_awaited_once_with(config, frozenset({"web_search"}), frozenset({"bls"}))
+    note.assert_awaited_once_with(config, frozenset({"bls"}), frozenset({"web_search"}))
+    assert seen["tools"] == ["ecfr_search", "fetch_url"] and "SWITCHED-OFF-NOTE" in seen["instructions"]
+
+
+async def test_a_certification_chat_is_told_nothing_about_switched_off_sources(chat_harness, monkeypatch):  # noqa: F811
+    from app.services import chat_service as chat
+
+    chat.ChatConversation.find_one.return_value.is_certification = True
+    user = SimpleNamespace(current_team=None, organization_id=None, assistant_capabilities_off=[], mcp_servers_off=["bls"])
+    note = AsyncMock(return_value="\n\nSWITCHED-OFF-NOTE")
+    seen, _ = await _turn(chat, monkeypatch, user, AsyncMock(return_value=_given(_server())), note)
+    note.assert_not_awaited()
+    assert "SWITCHED-OFF-NOTE" not in seen["instructions"]
 
 
 async def test_a_certification_chat_gets_no_mcp_tools(chat_harness, monkeypatch):  # noqa: F811
