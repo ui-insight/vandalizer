@@ -42,6 +42,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from app.models.mcp_server import McpServer
 from app.services import mcp_client
@@ -316,7 +317,7 @@ async def _list_tools(name: str, mcp_path: str, url: str, allowed_hosts: frozens
             )
 
 
-async def drop_duplicate_records(collection) -> int:
+async def drop_duplicate_records(collection: Any) -> int:
     """Leave one record per server name, the one checked most recently.
 
     Runs before the unique index on ``name`` is built: a database that held
