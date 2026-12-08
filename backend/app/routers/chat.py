@@ -1322,6 +1322,8 @@ async def clear_context(
     conversation.context_mode = "truncated"
     conversation.context_cutoff_index = len(conversation.messages)
     conversation.compact_summary = None
+    # A cleared chat starts without the outside sources it had opened.
+    conversation.mcp_sources_open = []
     # The usage anchor measured the pre-clear context; next turn falls back
     # to token counting and re-anchors on real usage after that.
     conversation.last_context_tokens = 0

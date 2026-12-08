@@ -1,6 +1,43 @@
-.chat-activity-line { display:flex; align-items:center; gap:9px; min-height:28px; margin:4px 0 20px; color:#64748b; }
-.chat-activity-dot { width:6px; height:6px; flex-shrink:0; border-radius:50%; background:currentColor; animation:chat-activity-pulse 1.8s ease-in-out infinite; }
-.chat-activity-label { min-width:0; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
-.chat-activity-elapsed { flex-shrink:0; font-size:12px; font-variant-numeric:tabular-nums; }
-@keyframes chat-activity-pulse { 50% { opacity:.35; } }
-@media (prefers-reduced-motion:reduce) { .chat-activity-dot { animation:none; } }
+.chat-activity-line { display:flex; align-items:center; gap:10px; min-height:28px; margin:4px 0 20px; color:#475569; }
+
+/* Three dots that rise in turn: movement the eye catches, where one dot
+   fading in place read as a still page. The brand colour as it is used on
+   light surfaces: the raw highlight is too pale to see there. */
+.chat-activity-dots { display:inline-flex; align-items:center; gap:4px; height:16px; flex-shrink:0; }
+.chat-activity-dots span { width:6px; height:6px; border-radius:50%; background:var(--highlight-on-light, #806600); animation:chat-activity-rise 1.2s ease-in-out infinite; }
+.chat-activity-dots span:nth-child(2) { animation-delay:.16s; }
+.chat-activity-dots span:nth-child(3) { animation-delay:.32s; }
+
+.chat-activity-label { min-width:0; font-size:13px; font-weight:500; line-height:1.5; overflow-wrap:anywhere; }
+.chat-activity-elapsed { flex-shrink:0; color:#64748b; font-size:12px; font-variant-numeric:tabular-nums; }
+.chat-activity-wait { min-width:4ch; }
+
+/* A lighter band crosses the words while the assistant works. Only where
+   text can be painted from its background: elsewhere the words keep their
+   plain colour and never depend on the gradient to be seen. */
+@supports ((-webkit-background-clip:text) or (background-clip:text)) {
+  .chat-activity-label, .chat-activity-shimmer {
+    background:linear-gradient(90deg, #475569 0%, #475569 38%, #a3afc2 50%, #475569 62%, #475569 100%);
+    background-size:220% 100%;
+    -webkit-background-clip:text; background-clip:text;
+    color:transparent; -webkit-text-fill-color:transparent;
+    animation:chat-activity-shimmer 2.4s linear infinite;
+  }
+}
+
+@keyframes chat-activity-rise { 0%, 60%, 100% { transform:translateY(0); opacity:.6; } 30% { transform:translateY(-4px); opacity:1; } }
+@keyframes chat-activity-shimmer { from { background-position:110% 0; } to { background-position:-110% 0; } }
+
+/* Without motion the elapsed count is what shows the work is going on. */
+@media (prefers-reduced-motion:reduce) {
+  .chat-activity-dots span { animation:none; opacity:1; }
+  .chat-activity-label, .chat-activity-shimmer { animation:none; background:none; color:#475569; -webkit-text-fill-color:currentColor; }
+}
+@media (forced-colors:active) {
+  .chat-activity-label, .chat-activity-shimmer { background:none; color:CanvasText; -webkit-text-fill-color:currentColor; }
+  .chat-activity-dots span { background:CanvasText; }
+}
+/* A printer may drop backgrounds, and with them text painted from one. */
+@media print {
+  .chat-activity-label, .chat-activity-shimmer { animation:none; background:none; color:#475569; -webkit-text-fill-color:currentColor; }
+}

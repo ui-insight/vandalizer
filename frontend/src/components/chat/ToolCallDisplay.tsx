@@ -2,7 +2,7 @@ import './tool-calls.css'
 import { BrowserRun } from './BrowserRun'
 import { browserSite } from './BrowserActivity'
 import { groupBrowserSegments, isBrowserTool } from './browserToolGroups'
-import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource } from './toolActivity'
+import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource, sourceName, sourceLabel, OPEN_SOURCE } from './toolActivity'
 import { qualityPresentation } from '../../lib/qualityLabels'
 import { completedSkillSelection } from '../../lib/skillSelection'
 import { SkillInstructions } from '../assistant/SkillInstructions'
@@ -398,6 +398,18 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
     case 'fetch_url': {
       const title = obj.title ? `"${String(obj.title).slice(0, 50)}"` : 'page'
       return { text: [`Read ${title}`, obj.truncated === true ? 'Partly read' : ''].filter(Boolean).join(' - '), qualityHint: '' }
+    }
+
+    case 'open_source': {
+      const tools = Array.isArray(obj.tools) ? obj.tools.length : 0
+      const closed = Array.isArray(obj.closed) ? obj.closed.filter(c => typeof c === 'string') : []
+      return {
+        text: [
+          `${tools} tool${tools !== 1 ? 's' : ''} ready. Nothing was sent to the source by opening it.`,
+          closed.length ? `Closed to make room: ${closed.join(', ')}.` : '',
+        ].filter(Boolean).join(' '),
+        qualityHint: '',
+      }
     }
 
     case 'web_search': {
@@ -1427,14 +1439,22 @@ export function ToolStatusLine({
   const name = result?.tool_name || call?.tool_name || 'unknown'
   // A tool from an MCP server has no entry of its own: name the source it reached.
   const external = TOOL_META[name] ? null : externalSource(result?.content)
-  const meta = external ? { ...getMeta(name), label: `${external} · ${getMeta(name).label}` } : getMeta(name)
-  const ToolIcon = name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
+  // Named by the source from the start of the call: the server sends it with
+  // the call, and a result (or an older saved chat) carries it too.
+  const opened = name === OPEN_SOURCE && result?.content && typeof result.content === 'object' ? (result.content as Record<string, unknown>).opened : null
+  const source = name === OPEN_SOURCE
+    ? (typeof opened === 'string' && opened ? opened : call?.external_source ?? null)
+    : TOOL_META[name] ? null : sourceName(call, result?.content)
+  let meta = getMeta(name)
+  const ToolIcon = source ? (name === OPEN_SOURCE ? BookOpen : Globe) : name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
   const args = call?.args || {}
   const obj = (listErrorEntry(result?.content) ?? result?.content) as Record<string, unknown> | undefined
   const certificationIssue = result ? certificationPayloadIssue(name, result.content) : null
   const canceled = obj?.status === 'canceled' || obj?.status === 'cancelled'
   const isError = Boolean(certificationIssue) || (!canceled && (Boolean(obj?.error) || obj?.status === 'failed' || obj?.status === 'error'))
   const unconfirmed = !isActive && !!call && !result
+  // The title says the source was read only when it was: not for a call that failed, was canceled or never answered.
+  if (source) meta = { ...meta, label: sourceLabel(name, source, isError || canceled || unconfirmed ? 'failed' : 'done') }
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
   const provenance = needsConfirmation ? readProvenance(obj?.provenance) : null
@@ -1498,7 +1518,8 @@ export function ToolStatusLine({
     : null
 
 
-  const sourceTarget = call ? toolTarget(call, names) : ''
+  // A chat saved before the server sent the source with the call still names the tool beside it.
+  const sourceTarget = call ? toolTarget(source && !call.external_source ? { ...call, external_source: source } : call, names) : ''
   const activeHint = isActive && !sourceTarget ? getActiveHint(name, args) : ''
   const { text: summaryText } = certificationIssue ? { text: certificationIssue } : result
     ? summarizeResult(name, result.content, result.quality ?? null)

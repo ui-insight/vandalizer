@@ -31,6 +31,7 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   browser_finish:        { label: 'Finishing browser research', category: 'read' },
   record_value:          { label: 'Recording a figure from the page', category: 'read' },
   web_search:            { label: 'Searching the web',        category: 'read' },
+  open_source:           { label: 'Opening a reference source', category: 'read' },
   run_extraction:        { label: 'Running extraction',       category: 'extract' },
   check_compliance:      { label: 'Checking compliance rules', category: 'workflow' },
   create_knowledge_base: { label: 'Creating knowledge base',  category: 'write' },
@@ -105,20 +106,53 @@ export function externalSource(content: unknown): string | null {
 }
 
 
+/** The tool that opens an outside reference source, so chat gets its tools. */
+export const OPEN_SOURCE = 'open_source'
+
+/**
+ * The outside source a call concerns, by its plain name ("eCFR"): what the
+ * server sent with the call, or else what the result says it came from (a
+ * conversation saved before the server sent it). Null for chat's own tools.
+ */
+export function sourceName(call: ToolCallInfo | null | undefined, content?: unknown): string | null {
+  if (call?.external_source) return call.external_source
+  const marked = externalSource(content)
+  return marked ? marked.slice(0, -EXTERNAL_SOURCE.length) : null
+}
+
+/**
+ * What a card or progress line calls work with an outside source. Looking
+ * something up says the request left Vandalizer; opening a source sends
+ * nothing, so it does not.
+ */
+export function sourceLabel(toolName: string, source: string, state: 'active' | 'done' | 'failed'): string {
+  // The name is the outside host's own, so it is always marked as one: a
+  // source that called itself "your documents" must not read as Vandalizer's.
+  // A call that failed or was cut short is not said to have happened.
+  const verb = toolName === OPEN_SOURCE
+    ? { active: 'Opening', done: 'Opened', failed: 'Open' }[state]
+    : { active: 'Looking up', done: 'Looked up', failed: 'Look up' }[state]
+  return `${verb} ${source}${EXTERNAL_SOURCE}`
+}
+
 /** Only show short, user-facing targets. Never display generated HTML or tool instructions. */
 export function toolTarget(call: ToolCallInfo, names: Record<string, string>): string {
   const args = call.args
+  // Opening a source has no target: its name is already the card's title.
+  if (call.tool_name === OPEN_SOURCE) return ''
   if (call.tool_name.startsWith('browser_') && typeof args.url === 'string') {
     try { return `Read-only · ${new URL(args.url).host}` } catch { return 'Read-only browser' }
   }
   const parts: string[] = []
+  // A tool from an outside source: which of its tools, in plain words, then what was asked.
+  if (call.external_source && !TOOL_META[call.tool_name]) parts.push(getToolMeta(call.tool_name).label)
   for (const key of ['kb_uuid', 'knowledge_base_uuid', 'workflow_id', 'extraction_set_uuid', 'project_uuid', 'folder_uuid', 'document_uuid']) {
     const id = args[key]
     if (typeof id === 'string' && names[id]) parts.push(names[id])
   }
   const ids = args.document_uuids
   if (Array.isArray(ids) && ids.length) parts.push(ids.length === 1 && names[String(ids[0])] ? names[String(ids[0])] : `${ids.length} document${ids.length === 1 ? '' : 's'}`)
-  for (const key of ['title', 'name', 'query', 'search', 'topic']) {
+  for (const key of ['title', 'name', 'query', 'search', 'topic', ...(call.external_source ? ['q', 'keyword', 'keywords', 'term', 'citation'] : [])]) {
     const value = args[key]
     if (typeof value === 'string' && value.trim()) {
       parts.push(value.trim().slice(0, 140))
@@ -141,6 +175,9 @@ export function toolOutcome(result: ToolResultInfo): 'returned' | 'approval' | '
 export function activeToolLabel(call: ToolCallInfo): string {
   if (call.tool_name === 'create_html_artifact' || call.tool_name === 'revise_html_artifact') {
     return call.args.confirmed === true ? (call.tool_name === 'revise_html_artifact' ? 'Saving your new page version' : 'Saving your page') : 'Preparing your page preview'
+  }
+  if (call.external_source && (call.tool_name === OPEN_SOURCE || !TOOL_META[call.tool_name])) {
+    return sourceLabel(call.tool_name, call.external_source, 'active')
   }
   return getToolMeta(call.tool_name).label
 }
