@@ -115,7 +115,6 @@ export interface OnboardingStatus {
   top_workflow_name: string | null
   recent_documents?: { uuid: string; title: string }[]
   recent_activity: RecentActivityItem[]
-  active_alerts: ActiveAlertItem[]
   maturity_stage: MaturityStage
   unprocessed_doc_count: number
   daily_guidance: string | null

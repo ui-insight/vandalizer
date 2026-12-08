@@ -81,13 +81,6 @@ const baseStatus: OnboardingStatus = {
       status: 'completed',
     },
   ],
-  active_alerts: [
-    {
-      message: 'Budget Review quality score dropped below target',
-      severity: 'warning',
-      item_name: 'Budget Review',
-    },
-  ],
   maturity_stage: 'practitioner',
   unprocessed_doc_count: 2,
   daily_guidance: 'Resume your budget review workflow and check the related quality alert.',
@@ -173,8 +166,6 @@ describe('ReturningHome', () => {
     expect(screen.getByRole('heading', { name: 'Your workspace' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Recent work' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Run Budget Review/ })).not.toBeInTheDocument()
-    // Quality alerts in the status are no longer shown on the chat home.
-    expect(screen.queryByText('Budget Review')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Open results: Budget review workflow' }))
     expect(onOpenActivity).toHaveBeenCalledWith('act-workflow-1')
     expect(onSendMessage).not.toHaveBeenCalled()
@@ -185,7 +176,6 @@ describe('ReturningHome', () => {
     const onOpenActivity = vi.fn()
     const status: OnboardingStatus = {
       ...baseStatus,
-      active_alerts: [],
       recent_activity: [{
         id: 'act-conv-1',
         type: 'conversation',
@@ -219,7 +209,7 @@ describe('ReturningHome', () => {
     const status = mode === 'unavailable' ? null : {
       ...baseStatus, has_documents: mode === 'sample', has_only_onboarding_docs: mode === 'sample',
       has_workflows: mode === 'workflows', has_ready_knowledge_base: mode === 'knowledge',
-      has_knowledge_base: mode === 'knowledge', recent_activity: [], active_alerts: [],
+      has_knowledge_base: mode === 'knowledge', recent_activity: [],
       unprocessed_doc_count: 0, suggestion_pills: [], daily_guidance: null,
     }
     render(<ReturningHome orgName="Vandalizer" brandIcon={null}
