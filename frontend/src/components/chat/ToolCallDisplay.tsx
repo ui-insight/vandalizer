@@ -1662,6 +1662,8 @@ export function ToolStatusLine({
       {name === 'create_automation' && !isActive && !isError && (!needsConfirmation || approvalHistory) && <AutomationSettings settings={obj?.automation_settings} />}
       {needsConfirmation && approvalHistory && <section className="agent-approval" aria-label="Earlier action decision">
         <strong>{approvalHistory.label}</strong><p>{approvalHistory.detail}</p>
+        {/* Still theirs to change once the report is filed: the name can be taken back here. */}
+        {name === 'submit_catalog_evaluation' && typeof obj?.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}
         {name === 'propose_obligations' && !!obj?.obligation_review && typeof obj.obligation_review === 'object' && <ObligationReview review={obj.obligation_review as Record<string, unknown>} />}
       </section>}
       {needsConfirmation && !approvalHistory && upNext && (
@@ -1692,7 +1694,7 @@ export function ToolStatusLine({
             // evaluator had corrected (live QA).
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
             ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
-              {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} initial={obj.credit_opt_in === true} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
+              {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
             : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

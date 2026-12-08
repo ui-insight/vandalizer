@@ -203,7 +203,8 @@ def evaluation_block(context: dict, message: str = "") -> str:
             f"\"{d.get('title')}\" (uuid {d.get('uuid')}{', synthetic' if d.get('synthetic') else ''})"
             for d in docs
         ) + ".")
-    if context.get("document_mode") == "upload" and not docs:
+    # A debrief with no documents is not waiting for an upload: the item was already used.
+    if context.get("document_mode") == "upload" and not docs and not context.get("self_started"):
         lines.append("- No document yet: the evaluator was asked to upload their own.")
     if context.get("inviter_name"):
         lines.append(f"- Asked by: {context['inviter_name']}.")

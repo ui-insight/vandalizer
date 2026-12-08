@@ -66,6 +66,8 @@ export interface CatalogEvaluation {
   /** They chose to be named on the item, and how. */
   credit_opt_in?: boolean
   credit_label?: string
+  /** An admin or examiner took their name off the item. */
+  credit_removed?: boolean
   /** Messages the catalog team sent the evaluator about this report. */
   replies: { text: string; by_name: string; sent_at: string; emailed: boolean }[]
   report: EvaluationReport
@@ -204,9 +206,22 @@ export function openSampleDebrief(body: {
   return apiFetch<OpenedEvaluation>('/api/catalog-evaluations/debrief', { method: 'POST', body: JSON.stringify(body), timeoutMs: 120_000 })
 }
 
+/** The evaluator's choice to be named: whether it is on, how they would appear, and whether the catalog team removed it. */
+export interface EvaluationCredit { credit_opt_in: boolean; credit_label: string; credit_as: string; credit_removed: boolean }
+
+/** The choice as it stands now. A card keeps the answer it was made with; this is the saved one. */
+export function getEvaluationCredit(evaluationUuid: string) {
+  return apiFetch<EvaluationCredit>(`/api/catalog-evaluations/mine/${encodeURIComponent(evaluationUuid)}/credit`)
+}
+
+/** An admin or examiner takes an evaluator's name off the item. */
+export function removeEvaluationCredit(evaluationUuid: string) {
+  return apiFetch<CatalogEvaluation>(`/api/catalog-evaluations/evaluations/${encodeURIComponent(evaluationUuid)}/credit`, { method: 'DELETE' })
+}
+
 /** The evaluator's own choice to be named on the item they reported on. */
 export function setEvaluationCredit(evaluationUuid: string, showName: boolean) {
-  return apiFetch<{ credit_opt_in: boolean; credit_label: string }>(
+  return apiFetch<EvaluationCredit>(
     `/api/catalog-evaluations/mine/${encodeURIComponent(evaluationUuid)}/credit`,
     { method: 'PUT', body: JSON.stringify({ show_name: showName }) },
   )

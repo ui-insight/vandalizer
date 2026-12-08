@@ -210,7 +210,7 @@ async def _metadata(kind: str, obj: Any) -> Optional[VerifiedItemMetadata]:
     return with_measured_quality(by_key.get(str(obj.id)), by_key.get(uuid) if uuid else None)
 
 
-async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int, list[str]]:
+async def _evaluations(kind: str, ref: str, owner: Optional[str] = None) -> tuple[dict[str, int], int, list[str]]:
     """Verdict counts, changes asked for, and the people who chose to be
     named (latest first), over submitted evaluations of this item.
 
@@ -224,6 +224,10 @@ async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int, list[s
         {"invite_uuid": {"$in": [i.uuid for i in invites]}, "status": "submitted"}
     ).sort("submitted_at").to_list()
     latest = {evaluation.user_id: evaluation for evaluation in submitted}
+    # "Tried by others" means others: the item's own author can debrief it
+    # like anyone, and their report is not one of them.
+    if owner:
+        latest.pop(owner, None)
     verdicts: dict[str, int] = {}
     changes = 0
     for evaluation in latest.values():
@@ -277,7 +281,7 @@ async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
             return None
         if kind in ("search_set", "skill"):
             kind = "skill" if getattr(obj, "set_type", None) == "prompt" else "search_set"
-        verdicts, changes, named = await _evaluations(kind, ref)
+        verdicts, changes, named = await _evaluations(kind, ref, getattr(obj, "user_id", None))
         return describe(
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),

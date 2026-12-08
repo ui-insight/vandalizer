@@ -197,6 +197,8 @@ class CatalogEvaluation(Document):
     # they tick it; the name and office are as they were when they chose.
     credit_opt_in: bool = False
     credit_label: str = Field(default="", max_length=300)
+    # An admin or examiner took their name off the item; they cannot put it back.
+    credit_removed: bool = False
     started_at: datetime.datetime = Field(default_factory=_now)
     updated_at: datetime.datetime = Field(default_factory=_now)
     submitted_at: Optional[datetime.datetime] = None

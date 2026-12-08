@@ -275,6 +275,10 @@ async def revoke_invite(invite_uuid: str, user: User) -> CatalogEvaluationInvite
     invite = await CatalogEvaluationInvite.find_one({"uuid": invite_uuid})
     if invite is None:
         raise HTTPException(status_code=404, detail="Invite not found.")
+    if invite.audience == "debrief":
+        # One standing record per item, found by its item for good: turning
+        # it off would stop everyone's debrief of the item, with no way back.
+        raise HTTPException(status_code=409, detail="An item's debriefs can't be turned off.")
     if invite.revoked_at is None:
         invite.revoked_at = _now()
         await invite.save()
@@ -377,15 +381,16 @@ async def _open_invite(
     if not access_control._org_scope_allows(organization_ids, await organization_service.get_user_org_ancestry(user)):
         raise HTTPException(
             status_code=403,
-            detail=f'"{invite.item_name}" is only available to certain organizations, and your account isn\'t in one. '
-                   "Ask the person who invited you.",
+            detail=f'"{invite.item_name}" is only available to certain organizations, and your account isn\'t in one.'
+                   + ("" if debrief else " Ask the person who invited you."),
         )
     problem = await item_problem(invite.item_kind, invite.item_ref)
     if problem:
         raise HTTPException(
             status_code=409,
             detail=f'"{invite.item_name}" isn\'t working right now, so there\'s nothing to evaluate yet. '
-                   "Let the person who invited you know; this link will work once it's fixed.",
+                   + ("Try again once it's fixed." if debrief
+                      else "Let the person who invited you know; this link will work once it's fixed."),
         )
     sources = []
     for doc_uuid in invite.document_uuids:
@@ -490,16 +495,30 @@ async def sample_item(item_kind: str, item_ref: str, user: User) -> dict[str, An
     if obj is None or not getattr(obj, "verified", False):
         raise HTTPException(status_code=404, detail="Only items in the sample library can be debriefed.")
     library_kind = {"skill": "search_set"}.get(item_kind, item_kind)
-    return await resolve_catalog_item(library_kind, str(obj.id), user)
+    item = await resolve_catalog_item(library_kind, str(obj.id), user)
+    # An item limited to certain organizations is not named to someone
+    # outside them, and no debrief record is made for it on their say-so.
+    from app.services import organization_service
+
+    if not access_control._org_scope_allows(item["organization_ids"], await organization_service.get_user_org_ancestry(user)):
+        raise HTTPException(status_code=404, detail="Only items in the sample library can be debriefed.")
+    return item
 
 
 async def debrief_status(user: User, item_kind: str, item_ref: str) -> Optional[str]:
-    """This person's debrief of the item: None, "in_progress" or "submitted"."""
-    invite = await CatalogEvaluationInvite.find_one({"token": _debrief_token(item_kind, item_ref)})
-    if invite is None:
+    """Where this person stands with the item: None, "in_progress" (a debrief
+    under way) or "submitted" (they reported on it, by a debrief, an invite
+    or a Home request)."""
+    invites = await CatalogEvaluationInvite.find({"item_kind": item_kind, "item_ref": item_ref}).to_list()
+    if not invites:
         return None
-    evaluation = await CatalogEvaluation.find_one({"invite_uuid": invite.uuid, "user_id": user.user_id})
-    return evaluation.status if evaluation else None
+    mine = await CatalogEvaluation.find(
+        {"invite_uuid": {"$in": [i.uuid for i in invites]}, "user_id": user.user_id}
+    ).to_list()
+    if any(e.status == "submitted" for e in mine):
+        return "submitted"
+    debriefs = {i.uuid for i in invites if i.audience == "debrief"}
+    return next((e.status for e in mine if e.invite_uuid in debriefs), None)
 
 
 async def open_debrief(
@@ -535,30 +554,84 @@ async def open_debrief(
     )
 
 
+_CREDIT_PART_MAX = 60
+_CREDIT_PUNCTUATION = " .,'-&()"
+
+
+def _credit_part(text: Optional[str]) -> str:
+    """A name or office as it may be shown on an item to everyone, and read
+    by chat: letters, digits and a little punctuation, on one line, short.
+    An account's name is free text its owner types."""
+    import unicodedata
+
+    kept = "".join(
+        ch if ch.isalnum() or ch in _CREDIT_PUNCTUATION else " "
+        for ch in unicodedata.normalize("NFKC", text or "")
+    )
+    return " ".join(kept.split())[:_CREDIT_PART_MAX].strip()
+
+
 async def credit_label_for(user: User) -> str:
     """How the person would be named on an item: their name, and their office when it is on record."""
     from app.models.organization import Organization
 
-    name = (user.name or "").strip()
+    name = _credit_part(user.name)
     if not name:
         return ""
     organization = await Organization.find_one({"uuid": user.organization_id}) if getattr(user, "organization_id", None) else None
-    office = (organization.name or "").strip() if organization else ""
-    return f"{name}, {office}"[:300] if office else name[:300]
+    office = _credit_part(organization.name) if organization else ""
+    return f"{name}, {office}" if office else name
+
+
+async def _own_evaluation(evaluation_uuid: str, user: User) -> CatalogEvaluation:
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid, "user_id": user.user_id})
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found.")
+    return evaluation
+
+
+async def get_credit(evaluation_uuid: str, user: User) -> dict[str, Any]:
+    """The evaluator's choice as it stands now, for the card that shows it:
+    a card keeps the answer it was made with, and the choice can change after."""
+    evaluation = await _own_evaluation(evaluation_uuid, user)
+    return {
+        "credit_opt_in": evaluation.credit_opt_in, "credit_label": evaluation.credit_label,
+        "credit_as": await credit_label_for(user), "credit_removed": evaluation.credit_removed,
+    }
 
 
 async def set_credit(evaluation_uuid: str, user: User, show_name: bool) -> dict[str, Any]:
     """The evaluator's own choice to be named on the item. Theirs alone, before or after submitting."""
-    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid, "user_id": user.user_id})
-    if evaluation is None:
-        raise HTTPException(status_code=404, detail="Evaluation not found.")
+    evaluation = await _own_evaluation(evaluation_uuid, user)
+    if show_name and evaluation.credit_removed:
+        raise HTTPException(status_code=403, detail="The catalog team took your name off this item.")
     label = await credit_label_for(user) if show_name else ""
     if show_name and not label:
         raise HTTPException(status_code=422, detail="Add your name to your account first, so there is a name to show.")
-    evaluation.credit_opt_in = bool(show_name)
-    evaluation.credit_label = label
-    await evaluation.save()
-    return {"credit_opt_in": evaluation.credit_opt_in, "credit_label": evaluation.credit_label}
+    # These two fields alone: a save of the whole record here could undo a
+    # submission made a moment ago, and one made elsewhere could undo this.
+    await evaluation.set({"credit_opt_in": bool(show_name), "credit_label": label})
+    return {
+        "credit_opt_in": bool(show_name), "credit_label": label,
+        "credit_as": await credit_label_for(user), "credit_removed": evaluation.credit_removed,
+    }
+
+
+async def remove_credit(evaluation_uuid: str, user: User) -> dict[str, Any]:
+    """An admin or examiner takes a name off an item. The person cannot put it back."""
+    require_manager(user)
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid})
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found.")
+    await evaluation.set({"credit_opt_in": False, "credit_label": "", "credit_removed": True})
+    return serialize_evaluation(evaluation)
+
+
+async def forget_credit(user_id: str) -> None:
+    """Take a person's name off every item, when their account is deleted."""
+    await CatalogEvaluation.find({"user_id": user_id}).update_many(
+        {"$set": {"credit_opt_in": False, "credit_label": ""}}
+    )
 
 
 async def _current_organization_ids(invite: CatalogEvaluationInvite) -> list[str]:
@@ -637,6 +710,10 @@ async def _opened(
     evaluation: CatalogEvaluation, invite: CatalogEvaluationInvite, *, created: bool, copies: list[str],
 ) -> dict[str, Any]:
     conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
+    if invite.audience == "debrief":
+        # A debrief has no copies: the person's own documents are what the
+        # chat is about, and the page that starts it attaches what is listed here.
+        copies = [*copies, *evaluation.uploaded_document_uuids]
     docs = await SmartDocument.find({"uuid": {"$in": copies}}).to_list() if copies else []
     titles = {d.uuid: d.title for d in docs}
     return {
@@ -869,6 +946,7 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "transcript_notice": evaluation.transcript_notice,
         "credit_opt_in": evaluation.credit_opt_in,
         "credit_label": evaluation.credit_label,
+        "credit_removed": evaluation.credit_removed,
         "replies": [r.model_dump(mode="json", exclude={"by_user_id"}) for r in evaluation.replies],
         "report": evaluation.report.model_dump(),
     }
@@ -939,8 +1017,9 @@ async def reply_to_evaluator(evaluation_uuid: str, user: User, text: str, settin
                                              email_type="catalog_evaluation_reply")
         except Exception:
             logger.exception("Could not email evaluator for %s", evaluation.uuid)
-    evaluation.replies = [*evaluation.replies, reply]
-    await evaluation.save()
+    # The replies alone: the evaluator may have changed their choice to be
+    # named while the notification and email above were being sent.
+    await evaluation.set({"replies": [*evaluation.replies, reply]})
     return serialize_evaluation(evaluation)
 
 

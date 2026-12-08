@@ -188,6 +188,18 @@ class CreditRequest(BaseModel):
     show_name: bool
 
 
+@router.get("/mine/{evaluation_uuid}/credit", response_model=None)
+async def get_credit(evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """The evaluator's choice to be named, as it stands now."""
+    return await svc.get_credit(evaluation_uuid, user)
+
+
+@router.delete("/evaluations/{evaluation_uuid}/credit", response_model=None)
+async def remove_credit(evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """An admin or examiner takes an evaluator's name off the item."""
+    return await svc.remove_credit(evaluation_uuid, user)
+
+
 @router.put("/mine/{evaluation_uuid}/credit", response_model=None)
 async def set_credit(evaluation_uuid: str, body: CreditRequest, user: User = Depends(get_current_user)) -> dict:
     """The evaluator's own choice to be named on the item they reported on."""

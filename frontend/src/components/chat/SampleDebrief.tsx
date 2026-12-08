@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { MessagesSquare } from 'lucide-react'
-import { openSampleDebrief, setEvaluationCredit, type EvaluationItemKind } from '../../api/catalogEvaluations'
+import { getEvaluationCredit, openSampleDebrief, setEvaluationCredit, type EvaluationItemKind } from '../../api/catalogEvaluations'
 import { parkEvaluationKickoff } from '../../lib/evaluationKickoff'
 
 const KINDS: EvaluationItemKind[] = ['workflow', 'search_set', 'skill', 'knowledge_base']
@@ -41,6 +41,10 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
   const navigate = useNavigate()
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Chat's summary of this conversation goes to the catalog team only if the
+  // person, having read it, leaves it in.
+  const [withSummary, setWithSummary] = useState(true)
+  const summary = offer.resume ? '' : offer.what_it_produced
 
   const start = async () => {
     if (opening) return
@@ -49,7 +53,7 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
     try {
       const opened = await openSampleDebrief({
         item_kind: offer.item_kind, item_ref: offer.item_ref,
-        document_uuids: offer.document_uuids, what_it_produced: offer.what_it_produced,
+        document_uuids: offer.document_uuids, what_it_produced: withSummary ? summary : '',
       })
       if (!opened.started) parkEvaluationKickoff(opened.conversation_uuid, opened.documents)
       navigate({
@@ -75,8 +79,19 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
           of short questions, and you can stop and come back.
         </p>
         <p className="debrief-offer-notice">
-          It opens as a separate conversation that the catalog team can read. This conversation stays private.
+          It opens as a separate conversation that the catalog team can read.
+          {summary ? ' This conversation stays private, apart from the summary below if you leave it in.' : ' This conversation stays private.'}
         </p>
+        {summary && (
+          <div className="debrief-offer-summary">
+            <label>
+              <input type="checkbox" checked={withSummary} disabled={opening} onChange={event => setWithSummary(event.target.checked)} />
+              <span>Send the catalog team chat’s summary of what it produced here</span>
+            </label>
+            <blockquote aria-label="The summary that would be sent">{summary}</blockquote>
+            <small>The catalog team can read it as soon as the debrief opens, before you submit anything.</small>
+          </div>
+        )}
         {error && <p role="alert">{error}</p>}
       </div>
       <button type="button" onClick={start} disabled={opening}>
@@ -87,41 +102,62 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
 }
 
 /**
- * On the Submit feedback card: the evaluator's choice to be named on the
- * item. Saved by the box itself, straight away, so it is theirs and not
- * something chat can set; it can be changed after submitting too.
+ * The evaluator's choice to be named on the item. Saved by the box itself,
+ * straight away, so it is theirs and not something chat can set. Shown on
+ * the Submit feedback card before and after it is decided, so the name can
+ * be taken back. The card keeps the answer it was made with, so the box
+ * shows the saved choice, read when it appears, and nothing until then.
  */
-export function CreditChoice({ evaluationUuid, initial, creditAs }: { evaluationUuid: string; initial: boolean; creditAs: string }) {
-  const [checked, setChecked] = useState(initial)
+export function CreditChoice({ evaluationUuid, creditAs }: { evaluationUuid: string; creditAs: string }) {
+  const [state, setState] = useState<{ checked: boolean; as: string; removed: boolean } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const saved = await getEvaluationCredit(evaluationUuid)
+      setState({ checked: saved.credit_opt_in, as: saved.credit_opt_in ? saved.credit_label : saved.credit_as, removed: saved.credit_removed })
+    } catch {
+      setError('Your current choice couldn’t be read.')
+    }
+  }, [evaluationUuid])
+  useEffect(() => { void load() }, [load])
+
   const change = async (next: boolean) => {
-    if (saving) return
+    if (saving || !state) return
     setSaving(true)
     setError(null)
-    setChecked(next)
     try {
       const saved = await setEvaluationCredit(evaluationUuid, next)
-      setChecked(saved.credit_opt_in)
+      setState({ checked: saved.credit_opt_in, as: saved.credit_opt_in ? saved.credit_label : saved.credit_as, removed: saved.credit_removed })
     } catch (reason) {
-      setChecked(!next)
       setError(reason instanceof Error ? reason.message : 'That choice wasn’t saved. Try again.')
     } finally {
       setSaving(false)
     }
   }
 
+  if (state?.removed) {
+    return <div className="credit-choice"><p>The catalog team took your name off this item. You are counted, not named.</p></div>
+  }
+  const shownAs = state?.as || creditAs
   return (
     <div className="credit-choice">
-      <label>
-        <input type="checkbox" checked={checked} disabled={saving} onChange={event => { void change(event.target.checked) }} />
-        <span>
-          Show my name on this item{creditAs ? <> as “{creditAs}”</> : null}
-          <small>People deciding whether to use it will see you helped improve it. Left unticked, you are counted but not named.</small>
-        </span>
-      </label>
-      {error && <p role="alert">{error}</p>}
+      {state ? (
+        <label>
+          <input type="checkbox" checked={state.checked} disabled={saving} onChange={event => { void change(event.target.checked) }} />
+          <span>
+            Show my name on this item{shownAs ? <> as “{shownAs}”</> : null}
+            <small>
+              {state.checked
+                ? 'People deciding whether to use it see you helped improve it. Untick to take your name off; it comes off at once.'
+                : 'People deciding whether to use it will see you helped improve it. Left unticked, you are counted but not named.'}
+            </small>
+          </span>
+        </label>
+      ) : !error && <p aria-live="polite">Checking whether your name is shown on this item…</p>}
+      {error && <p role="alert">{error} {!state && <button type="button" onClick={() => { void load() }}>Try again</button>}</p>}
     </div>
   )
 }

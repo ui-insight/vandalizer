@@ -8,7 +8,7 @@ import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
 import { queryClient } from '../../lib/queryClient'
 import {
-  HOME_EVALUATION_REQUESTS_KEY, createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  HOME_EVALUATION_REQUESTS_KEY, createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, removeEvaluationCredit, replyToEvaluator, resendEvaluationInvite,
   revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
@@ -217,6 +217,35 @@ function EvaluationReplies({ evaluation, onChanged }: { evaluation: CatalogEvalu
   )
 }
 
+/** The name an evaluator chose to show on the item, and the catalog team's way to take it off. */
+function EvaluationCreditLine({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
+  const [removed, setRemoved] = useState(evaluation.credit_removed === true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (removed) return <p className="text-xs text-gray-600">Their name was taken off this item by the catalog team.</p>
+  if (!evaluation.credit_opt_in || !evaluation.credit_label) return null
+  const remove = async () => {
+    setBusy(true); setError(null)
+    try {
+      await removeEvaluationCredit(evaluation.uuid)
+      setRemoved(true); onChanged?.()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'That name wasn’t removed. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <p className="text-xs text-gray-600">
+      They chose to be named on this item as “{evaluation.credit_label}”. Everyone about to use the item sees it.{' '}
+      <button type="button" disabled={busy} onClick={() => { void remove() }} className="font-medium text-red-700 underline disabled:opacity-60">
+        {busy ? 'Removing…' : 'Remove name'}
+      </button>
+      {error && <span role="alert" className="ml-1 text-red-700">{error}</span>}
+    </p>
+  )
+}
+
 export function EvaluationReportView({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
   return (
     <div className="space-y-3">
@@ -233,9 +262,7 @@ export function EvaluationReportView({ evaluation, onChanged }: { evaluation: Ca
         </div>
       )}
       <EvaluationReportBody report={evaluation.report} />
-      {evaluation.credit_opt_in && evaluation.credit_label && (
-        <p className="text-xs text-gray-600">They chose to be named on this item as “{evaluation.credit_label}”.</p>
-      )}
+      <EvaluationCreditLine evaluation={evaluation} onChanged={onChanged} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
         <p className="text-xs text-gray-500">Not submitted yet. Next step: {evaluation.progress_note}</p>
       )}

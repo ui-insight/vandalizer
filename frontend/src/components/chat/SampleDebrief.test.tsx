@@ -6,6 +6,7 @@ import { takeEvaluationKickoff } from '../../lib/evaluationKickoff'
 const navigate = vi.fn()
 const openSampleDebrief = vi.fn()
 const setEvaluationCredit = vi.fn()
+const getEvaluationCredit = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({}) }))
@@ -14,9 +15,10 @@ vi.mock('../../api/catalogEvaluations', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/catalogEvaluations')>(),
   openSampleDebrief: (...args: unknown[]) => openSampleDebrief(...args),
   setEvaluationCredit: (...args: unknown[]) => setEvaluationCredit(...args),
+  getEvaluationCredit: (...args: unknown[]) => getEvaluationCredit(...args),
 }))
 
-beforeEach(() => { navigate.mockReset(); openSampleDebrief.mockReset(); setEvaluationCredit.mockReset(); sessionStorage.clear() })
+beforeEach(() => { navigate.mockReset(); openSampleDebrief.mockReset(); setEvaluationCredit.mockReset(); getEvaluationCredit.mockReset(); sessionStorage.clear() })
 
 function offer(overrides: Record<string, unknown> = {}) {
   return render(<ToolStatusLine
@@ -35,7 +37,10 @@ it('says who can read the debrief before the button, and opens it as its own con
   openSampleDebrief.mockResolvedValue({ conversation_uuid: 'c-debrief', started: false, documents: [{ uuid: 'd1', title: 'Award.pdf' }] })
   offer()
   expect(screen.getByText(/separate conversation that the catalog team can read/)).toBeInTheDocument()
-  expect(screen.getByText(/This conversation stays private/)).toBeInTheDocument()
+  expect(screen.getByText(/This conversation stays private, apart from the summary below if you leave it in/)).toBeInTheDocument()
+  // What chat wrote about this conversation is shown before it can go anywhere.
+  expect(screen.getByLabelText('The summary that would be sent')).toHaveTextContent('Filled 9 of 12 fields.')
+  expect(screen.getByRole('checkbox', { name: /Send the catalog team chat’s summary/ })).toBeChecked()
   expect(openSampleDebrief).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole('button', { name: 'Tell us how it went' }))
@@ -45,6 +50,21 @@ it('says who can read the debrief before the button, and opens it as its own con
   })
   expect(navigate.mock.calls[0][0].search).toMatchObject({ mode: 'chat', conversation: 'c-debrief' })
   expect(takeEvaluationKickoff('c-debrief')?.documentUuids).toEqual(['d1'])
+})
+
+it('sends no summary of this conversation when the person takes it out', async () => {
+  openSampleDebrief.mockResolvedValue({ conversation_uuid: 'c-debrief', started: false, documents: [] })
+  offer()
+  fireEvent.click(screen.getByRole('checkbox', { name: /Send the catalog team chat’s summary/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Tell us how it went' }))
+  await waitFor(() => expect(navigate).toHaveBeenCalled())
+  expect(openSampleDebrief.mock.calls[0][0].what_it_produced).toBe('')
+})
+
+it('says the conversation stays private when chat wrote no summary', () => {
+  offer({ what_it_produced: '' })
+  expect(screen.getByText(/This conversation stays private\.$/)).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
 it('offers to continue one already started, and does not restart a chat that has begun', async () => {
@@ -80,24 +100,73 @@ function submitCard(content: Record<string, unknown>) {
   />)
 }
 
+const SAVED = { credit_opt_in: false, credit_label: '', credit_as: 'Rae RA, Boise State', credit_removed: false }
+
 it('leaves the name box unticked, and saves the choice the moment it changes', async () => {
-  setEvaluationCredit.mockResolvedValue({ credit_opt_in: true, credit_label: 'Rae RA, Boise State' })
+  getEvaluationCredit.mockResolvedValue(SAVED)
+  setEvaluationCredit.mockResolvedValue({ ...SAVED, credit_opt_in: true, credit_label: 'Rae RA, Boise State' })
   submitCard({ evaluation_uuid: 'e1', credit_opt_in: false, credit_as: 'Rae RA, Boise State' })
-  const box = screen.getByRole('checkbox', { name: /Show my name on this item as “Rae RA, Boise State”/ })
+  const box = await screen.findByRole('checkbox', { name: /Show my name on this item as “Rae RA, Boise State”/ })
   expect(box).not.toBeChecked()
   expect(screen.getByText(/you are counted but not named/)).toBeInTheDocument()
   fireEvent.click(box)
   await waitFor(() => expect(setEvaluationCredit).toHaveBeenCalledWith('e1', true))
   await waitFor(() => expect(box).toBeChecked())
+  expect(screen.getByText(/Untick to take your name off/)).toBeInTheDocument()
 })
 
-it('unticks the box again when the choice could not be saved', async () => {
+it('shows the saved choice, not the one the card was made with', async () => {
+  // Ticked earlier, then the page was reloaded: the card still says false.
+  getEvaluationCredit.mockResolvedValue({ ...SAVED, credit_opt_in: true, credit_label: 'Rae RA, Boise State' })
+  submitCard({ evaluation_uuid: 'e1', credit_opt_in: false, credit_as: 'Rae RA, Boise State' })
+  // No box at all until the saved choice is known: never an unticked one that is wrong.
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(await screen.findByRole('checkbox')).toBeChecked()
+  expect(getEvaluationCredit).toHaveBeenCalledWith('e1')
+})
+
+it('shows no box it cannot vouch for when the saved choice cannot be read, and lets them retry', async () => {
+  getEvaluationCredit.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(SAVED)
+  submitCard({ evaluation_uuid: 'e1', credit_opt_in: false, credit_as: '' })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Your current choice couldn’t be read.')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByRole('checkbox')).not.toBeChecked()
+})
+
+it('keeps the box as it was when the choice could not be saved', async () => {
+  getEvaluationCredit.mockResolvedValue({ ...SAVED, credit_as: '' })
   setEvaluationCredit.mockRejectedValue(new Error('Add your name to your account first, so there is a name to show.'))
   submitCard({ evaluation_uuid: 'e1', credit_opt_in: false, credit_as: '' })
-  const box = screen.getByRole('checkbox')
+  const box = await screen.findByRole('checkbox')
   fireEvent.click(box)
   expect(await screen.findByRole('alert')).toHaveTextContent('Add your name to your account first')
   expect(box).not.toBeChecked()
+})
+
+it('lets the name be taken back after the report is filed', async () => {
+  getEvaluationCredit.mockResolvedValue({ ...SAVED, credit_opt_in: true, credit_label: 'Rae RA, Boise State' })
+  setEvaluationCredit.mockResolvedValue(SAVED)
+  render(<ToolStatusLine
+    call={{ tool_name: 'submit_catalog_evaluation', tool_call_id: 's1', args: {} }}
+    result={{ tool_name: 'submit_catalog_evaluation', tool_call_id: 's1', quality: null, content: {
+      needs_confirmation: true, approval_label: 'Submit feedback', preview: 'Useful as it is.', evaluation_uuid: 'e1',
+      evaluation_report: { verdict: 'useful', corrections: [], suggested_changes: [], open_questions: [] },
+    } }}
+    approvalHistory={{ label: 'Approved', detail: 'Feedback submitted.' }}
+  />)
+  const box = await screen.findByRole('checkbox', { name: /Show my name on this item/ })
+  expect(box).toBeChecked()
+  fireEvent.click(box)
+  await waitFor(() => expect(setEvaluationCredit).toHaveBeenCalledWith('e1', false))
+  await waitFor(() => expect(box).not.toBeChecked())
+})
+
+it('says so when the catalog team took the name off, with no box to put it back', async () => {
+  getEvaluationCredit.mockResolvedValue({ ...SAVED, credit_removed: true })
+  submitCard({ evaluation_uuid: 'e1', credit_as: 'Rae RA' })
+  expect(await screen.findByText(/The catalog team took your name off this item/)).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
 it('shows no name box on a card from before the choice existed', () => {
