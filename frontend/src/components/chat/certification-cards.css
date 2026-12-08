@@ -37,19 +37,13 @@
    icons and padding creating extra toolbar rows. Menus remain outside clipping. */
 @container chat (max-width: 360px) {
   .chat-pane:has(.cert-chat-card) .chat-composer-editor { padding: 8px; }
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls { gap: 6px; padding: 4px; }
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls > button,
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls > div > button {
+  .chat-pane:has(.cert-chat-card) .chat-composer-actions { gap: 6px; }
+  .chat-pane:has(.cert-chat-card) .chat-composer-editor > div > .chat-composer-tool,
+  .chat-pane:has(.cert-chat-card) .chat-composer-editor > div > div > .chat-composer-tool,
+  .chat-pane:has(.cert-chat-card) .chat-composer-send {
     min-width: 44px;
     min-height: 44px;
-    width: auto;
-    height: auto;
-    padding: 6px;
-    gap: 4px;
   }
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls > .h-8.w-8 { width: 44px; height: 44px; }
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls > button > svg,
-  .chat-pane:has(.cert-chat-card) .chat-composer-controls > div > button > svg { width: 16px; height: 16px; }
   .chat-pane:has(.cert-chat-card) .chat-composer [role="menu"] {
     min-width: 0;
     width: min(240px, calc(100cqw - 48px));

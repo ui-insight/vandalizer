@@ -129,7 +129,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     announceChatWrite(result)
   } })
 
-  const { setWorkspaceMode, openWorkflow, openExtraction, workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, bumpActivitySignal, processingDoc, selectedDocsProcessing, selectedDocUuids, setSelectedDocUuids, selectedDocNames, setSelectedDocNames, selectedFolderUuids, setSelectedFolderUuids, selectedFolderNames, setSelectedFolderNames, activeKBs, activeKBUuid, activeKBTitle, activateKB, attachKBs, replaceKBs, detachKB, activeProjectUuid, activeProjectTitle, activeProjectRole, exitProject, setCurrentConversationUuid, focusChatSignal, focusChat, triggerNewChat, reapplyRestoredAttachments } = useWorkspace()
+  const { setWorkspaceMode, workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, bumpActivitySignal, processingDoc, selectedDocsProcessing, selectedDocUuids, setSelectedDocUuids, selectedDocNames, setSelectedDocNames, selectedFolderUuids, setSelectedFolderUuids, selectedFolderNames, setSelectedFolderNames, activeKBs, activeKBUuid, activeKBTitle, activateKB, attachKBs, replaceKBs, detachKB, activeProjectUuid, activeProjectTitle, activeProjectRole, exitProject, setCurrentConversationUuid, focusChatSignal, focusChat, triggerNewChat, reapplyRestoredAttachments } = useWorkspace()
 
   // When scoped to a project, surface its file/index status so the empty state
   // reflects the project (not a generic assistant) and sets honest expectations.
@@ -155,7 +155,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const { toast } = useToast()
   const { openActivityById } = useOpenActivity()
   const shareLink = useShareLink()
-  const { pills: onboardingPills, isFirstSession, loading: onboardingLoading, status: onboardingStatus, refetchStatus } = useOnboarding()
+  const { pills: onboardingPills, isFirstSession, loading: onboardingLoading, status: onboardingStatus } = useOnboarding()
   // Lock the first-session flag once it's set so remounts/refetches can't
   // flip it mid-conversation (markFirstSessionComplete fires early).
   const lockedFirstSession = useRef<boolean | null>(null)
@@ -993,6 +993,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       {isLoadingHistory && <div role="status" className="px-4 py-3 text-sm text-gray-600">Loading conversation…</div>}
       {/* Keep one composer mounted across home, source selection, and chat. */}
       <div className="chat-composer-slot">
+        {/* Floats centered over the end of the conversation, just above the composer. */}
+        {showScrollDown && !showHome && <button type="button" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Latest message" className="chat-scroll-down"><ArrowDown size={20} aria-hidden="true" /></button>}
         {projectSkillBlocked && <div className="flex gap-3 px-4 py-2 text-sm"><button className="underline" onClick={() => void initializeProjectSkill(activeProjectUuid, true)}>Retry default Skill</button><button className="underline" onClick={() => void selectSkill(null)}>Continue without Skill</button></div>}
         {showHome && <div className="home-compose-heading">
           <p className="home-eyebrow">{branding.orgName}{workspaceLabel ? ` · ${workspaceLabel}` : ''}</p>
@@ -1047,8 +1049,9 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             <AssistantSettingsLink pausedCount={coreSkillsNeedingAttention(coreSkills.page).length} unavailable={!!coreSkills.error} />
           </>}
           activityControl={<ChatActivityPanel conversationUuid={conversationUuid ?? null} refreshKey={`${messages.length}:${pendingApprovals.join(',')}`} busy={isStreaming || isLoadingHistory} onDecide={(m, pageApproval, decision) => handleSend(m, undefined, pageApproval, decision)} />}
-          navigationControl={showScrollDown ? <button type="button" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Latest message" className="chat-composer-tool chat-composer-icon"><ArrowDown size={16} /></button> : null}
           focusSignal={focusChatSignal}
+          contextNearLimit={contextMeter?.state ? contextMeter.state !== 'ok' : contextWindow > 0 && contextTokens / contextWindow >= 0.7}
+          moreAttention={pendingApprovals.length > 0 || !!coreSkills.error || coreSkillsNeedingAttention(coreSkills.page).length > 0}
           contextMeter={
             messages.length > 0 && (contextMeter || contextTokens > 0) ? (
               <ContextMeter
@@ -1111,10 +1114,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               orgName={branding.orgName}
               brandIcon={brandIcon}
               disabled={homeActionsDisabled}
-              onRunDemo={handleRunDemo}
               onAttachFiles={handleAttachFile}
               onFocusComposer={focusChat}
-              onChooseKnowledgeBase={() => setShowAttachKB(true)}
               onSendMessage={(msg) => handleSend(msg)}
               onOpenActivity={openActivityById}
               status={onboardingStatus}
@@ -1122,30 +1123,9 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               workQueue={<HomeWorkQueue />}
               workspaceLabel={workspaceLabel}
               onOpenProjects={() => setWorkspaceMode('projects')}
-              onPrepareTask={(prompt, document) => {
-                if (document) {
-                  setSelectedDocUuids([document.uuid])
-                  setSelectedDocNames({ [document.uuid]: document.title })
-                  setSelectedFolderUuids([])
-                  setSelectedFolderNames({})
-                }
+              onPrepareTask={prompt => {
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt }))
                 focusChat()
-              }}
-              onNoticeChanged={refetchStatus}
-              onChooseDocuments={() => setWorkspaceMode('files')}
-              onSelectDocument={doc => {
-                setSelectedDocUuids([doc.uuid])
-                setSelectedDocNames({ [doc.uuid]: doc.title })
-                setSelectedFolderUuids([])
-                setSelectedFolderNames({})
-                focusChat()
-              }}
-              onOpenTool={alert => {
-                if (!alert.item_id) return
-                if (alert.item_kind === 'search_set') openExtraction(alert.item_id)
-                else if (alert.item_kind === 'workflow') openWorkflow(alert.item_id)
-                else if (alert.item_kind === 'knowledge_base') activateKB(alert.item_id, alert.item_name)
               }}
             />
           </div>
