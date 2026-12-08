@@ -18,6 +18,7 @@ from app.models.activity import ActivityEvent
 from app.models.api_key import ApiKey
 from app.models.audit_log import AuditLog
 from app.models.document import SmartDocument
+from app.schemas.workflows import InlineWorkflowInput
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.search_set import SearchSet
 from app.models.system_config import SystemConfig
@@ -1066,9 +1067,22 @@ class RunValidationBody(BaseModel):
 
 
 class RunWorkflowBody(BaseModel):
-    document_uuids: list[str]
+    document_uuids: list[str] = []
+    # Text or JSON to run on directly, without uploading it first. Stored on
+    # the run; see services/workflow_inputs.py.
+    inline_inputs: list[InlineWorkflowInput] = []
     model: Optional[str] = None
     batch_mode: bool = False
+
+
+class KBQueryBody(BaseModel):
+    question: str
+    # Context for the question: text/JSON sent inline and/or documents
+    # already in Vandalizer. Retrieval runs on the question alone.
+    inline_inputs: list[InlineWorkflowInput] = []
+    document_uuids: list[str] = []
+    model: Optional[str] = None
+    k: int = 8
 
 
 class RunExtractionBody(BaseModel):
@@ -1121,6 +1135,14 @@ async def run_workflow_endpoint(
     from app.services import workflow_service as wf_svc
     from app.services.access_control import get_authorized_workflow
 
+    from app.services.workflow_inputs import InlineInputError, normalize_inline_inputs
+
+    try:
+        inline_inputs = normalize_inline_inputs(
+            [e.model_dump() for e in body.inline_inputs], batch_mode=body.batch_mode,
+        )
+    except InlineInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     user = await _user_for_key(api_key)
     wf = await get_authorized_workflow(workflow_id, user)
     if not wf:
@@ -1154,6 +1176,7 @@ async def run_workflow_endpoint(
             body.model,
             activity_id=str(activity.id),
             user=user,
+            inline_inputs=inline_inputs,
         )
         activity.workflow_session_id = session_id
         await activity.save()
@@ -1163,6 +1186,33 @@ async def run_workflow_endpoint(
             activity.id, ActivityStatus.FAILED, error=str(e)
         )
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/workflows/runs/{session_id}")
+async def get_workflow_run(
+    session_id: str,
+    api_key: ApiKey = Depends(require_mgmt_scope("workflows:run")),
+):
+    """Status and results of one run, by the session_id a run call returned.
+
+    Same payload the app's status poll returns, narrowed to runs the key's
+    issuer started: access to a workflow is not access to every run of it.
+    On a shared team workflow, a teammate's run carries their documents'
+    content, and a long-lived key should not be able to read it by id.
+    """
+    from app.services import workflow_service as wf_svc
+
+    user = await _user_for_key(api_key)
+    started_by_issuer = await ActivityEvent.find_one(
+        ActivityEvent.workflow_session_id == session_id,
+        ActivityEvent.user_id == user.user_id,
+    )
+    if not started_by_issuer:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+    status = await wf_svc.get_workflow_status(session_id, user=user)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+    return status
 
 
 @router.post("/extractions/run")
@@ -1232,3 +1282,78 @@ async def run_extraction(
             activity.id, ActivityStatus.FAILED, error=str(e)
         )
         raise
+
+
+# ---------------------------------------------------------------------------
+# /knowledge-bases — ask a knowledge base a question, with context
+# ---------------------------------------------------------------------------
+
+def _kb_query_payload(q) -> dict:
+    return {
+        "query_id": q.uuid,
+        "kb_uuid": q.kb_uuid,
+        "status": q.status,
+        "question": q.question,
+        "answer": q.answer,
+        "passages": q.passages,
+        "error": q.error,
+        "created_at": q.created_at,
+        "completed_at": q.completed_at,
+    }
+
+
+@router.post("/knowledge-bases/{kb_uuid}/query")
+@limiter.limit("30/minute", key_func=mgmt_key_func)
+async def submit_knowledge_base_query(
+    request: Request,
+    kb_uuid: str,
+    body: KBQueryBody,
+    api_key: ApiKey = Depends(require_mgmt_scope("knowledge:query")),
+):
+    """Queue a question for a knowledge base; poll the returned query_id.
+
+    The answer cites the knowledge base's passages, which come back with it.
+    Spends LLM tokens.
+    """
+    from app.services.knowledge_query_service import (
+        KBQueryNotFound,
+        KBQueryRejected,
+        submit_kb_query,
+    )
+    from app.services.workflow_inputs import InlineInputError
+
+    user = await _user_for_key(api_key)
+    try:
+        query = await submit_kb_query(
+            kb_uuid,
+            user,
+            question=body.question,
+            inline_inputs=[e.model_dump() for e in body.inline_inputs],
+            document_uuids=body.document_uuids,
+            model=body.model,
+            k=body.k,
+            api_key_id=str(api_key.id),
+        )
+    except KBQueryNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (KBQueryRejected, InlineInputError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"query_id": query.uuid, "status": query.status}
+
+
+@router.get("/knowledge-bases/queries/{query_id}")
+async def get_knowledge_base_query(
+    query_id: str,
+    api_key: ApiKey = Depends(require_mgmt_scope("knowledge:query")),
+):
+    """Status of a query and, once completed, its answer and passages.
+
+    Only queries the key's issuer submitted; any other id is a 404.
+    """
+    from app.services.knowledge_query_service import get_kb_query
+
+    user = await _user_for_key(api_key)
+    query = await get_kb_query(query_id, user)
+    if not query:
+        raise HTTPException(status_code=404, detail="Query not found")
+    return _kb_query_payload(query)

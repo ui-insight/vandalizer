@@ -33,6 +33,8 @@ import logging
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from app.services.workflow_inputs import inline_inputs_of, summarize_inline_inputs
+
 logger = logging.getLogger(__name__)
 
 # Model settings that change what a provider returns. Transport-only settings
@@ -290,6 +292,9 @@ def build_run_config(
         "steps": _configured_steps(steps_data),
         "extraction_config": extraction_config,
         "documents": _input_documents(db, workflow_doc, trigger_step_data),
+        # Content sent with the request; the text itself is on the run's
+        # input_context, so the record keeps only what identifies it.
+        "inline_inputs": summarize_inline_inputs(inline_inputs_of(trigger_step_data)),
     })
 
 

@@ -37,6 +37,7 @@ from app.models.knowledge import (
 )
 from app.models.kb_test_query import KBTestQuery
 from app.models.kb_optimization_run import KBOptimizationRun
+from app.models.knowledge_query import KnowledgeQuery
 from app.models.kb_suggestion import KBSuggestion
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.extraction_optimization_run import ExtractionOptimizationRun
@@ -104,6 +105,7 @@ ALL_MODELS = [
     KBUrlPreviewPage,
     KBTestQuery,
     KBOptimizationRun,
+    KnowledgeQuery,
     KBSuggestion,
     ExtractionTestCase,
     ExtractionOptimizationRun,

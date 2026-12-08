@@ -233,6 +233,7 @@ def build_steps_data(db, workflow_doc, workflow_id, trigger_step_data):
     into its own input folder cannot feed itself.
     """
     from app.services.workflow_engine import apply_step_input_config, sanitize_step_name
+    from app.services.workflow_inputs import inline_input_meta, inline_inputs_of
 
     steps_data = [{"name": "Document", "data": trigger_step_data, "tasks": []}]
 
@@ -293,6 +294,7 @@ def build_steps_data(db, workflow_doc, workflow_id, trigger_step_data):
 
             # Pre-load doc texts for extraction and prompt nodes
             doc_uuids = list(trigger_step_data.get("doc_uuids", []))
+            inline_inputs = inline_inputs_of(trigger_step_data)
 
             # Merge fixed documents from workflow input_config — except in
             # "no input" mode, where the workflow runs with no documents at
@@ -305,7 +307,7 @@ def build_steps_data(db, workflow_doc, workflow_id, trigger_step_data):
                     if fd_uuid and fd_uuid not in doc_uuids:
                         doc_uuids.append(fd_uuid)
 
-            if doc_uuids:
+            if doc_uuids or inline_inputs:
                 doc_texts = []
                 doc_metas = []
                 for uuid in doc_uuids:
@@ -324,6 +326,11 @@ def build_steps_data(db, workflow_doc, workflow_id, trigger_step_data):
                             "Document %s has no raw_text — it may still be processing or text extraction failed",
                             uuid,
                         )
+                # Content sent with the run request reads exactly like a
+                # document's text: every "workflow documents" source sees it.
+                for entry in inline_inputs:
+                    doc_texts.append(entry["text"])
+                    doc_metas.append(inline_input_meta(entry))
                 if not doc_texts:
                     logger.error(
                         "None of the %d input documents have raw_text available — workflow will produce no output",
@@ -500,7 +507,8 @@ def context_overflow_failure(
     Shared by the interactive run and the automation run (passive_tasks), so
     both refuse an oversize run the same way before any model call is made.
     """
-    from app.services.context_budget import find_context_overflow
+    from app.services.context_budget import count_raw_tokens, find_context_overflow
+    from app.services.workflow_inputs import inline_inputs_of
 
     # Resolve the actual model config so context_window and
     # response_reserve_tokens overrides are honored.
@@ -512,6 +520,25 @@ def context_overflow_failure(
 
     groups = _document_context_groups(steps_data)
     token_counts = _document_token_counts(db, set().union(*groups) if groups else set())
+
+    # Content sent with the run request lands in the same prompt as the
+    # trigger documents, so it counts against the same budget. Without this a
+    # caller could hand a run more text than any model reads and the refusal
+    # would come from the provider mid-run instead of here.
+    inline_keys: set[str] = set()
+    for step in steps_data:
+        if step.get("name") != "Document":
+            continue
+        for i, entry in enumerate(inline_inputs_of(step.get("data"))):
+            key = f"inline:{i}"
+            inline_keys.add(key)
+            token_counts[key] = {
+                "uuid": "",
+                "title": entry.get("label") or f"Input {i + 1}",
+                "token_count": count_raw_tokens(entry["text"], model or "", model_cfg),
+            }
+    if inline_keys:
+        groups = [g | inline_keys for g in groups] or [set(inline_keys)]
 
     # Score every group; report the worst. Groups are per-step, so docs that
     # never share a prompt are never summed together.
@@ -531,6 +558,21 @@ def context_overflow_failure(
     titles = ", ".join(o.title for o in docs[:3])
     if len(docs) > 3:
         titles += f", and {len(docs) - 3} more"
+    if inline_keys and any(not o.uuid for o in docs):
+        # Data sent with the request has no document to convert to a
+        # Knowledge Base; the caller has to send less of it.
+        return (
+            f"The input sent with this run ({titles}) is too large for the "
+            f"selected model: {overflow.total_tokens:,} tokens against a budget "
+            f"of {overflow.budget:,}. Send less data per run, or upload it as a "
+            "document and use a Knowledge Base Query step.",
+            {
+                "code": "context_over_budget",
+                "overflow_kind": overflow.kind,
+                "total_tokens": overflow.total_tokens,
+                "input_budget": overflow.budget,
+            },
+        )
     if overflow.kind == "single":
         error_msg = (
             f"{titles} is too large to read inline with the selected model. "
@@ -1087,6 +1129,15 @@ def execute_workflow_task(self, workflow_result_id, workflow_id, trigger_step_da
         )
         return {"status": "error", "result_id": workflow_result_id}
 
+    # Inline inputs (content sent with the run request) travel on the run
+    # record, not the broker message; fold them into the trigger data here.
+    from app.services.workflow_inputs import inline_inputs_of
+
+    trigger_step_data = dict(trigger_step_data or {})
+    inline_inputs = inline_inputs_of(result_doc.get("input_context"))
+    if inline_inputs:
+        trigger_step_data["inline_inputs"] = inline_inputs
+
     # Load system config for sync engine
     sys_config = db.system_config.find_one() or {}
 
@@ -1120,8 +1171,8 @@ def execute_workflow_task(self, workflow_result_id, workflow_id, trigger_step_da
         )
         # Only gate when the run has no usable text at all — this is exactly the
         # "will produce no output" condition. A partial set (some docs ready)
-        # proceeds as before.
-        if ready == 0 and (processing or failed):
+        # proceeds as before, and so does a run whose inline inputs give it text.
+        if ready == 0 and not inline_inputs and (processing or failed):
             if processing and self.request.retries < self.max_retries:
                 delay = 10 * (self.request.retries + 1)
                 logger.info(

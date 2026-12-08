@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cancelBatch, cancelWorkflow, getBatchStatus, getWorkflowStatus, runWorkflow } from '../api/workflows'
-import type { BatchStatus } from '../api/workflows'
+import type { BatchStatus, InlineWorkflowInput } from '../api/workflows'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import type { WorkflowStatus } from '../types/workflow'
 
@@ -53,7 +53,14 @@ export function useWorkflowRunner() {
     }
   }, [stopPolling, shareToken])
 
-  const start = useCallback(async (workflowId: string, documentUuids: string[], model?: string, batchMode?: boolean, folderUuids?: string[]) => {
+  const start = useCallback(async (
+    workflowId: string,
+    documentUuids: string[],
+    model?: string,
+    batchMode?: boolean,
+    folderUuids?: string[],
+    inlineInputs?: InlineWorkflowInput[],
+  ) => {
     setRunning(true)
     setStatus(null)
     setBatchStatus(null)
@@ -67,6 +74,7 @@ export function useWorkflowRunner() {
         model,
         batch_mode: batchMode,
         ...(folderUuids?.length ? { folder_uuids: folderUuids } : {}),
+        ...(inlineInputs?.length ? { inline_inputs: inlineInputs } : {}),
       }, shareToken)
     } catch (err) {
       setRunning(false)

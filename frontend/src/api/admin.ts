@@ -1060,6 +1060,7 @@ export const MGMT_SCOPE_OPTIONS = [
   'validation:run',
   'workflows:run',
   'extractions:run',
+  'knowledge:query',
 ] as const
 
 export function listApiKeys(includeRevoked = false) {

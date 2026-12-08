@@ -21,7 +21,7 @@ import { getProjectDocuments } from '../../api/projects'
 import {
   getWorkflow, addStep, deleteStep, addTask, deleteTask, updateTask,
   updateWorkflow, updateStep, downloadResults, downloadBatchResults, testStep, getTestStepStatus,
-  reorderSteps, validateWorkflow, runWorkflow, streamWorkflowStatus, createTempDocuments,
+  reorderSteps, validateWorkflow, runWorkflow, streamWorkflowStatus,
   getWorkflowQualityHistory, getWorkflowImprovementSuggestions, getWorkflowQualityStatus,
   getValidationPlan, updateValidationPlan, generateValidationPlan, validationReportUrl,
   getValidationInputs, updateValidationInputs,
@@ -650,13 +650,11 @@ export function WorkflowEditorPanel() {
         await runner.start(openWorkflowId, [], runModel, false)
       } else if (isTextInput) {
         if (!textInput.trim()) return
-        // Convert text to temp document, then combine with any selected docs
-        const { document_uuids: textUuids } = await createTempDocuments(openWorkflowId, [
-          { text: textInput.trim(), label: 'Text input' },
-        ])
-        const allUuids = [...textUuids, ...selectedDocUuids]
+        // The text rides on the run itself, alongside any selected docs.
         setActiveTab('design')
-        await runner.start(openWorkflowId, allUuids, runModel, false, folderUuids)
+        await runner.start(openWorkflowId, selectedDocUuids, runModel, false, folderUuids, [
+          { content: textInput.trim(), label: 'Text input' },
+        ])
       } else {
         // Default to the whole project when nothing is explicitly selected;
         // failing that, the fixed documents alone (the run loader merges them
@@ -7346,18 +7344,12 @@ function ValidateTab({
         .filter(i => i.type === 'document' && i.document_uuid && i.document_exists !== false)
         .map(i => i.document_uuid!)
 
-      // Create temp documents from text inputs
-      const textInputs = inputs.filter(i => i.type === 'text' && i.text)
-      if (textInputs.length > 0) {
-        setRunProgress('Creating temp documents...')
-        const tempResult = await createTempDocuments(
-          workflowId,
-          textInputs.map(i => ({ text: i.text!, label: i.label || 'Text input' })),
-        )
-        docUuids.push(...tempResult.document_uuids)
-      }
+      // Text inputs ride on the run itself.
+      const inlineInputs = inputs
+        .filter(i => i.type === 'text' && i.text)
+        .map(i => ({ content: i.text!, label: i.label || 'Text input' }))
 
-      if (docUuids.length === 0) {
+      if (docUuids.length === 0 && inlineInputs.length === 0) {
         setError('No valid inputs to run the workflow with.')
         setRunPhase('idle')
         return
@@ -7365,7 +7357,10 @@ function ValidateTab({
 
       // Run the workflow
       setRunProgress('Starting workflow...')
-      const { session_id } = await runWorkflow(workflowId, { document_uuids: docUuids })
+      const { session_id } = await runWorkflow(workflowId, {
+        document_uuids: docUuids,
+        ...(inlineInputs.length ? { inline_inputs: inlineInputs } : {}),
+      })
       if (!session_id) {
         throw new Error('Workflow session did not start')
       }

@@ -2276,6 +2276,46 @@ KB_ANSWER_INSTRUCTION = (
 )
 
 
+def format_kb_passages(results: list[dict], query: str) -> tuple[str, list[dict]]:
+    """Number and label retrieved knowledge-base chunks for a model to cite.
+
+    Returns ``(passages, sources)``: the passages as one plain-text block,
+    each headed ``[n] <file> · <page>``, and one citation record per passage
+    in the same order. Shared by the Knowledge Base Query step and the
+    management API's knowledge-base query, so both cite the same way.
+    """
+    # Format as plain text context block so downstream LLM steps can use it naturally
+    parts = []
+    sources: list[dict] = []
+    for i, r in enumerate(results, 1):
+        meta = r.get("metadata") or {}
+        content = r.get("content") or ""
+        source_name = meta.get("source_name", "Unknown source")
+        sheet = meta.get("sheet")
+        # Cite the page of the passage that matches the query, or the
+        # range, for a chunk that crosses a page break (see page_locator).
+        cited = cited_pages(meta, content, query)
+        page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
+        locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
+        label = f"{source_name} · {locator}" if locator else source_name
+        parts.append(f"[{i}] {label}\n{annotate_chunk_pages(content, meta)}")
+        sources.append({
+            "document_id": meta.get("source_id"),
+            "document_title": source_name,
+            "page": page,
+            "page_end": page_end,
+            "page_approximate": approximate,
+            "sheet": sheet if isinstance(sheet, str) else None,
+            "chunk_id": r.get("chunk_id"),
+            "score": r.get("score"),
+            "similarity": r.get("similarity"),
+            "content_preview": (r.get("content") or "")[:240],
+        })
+
+    passages = "\n\n---\n\n".join(parts)
+    return passages, sources
+
+
 class KnowledgeBaseQueryNode(Node):
     """Workflow step that queries a knowledge base via RAG.
 
@@ -2377,35 +2417,7 @@ class KnowledgeBaseQueryNode(Node):
             warning = f"The knowledge base returned no matching passages for the query: {query!r}."
             return self._result(f"({warning})", inputs, warning=warning)
 
-        # Format as plain text context block so downstream LLM steps can use it naturally
-        parts = []
-        sources: list[dict] = []
-        for i, r in enumerate(results, 1):
-            meta = r.get("metadata") or {}
-            content = r.get("content") or ""
-            source_name = meta.get("source_name", "Unknown source")
-            sheet = meta.get("sheet")
-            # Cite the page of the passage that matches the query, or the
-            # range, for a chunk that crosses a page break (see page_locator).
-            cited = cited_pages(meta, content, query)
-            page, page_end, approximate = cited["page"], cited["page_end"], cited["page_approximate"]
-            locator = format_page_range(page, page_end, approximate) if page is not None else locator_for_meta(meta)
-            label = f"{source_name} · {locator}" if locator else source_name
-            parts.append(f"[{i}] {label}\n{annotate_chunk_pages(content, meta)}")
-            sources.append({
-                "document_id": meta.get("source_id"),
-                "document_title": source_name,
-                "page": page,
-                "page_end": page_end,
-                "page_approximate": approximate,
-                "sheet": sheet if isinstance(sheet, str) else None,
-                "chunk_id": r.get("chunk_id"),
-                "score": r.get("score"),
-                "similarity": r.get("similarity"),
-                "content_preview": (r.get("content") or "")[:240],
-            })
-
-        passages = "\n\n---\n\n".join(parts)
+        passages, sources = format_kb_passages(results, query)
         # The hedged label alone does not survive the model: an unexplained
         # tilde gets normalised away and the estimate is restated as fact.
         instruction = KB_ANSWER_INSTRUCTION

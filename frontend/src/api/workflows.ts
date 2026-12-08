@@ -135,9 +135,22 @@ export function improvePrompt(data: {
 
 // `shareToken` is passed when running a workflow opened via a share link — it
 // grants the holder run access to a workflow they don't own / aren't on the team for.
+// Content a run reads directly instead of an uploaded document. The run
+// stores it and the steps see it as they see a document's text.
+export interface InlineWorkflowInput {
+  content: unknown
+  label?: string
+}
+
 export function runWorkflow(
   workflowId: string,
-  data: { document_uuids?: string[]; folder_uuids?: string[]; model?: string; batch_mode?: boolean },
+  data: {
+    document_uuids?: string[]
+    folder_uuids?: string[]
+    inline_inputs?: InlineWorkflowInput[]
+    model?: string
+    batch_mode?: boolean
+  },
   shareToken?: string,
 ) {
   return apiFetch<{ session_id?: string; batch_id?: string; activity_id?: string }>(`/api/workflows/${workflowId}/run`, {
@@ -447,13 +460,6 @@ export function updateValidationInputs(workflowId: string, inputs: ValidationInp
   return apiFetch<{ inputs: ValidationInputDefinition[] }>(`/api/workflows/${workflowId}/validation-inputs`, {
     method: 'PUT',
     body: JSON.stringify({ inputs }),
-  })
-}
-
-export function createTempDocuments(workflowId: string, texts: { text: string; label: string }[]) {
-  return apiFetch<{ document_uuids: string[] }>(`/api/workflows/${workflowId}/create-temp-documents`, {
-    method: 'POST',
-    body: JSON.stringify({ texts }),
   })
 }
 

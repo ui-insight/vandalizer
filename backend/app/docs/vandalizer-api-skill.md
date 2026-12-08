@@ -119,8 +119,9 @@ Every call writes an `AuditLog` row with `actor_type=api_key`,
 | `validation:read` | `GET /validation/runs`, `/validation/test-cases`, `/validation/extractions/{ss}/plan`, `/validation/workflows/{wf}/plan` |
 | `validation:write` | `POST/PUT/DELETE` test cases, cross-field rules, workflow plans |
 | `validation:run` | `POST /validation/run` (spends LLM tokens) |
-| `workflows:run` | `POST /workflows/{id}/run` (spends LLM tokens) |
+| `workflows:run` | `POST /workflows/{id}/run` (spends LLM tokens), `GET /workflows/runs/{session_id}` |
 | `extractions:run` | `POST /extractions/run` (spends LLM tokens) |
+| `knowledge:query` | `POST /knowledge-bases/{uuid}/query` (spends LLM tokens), `GET /knowledge-bases/queries/{query_id}` |
 | `*` | everything (use sparingly) |
 
 ### Rate limits (per key, not per IP)
@@ -130,6 +131,7 @@ Every call writes an `AuditLog` row with `actor_type=api_key`,
 | `POST /validation/run` | 10/min |
 | `POST /workflows/{id}/run` | 20/min |
 | `POST /extractions/run` | 30/min |
+| `POST /knowledge-bases/{uuid}/query` | 30/min |
 | Read endpoints | (none — FastAPI defaults) |
 
 A throttled call returns `429 Rate limit exceeded`.
@@ -155,8 +157,17 @@ Write / run:
 - `PUT /api/mgmt/v1/validation/extractions/{ss}/cross-field-rules`
 - `PUT /api/mgmt/v1/validation/workflows/{wf}/plan`
 - `POST /api/mgmt/v1/validation/run`
-- `POST /api/mgmt/v1/workflows/{id}/run`
+- `POST /api/mgmt/v1/workflows/{id}/run` · `GET /api/mgmt/v1/workflows/runs/{session_id}`
 - `POST /api/mgmt/v1/extractions/run`
+- `POST /api/mgmt/v1/knowledge-bases/{uuid}/query` · `GET /api/mgmt/v1/knowledge-bases/queries/{query_id}`
+
+Workflow runs and knowledge-base queries take context as `document_uuids`
+(documents already in Vandalizer) and/or `inline_inputs`:
+`[{"label": "FY27 budget", "content": <string or any JSON>}]`. Both are
+submit-then-check: the POST returns an id (`session_id` / `query_id`); poll
+the GET until `status` is terminal, then read `final_output` (workflow) or
+`answer` + `passages` (knowledge base; `[n]` in the answer cites
+`passages[n-1]`). A key can only read runs and queries its issuer started.
 
 Full schemas at `$VK_BASE/api/openapi.json` (filter to `tag: mgmt`) or
 `$VK_BASE/api/docs` in non-prod.
@@ -167,7 +178,8 @@ Full schemas at `$VK_BASE/api/openapi.json` (filter to `tag: mgmt`) or
 
 - **Confirm before any token-spending call.** Show the user the exact `curl`
   you're about to run (URL + body) and wait for an explicit "yes" before
-  hitting `/validation/run`, `/workflows/{id}/run`, or `/extractions/run`.
+  hitting `/validation/run`, `/workflows/{id}/run`, `/extractions/run`, or
+  `/knowledge-bases/{uuid}/query`.
   These mint Celery tasks and burn LLM tokens.
 - **Confirm before any write.** Same rule for `POST/PUT/DELETE` on test cases,
   cross-field rules, or workflow plans.
