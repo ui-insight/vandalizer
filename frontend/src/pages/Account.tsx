@@ -445,11 +445,17 @@ curl -X POST "$BASE_URL/api/workflows/run-integrated" \\
                     label: 'Product announcements',
                     hint: 'Major release notes and feature launches. We keep these rare.',
                   },
+                  // Sent to administrators only, so only they are given the choice.
+                  ...(emailPrefs.mcp_alerts === undefined ? [] : [{
+                    key: 'mcp_alerts' as const,
+                    label: 'Reference source alerts',
+                    hint: 'When a chat reference source (an MCP server) stops working or is available again. You still get the notification in Vandalizer.',
+                  }]),
                 ]).map(({ key, label, hint }) => (
                   <label key={key} className="flex items-start gap-3 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={emailPrefs[key]}
+                      checked={emailPrefs[key] ?? true}
                       disabled={prefsSaving !== null}
                       onChange={() => togglePref(key)}
                       className="mt-1 h-4 w-4 rounded border-gray-300 text-highlight focus:ring-highlight"

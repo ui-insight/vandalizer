@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import Account from './Account'
 
 const mockUpdateProfile = vi.fn()
@@ -139,6 +139,20 @@ describe('Account recovery', () => {
     expect(screen.queryByRole('checkbox', { name: /Onboarding|Activity nudges|Product announcements/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry email preferences' }))
     expect(await screen.findByRole('checkbox', { name: /Activity nudges/ })).not.toBeChecked()
+  })
+  it('offers reference source alerts only to someone the server says receives them', async () => {
+    render(<Account />)
+    await screen.findByRole('checkbox', { name: /Activity nudges/ })
+    expect(screen.queryByRole('checkbox', { name: /Reference source alerts/ })).toBeNull()
+    cleanup()
+    mockGetPreferences.mockResolvedValue({ onboarding: true, nudges: false, announcements: true, mcp_alerts: true })
+    mockSavePreferences.mockResolvedValue({ onboarding: true, nudges: false, announcements: true, mcp_alerts: false })
+    render(<Account />)
+    const alerts = await screen.findByRole('checkbox', { name: /Reference source alerts/ })
+    expect(alerts).toBeChecked()
+    fireEvent.click(alerts)
+    await waitFor(() => expect(mockSavePreferences).toHaveBeenCalledExactlyOnceWith({ mcp_alerts: false }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /Reference source alerts/ })).not.toBeChecked())
   })
   it('serializes preference writes and visibly restores saved values after failure', async () => {
     let reject!: (error: Error) => void

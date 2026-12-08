@@ -746,7 +746,9 @@ async def test_administrators_are_told_once_when_a_source_breaks_and_once_when_i
         "mcp_source_recovered", "eCFR is available again",
         "eCFR is available again. No other problems are reported.", "info", 1,
     )
-    assert outbox[-1][1] == "eCFR is available again" and len(outbox) == 2
+    # The bell names the source; the subject never carries what the MCP host calls it.
+    assert outbox[-1][1] == "A chat reference source is available again" and len(outbox) == 2
+    assert "eCFR is available again." in outbox[-1][2] and "Account &rarr; Email preferences" in outbox[-1][2]
     # Nothing is broken any more, so the red "not working" entry is no longer unread.
     assert [row[0] for row in await _bell(unread_only=True)] == ["mcp_source_recovered"]
     assert await _check(2) == QUIET
@@ -851,6 +853,27 @@ async def test_emails_can_be_switched_off_and_the_bell_still_tells(mongo_client,
     assert len(await _bell()) == 1 and outbox == []
 
 
+async def test_an_administrator_can_stop_the_emails_for_themselves_alone(mongo_client, mcp_host, outbox):
+    from app.routers import auth
+
+    admin = await _staff()
+    await User(user_id="admin3", email="admin3@example.edu", is_admin=True).insert()
+    await _connect(admin, "ecfr")
+    quiet = await User.find_one({"user_id": "admin3"})
+    assert await auth.get_email_preferences(quiet) == {"onboarding": True, "nudges": True, "announcements": True, "mcp_alerts": True}
+    assert (await auth.update_email_preferences({"mcp_alerts": False}, quiet))["mcp_alerts"] is False
+    # Someone who is not an administrator is neither shown the choice nor able to store it.
+    pat = await User.find_one({"user_id": "pat"})
+    assert await auth.update_email_preferences({"mcp_alerts": False}, pat) == {"onboarding": True, "nudges": True, "announcements": True}
+    assert "mcp_alerts" not in (await User.find_one({"user_id": "pat"})).email_preferences
+
+    mcp_host["down"] = {"ecfr/mcp"}
+    assert await _check(2) == {"broken": 1, "recovered": 0}
+    # The other administrator is still emailed; both still get the bell.
+    assert [to for to, _, _ in outbox] == ["admin@example.edu"]
+    assert len(await _bell("admin3")) == 1 and len(await _bell()) == 1
+
+
 async def test_what_the_mcp_host_sends_is_text_in_the_email_never_markup(mongo_client, mcp_host, outbox):
     mcp_host["index"] = [dict(e, label='<img src=x onerror="alert(1)">') if e["name"] == "ecfr" else e for e in INDEX]
     await _connect(await _staff(), "ecfr")
@@ -902,7 +925,7 @@ async def test_an_alert_nobody_could_be_sent_is_tried_again_on_the_next_check(mo
     assert (await McpServer.find_one({"name": "ecfr"})).alerted_problem == "down"
     failing["kinds"] = set()
     assert await _check() == {"broken": 0, "recovered": 1}
-    assert outbox[-1][1] == "eCFR is available again"
+    assert outbox[-1][1] == "A chat reference source is available again" and "eCFR is available again." in outbox[-1][2]
 
     # And for the address.
     failing["kinds"] = {"mcp_source_broken"}

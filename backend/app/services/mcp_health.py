@@ -28,7 +28,10 @@ tries again. A manual "Check servers now" only updates the records; the
 next scheduled run announces whatever changed.
 
 Administrators get a bell notification, and an email unless that is
-switched off on the MCP servers panel (``mcp_config["alert_email"]``).
+switched off for everyone on the MCP servers panel
+(``mcp_config["alert_email"]``) or by that administrator on their Account
+page (``email_preferences["mcp_alerts"]``). What the MCP host calls a
+source appears in the bell and in the email's body, never in its subject.
 Nothing here raises: an alert that cannot be sent must not fail the refresh.
 """
 
@@ -50,6 +53,8 @@ BELL_LINK = "/admin?tab=config"
 EMAIL_LINK = "/admin?tab=config#cfg-mcp"
 _ERROR_CHARS = 200
 _COALESCE_KEY = "mcp-health"
+# The key in ``User.email_preferences`` an administrator clears to stop these emails for themselves.
+EMAIL_PREFERENCE = "mcp_alerts"
 
 _PROBLEMS = {
     "down": "is not answering",
@@ -225,12 +230,23 @@ def _email(heading: str, lines: list[str], closing: str, frontend_url: str) -> s
       <ul style="font-size:15px;line-height:1.6;color:#9ca3af;padding-left:20px">{items}</ul>
       <p>{html.escape(closing)}</p>
       <p style="margin-top:24px"><a class="btn" href="{html.escape(frontend_url.rstrip('/') + EMAIL_LINK)}">Open MCP servers</a></p>
-      <div class="footer">Vandalizer &middot; Sent to this site's administrators. To stop these emails, clear the checkbox under Admin &rarr; Configuration &rarr; MCP servers.</div>
+      <div class="footer">Vandalizer &middot; Sent to this site's administrators. To stop these emails for yourself, clear "Reference source alerts" under Account &rarr; Email preferences; for every administrator, clear the checkbox under Admin &rarr; Configuration &rarr; MCP servers.</div>
     </div></div></body></html>"""
 
 
-async def _announce(kind: str, title: str, lines: list[str], closing: str, *, email: bool) -> None:
-    """Tell every administrator. Raises only if nobody could be looked up."""
+def wants_email(user: Any) -> bool:
+    """This administrator has not switched these emails off for themselves."""
+    return (getattr(user, "email_preferences", None) or {}).get(EMAIL_PREFERENCE) is not False
+
+
+async def _announce(
+    kind: str, title: str, lines: list[str], closing: str, *, email: bool, subject: str | None = None,
+) -> None:
+    """Tell every administrator. Raises only if nobody could be looked up.
+
+    *subject* is the email's subject when the bell's title holds text from
+    the MCP host, which must not reach a subject line.
+    """
     from app.config import Settings
     from app.models.user import User
     from app.services import email_service, notification_service
@@ -248,10 +264,10 @@ async def _announce(kind: str, title: str, lines: list[str], closing: str, *, em
             )
         except Exception:  # noqa: BLE001
             logger.warning("MCP health notification failed for %s", admin.user_id, exc_info=True)
-        if email and admin.email:
+        if email and admin.email and wants_email(admin):
             try:
                 await email_service.send_email(
-                    admin.email, title, _email(title, lines, closing, settings.frontend_url),
+                    admin.email, subject or title, _email(title, lines, closing, settings.frontend_url),
                     settings=settings, email_type="mcp_health",
                 )
             except Exception:  # noqa: BLE001
@@ -322,7 +338,12 @@ async def report(config_doc: dict | None, result: dict) -> dict:
                     else "Still not working: " + " ".join(remaining)
                 )
                 await _announce(
-                    "mcp_source_recovered", title, [f"{name} is available again." for name in back], closing, email=email,
+                    "mcp_source_recovered", title, [f"{name} is available again." for name in back], closing,
+                    email=email,
+                    # One source by its label in the bell; never a label in a subject.
+                    subject=None if len(back) > 1 or claims.index_recovered else (
+                        "A chat reference source is available again"
+                    ),
                 )
                 if not remaining:
                     await _settle_bell()
