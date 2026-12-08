@@ -96,6 +96,27 @@ describe('McpServersPanel', () => {
     expect(screen.queryByText('Not saved yet.')).not.toBeInTheDocument()
   })
 
+  it('emails administrators by default, and saves the switch only when it is changed', async () => {
+    render(<McpServersPanel />)
+    const email = await screen.findByLabelText('Email administrators when a server stops working or recovers')
+    expect(email).toBeChecked()
+    fireEvent.click(email)
+    expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
+    mockUpdate.mockResolvedValue({ ...PAGE, alert_email: false, refresh: { ok: true, servers: 3 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP servers' }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ alert_email: false })))
+    await waitFor(() => expect(screen.getByLabelText('Email administrators when a server stops working or recovers')).not.toBeChecked())
+    expect(screen.queryByText('Not saved yet.')).not.toBeInTheDocument()
+  })
+
+  it('says when the address itself has stopped answering', async () => {
+    mockGet.mockResolvedValue({ ...PAGE, index_problem: 'Timed out after 10s.' })
+    render(<McpServersPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This address has stopped answering scheduled checks (Timed out after 10s.). Chat still offers the servers it last read, but calls to them may fail. Administrators have been notified.',
+    )
+  })
+
   it('cannot save before the settings have loaded, or after they failed to', async () => {
     let answer: (page: typeof PAGE) => void = () => {}
     mockGet.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))

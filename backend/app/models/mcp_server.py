@@ -42,6 +42,9 @@ class McpServer(Document):
     last_ok_at: Optional[datetime.datetime] = None
     last_error: Optional[str] = None
     consecutive_failures: int = 0
+    # The problem administrators were last told about ("down", "unlisted",
+    # "needs_key"), or None: mcp_health announces a change once.
+    alerted_problem: Optional[str] = None
 
     class Settings:
         name = "mcp_server"

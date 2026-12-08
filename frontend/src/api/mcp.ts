@@ -33,6 +33,10 @@ export interface McpServersPage {
   base_url: string
   /** The most tools chat is given from all servers together. */
   tool_limit: number
+  /** Whether administrators are emailed when a source breaks or recovers. On when absent. */
+  alert_email?: boolean
+  /** Set while the address itself has stopped answering scheduled checks. */
+  index_problem?: string | null
   servers: McpServerRow[]
   /** Present after a save or a check: whether the address could be read. */
   refresh?: { ok: boolean; servers?: number; error?: string }
@@ -42,7 +46,7 @@ export function getMcpServers() {
   return apiFetch<McpServersPage>('/api/admin/mcp')
 }
 
-export function updateMcpServers(data: { base_url?: string; enabled?: string[] }) {
+export function updateMcpServers(data: { base_url?: string; enabled?: string[]; alert_email?: boolean }) {
   return apiFetch<McpServersPage>('/api/admin/mcp', { method: 'PUT', body: JSON.stringify(data) })
 }
 

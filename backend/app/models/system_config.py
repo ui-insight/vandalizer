@@ -393,6 +393,9 @@ class SystemConfig(Document):
     # address of an MCP index such as ui-insight/ai4ra-mcp, "enabled": the
     # names of the servers switched on}.
     mcp_config: dict = {}
+    # What administrators were last told about the MCP address itself
+    # (app.services.mcp_health): {"index_failures", "index_alerted", "index_error"}.
+    mcp_health: dict = {}
 
     # Default team for new user auto-assignment
     default_team_id: Optional[str] = None

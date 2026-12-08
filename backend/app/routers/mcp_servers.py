@@ -12,7 +12,7 @@ from app.dependencies import get_current_user
 from app.models.audit_log import AdminAuditLog
 from app.models.system_config import SystemConfig
 from app.models.user import User
-from app.services import mcp_registry
+from app.services import mcp_health, mcp_registry
 from app.utils.url_validation import allowed_private_hosts, validate_outbound_url
 
 router = APIRouter()
@@ -25,6 +25,8 @@ class McpSettings(BaseModel):
     enabled: Optional[list[Annotated[str, StringConstraints(pattern=mcp_registry.SERVER_NAME_PATTERN)]]] = Field(
         default=None, max_length=200,
     )
+    # Email administrators when a source breaks or recovers (on unless set false).
+    alert_email: Optional[bool] = None
 
 
 def _admin(user: User) -> None:
@@ -106,6 +108,9 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
         if after["base_url"] != mcp_registry.normalize_base_url(before.get("base_url")):
             after["enabled"] = []
             await mcp_registry.forget()
+            await mcp_health.reset()
+    if body.alert_email is not None:
+        after["alert_email"] = body.alert_email
     await mcp_registry.save_settings(after, updated_by=user.user_id)
     if after != before:
         # Its own entry: this decides which outside services chat sends

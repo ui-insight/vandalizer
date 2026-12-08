@@ -217,7 +217,10 @@ async def test_clearing_the_address_disconnects_without_an_error(mongo_client, m
     admin = User(user_id="admin", is_admin=True)
     await _connect(admin, "ecfr")
     page = await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(base_url="", enabled=["ecfr"]), admin)
-    assert page == {"base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "servers": [], "refresh": {"ok": True, "servers": 0}}
+    assert page == {
+        "base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "servers": [], "refresh": {"ok": True, "servers": 0},
+        "alert_email": True, "index_problem": None,
+    }
     assert (await SystemConfig.get_config()).mcp_config == {"base_url": "", "enabled": []}
     assert await McpServer.find_all().count() == 0
     assert await mcp_registry.offered(await _config_doc()) == []
@@ -628,3 +631,177 @@ async def test_a_source_left_out_says_which_limit_and_whether_the_person_can_hel
     await mcp_registry.refresh(await _config_doc())
     with pytest.raises(HTTPException):
         await assistant.set_source("zz", assistant.Switch(on=False), pat)
+
+
+# ── Telling administrators (mcp_health) ─────────────────────────────────────
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Emails that would have been sent."""
+    from app.services import email_service
+
+    sent: list[tuple[str, str, str]] = []
+
+    async def send_email(to, subject, html_body, settings=None, email_type="other"):
+        sent.append((to, subject, html_body))
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", send_email)
+    return sent
+
+
+async def _check():
+    """One scheduled check: refresh, then report, as tasks.mcp.refresh_servers does."""
+    from app.services import mcp_health
+
+    config = await _config_doc()
+    return await mcp_health.report(config, await mcp_registry.refresh(config))
+
+
+async def _bell(user_id="admin"):
+    from app.models.notification import Notification
+
+    rows = await Notification.find({"user_id": user_id}).sort("created_at").to_list()
+    return [(n.kind, n.title, n.body, n.severity, n.occurrences) for n in rows]
+
+
+async def _staff():
+    await User(user_id="admin", email="admin@example.edu", is_admin=True).insert()
+    await User(user_id="staff", is_staff=True).insert()
+    await User(user_id="pat", email="pat@example.edu").insert()
+    return User(user_id="admin", is_admin=True)
+
+
+async def test_administrators_are_told_once_when_a_source_breaks_and_once_when_it_is_back(mongo_client, mcp_host, outbox):
+    await _connect(await _staff(), "ecfr", "bls")
+    assert await _check() == {"broken": 0, "recovered": 0}
+    mcp_host["down"] = {"ecfr/mcp"}
+    # One failed check is not yet "down": nothing is said.
+    assert await _check() == {"broken": 0, "recovered": 0}
+    assert await _bell() == [] and outbox == []
+    assert await _check() == {"broken": 1, "recovered": 0}
+    assert await _bell() == [(
+        "mcp_source_broken", "A chat reference source is not working",
+        "eCFR is not answering (The MCP server answered HTTP 502). Chat is not offering it until this is resolved.",
+        "error", 1,
+    )]
+    # Admins and staff get the bell; only those with an address get the email; nobody else gets either.
+    assert len(await _bell("staff")) == 1 and await _bell("pat") == []
+    assert [(to, subject) for to, subject, _ in outbox] == [("admin@example.edu", "A chat reference source is not working")]
+    assert "eCFR is not answering" in outbox[0][2] and "/admin?tab=config#cfg-mcp" in outbox[0][2]
+    # Still down on later checks: said once, not every ten minutes.
+    for _ in range(3):
+        assert await _check() == {"broken": 0, "recovered": 0}
+    assert len(await _bell()) == 1 and len(outbox) == 1
+
+    mcp_host["down"] = set()
+    assert await _check() == {"broken": 0, "recovered": 1}
+    assert (await _bell())[-1] == (
+        "mcp_source_recovered", "eCFR is working again", "eCFR is answering again. Chat is offering it again.", "info", 1,
+    )
+    assert outbox[-1][1] == "eCFR is working again" and len(outbox) == 2
+    assert await _check() == {"broken": 0, "recovered": 0}
+
+
+async def test_a_source_that_leaves_the_list_or_starts_needing_a_key_is_reported(mongo_client, mcp_host, outbox):
+    await _connect(await _staff(), "ecfr", "bls")
+    mcp_host["index"] = [dict(e, key={"required": True}) if e["name"] == "bls" else e for e in INDEX if e["name"] != "ecfr"]
+    assert await _check() == {"broken": 2, "recovered": 0}
+    kind, title, body, _, _ = (await _bell())[0]
+    assert title == "2 chat reference sources are not working"
+    assert "eCFR is no longer listed at the MCP address." in body
+    assert "BLS now needs each person's own API key, which Vandalizer cannot take yet." in body
+    assert body.endswith("Chat is not offering them until this is resolved.")
+    assert len(outbox) == 1
+    # An administrator switches one off: it is nobody's problem, and no "recovered" is sent for it.
+    await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(enabled=["bls"]), User(user_id="admin", is_admin=True))
+    mcp_host["index"] = INDEX
+    assert await _check() == {"broken": 0, "recovered": 1}
+    assert (await _bell())[-1][1] == "BLS is working again"
+
+
+async def test_an_address_that_stops_answering_is_reported_after_two_checks_and_servers_are_not_blamed(mongo_client, mcp_host, outbox, monkeypatch):
+    await _connect(await _staff(), "ecfr", "bls")
+    real = mcp_client.fetch_index
+
+    async def unreachable(base_url, *, allowed_hosts=None):
+        raise mcp_client.McpError("Timed out after 10s.")
+
+    monkeypatch.setattr(mcp_client, "fetch_index", unreachable)
+    assert await _check() == {"broken": 0, "recovered": 0}
+    assert await _check() == {"broken": 1, "recovered": 0}
+    kind, title, body, severity, _ = (await _bell())[0]
+    assert (kind, severity) == ("mcp_source_broken", "error")
+    assert body == (
+        f"The MCP address {BASE} could not be read on the last 2 checks (Timed out after 10s). "
+        "Chat still offers the sources it last read, but calls to them may fail."
+    )
+    assert (await mcp_registry.describe(await _config_doc()))["index_problem"] == "Timed out after 10s."
+    assert await _check() == {"broken": 0, "recovered": 0}
+    assert len(outbox) == 1
+
+    monkeypatch.setattr(mcp_client, "fetch_index", real)
+    assert await _check() == {"broken": 0, "recovered": 1}
+    assert (await _bell())[-1][1] == "The MCP address is working again"
+    assert (await mcp_registry.describe(await _config_doc()))["index_problem"] is None
+
+
+async def test_emails_can_be_switched_off_and_the_bell_still_tells(mongo_client, mcp_host, outbox):
+    admin = await _staff()
+    await _connect(admin, "ecfr")
+    page = await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(alert_email=False), admin)
+    assert page["alert_email"] is False
+    mcp_host["down"] = {"ecfr/mcp"}
+    await _check()
+    assert await _check() == {"broken": 1, "recovered": 0}
+    assert len(await _bell()) == 1 and outbox == []
+
+
+async def test_a_second_break_before_the_first_is_read_is_one_bell_entry(mongo_client, mcp_host, outbox):
+    await _connect(await _staff(), "ecfr", "bls")
+    mcp_host["down"] = {"ecfr/mcp"}
+    await _check()
+    await _check()
+    mcp_host["down"] = {"ecfr/mcp", "bls/mcp"}
+    await _check()
+    assert await _check() == {"broken": 1, "recovered": 0}
+    bell = await _bell()
+    assert len(bell) == 1 and bell[0][4] == 2 and "BLS is not answering" in bell[0][2]
+
+
+async def test_changing_the_address_forgets_what_was_reported_and_two_reports_at_once_send_one(mongo_client, mcp_host, outbox, monkeypatch):
+    import asyncio
+
+    from app.services import mcp_health
+
+    admin = await _staff()
+    await _connect(admin, "ecfr")
+    mcp_host["down"] = {"ecfr/mcp"}
+    await _check()
+    config = await _config_doc()
+    result = await mcp_registry.refresh(config)
+    # Two workers report the same state at the same moment.
+    assert sorted(r["broken"] for r in await asyncio.gather(mcp_health.report(config, result), mcp_health.report(config, result))) == [0, 1]
+    assert len(outbox) == 1
+
+    async def unreachable(base_url, *, allowed_hosts=None):
+        raise mcp_client.McpError("Timed out after 10s.")
+
+    monkeypatch.setattr(mcp_client, "fetch_index", unreachable)
+    await _check()
+    await _check()
+    assert (await SystemConfig.get_config()).mcp_health["index_alerted"] is True
+    await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(base_url="https://other.example.org/mcp"), admin)
+    assert (await SystemConfig.get_config()).mcp_health == {}
+
+
+async def test_a_report_that_cannot_be_made_does_not_fail_the_check(mongo_client, mcp_host, monkeypatch):
+    from app.services import mcp_health
+
+    await _connect(await _staff(), "ecfr")
+
+    async def broken(*a, **k):
+        raise RuntimeError("database not ready")
+
+    monkeypatch.setattr(mcp_health, "_index_changes", broken)
+    assert await _check() == {"broken": 0, "recovered": 0}
