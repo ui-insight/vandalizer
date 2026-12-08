@@ -105,7 +105,14 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
     before = dict(config.mcp_config or {})
     after = dict(before)
     if body.enabled is not None:
-        after["enabled"] = sorted(set(body.enabled))
+        # A server is switched on from its row on the page. A name that has
+        # no such row (not listed at this address, or needing a personal
+        # key) is not stored: it would come on by itself, with nobody
+        # choosing it, if the address later listed it or dropped its key.
+        already = set(before.get("enabled") or [])
+        wanted = set(body.enabled)
+        can_switch_on = await mcp_registry.can_be_switched_on(wanted - already, before.get("base_url"))
+        after["enabled"] = sorted((wanted & already) | can_switch_on)
     if body.base_url is not None:
         after["base_url"] = await _address(body.base_url, config)
         if after["base_url"] != mcp_registry.normalize_base_url(before.get("base_url")):

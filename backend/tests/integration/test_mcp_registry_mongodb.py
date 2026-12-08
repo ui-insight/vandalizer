@@ -148,9 +148,23 @@ async def test_admin_saves_settings_refreshes_and_sees_what_chat_gets(mongo_clie
     assert (rows["perdiem"]["tools"], rows["perdiem"]["index_tools"]) == ([], ["gsa_perdiem_rates"])
     assert not rows["bls"]["enabled"] and (rows["bls"]["tools"], rows["bls"]["index_tools"]) == ([], ["bls_series"])
     assert page["tool_limit"] == mcp_registry.MAX_TOOLS and not any(row["over_limit"] for row in page["servers"])
-    assert (await SystemConfig.get_config()).mcp_config == {"base_url": BASE, "enabled": ["ecfr", "general", "perdiem"]}
+    # A server that needs a personal key has no switch, and a name with no
+    # row at this address has nothing to switch: neither is stored, so
+    # neither can come on later without an administrator choosing it.
+    assert not rows["perdiem"]["enabled"]
+    assert (await SystemConfig.get_config()).mcp_config == {"base_url": BASE, "enabled": ["ecfr", "general"]}
     audit = await AdminAuditLog.find({"action": "update_mcp_servers"}).to_list()
-    assert [a.payload["after"]["enabled"] for a in audit] == [[], ["ecfr", "general", "perdiem"]]
+    assert [a.payload["after"]["enabled"] for a in audit] == [[], ["ecfr", "general"]]
+    await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(enabled=["ecfr", "general", "nowhere"]), admin)
+    assert (await SystemConfig.get_config()).mcp_config["enabled"] == ["ecfr", "general"]
+    # The index dropping the key later does not switch it on.
+    mcp_host["index"] = [dict(e, key=None) if e["name"] == "perdiem" else e for e in INDEX]
+    page = await mcp_servers.refresh_mcp_servers(admin)
+    perdiem = {row["name"]: row for row in page["servers"]}["perdiem"]
+    assert perdiem["unavailable_reason"] is None and not perdiem["enabled"]
+    assert _names(await mcp_registry.offered(await _config_doc())) == ["ecfr", "general"]
+    mcp_host["index"] = INDEX
+    await mcp_servers.refresh_mcp_servers(admin)
 
     # Saving the same settings again is not a second audit entry.
     await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(enabled=["ecfr", "general", "perdiem"]), admin)
@@ -598,6 +612,12 @@ async def test_the_assistant_page_says_why_a_source_that_is_on_is_not_in_use(mon
     await SystemConfig.get_motor_collection().update_one({}, {"$set": {"assistant_capabilities_off": ["web_pages"]}})
     general = by_name(await assistant.get_capabilities(pat))["general"]
     assert general["note"] == "Needs “Read a web page”, which an administrator has blocked for all users."
+
+    # One an administrator switched on that has not been read yet is not called broken.
+    await McpServer.get_motor_collection().update_one({"name": "ecfr"}, {"$set": {"status": "unknown"}})
+    unread = by_name(await assistant.get_capabilities(pat))["ecfr"]
+    assert (unread["active"], unread["note"]) == (False, "Not checked yet, so chat cannot use it. It is checked within ten minutes.")
+    await McpServer.get_motor_collection().update_one({"name": "ecfr"}, {"$set": {"status": "ok"}})
 
     # A source that stopped answering stays on the page, marked.
     mcp_host["down"] = {"ecfr/mcp"}
