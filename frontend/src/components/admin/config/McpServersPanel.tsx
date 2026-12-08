@@ -160,8 +160,16 @@ export function McpServersPanel() {
           <fieldset style={{ marginTop: 20, border: 'none', padding: 0, minWidth: 0 }} disabled={busy || addressChanged}>
             <legend style={{ ...labelStyle, padding: 0 }}>Servers chat may use</legend>
             <div style={hintStyle}>
-              Chat has {count(given)} from these servers now, and is given at most {page?.tool_limit}. It chooses
-              better from a short list, so switch on the ones your office uses.
+              {given <= (page?.direct_tool_limit ?? 0) ? (
+                <>Chat can use {count(given)} from these servers now, and has them in every message.</>
+              ) : (
+                <>
+                  Chat can use {count(given)} from these servers now. That is more than it is handed at once, so it
+                  is told what each server holds and opens one when a question needs it, with at most{' '}
+                  {page?.tool_limit} tools open in a conversation.
+                </>
+              )}{' '}
+              Switch on the ones relevant to your office: chat chooses better from a shorter list.
             </div>
             <ul role="list" style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {servers.map(server => {
@@ -192,12 +200,12 @@ export function McpServersPanel() {
                         {server.enabled && usable && checkedAt(server.last_checked_at)}
                         {!server.listed && <> The address no longer lists this server, so chat is not given it. Switch it off, or leave it on if it is expected back.</>}
                         {' '}{server.description}
-                        {live && !server.over_limit && <> Chat has {count(server.tools.length)} from it.</>}
+                        {live && !server.over_limit && <> Chat can use {count(server.tools.length)} from it.</>}
                         {!live && server.index_tools.length > 0 && <> Lists {count(server.index_tools.length)}.</>}
                         {server.over_limit && (
                           <span style={{ color: '#b91c1c' }}>
-                            {' '}Not given to chat: with it, chat would have more than {page?.tool_limit} tools from
-                            these servers. Switch another server off.
+                            {' '}Not given to chat: by itself it has more tools, or longer tool descriptions, than one
+                            conversation can hold.
                           </span>
                         )}
                         {server.unavailable_reason && <> {server.unavailable_reason}</>}

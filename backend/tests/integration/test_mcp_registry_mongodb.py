@@ -72,7 +72,7 @@ async def _use(*enabled):
 
 
 def _names(given):
-    return [g.server.name for g in given]
+    return sorted(g.server.name for g in given)
 
 
 async def test_refresh_records_the_index_and_lists_only_enabled_keyless_servers(mongo_client, mcp_host):
@@ -233,7 +233,7 @@ async def test_clearing_the_address_disconnects_without_an_error(mongo_client, m
     page = await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(base_url="", enabled=["ecfr"]), admin)
     assert page == {
         "base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "server_tool_limit": mcp_registry.MAX_TOOLS_PER_SERVER,
-        "servers": [], "refresh": {"ok": True, "servers": 0},
+        "direct_tool_limit": mcp_registry.DIRECT_TOOLS, "servers": [], "refresh": {"ok": True, "servers": 0},
         "alert_email": True, "index_problem": None,
     }
     assert (await SystemConfig.get_config()).mcp_config == {"base_url": "", "enabled": []}
@@ -379,20 +379,46 @@ async def test_a_server_whose_tool_list_cannot_be_read_is_down_and_the_rest_are_
     assert len(general.tools[0]["description"]) == 2000 and general.tools[1]["input_schema"] is None
 
 
-async def test_servers_past_the_tool_limit_are_marked_and_withheld(mongo_client, mcp_host):
+async def test_more_tools_than_one_request_should_carry_are_all_available_to_open(mongo_client, mcp_host):
     def many(prefix, count):
         return [{"name": f"{prefix}_{i}", "description": "", "input_schema": {"type": "object"}, "read_only": True} for i in range(count)]
 
     mcp_host["tools"] = {"bls/mcp": many("bls", 30), "ecfr/mcp": many("ecfr", 30), "general/mcp": many("general", 99)}
     config = await _use("bls", "ecfr", "general")
     await mcp_registry.refresh(config)
-    assert _names(await mcp_registry.offered(config)) == ["bls"]
-    rows = {row["name"]: row for row in (await mcp_registry.describe(config))["servers"]}
-    assert len(rows["bls"]["tools"]) == 30 and not rows["bls"]["over_limit"]
-    assert rows["ecfr"]["tools"] == [] and rows["ecfr"]["over_limit"]
+    # 100 tools in all, twice what a conversation can hold: every source is still chat's to open.
+    assert _names(await mcp_registry.offered(config)) == ["bls", "ecfr", "general"]
+    page = await mcp_registry.describe(config)
+    rows = {row["name"]: row for row in page["servers"]}
+    assert [len(rows[n]["tools"]) for n in ("bls", "ecfr", "general")] == [30, 30, 40]
+    assert not any(row["over_limit"] for row in rows.values())
+    assert (page["tool_limit"], page["direct_tool_limit"]) == (mcp_registry.MAX_TOOLS, mcp_registry.DIRECT_TOOLS)
     # Only the first 40 of a server's tools are kept at all.
     assert len((await McpServer.find_one({"name": "general"})).tools) == mcp_registry.MAX_TOOLS_PER_SERVER
-    assert rows["general"]["over_limit"] and rows["general"]["tools"] == []
+
+    # A turn starts with the opener alone, opens what it needs, and the
+    # conversation's record brings those back on the next turn.
+    from app.services import chat_mcp_tools
+
+    opened: list[str] = []
+
+    async def remember(names):
+        opened[:] = names
+
+    toolset = await chat_mcp_tools.toolset_for_turn(config, remember=remember)
+    assert toolset.tool_names == {mcp_registry.OPEN_TOOL} and len(toolset.servers) == 3
+    ctx = None
+    assert (await toolset.call_tool(mcp_registry.OPEN_TOOL, {"source": "ecfr"}, ctx, None))["opened"] == "eCFR"
+    assert opened == ["ecfr"] and len(toolset.tool_names) == 31
+    later = await chat_mcp_tools.toolset_for_turn(config, opened=opened, remember=remember)
+    assert len(later.tool_names) == 31
+    # Opening a second that does not fit beside the first closes the first.
+    result = await later.call_tool(mcp_registry.OPEN_TOOL, {"source": "general"}, ctx, None)
+    assert result["closed"] == ["eCFR"] and opened == ["general"] and len(later.tool_names) == 41
+    # A source the person has since switched off is not reopened.
+    quiet = await chat_mcp_tools.toolset_for_turn(config, own_servers_off=frozenset({"general"}), opened=opened)
+    assert quiet.tool_names == {mcp_registry.OPEN_TOOL} and [s.name for s in quiet.servers] == ["ecfr", "bls"]
+    rows = {row["name"]: row for row in (await mcp_registry.describe(config))["servers"]}
     # ...and the page says how many were not, so the cut is not silent.
     assert rows["general"]["unread_tools"] == 59 and rows["bls"]["unread_tools"] == 0
     assert (await mcp_registry.describe(config))["server_tool_limit"] == mcp_registry.MAX_TOOLS_PER_SERVER
@@ -503,12 +529,15 @@ async def test_the_page_counts_a_shared_tool_once_and_honours_an_administrators_
     config = await _use("bls", "ecfr", "general")
     await mcp_registry.refresh(config)
     rows = {row["name"]: row for row in (await mcp_registry.describe(config))["servers"]}
-    # The tool both list is "bls"'s (name order); the page shows what chat's toolset holds.
-    assert rows["bls"]["tools"] == ["shared_lookup", "bls_series"] and rows["ecfr"]["tools"] == ["ecfr_search"]
+    # Each row shows what chat can use from that server...
+    assert rows["bls"]["tools"] == ["shared_lookup", "bls_series"]
+    assert rows["ecfr"]["tools"] == ["shared_lookup", "ecfr_search"]
     from app.services import chat_mcp_tools
 
+    # ...and chat holds a tool two of them list once. Few enough here to be handed over outright.
     toolset = await chat_mcp_tools.toolset_for_turn(config)
-    assert toolset.tool_names == frozenset(name for row in rows.values() for name in row["tools"])
+    assert toolset.direct and toolset.tool_names == frozenset(name for row in rows.values() for name in row["tools"])
+    assert len(toolset.tool_names) == 4
 
     # "Read a web page" off for everyone: nobody gets the page reader, and the page says so.
     config["assistant_capabilities_off"] = ["web_pages"]
@@ -647,7 +676,7 @@ async def test_a_site_with_no_sources_has_none_on_the_assistant_page(mongo_clien
     assert (await assistant.get_capabilities(await _person()))["sources"] == []
 
 
-async def test_a_source_left_out_says_which_limit_and_whether_the_person_can_help(mongo_client, mcp_host):
+async def test_only_a_source_too_large_by_itself_is_held_back_from_a_person(mongo_client, mcp_host):
     from app.routers import assistant
 
     def tool(name, size=10):
@@ -659,24 +688,20 @@ async def test_a_source_left_out_says_which_limit_and_whether_the_person_can_hel
         "aa/mcp": [tool(f"aa_{i}") for i in range(40)],
         # Past the definition limit by itself.
         "big/mcp": [tool(f"big_{i}", 2000) for i in range(40)],
-        # Lists only what "aa" (earlier by name) already has.
+        # Lists only what "aa" already has.
         "dup/mcp": [tool("aa_0")],
-        # Fits alone, but not beside what is already in use.
+        # Would not fit beside "aa" in one conversation.
         "zz/mcp": [tool(f"zz_{i}") for i in range(15)],
     }
     await _connect(User(user_id="admin", is_admin=True), "aa", "big", "dup", "zz")
     pat = await _person()
     notes = {s["name"]: (s["active"], s["note"]) for s in (await assistant.get_capabilities(pat))["sources"]}
-    assert notes["aa"] == (True, None)
+    # Sources are opened as a question needs them, so none is left out for
+    # want of room or because another has the same tool.
+    assert notes["aa"] == notes["dup"] == notes["zz"] == (True, None)
     assert notes["big"] == (False, "Too large for chat to use. An administrator needs to look at it.")
-    assert notes["dup"] == (False, "Everything it offers is already covered by another source that is on.")
-    assert notes["zz"] == (
-        False, "Left out: chat has reached its limit of outside tools. Turning off a source you use less may make room.",
-    )
-    # Turning the large one off makes the room the note promised.
-    page = await assistant.set_source("aa", assistant.Switch(on=False), pat)
-    notes = {s["name"]: (s["active"], s["note"]) for s in page["sources"]}
-    assert notes["zz"] == (True, None) and notes["dup"] == (True, None)
+    rows = {row["name"]: row for row in (await mcp_registry.describe(await _config_doc()))["servers"]}
+    assert rows["big"]["over_limit"] and rows["big"]["tools"] == [] and not rows["zz"]["over_limit"]
     # A source the page does not show (it needs a key) cannot be switched off.
     mcp_host["index"] = [dict(e, key={"required": True}) if e["name"] == "zz" else e for e in index]
     await mcp_registry.refresh(await _config_doc())

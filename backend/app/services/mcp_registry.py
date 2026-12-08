@@ -20,8 +20,12 @@ taken as given. Whatever an administrator enables:
   request that carries one, which would fail every chat turn;
 * names, labels and descriptions are cut to a length and stripped of control
   characters before they are stored, since they reach the model's instructions;
-* chat is given at most ``MAX_TOOLS`` tools and ``MAX_DEFINITION_CHARS`` of
-  tool definitions from all servers together;
+* chat is not handed every server's tools at once. It is told what each
+  source holds and opens the ones a question needs (``OPEN_TOOL``), unless
+  there are few enough tools to hand over outright (``DIRECT_TOOLS``). What
+  one conversation has open stays within ``MAX_TOOLS`` tools and
+  ``MAX_DEFINITION_CHARS`` of tool definitions, so an administrator can
+  switch on as many servers as the office wants;
 * a record is offered only under the address it was read from;
 * a server that does the work of one of chat's own capabilities is withheld
   from a person for whom that capability is off (``NEEDS_CAPABILITY``);
@@ -64,6 +68,11 @@ _LIST_CONCURRENCY = 6
 # Chat chooses worse from a long tool list, and providers cap the count
 # (OpenAI: 128 with chat's own ~70). Servers are taken whole, in name order.
 MAX_TOOLS = 50
+# With this many tools or fewer in all, chat is handed them outright: opening
+# a source first would be a step that saves nothing.
+DIRECT_TOOLS = 12
+# Chat's own tool for opening a source. No server's tool may take the name.
+OPEN_TOOL = "open_source"
 # Tool definitions ride on every request and the context plan does not count
 # them, so their total size is bounded as well.
 MAX_DEFINITION_CHARS = 80_000
@@ -135,7 +144,7 @@ def _key_required(key: object) -> bool | None:
 def builtin_tool_names() -> frozenset[str]:
     from app.services.chat_tools import TOOLS
 
-    return frozenset(tool.__name__ for tool in TOOLS)
+    return frozenset(tool.__name__ for tool in TOOLS) | {OPEN_TOOL}
 
 
 # Where a JSON Schema holds another schema, a list of them, or a name → schema map.
@@ -259,13 +268,14 @@ class Given:
 
 
 def within_limit(servers: list[McpServer], reserved: frozenset[str]) -> list[Given]:
-    """What chat is given: servers taken whole, in name order, while their
-    tools fit in ``MAX_TOOLS`` and ``MAX_DEFINITION_CHARS`` together.
+    """Which of these servers can be open together: taken whole, in name
+    order, while their tools fit in ``MAX_TOOLS`` and
+    ``MAX_DEFINITION_CHARS`` together.
 
     A tool name an earlier server already has stays with that server. A
     server that would pass a limit is left out and the next one tried, so
     one large server does not shut out every smaller one. This is the one
-    place that decides it: chat's toolset and the admin page both read it.
+    place that decides it: chat's toolset and the pages both read it.
     """
     given: list[Given] = []
     names: set[str] = set()
@@ -286,12 +296,15 @@ async def offered(
     config_doc: dict | None, capabilities_off: frozenset[str] = frozenset(),
     own_servers_off: frozenset[str] = frozenset(),
 ) -> list[Given]:
-    """What chat may use this turn, in name order.
+    """The sources chat may use this turn, each with its own tools, in the
+    index's order.
 
     Servers that are enabled, read from the current address, still in the
     index, keyless, answering when last checked, not switched off by this
     person, not standing in for a capability that is off for them, and
-    within the limits. Reads only the stored records.
+    small enough to be opened by themselves. How many can be open at once
+    is ``within_limit``'s to decide, when chat opens them. Reads only the
+    stored records.
     """
     url, names = base_url(config_doc), enabled_names(config_doc)
     names = frozenset(
@@ -302,7 +315,17 @@ async def offered(
     servers = await McpServer.find(
         {"name": {"$in": sorted(names)}, "base_url": url, "listed": True, "status": "ok"},
     ).to_list()
-    return within_limit([s for s in servers if unavailable_reason(s) is None], builtin_tool_names())
+    reserved = builtin_tool_names()
+    ordered = sorted((s for s in servers if unavailable_reason(s) is None), key=lambda s: (s.position, s.name))
+    return [given for server in ordered for given in within_limit([server], reserved)]
+
+
+def handed_outright(available: list[Given]) -> bool:
+    """These sources are few enough that chat has all their tools from the start."""
+    together = within_limit([g.server for g in available], builtin_tool_names())
+    names = {tool["name"] for g in together for tool in g.tools}
+    # A source left out here only because another already has all its tools is not missing.
+    return len(names) <= DIRECT_TOOLS and all(tool["name"] in names for g in available for tool in g.tools)
 
 
 def _now() -> datetime.datetime:
@@ -494,7 +517,9 @@ async def describe(config_doc: dict | None) -> dict:
         and NEEDS_CAPABILITY.get(s.name) not in admin_off
     ]
     live_names = {s.name for s in live}
-    given = {g.server.name: [tool["name"] for tool in g.tools] for g in within_limit(live, reserved)}
+    given = {
+        g.server.name: [tool["name"] for tool in g.tools] for s in live for g in within_limit([s], reserved)
+    }
     rows = []
     # The index's own order: it is the order its maintainers chose for a picker.
     for server in sorted(servers, key=lambda s: (not s.listed, s.position, s.name)):
@@ -514,8 +539,8 @@ async def describe(config_doc: dict | None) -> dict:
             # administrator has switched that capability off for everyone.
             "needs_capability": capability_labels.get(capability),
             "capability_off": capability in admin_off,
-            # What chat has from this server right now; empty unless it is
-            # switched on, answering, and within the limits.
+            # What chat can use from this server right now; empty unless it
+            # is switched on, answering, and within the limits.
             "tools": given.get(server.name, []),
             # What the index says the server has, for a server not yet read.
             "index_tools": server.index_tools,
@@ -525,7 +550,8 @@ async def describe(config_doc: dict | None) -> dict:
             # Tools the server listed past the most that are read from one
             # server; chat cannot be given them.
             "unread_tools": server.tools_unread,
-            # Switched on and answering, but its tools would pass a limit.
+            # Switched on and answering, but by itself it has more tools than
+            # one conversation can hold.
             "over_limit": server.name in live_names and bool(usable) and server.name not in given,
             "status": server.status,
             "last_checked_at": utc_iso(server.last_checked_at),
@@ -534,7 +560,10 @@ async def describe(config_doc: dict | None) -> dict:
     from app.services import mcp_health
 
     return {
-        "base_url": url, "tool_limit": MAX_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows,
+        "base_url": url, "tool_limit": MAX_TOOLS,
+        # At or under this many tools in all, chat has them from the start;
+        # over it, chat opens a source when a question needs it.
+        "direct_tool_limit": DIRECT_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows,
         # Whether administrators are emailed when a source breaks or recovers
         # (they get a bell notification either way).
         "alert_email": mcp_health.emails_on(config_doc),
@@ -559,9 +588,7 @@ async def describe_for_person(user: object, config_doc: dict | None) -> list[dic
     admin_off = assistant_capabilities.admin_off(config_doc)
     capabilities_off = assistant_capabilities.off_for(user, config_doc)
     labels = {c.id: c.label for c in assistant_capabilities.CAPABILITIES}
-    offer = await offered(config_doc, capabilities_off, own_off)
-    given = {g.server.name for g in offer}
-    taken = {tool["name"] for g in offer for tool in g.tools}
+    given = {g.server.name for g in await offered(config_doc, capabilities_off, own_off)}
     reserved = builtin_tool_names()
     rows = []
     for server in sorted(records, key=lambda s: (s.position, s.name)):
@@ -582,16 +609,9 @@ async def describe_for_person(user: object, config_doc: dict | None) -> list[dic
             usable = usable_tools(server, reserved)
             if not usable:
                 note = "It has nothing chat can use right now."
-            elif not within_limit([server], reserved):
+            else:
                 # Past a limit by itself: nothing this person switches off helps.
                 note = "Too large for chat to use. An administrator needs to look at it."
-            elif all(tool["name"] in taken for tool in usable):
-                note = "Everything it offers is already covered by another source that is on."
-            else:
-                note = (
-                    "Left out: chat has reached its limit of outside tools. "
-                    "Turning off a source you use less may make room."
-                )
         rows.append({
             "name": server.name,
             "label": server.label,

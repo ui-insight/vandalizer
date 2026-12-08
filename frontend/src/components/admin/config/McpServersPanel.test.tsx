@@ -21,7 +21,7 @@ const row = (over: Record<string, unknown>) => ({
 
 const ADDRESS = 'https://mcp.example.edu/mcp'
 const PAGE = {
-  base_url: ADDRESS, tool_limit: 50, server_tool_limit: 40,
+  base_url: ADDRESS, tool_limit: 50, direct_tool_limit: 12, server_tool_limit: 40,
   servers: [
     row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00Z' }),
     row({ name: 'grants', label: 'Grants.gov', index_tools: ['grants_gov_search'], enabled: true, status: 'down', last_error: 'The MCP server answered HTTP 502.' }),
@@ -43,25 +43,33 @@ describe('McpServersPanel', () => {
     render(<McpServersPanel />)
     expect(await screen.findByLabelText('eCFR')).toBeChecked()
     expect(screen.getByLabelText('MCP address')).toHaveValue(ADDRESS)
-    expect(details('eCFR')).toHaveTextContent(/Working\. Checked .+ Federal regulations\. Chat has 2 tools from it\./)
+    expect(details('eCFR')).toHaveTextContent(/Working\. Checked .+ Federal regulations\. Chat can use 2 tools from it\./)
     // A down server gives chat nothing: its index's tools are what it lists, not what chat has.
     expect(details('Grants.gov')).toHaveTextContent('Not responding.')
     expect(details('Grants.gov')).toHaveTextContent('Lists 1 tool.')
     expect(details('Grants.gov')).toHaveTextContent('The MCP server answered HTTP 502.')
-    expect(details('Grants.gov')).not.toHaveTextContent('Chat has')
+    expect(details('Grants.gov')).not.toHaveTextContent('Chat can use')
     // A server that needs a personal key cannot be switched on.
     expect(screen.getByLabelText('GSA per diem')).toBeDisabled()
     expect(details('GSA per diem')).toHaveTextContent('Needs each person’s own API key.')
     expect(details('General')).toHaveTextContent('Not given to chat: web_search.')
     expect(details('General')).toHaveTextContent('Only for people who have “Read a web page” on in their Assistant settings.')
     expect(screen.getByText('University of Idaho')).toBeInTheDocument()
-    expect(details('NIH RePORTER')).toHaveTextContent('with it, chat would have more than 50 tools')
+    expect(details('NIH RePORTER')).toHaveTextContent('by itself it has more tools, or longer tool descriptions, than one conversation can hold')
     // Tools past the per-server cut are counted, not dropped silently.
     expect(details('NIH RePORTER')).toHaveTextContent('It lists 59 more than the 40 read from one server; chat cannot use those.')
     expect(details('eCFR')).not.toHaveTextContent('read from one server')
     // Only what chat really has is counted.
-    expect(screen.getByText(/Chat has 2 tools from these servers now, and is given at most 50/)).toBeInTheDocument()
+    expect(screen.getByText(/Chat can use 2 tools from these servers now, and has them in every message\. Switch on the ones relevant to your office/)).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Servers chat may use' })).toBeInTheDocument()
+  })
+
+  it('says chat opens a server when a question needs it once there are more tools than it is handed at once', async () => {
+    const many = Array.from({ length: 13 }, (_, i) => `nsf_${i}`)
+    mockGet.mockResolvedValue({ ...PAGE, servers: [...PAGE.servers, row({ name: 'nsf', label: 'NSF awards', enabled: true, status: 'ok', tools: many })] })
+    render(<McpServersPanel />)
+    expect(await screen.findByText(/Chat can use 15 tools from these servers now\. That is more than it is handed at once, so it is told what each server holds and opens one when a question needs it, with at most 50 tools open in a conversation\./)).toBeInTheDocument()
+    expect(details('NSF awards')).toHaveTextContent('Chat can use 13 tools from it.')
   })
 
   it('lets a server chat can no longer use be switched off', async () => {
@@ -80,7 +88,7 @@ describe('McpServersPanel', () => {
     expect(details('eCFR')).toHaveTextContent('Not available.')
     expect(details('Gone')).toHaveTextContent('No longer listed. The address no longer lists this server, so chat is not given it.')
     expect(details('General')).toHaveTextContent('Not given to chat: “Read a web page” is switched off for everyone.')
-    expect(details('General')).not.toHaveTextContent('Chat has')
+    expect(details('General')).not.toHaveTextContent('Chat can use')
     fireEvent.click(keyed)
     fireEvent.click(screen.getByLabelText('Gone'))
     // Once off, a server chat cannot use cannot be switched back on.
@@ -91,7 +99,7 @@ describe('McpServersPanel', () => {
   })
 
   it('shows what is saved when the address was changed elsewhere during a check', async () => {
-    mockRefresh.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
+    mockRefresh.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, direct_tool_limit: 12, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
     render(<McpServersPanel />)
     fireEvent.click(await screen.findByLabelText('General'))
     fireEvent.click(screen.getByRole('button', { name: 'Check servers now' }))
@@ -158,7 +166,7 @@ describe('McpServersPanel', () => {
     fireEvent.click(screen.getByLabelText('eCFR'))
     expect(details('eCFR')).toHaveTextContent('Working. Will be switched off when you save.')
     expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
-    expect(screen.getByText(/Chat has 2 tools from these servers now/)).toBeInTheDocument()
+    expect(screen.getByText(/Chat can use 2 tools from these servers now/)).toBeInTheDocument()
   })
 
   it('saves the address and the servers switched on, then shows the answer', async () => {
@@ -200,7 +208,7 @@ describe('McpServersPanel', () => {
   })
 
   it('says when settings were saved but the address could not be read, and when a request fails', async () => {
-    mockUpdate.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: false, error: 'Could not reach the MCP server: ConnectError' } })
+    mockUpdate.mockResolvedValueOnce({ base_url: 'https://other.example.org/mcp', tool_limit: 50, direct_tool_limit: 12, server_tool_limit: 40, servers: [], refresh: { ok: false, error: 'Could not reach the MCP server: ConnectError' } })
     render(<McpServersPanel />)
     await screen.findByLabelText('eCFR')
     fireEvent.change(screen.getByLabelText('MCP address'), { target: { value: ' https://other.example.org/mcp ' } })
@@ -215,7 +223,7 @@ describe('McpServersPanel', () => {
   })
 
   it('disconnects without an error when the address is cleared', async () => {
-    mockUpdate.mockResolvedValueOnce({ base_url: '', tool_limit: 50, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
+    mockUpdate.mockResolvedValueOnce({ base_url: '', tool_limit: 50, direct_tool_limit: 12, server_tool_limit: 40, servers: [], refresh: { ok: true, servers: 0 } })
     render(<McpServersPanel />)
     await screen.findByLabelText('eCFR')
     fireEvent.change(screen.getByLabelText('MCP address'), { target: { value: '' } })

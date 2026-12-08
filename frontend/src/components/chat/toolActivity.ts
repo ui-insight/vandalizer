@@ -31,6 +31,7 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   browser_finish:        { label: 'Finishing browser research', category: 'read' },
   record_value:          { label: 'Recording a figure from the page', category: 'read' },
   web_search:            { label: 'Searching the web',        category: 'read' },
+  open_source:           { label: 'Opening a reference source', category: 'read' },
   run_extraction:        { label: 'Running extraction',       category: 'extract' },
   check_compliance:      { label: 'Checking compliance rules', category: 'workflow' },
   create_knowledge_base: { label: 'Creating knowledge base',  category: 'write' },
