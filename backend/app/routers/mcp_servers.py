@@ -115,6 +115,10 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
     if body.alert_email is not None:
         after["alert_email"] = body.alert_email
     await mcp_registry.save_settings(after, updated_by=user.user_id)
+    if mcp_registry.normalize_base_url(after.get("base_url")) != mcp_registry.normalize_base_url(before.get("base_url")):
+        # Again now the new address is stored: a scheduled report that ran
+        # in between still took the old address for the current one.
+        await mcp_health.reset()
     if after != before:
         # Its own entry: this decides which outside services chat sends
         # people's questions to.

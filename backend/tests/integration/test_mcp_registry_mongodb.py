@@ -897,6 +897,103 @@ async def test_two_reports_at_once_send_one_alert(mongo_client, mcp_host, outbox
     assert sorted(r["broken"] for r in reports) == [0, 1] and len(outbox) == 1
 
 
+async def test_a_report_that_fails_part_way_gives_back_what_it_had_claimed(mongo_client, mcp_host, outbox, monkeypatch):
+    from app.services import mcp_health
+
+    await _connect(await _staff(), "ecfr", "bls")
+    mcp_host["down"] = {"ecfr/mcp", "bls/mcp"}
+    await _check()
+    real, seen = mcp_health.problem, []
+
+    def fails_on_the_second(server):
+        seen.append(server.name)
+        if len(seen) == 2:
+            raise RuntimeError("database went away")
+        return real(server)
+
+    # The first server's break is claimed and stored, then the run dies.
+    monkeypatch.setattr(mcp_health, "problem", fails_on_the_second)
+    assert await _check() == QUIET
+    assert len(seen) == 2 and outbox == [] and await _bell() == []
+    # Nothing stays claimed, so nothing is silently "already announced"...
+    assert [s.alerted_problem for s in await McpServer.find({"name": {"$in": ["ecfr", "bls"]}}).to_list()] == [None, None]
+    # ...and the next check announces both.
+    monkeypatch.setattr(mcp_health, "problem", real)
+    assert await _check() == {"broken": 2, "recovered": 0}
+    assert (await _bell())[0][1] == "2 chat reference sources are not working" and len(outbox) == 1
+
+    # The same when a recovery had been claimed before the run died.
+    mcp_host["down"] = set()
+    assert await _check(2) == QUIET
+    seen.clear()
+    monkeypatch.setattr(mcp_health, "problem", fails_on_the_second)
+    assert await _check() == QUIET and len(outbox) == 1
+    monkeypatch.setattr(mcp_health, "problem", real)
+    assert await _check() == {"broken": 0, "recovered": 2}
+    assert (await _bell())[-1][1] == "2 chat reference sources are available again" and len(outbox) == 2
+    assert await _check(2) == QUIET and len(outbox) == 2
+
+
+async def test_an_alert_no_administrator_received_is_tried_again(mongo_client, mcp_host, outbox, monkeypatch):
+    from app.services import notification_service
+
+    await _connect(await _staff(), "ecfr")
+    real = notification_service.create_notification
+    monkeypatch.setattr(notification_service, "create_notification", _unreachable)
+    mcp_host["down"] = {"ecfr/mcp"}
+    assert await _check(2) == QUIET
+    assert (await McpServer.find_one({"name": "ecfr"})).alerted_problem is None
+    monkeypatch.setattr(notification_service, "create_notification", real)
+    assert await _check() == {"broken": 1, "recovered": 0} and len(await _bell()) == 1
+
+
+async def test_a_failed_check_that_has_not_yet_cost_chat_the_source_restarts_the_recovery_count(mongo_client, mcp_host, outbox):
+    await _connect(await _staff(), "ecfr")
+    mcp_host["down"] = {"ecfr/mcp"}
+    assert await _check(2) == {"broken": 1, "recovered": 0}
+    mcp_host["down"] = set()
+    assert await _check() == QUIET
+    # One failure leaves the source with chat, but it is not a good check.
+    mcp_host["down"] = {"ecfr/mcp"}
+    assert await _check() == QUIET
+    assert (await McpServer.find_one({"name": "ecfr"})).status == "ok"
+    mcp_host["down"] = set()
+    assert await _check(2) == QUIET
+    assert await _check() == {"broken": 0, "recovered": 1}
+
+
+async def test_a_recovery_is_announced_once_even_if_the_bell_cannot_be_settled(mongo_client, mcp_host, outbox, monkeypatch):
+    from app.services import mcp_health
+
+    await _connect(await _staff(), "ecfr")
+    mcp_host["down"] = {"ecfr/mcp"}
+    await _check(2)
+    monkeypatch.setattr(mcp_health, "_settle_bell", _unreachable)
+    mcp_host["down"] = set()
+    assert await _check(3) == {"broken": 0, "recovered": 1}
+    assert await _check(3) == QUIET and len(outbox) == 2
+
+
+async def test_the_address_and_a_source_broken_together_are_worded_apart(mongo_client, mcp_host, outbox, monkeypatch):
+    await _connect(await _staff(), "ecfr", "bls")
+    mcp_host["down"] = {"ecfr/mcp"}
+    await _check(2)
+    real = mcp_client.fetch_index
+    monkeypatch.setattr(mcp_client, "fetch_index", _unreachable)
+    assert await _check(2) == {"broken": 1, "recovered": 0}
+    _, title, body, _, _ = (await _bell())[0]
+    assert title == "The chat reference sources' address is not answering, and a source is not working"
+    assert "eCFR is not answering" in body and body.endswith(
+        "Chat is not offering the sources named. It still offers the others as it last read them, "
+        "but calls to them may fail."
+    )
+    # Both back in the same check: the address is not counted as a source.
+    monkeypatch.setattr(mcp_client, "fetch_index", real)
+    mcp_host["down"] = set()
+    assert await _check(3) == {"broken": 0, "recovered": 2}
+    assert (await _bell())[-1][1] == "The MCP address and a chat reference source are available again"
+
+
 async def test_an_alert_nobody_could_be_sent_is_tried_again_on_the_next_check(mongo_client, mcp_host, outbox, monkeypatch):
     from app.services import mcp_health
 

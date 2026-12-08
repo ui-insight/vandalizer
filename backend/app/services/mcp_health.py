@@ -18,7 +18,9 @@ And for the whole address: the index could not be read
 ``INDEX_FAILURES_BEFORE_ALERT`` checks in a row.
 
 Each is announced once when it starts and once when it ends, not on every
-check. "Ended" means ``RECOVERY_CHECKS`` good checks in a row, so a source
+check. "Ended" means ``RECOVERY_CHECKS`` checks in a row that the server
+answered (one failed check that has not yet taken it from chat starts the
+count again), so a source
 that flaps is one alert, not one every half hour. What was announced is
 stored (``McpServer.alerted_problem``; the ``mcp_health`` collection for the
 address, kept out of ``SystemConfig`` because that document is saved whole
@@ -184,6 +186,10 @@ async def _server_changes(url: str, enabled: frozenset[str], claims: _Claims) ->
             if told and server.alert_ok_checks:
                 # Broken again before the good run was long enough: start over.
                 await collection.update_one(mine, {"$set": {"alert_ok_checks": 0}})
+        elif now is None and server.consecutive_failures:
+            # Still offered to chat, but this check failed: not a good check.
+            if server.alert_ok_checks:
+                await collection.update_one(mine, {"$set": {"alert_ok_checks": 0}})
         elif now is None:
             after = await collection.find_one_and_update(
                 mine, {"$inc": {"alert_ok_checks": 1}}, return_document=ReturnDocument.AFTER,
@@ -242,7 +248,9 @@ def wants_email(user: Any) -> bool:
 async def _announce(
     kind: str, title: str, lines: list[str], closing: str, *, email: bool, subject: str | None = None,
 ) -> None:
-    """Tell every administrator. Raises only if nobody could be looked up.
+    """Tell every administrator. Raises if they could not be looked up, or
+    if there are some and not one of them got the notification: then nobody
+    was told, and the caller gives the claim back.
 
     *subject* is the email's subject when the bell's title holds text from
     the MCP host, which must not reach a subject line.
@@ -251,8 +259,10 @@ async def _announce(
     from app.models.user import User
     from app.services import email_service, notification_service
 
-    # Administrators: the only people who can open the MCP servers panel.
+    # Administrators: the people who can act on it. Staff can read the MCP
+    # servers panel but cannot change the address or switch a server off.
     admins = await User.find({"is_admin": True}).to_list()
+    told = 0
     body = " ".join(lines + [closing])
     settings = Settings()
     for admin in admins:
@@ -262,6 +272,7 @@ async def _announce(
                 # Until it is read, one entry holds everything that is broken.
                 coalesce_key=_COALESCE_KEY if kind == "mcp_source_broken" else None,
             )
+            told += 1
         except Exception:  # noqa: BLE001
             logger.warning("MCP health notification failed for %s", admin.user_id, exc_info=True)
         if email and admin.email and wants_email(admin):
@@ -272,6 +283,8 @@ async def _announce(
                 )
             except Exception:  # noqa: BLE001
                 logger.warning("MCP health email failed for %s", admin.user_id, exc_info=True)
+    if admins and not told:
+        raise RuntimeError("No administrator could be notified.")
 
 
 async def _settle_bell() -> None:
@@ -283,20 +296,52 @@ async def _settle_bell() -> None:
     )
 
 
+def _broken_wording(lines: list[str], address: bool) -> tuple[str, str]:
+    """The title and closing line for what is broken; *address* says the first line is the address."""
+    sources = len(lines) - int(address)
+    if address and not sources:
+        return (
+            "The chat reference sources' address is not answering",
+            "Chat still offers the sources it last read, but calls to them may fail.",
+        )
+    if address:
+        return (
+            "The chat reference sources' address is not answering, and "
+            + ("a source is not working" if sources == 1 else f"{sources} sources are not working"),
+            "Chat is not offering the sources named. It still offers the others as it last read them, "
+            "but calls to them may fail.",
+        )
+    if sources == 1:
+        return "A chat reference source is not working", "Chat is not offering it until this is resolved."
+    return f"{sources} chat reference sources are not working", "Chat is not offering these until this is resolved."
+
+
+async def _address_alerted(url: str) -> bool:
+    state = await _state().find_one({"_id": url})
+    return bool(state and state.get("alerted") and not state.get("ok_checks"))
+
+
 async def report(config_doc: dict | None, result: dict) -> dict:
-    """Announce what changed since administrators were last told. Never raises."""
+    """Announce what changed since administrators were last told. Never raises.
+
+    Whatever this run claimed and did not announce is given back, wherever
+    it stopped, so the next check announces it: a claim that stayed would
+    be a break nobody heard of, followed by a "recovery" from it.
+    """
     summary = {"broken": 0, "recovered": 0}
+    claims = _Claims()
+    url = mcp_registry.base_url(config_doc)
+    # True once that kind is announced or given back: nothing left to release.
+    settled = {"broken": False, "recovered": False}
     try:
         from app.models.system_config import SystemConfig
 
-        url = mcp_registry.base_url(config_doc)
         # The settings as they are now, not as they were when the check began:
         # a server switched off meanwhile is not announced, nor an old address.
         current = await SystemConfig.get_motor_collection().find_one({}, {"mcp_config": 1})
         if not url or mcp_registry.base_url(current) != url:
             return summary
         enabled, email = mcp_registry.enabled_names(current), emails_on(current)
-        claims = _Claims()
         await _index_changes(url, result, claims)
         if result.get("ok"):
             # With the address unreadable the records are stale: say nothing about servers.
@@ -304,55 +349,55 @@ async def report(config_doc: dict | None, result: dict) -> dict:
 
         new = len(claims.broken) + int(claims.index_broken)
         if new:
-            try:
-                # Everything that is broken, so the one bell entry stays whole.
-                lines = await _still_broken(url, enabled)
-                only_address = claims.index_broken and len(lines) == 1
-                title = (
-                    "The chat reference sources' address is not answering" if only_address
-                    else "A chat reference source is not working" if len(lines) == 1
-                    else f"{len(lines)} chat reference sources are not working"
-                )
-                closing = (
-                    "Chat still offers the sources it last read, but calls to them may fail."
-                    if only_address else "Chat is not offering it until this is resolved."
-                    if len(lines) == 1 else "Chat is not offering these until this is resolved."
-                )
-                await _announce("mcp_source_broken", title, lines, closing, email=email)
-                summary["broken"] = new
-            except Exception:  # noqa: BLE001 - nobody was told: let the next check try again
-                logger.warning("Could not announce broken MCP sources", exc_info=True)
-                await claims.release_broken(url)
+            # Everything that is broken, so the one bell entry stays whole.
+            lines = await _still_broken(url, enabled)
+            title, closing = _broken_wording(lines, await _address_alerted(url))
+            await _announce("mcp_source_broken", title, lines, closing, email=email)
+            summary["broken"] = new
+        settled["broken"] = True
 
         back = [_label(server) for server, _ in claims.recovered]
-        if claims.index_recovered:
-            back.insert(0, "The MCP address")
-        if back:
-            try:
-                remaining = await _still_broken(url, enabled)
+        if back or claims.index_recovered:
+            remaining = await _still_broken(url, enabled)
+            if claims.index_recovered:
+                title = "The MCP address is available again" if not back else (
+                    "The MCP address and "
+                    + ("a chat reference source" if len(back) == 1 else f"{len(back)} chat reference sources")
+                    + " are available again"
+                )
+                back.insert(0, "The MCP address")
+            else:
                 title = f"{back[0]} is available again" if len(back) == 1 else (
                     f"{len(back)} chat reference sources are available again"
                 )
-                closing = (
-                    "No other problems are reported." if not remaining
-                    else "Still not working: " + " ".join(remaining)
-                )
-                await _announce(
-                    "mcp_source_recovered", title, [f"{name} is available again." for name in back], closing,
-                    email=email,
-                    # One source by its label in the bell; never a label in a subject.
-                    subject=None if len(back) > 1 or claims.index_recovered else (
-                        "A chat reference source is available again"
-                    ),
-                )
-                if not remaining:
+            closing = (
+                "No other problems are reported." if not remaining
+                else "Still not working: " + " ".join(remaining)
+            )
+            await _announce(
+                "mcp_source_recovered", title, [f"{name} is available again." for name in back], closing,
+                email=email,
+                # One source by its label in the bell; never a label in a subject.
+                subject=None if len(back) > 1 or claims.index_recovered else (
+                    "A chat reference source is available again"
+                ),
+            )
+            summary["recovered"] = len(back)
+            settled["recovered"] = True
+            if not remaining:
+                try:
                     await _settle_bell()
-                summary["recovered"] = len(back)
-            except Exception:  # noqa: BLE001
-                logger.warning("Could not announce recovered MCP sources", exc_info=True)
-                await claims.release_recovered(url)
+                except Exception:  # noqa: BLE001 - the recovery was announced; do not announce it twice
+                    logger.warning("Could not mark the MCP health notifications read", exc_info=True)
+        settled["recovered"] = True
     except Exception:  # noqa: BLE001 - an alert that cannot be sent must not fail the refresh
         logger.warning("Could not report MCP server health", exc_info=True)
+        for kind, release in (("broken", claims.release_broken), ("recovered", claims.release_recovered)):
+            if not settled[kind]:
+                try:
+                    await release(url)
+                except Exception:  # noqa: BLE001
+                    logger.warning("Could not give back the MCP %s claims", kind, exc_info=True)
     return summary
 
 
