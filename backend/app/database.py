@@ -255,6 +255,21 @@ async def _run_pre_index_migrations(db: AsyncIOMotorDatabase) -> None:
             exc_info=True,
         )
 
+    from app.services.mcp_registry import drop_duplicate_records
+
+    try:
+        removed = await drop_duplicate_records(db[McpServer.Settings.name])
+        if removed:
+            logger.warning(
+                "Removed %d duplicate MCP server record(s) before building the unique index on name", removed,
+            )
+    except Exception:
+        logger.warning(
+            "Pre-index dedup of MCP server records failed; the unique index build "
+            "will fail if duplicates remain",
+            exc_info=True,
+        )
+
 
 async def init_db(
     settings: Settings, skip_indexes: bool = False, *, warm_pool: bool = False,

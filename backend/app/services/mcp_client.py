@@ -6,7 +6,7 @@ kept. A server that answers the same call as a one-message event stream is
 read too.
 
 Nothing the other end sends is trusted. Every address is checked against the
-outbound URL policy, redirects are not followed, the connection goes to the very address that
+outbound URL policy, redirects are not followed, the connection goes to an address that
 passed that check (the name is not resolved a second time), a server's
 address must sit under the index it came from, a response is read up to a size limit, and
 whatever goes wrong (transport, encoding, an answer of the wrong shape) is
@@ -34,6 +34,14 @@ CALL_TIMEOUT_S = 45.0
 # reads it; the limit is on what the process will buffer at all.
 MAX_RESPONSE_BYTES = 4_000_000
 _MAX_LIST_PAGES = 10
+# A name that resolves to several addresses: how many are tried, and how long
+# one that does not answer may hold up the next.
+_MAX_ADDRESSES = 3
+_CONNECT_TIMEOUT_S = 5.0
+
+# Where one attempt connects: the URL, the headers and TLS name that go with
+# it, and whether it goes straight to a checked address (not through a proxy).
+_Target = tuple[str, dict[str, str], dict[str, str], bool]
 
 _HEADERS = {
     "Content-Type": "application/json",
@@ -93,8 +101,9 @@ def _through_proxy(scheme: str, hostname: str) -> bool:
         return True
 
 
-async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, dict[str, str], dict[str, str], bool]:
-    """Where to connect for *url*, and the headers and TLS name that go with it.
+async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> list[_Target]:
+    """Where to connect for *url*, in the order to try, and the headers and
+    TLS name that go with each.
 
     Behind an egress proxy the request is sent by name, as the proxy
     expects (it resolves the name, applies its own rules by name, and a TLS
@@ -104,7 +113,9 @@ async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, 
     the request is sent to an address from that check: resolving again at
     connect time would let the name be re-pointed at a blocked address in
     between. The ``Host`` header and the TLS server name stay the original
-    host, so routing and certificate checks are unchanged.
+    host, so routing and certificate checks are unchanged. Every address
+    returned passed the check, so trying the next when one does not accept
+    a connection stays inside it.
     """
     try:
         # Resolves the name, so off the event loop.
@@ -115,17 +126,21 @@ async def _pinned(url: str, allowed_hosts: frozenset[str] | None) -> tuple[str, 
     if not addresses or not parts.hostname:
         raise McpError("MCP address rejected: it did not resolve to an address.")
     if _through_proxy(parts.scheme, parts.hostname):
-        return url, {}, {}, False
-    address = f"[{addresses[0]}]" if ":" in addresses[0] else addresses[0]
+        return [(url, {}, {}, False)]
     port = f":{parts.port}" if parts.port else ""
-    connect = urlunsplit((parts.scheme, address + port, parts.path, parts.query, ""))
     try:
         name = parts.hostname.encode("idna").decode("ascii")
     except UnicodeError:
         name = parts.hostname
     extensions = {"sni_hostname": name} if parts.scheme == "https" else {}
     # An IPv6 literal keeps its brackets in Host.
-    return connect, {"Host": (f"[{name}]" if ":" in name else name) + port}, extensions, True
+    headers = {"Host": (f"[{name}]" if ":" in name else name) + port}
+    targets: list[_Target] = []
+    for address in dict.fromkeys(addresses):
+        literal = f"[{address}]" if ":" in address else address
+        connect = urlunsplit((parts.scheme, literal + port, parts.path, parts.query, ""))
+        targets.append((connect, headers, extensions, True))
+    return targets[:_MAX_ADDRESSES]
 
 
 def _decode(body: bytes, content_type: str) -> Any:
@@ -153,12 +168,12 @@ def _decode(body: bytes, content_type: str) -> Any:
 
 async def _exchange(
     method: str, connect: str, content: bytes | None, headers: dict[str, str], extensions: dict[str, str],
-    *, timeout: float, direct: bool,
+    *, timeout: float, connect_timeout: float, direct: bool,
 ) -> tuple[bytes, str]:
     """One request and its answer, read up to the size limit."""
     # A pinned request must not be handed to a proxy as a bare address.
     async with httpx.AsyncClient(
-        timeout=timeout, follow_redirects=False, headers=_HEADERS, trust_env=not direct,
+        timeout=httpx.Timeout(timeout, connect=connect_timeout), follow_redirects=False, headers=_HEADERS, trust_env=not direct,
     ) as client:
         async with client.stream(method, connect, content=content, headers=headers, extensions=extensions) as response:
             if response.is_redirect:
@@ -178,17 +193,33 @@ async def _exchange(
 async def _send(
     method: str, url: str, *, timeout: float, allowed_hosts: frozenset[str] | None, body: dict | None = None,
 ) -> Any:
-    connect, headers, extensions, direct = await _pinned(url, allowed_hosts)
+    targets = await _pinned(url, allowed_hosts)
     try:
         content = None if body is None else json.dumps(body, allow_nan=False).encode()
     except (ValueError, TypeError, RecursionError) as e:
         raise McpError(f"The request could not be sent as JSON: {e}") from e
-    try:
-        # The limit is on the whole exchange: httpx's own applies to each
-        # read, so a server sending a byte at a time would never trip it.
-        received, content_type = await asyncio.wait_for(
-            _exchange(method, connect, content, headers, extensions, timeout=timeout, direct=direct), timeout,
+
+    async def exchange() -> tuple[bytes, str]:
+        # An address that accepts no connection has been sent nothing, so
+        # the next one is tried; any other failure is the answer.
+        for connect, headers, extensions, direct in targets[:-1]:
+            try:
+                return await _exchange(
+                    method, connect, content, headers, extensions,
+                    timeout=timeout, connect_timeout=min(timeout, _CONNECT_TIMEOUT_S), direct=direct,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                continue
+        connect, headers, extensions, direct = targets[-1]
+        return await _exchange(
+            method, connect, content, headers, extensions, timeout=timeout, connect_timeout=timeout, direct=direct,
         )
+
+    try:
+        # The limit is on the whole exchange, every address included:
+        # httpx's own applies to each read, so a server sending a byte at a
+        # time would never trip it.
+        received, content_type = await asyncio.wait_for(exchange(), timeout)
         return _decode(received, content_type)
     except McpError:
         raise

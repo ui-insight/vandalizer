@@ -614,6 +614,44 @@ async def test_the_request_goes_to_the_address_that_was_checked(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_next_checked_address_is_tried_when_one_accepts_no_connection(monkeypatch):
+    tried = []
+
+    def handler(request):
+        tried.append(request.url.host)
+        if request.url.host == PINNED:
+            raise httpx.ConnectError("refused")
+        if request.url.host == "203.0.113.8":
+            raise httpx.ConnectTimeout("no answer")
+        return _result({"content": [{"type": "text", "text": "from the third"}]})
+
+    answer = {"with": handler}
+    _serve(monkeypatch, lambda request: answer["with"](request))
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    addresses = [PINNED, "203.0.113.8", PINNED, "203.0.113.9", "203.0.113.10"]
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: addresses)
+    assert await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {}) == ("from the third", False)
+    # Each address once, and no more than three of them.
+    assert tried == [PINNED, "203.0.113.8", "203.0.113.9"]
+
+    # When none accepts, the failure is the usual one.
+    tried.clear()
+    monkeypatch.setattr(mcp_client, "_resolve", lambda url, allowed: [PINNED, "203.0.113.8"])
+    with pytest.raises(mcp_client.McpError, match="Could not reach|Timed out"):
+        await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {})
+    assert tried == [PINNED, "203.0.113.8"]
+
+    # An address that answered, even with an error, is the answer: a request
+    # that may have been received is not sent again somewhere else.
+    tried.clear()
+    answer["with"] = lambda request: tried.append(request.url.host) or httpx.Response(502)
+    with pytest.raises(mcp_client.McpError, match="HTTP 502"):
+        await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {})
+    assert tried == [PINNED]
+
+
+@pytest.mark.asyncio
 async def test_an_event_stream_with_notifications_yields_the_answer(monkeypatch):
     stream = "\n".join([
         'data: {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "the answer"}]}}', "",
