@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
-import { Send, Square, X, Plus, FileUp, FolderOpen, Globe, BookOpen, ChevronDown, Cpu, SquarePen } from 'lucide-react'
+import { ArrowUp, Square, X, Plus, FileUp, FolderOpen, Globe, BookOpen, ChevronDown, Ellipsis, SquarePen } from 'lucide-react'
 import { getModels } from '../../api/config'
 import type { ModelInfo } from '../../types/workflow'
 import { ModelEffortPicker } from '../ModelEffortPicker'
@@ -31,6 +31,10 @@ interface Props {
   hasMessages?: boolean
   hasDocuments?: boolean
   contextMeter?: ReactNode
+  /** Shows the context meter beside the model once the conversation is filling up; before that it sits in the More menu. */
+  contextNearLimit?: boolean
+  /** Marks the More button when something in its menu is waiting on the person. */
+  moreAttention?: boolean
   memoryControl?: ReactNode
   /** The chat's Activity button (approvals and what they did). */
   activityControl?: ReactNode
@@ -45,7 +49,7 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
@@ -60,6 +64,11 @@ export function ChatInput({
   const [showLinkInput, setShowLinkInput] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
   const [showModelMenu, setShowModelMenu] = useState(false)
+  const [showMore, setShowMore] = useState(false)
+  // One line while the draft fits beside the controls; once it wraps, the
+  // controls move to their own row and stay there until the draft is cleared,
+  // so the box does not flip back and forth as the text reflows.
+  const [multiline, setMultiline] = useState(false)
   const [models, setModels] = useState<ModelInfo[]>([])
   const [modelError, setModelError] = useState(false)
   const [modelsLoading, setModelsLoading] = useState(true)
@@ -72,6 +81,7 @@ export function ChatInput({
   onModelsLoadedRef.current = onModelsLoaded
   const fileInputRef = useRef<HTMLInputElement>(null)
   const addMenuRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
   const modelMenuRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draftChangeRef = useRef(onDraftChange)
@@ -97,7 +107,10 @@ export function ChatInput({
     // (and in a few browser/zoom combinations). Never let that collapse the
     // empty composer and hide its placeholder.
     ta.style.height = `${Math.max(ta.scrollHeight, MIN_COMPOSER_TEXT_HEIGHT)}px`
-  }, [message])
+    if (!message) setMultiline(false)
+    else if (message.includes('\n') || ta.scrollHeight > MIN_COMPOSER_TEXT_HEIGHT * 1.5) setMultiline(true)
+    // Re-measured when the layout changes too: the text is wider once the controls move below it.
+  }, [message, multiline])
 
   // Pull focus into the composer when the workspace requests it. Guard on the
   // initial 0 so the chat doesn't grab focus on first mount.
@@ -109,6 +122,7 @@ export function ChatInput({
     const handler = (e: MouseEvent) => {
       const target = e.target as Node
       if (addMenuRef.current && !addMenuRef.current.contains(target)) setShowAddMenu(false)
+      if (moreRef.current && !moreRef.current.contains(target)) setShowMore(false)
     }
     // Use 'click' instead of 'mousedown' so the handler fires AFTER React
     // onClick on dropdown items, avoiding event-ordering conflicts.
@@ -215,53 +229,21 @@ export function ChatInput({
       {submitting && isStreaming && <p role="status" className="mb-2 text-sm text-gray-700">Queueing message…</p>}
       {sendError && <p role="alert" className="mb-2 text-sm text-red-800">{sendError} Your draft is kept; try again.</p>}
       <p id={helpId} className="sr-only">{isStreaming ? 'Enter queues your message for the current conversation.' : 'Enter sends your message.'} Shift+Enter adds a new line.</p>
-      {/* Ask question container */}
-      <div
-        className="chat-composer-editor flex flex-col rounded-[var(--ui-radius)] p-2.5 focus-within:ring-2 focus-within:ring-highlight-on-light"
-        style={{ backgroundColor: '#19191913' }}
-      >
-        {/* Text input area */}
-        <div
-          className="cursor-text"
-          style={{ padding: message ? "var(--workspace-space-8) var(--workspace-space-6) var(--workspace-space-12) var(--workspace-space-6)" : "var(--workspace-space-4) var(--workspace-space-6)" }}
-          onClick={() => textareaRef.current?.focus()}
-        >
-          <textarea
-            ref={textareaRef}
-            value={message}
-            onChange={(e) => updateMessage(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              hasDocuments
-                ? 'Ask about these documents…'
-                : `Ask ${branding.appName}…`
-            }
-            aria-label="Message input"
-            aria-describedby={helpId}
-            rows={1}
-            wrap="soft"
-            className="block min-w-0 w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent text-base font-medium caret-highlight placeholder:text-[#626a75] placeholder:font-medium focus:outline-none focus-visible:outline-none"
-            style={{ fontSize: 'var(--workspace-font-card-title)', lineHeight: 1.5, minHeight: `${MIN_COMPOSER_TEXT_HEIGHT}px`, maxHeight: '25vh' }}
-            disabled={disabled}
-          />
-        </div>
-
-        {/* Controls toolbar — min-w-0 lets children shrink instead of overflowing on narrow screens */}
-        <div className="chat-composer-controls flex min-w-0 flex-wrap items-center gap-2 pt-1 px-1">
-          {/* + Add button */}
-          <div ref={addMenuRef} className="relative">
-            <button
-              onClick={() => setShowAddMenu(!showAddMenu)}
-              aria-expanded={showAddMenu}
-              aria-haspopup="menu"
-              aria-label="Add a source to this conversation: a document, a website or a knowledge base"
-              title="Add a source: a document, a website or a knowledge base"
-              className="chat-composer-tool"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add
-              <ChevronDown className="h-3 w-3" />
-            </button>
+      {/* Ask question container: one line until the draft wraps, then the controls sit below it. */}
+      <div className="chat-composer-editor focus-within:ring-2 focus-within:ring-highlight-on-light" data-multiline={multiline || undefined}>
+        {/* Add a source */}
+        <div ref={addMenuRef} className="chat-composer-add relative">
+          <button
+            type="button"
+            onClick={() => setShowAddMenu(!showAddMenu)}
+            aria-expanded={showAddMenu}
+            aria-haspopup="menu"
+            aria-label="Add a source to this conversation: a document, a website or a knowledge base"
+            title="Add a source: a document, a website or a knowledge base"
+            className="chat-composer-tool chat-composer-icon"
+          >
+            <Plus aria-hidden="true" />
+          </button>
 
             {showAddMenu && (
               <div
@@ -311,8 +293,6 @@ export function ChatInput({
                 )}
               </div>
             )}
-          </div>
-
           <input
             ref={fileInputRef}
             type="file"
@@ -322,20 +302,46 @@ export function ChatInput({
             className="hidden"
             onChange={handleFileChange}
           />
+        </div>
+
+        {/* Text input area */}
+        <div className="chat-composer-text cursor-text" onClick={() => textareaRef.current?.focus()}>
+          <textarea
+            ref={textareaRef}
+            value={message}
+            onChange={(e) => updateMessage(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              hasDocuments
+                ? 'Ask about these documents…'
+                : `Ask ${branding.appName}…`
+            }
+            aria-label="Message input"
+            aria-describedby={helpId}
+            rows={1}
+            wrap="soft"
+            className="block min-w-0 w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent text-base font-medium caret-highlight placeholder:text-[#626a75] placeholder:font-medium focus:outline-none focus-visible:outline-none"
+            style={{ fontSize: 'var(--workspace-font-card-title)', lineHeight: 1.5, minHeight: `${MIN_COMPOSER_TEXT_HEIGHT}px`, maxHeight: '25vh' }}
+            disabled={disabled}
+          />
+        </div>
+
+        <div className="chat-composer-actions">
+          {contextNearLimit && contextMeter}
 
           {/* Model selector */}
           {onModelChange && (
             <div ref={modelMenuRef} className="chat-model-control relative">
               <button
+                type="button"
                 onClick={() => setShowModelMenu(!showModelMenu)}
                 aria-expanded={showModelMenu}
                 aria-haspopup="dialog"
                 aria-label={`Choose chat model: ${displayModel || 'default'}`}
-                className="chat-composer-tool min-w-0"
+                className="chat-composer-tool chat-composer-model min-w-0"
               >
-                <Cpu className="h-3 w-3 shrink-0" />
                 <span className="chat-model-name truncate max-w-[28vw] sm:max-w-[160px]">{displayModel || 'Model'}</span>
-                <ChevronDown className="h-3 w-3 shrink-0" />
+                <ChevronDown aria-hidden="true" />
               </button>
 
               {showModelMenu && (
@@ -355,60 +361,73 @@ export function ChatInput({
             </div>
           )}
 
-          {/* Context meter */}
-          {contextMeter}
-
-          <div className="chat-composer-actions">
-            <div className="chat-composer-tool-group" role="group" aria-label="Assistant tools">
+          {/* Everything that is not needed for every message. It stays mounted
+              while closed so a dialog opened from it is not torn down. */}
+          <div ref={moreRef} className="chat-composer-more relative">
+            <button
+              type="button"
+              onClick={() => setShowMore(!showMore)}
+              aria-expanded={showMore}
+              aria-controls={`${helpId}-more`}
+              aria-label={moreAttention ? 'More chat options. Something needs your attention.' : 'More chat options'}
+              title="More: activity, memory, settings, copy and export"
+              className="chat-composer-tool chat-composer-icon"
+            >
+              <Ellipsis aria-hidden="true" />
+              {moreAttention && <span className="chat-composer-attention" aria-hidden="true" />}
+            </button>
+            <div
+              id={`${helpId}-more`}
+              role="group"
+              aria-label="More chat options"
+              hidden={!showMore}
+              className="chat-composer-more-panel"
+              onKeyDown={e => { if (e.key === 'Escape' && !(e.target as Element).closest('[role="dialog"]')) setShowMore(false) }}
+            >
+              {/* The rail's New chat is an unlabeled icon when the rail is
+                  collapsed, so the chat offers its own (support ticket). */}
+              {hasMessages && onNewChat && (
+                <button
+                  type="button"
+                  onClick={() => { setShowMore(false); onNewChat() }}
+                  title="Start a new conversation"
+                  className="chat-composer-tool chat-composer-new-chat cursor-pointer"
+                >
+                  <SquarePen aria-hidden="true" />
+                  New chat
+                </button>
+              )}
               {hasMessages && activityControl}
               {memoryControl}
+              {hasMessages && exportActions}
+              {!contextNearLimit && contextMeter && <div className="chat-composer-more-meter"><span>Context used</span>{contextMeter}</div>}
             </div>
-
-            {hasMessages && (onNewChat || exportActions) && (
-              <div className="chat-composer-tool-group chat-composer-conversation-tools" role="group" aria-label="Conversation tools">
-                {/* The rail's New chat is an unlabeled icon when the rail is
-                    collapsed, so the chat offers its own (support ticket). */}
-                {onNewChat && (
-                  <button
-                    type="button"
-                    onClick={onNewChat}
-                    title="Start a new conversation"
-                    className="chat-composer-tool chat-composer-new-chat cursor-pointer"
-                  >
-                    <SquarePen className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    New chat
-                  </button>
-                )}
-
-                {exportActions}
-              </div>
-            )}
+          </div>
 
             {/* A queued message is also available to touch users while Stop stays reachable. */}
             {isStreaming && onStop && message.trim() && <button type="button" onClick={() => void handleSend()} disabled={disabled || sendDisabled || submitting} aria-label="Queue message" title="Queue message" className="shrink-0 rounded border border-gray-400 bg-white p-2 text-xs text-gray-800 disabled:opacity-50">Queue</button>}
-            {/* Send / Stop button */}
-            {isStreaming && onStop ? (
-              <button
-                type="button"
-                onClick={onStop}
-                aria-label="Stop response"
-                title="Stop"
-                className="chat-composer-send flex shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-highlight text-highlight-text transition-opacity"
-              >
-                <Square className="h-4 w-4 fill-current" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={!message.trim() || disabled || sendDisabled || submitting}
-                aria-label="Send message"
-                className="chat-composer-send flex shrink-0 items-center justify-center rounded-[var(--ui-radius)] bg-highlight text-highlight-text transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          {/* Send / Stop button */}
+          {isStreaming && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="Stop response"
+              title="Stop"
+              className="chat-composer-send bg-highlight text-highlight-text"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={!message.trim() || disabled || sendDisabled || submitting}
+              aria-label="Send message"
+              className="chat-composer-send bg-highlight text-highlight-text disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.25} />
+            </button>
+          )}
         </div>
       </div>
     </div>

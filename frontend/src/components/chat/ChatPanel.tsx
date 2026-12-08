@@ -1050,6 +1050,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           </>}
           activityControl={<ChatActivityPanel conversationUuid={conversationUuid ?? null} refreshKey={`${messages.length}:${pendingApprovals.join(',')}`} busy={isStreaming || isLoadingHistory} onDecide={(m, pageApproval, decision) => handleSend(m, undefined, pageApproval, decision)} />}
           focusSignal={focusChatSignal}
+          contextNearLimit={contextMeter?.state ? contextMeter.state !== 'ok' : contextWindow > 0 && contextTokens / contextWindow >= 0.7}
+          moreAttention={pendingApprovals.length > 0 || !!coreSkills.error || coreSkillsNeedingAttention(coreSkills.page).length > 0}
           contextMeter={
             messages.length > 0 && (contextMeter || contextTokens > 0) ? (
               <ContextMeter

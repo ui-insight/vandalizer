@@ -44,7 +44,8 @@
 .home-compose-heading .home-eyebrow { margin: 0 0 10px; }
 .home-compose-heading h2 { font-size: clamp(26px, 3vw, 34px); font-weight: 750; letter-spacing: -.6px; line-height: 1.3; margin: 0; color: #242b32; }
 .chat-pane--home .chat-composer { padding: 0; background: transparent; box-shadow: none !important; position: relative; }
-.chat-pane--home .chat-composer-editor { border: 1px solid #dce1e5; border-radius: 18px; padding: 16px; background: #fff !important; box-shadow: 0 4px 16px #172b4d0a; }
+.chat-pane--home .chat-composer-editor { padding: 12px 12px 12px 14px; border-radius: 30px; box-shadow: 0 4px 16px #172b4d0a; }
+.chat-pane--home .chat-composer-editor[data-multiline] { border-radius: 24px; }
 .chat-pane--home .chat-composer-editor:focus-within { outline: 2px solid var(--highlight-on-light, #806600); outline-offset: 0; }
 .chat-pane--home .chat-conversation { order: 1; flex: 0 0 auto; overflow: visible; width: min(100%, 800px); margin: 0 auto; padding: 0 20px 28px !important; }
 .chat-pane--home .chat-home { margin: 16px 0 0; gap: 28px; }
@@ -72,7 +73,8 @@
   .home-compose-heading { margin-bottom: 18px; }
 }
 
-.chat-pane--home .chat-composer [role="menu"] { top: calc(100% + 8px); bottom: auto !important; }
+.chat-pane--home .chat-composer [role="menu"], .chat-pane--home .chat-composer-more-panel { top: calc(100% + 8px); bottom: auto !important; }
+.chat-pane--home .chat-composer-more-panel .chat-composer-memory-dialog { top: 0; bottom: auto !important; }
 @media (max-width: 480px) {
   .home-activity li > div, .home-approvals li > div { flex: 1 1 calc(100% - 32px); }
   .chat-pane--home .chat-composer button[aria-label="Send message"] { margin-left: auto; }
