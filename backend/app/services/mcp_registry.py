@@ -494,7 +494,9 @@ async def describe_for_person(user: object, config_doc: dict | None) -> list[dic
     admin_off = assistant_capabilities.admin_off(config_doc)
     capabilities_off = assistant_capabilities.off_for(user, config_doc)
     labels = {c.id: c.label for c in assistant_capabilities.CAPABILITIES}
-    given = {g.server.name for g in await offered(config_doc, capabilities_off, own_off)}
+    offer = await offered(config_doc, capabilities_off, own_off)
+    given = {g.server.name for g in offer}
+    taken = {tool["name"] for g in offer for tool in g.tools}
     reserved = builtin_tool_names()
     rows = []
     for server in sorted(records, key=lambda s: (s.position, s.name)):
@@ -507,11 +509,21 @@ async def describe_for_person(user: object, config_doc: dict | None) -> list[dic
         elif capability in capabilities_off:
             note = f"Needs “{labels[capability]}”, which is off in your settings above."
         elif server.status != "ok":
-            note = "Not answering right now. Chat will use it again once it responds."
-        elif not usable_tools(server, reserved):
-            note = "It has nothing chat can use right now."
+            note = "Not answering right now, so chat cannot use it."
         elif on and server.name not in given:
-            note = "Left out: chat has reached its limit of outside tools. Turning another source off makes room."
+            usable = usable_tools(server, reserved)
+            if not usable:
+                note = "It has nothing chat can use right now."
+            elif not within_limit([server], reserved):
+                # Past a limit by itself: nothing this person switches off helps.
+                note = "Too large for chat to use. An administrator needs to look at it."
+            elif all(tool["name"] in taken for tool in usable):
+                note = "Everything it offers is already covered by another source that is on."
+            else:
+                note = (
+                    "Left out: chat has reached its limit of outside tools. "
+                    "Turning off a source you use less may make room."
+                )
         rows.append({
             "name": server.name,
             "label": server.label,

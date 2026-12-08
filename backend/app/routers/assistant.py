@@ -1,5 +1,6 @@
 """The Assistant page: what chat can use, and the switches for it."""
 
+import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,6 +13,7 @@ from app.schemas.skills import SkillSnapshot
 from app.services import assistant_capabilities, mcp_registry, skill_service
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class AcceptedVersion(BaseModel):
@@ -45,8 +47,16 @@ async def _page(user: User, config: SystemConfig) -> dict:
     page = assistant_capabilities.describe(user, config_doc)
     page["can_set_limits"] = bool(user.is_admin)
     # Outside reference sources (MCP servers) an administrator enabled.
-    page["sources"] = await mcp_registry.describe_for_person(user, config_doc)
+    page["sources"] = await _sources(user, config_doc)
     return page
+
+
+async def _sources(user: User, config_doc: dict) -> list[dict]:
+    try:
+        return await mcp_registry.describe_for_person(user, config_doc)
+    except Exception:  # noqa: BLE001 - the capability switches must still load
+        logger.warning("Could not read the reference sources for the Assistant page", exc_info=True)
+        return []
 
 
 @router.get("/capabilities", response_model=None)
@@ -66,11 +76,11 @@ async def set_source(name: str, body: Switch, user: User = Depends(get_current_u
     """A person's own switch for one outside reference source. It applies
     from their next message. Which sources exist is an administrator's choice."""
     config = await SystemConfig.get_config()
-    # Switching one back on only removes the person's own "off", so it needs
-    # no more than a well-formed name; switching off must name a real source.
-    if not re.fullmatch(mcp_registry.SERVER_NAME_PATTERN, name) or (
-        not body.on and name not in mcp_registry.enabled_names(config.model_dump())
-    ):
+    if not re.fullmatch(mcp_registry.SERVER_NAME_PATTERN, name):
+        raise HTTPException(status_code=422, detail="Unknown source.")
+    # Switching one back on only removes the person's own "off"; switching
+    # off must name a source their page shows.
+    if not body.on and name not in {s["name"] for s in await mcp_registry.describe_for_person(user, config.model_dump())}:
         raise HTTPException(status_code=422, detail="Unknown source.")
     await user.update({"$pull" if body.on else "$addToSet": {"mcp_servers_off": name}})
     return await _page(user, config)

@@ -68,6 +68,8 @@ export default function Assistant() {
   const [refreshing, setRefreshing] = useState(true)
   const [saving, setSaving] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
+  // Which section the last change was made in, so its outcome is shown there too.
+  const [changedSource, setChangedSource] = useState(false)
   const pending = useRef(false)
   const sequence = useRef(0)
   // True while a confirmation is open. A refresh then would be thrown away by
@@ -107,7 +109,7 @@ export default function Assistant() {
     pending.current = true
     sequence.current++ // A previous read must not overwrite the write response.
     const key = `${everyone ? 'limit' : 'own'}:${c.id}`
-    setSaving(key); setNotice(''); setLoadError('')
+    setSaving(key); setNotice(''); setLoadError(''); setChangedSource(c.id.startsWith(SOURCE))
     const success = everyone
       ? `${c.label} is ${next ? 'allowed' : 'blocked'} for all users. Each person’s saved choice still applies.`
       : `${c.label}: your saved choice is ${next ? 'On' : 'Off'}. Changes apply from your next message.`
@@ -207,6 +209,10 @@ export default function Assistant() {
       {page && page.sources.length > 0 && <section aria-labelledby="assistant-sources" className="mb-6">
         <h2 id="assistant-sources" className="mb-2 text-base font-semibold text-gray-900">Reference sources</h2>
         <p className="mb-3 text-sm text-gray-600">Outside sources your administrator has connected. Chat can look things up in them but cannot change anything there, and it says which source an answer came from. Turn one off to keep it out of your own chats.</p>
+        {/* The live status line is in the section above, which can be off
+            screen from here; the outcome of a change made here is repeated
+            (not announced twice: the status above is the live region). */}
+        {changedSource && !busy && (notice || loadError) && <p className={`mb-3 text-sm ${loadError ? 'text-red-800' : 'text-gray-700'}`}>{loadError || notice}</p>}
         <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
           {page.sources.map(s => {
             const c = asSwitch(s)
@@ -214,13 +220,13 @@ export default function Assistant() {
             return <li key={s.name} className="flex items-start gap-3 p-4 sm:gap-5">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-gray-900">{s.label}</div>
-                <p id={`assistant-source-${s.name}`} className="mt-1 text-sm text-gray-600">{s.description}{s.institution && <> From {s.institution}.</>}</p>
-                {s.note && <p id={`assistant-source-note-${s.name}`} className="mt-2 text-sm text-amber-800"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{s.note}{s.enabled ? '' : ' Your saved choice is Off as well.'}</p>}
+                <p id={`assistant-source.${s.name}`} className="mt-1 text-sm text-gray-600">{s.description}{s.institution && <> From {s.institution}.</>}</p>
+                {s.note && <p id={`assistant-source-note.${s.name}`} className="mt-2 text-sm text-amber-800"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{s.note}</p>}
               </div>
               <div className="shrink-0 text-right">
                 <span className="block text-xs text-gray-600">{saving === `own:${c.id}` ? 'Saving…' : !verified ? 'Unconfirmed' : held ? 'Not in use' : 'Saved choice'}</span>
-                <Switch on={s.enabled} busy={busy} unavailable={!verified} muted={held} label={s.label}
-                  describedBy={[`assistant-source-${s.name}`, s.note ? `assistant-source-note-${s.name}` : '', loadError ? 'assistant-settings-unconfirmed' : '', busy ? 'assistant-settings-status' : ''].filter(Boolean).join(' ')}
+                <Switch on={s.enabled} busy={busy} unavailable={!verified} muted={held} label={`${s.label} (reference source)`}
+                  describedBy={[`assistant-source.${s.name}`, s.note ? `assistant-source-note.${s.name}` : '', loadError ? 'assistant-settings-unconfirmed' : '', busy ? 'assistant-settings-status' : ''].filter(Boolean).join(' ')}
                   onChange={next => void change(c, next, false)} />
               </div>
             </li>
