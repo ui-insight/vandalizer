@@ -47,6 +47,7 @@ from app.services.chat_artifact_tools import compare_page_versions, create_html_
 from app.services.chat_skill_tools import get_skill, list_skills, select_skill, use_core_skill
 from app.services.chat_evaluation_tools import (
     get_catalog_evaluation,
+    offer_sample_debrief,
     save_evaluation_progress,
     submit_catalog_evaluation,
 )
@@ -8020,6 +8021,8 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     get_catalog_evaluation,
     save_evaluation_progress,
     submit_catalog_evaluation,
+    # Offered in ordinary chats only: a debrief on a sample just used there.
+    offer_sample_debrief,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,

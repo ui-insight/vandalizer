@@ -60,3 +60,25 @@
 .provenance-pill > ul { list-style:none; margin:8px 0 0; padding:10px 12px; border:1px solid var(--pill-edge); border-radius:10px; background:#fff; color:#3b4658; }
 .provenance-pill > ul li + li { margin-top:4px; }
 @media (prefers-reduced-motion:reduce) { .provenance-pill > summary { transition:none; } }
+
+/* After a sample was used: the offer to tell the catalog team how it went. */
+.debrief-offer { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; margin-top:12px; padding:14px; border:1px solid #d9cdf5; border-radius:12px; background:linear-gradient(180deg,#fff,#f8f5ff); }
+.debrief-offer-icon { display:grid; place-items:center; flex-shrink:0; width:34px; height:34px; border-radius:9px; background:#6748a3; color:#fff; }
+.debrief-offer-copy { flex:1 1 240px; min-width:0; font-size:13px; line-height:1.6; color:#3b4658; overflow-wrap:anywhere; }
+.debrief-offer-copy strong { display:block; color:#263446; }
+.debrief-offer-copy p { margin:4px 0 0; }
+.debrief-offer-notice { color:#5a4a80; font-weight:500; }
+.debrief-offer > button { align-self:center; padding:7px 14px; border:1px solid #6748a3; border-radius:8px; background:#6748a3; color:#fff; font-size:13px; font-weight:600; cursor:pointer; }
+.debrief-offer > button:hover:enabled { background:#573c8d; }
+.debrief-offer > button:focus-visible { outline:2px solid #6748a3; outline-offset:2px; }
+.debrief-offer > button:disabled { opacity:.6; cursor:default; }
+.credit-choice { margin-top:12px; padding-top:10px; border-top:1px solid #edf0f4; font-size:13px; line-height:1.5; }
+.credit-choice button { margin-left:6px; padding:0; border:0; background:none; color:#245a9c; font:inherit; text-decoration:underline; cursor:pointer; }
+.debrief-offer-summary { margin-top:8px; padding:8px 10px; border:1px solid #e2daf5; border-radius:8px; background:#fff; }
+.debrief-offer-summary label { display:flex; align-items:flex-start; gap:8px; font-weight:500; color:#263446; cursor:pointer; }
+.debrief-offer-summary input { margin-top:4px; }
+.debrief-offer-summary blockquote { max-height:160px; margin:6px 0; padding:6px 8px; overflow:auto; border-left:3px solid #d9cdf5; color:#3b4658; white-space:pre-wrap; }
+.debrief-offer-summary small { display:block; color:#64748b; font-size:12px; }
+.credit-choice label { display:flex; align-items:flex-start; gap:8px; cursor:pointer; }
+.credit-choice input { margin-top:3px; }
+.credit-choice small { display:block; color:#64748b; font-size:12px; }

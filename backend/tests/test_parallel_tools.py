@@ -45,6 +45,8 @@ SEQUENTIAL_READ_TOOLS = {"get_html_artifact", "find_pages", "compare_page_versio
 # Browser tools only read, but drive one tab, so they must run in order.
 # Reads the evaluation the saves above change, so it stays in order with them.
 SEQUENTIAL_READ_TOOLS |= {"get_catalog_evaluation"}
+# Shows a card; writes nothing. Kept in order so its card follows the result it is about.
+SEQUENTIAL_READ_TOOLS |= {"offer_sample_debrief"}
 SEQUENTIAL_READ_TOOLS |= {"browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_finish", "record_value"}
 
 
