@@ -217,7 +217,7 @@ async def test_clearing_the_address_disconnects_without_an_error(mongo_client, m
     admin = User(user_id="admin", is_admin=True)
     await _connect(admin, "ecfr")
     page = await mcp_servers.update_mcp_servers(mcp_servers.McpSettings(base_url="", enabled=["ecfr"]), admin)
-    assert page == {"base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "servers": [], "refresh": {"ok": True, "servers": 0}}
+    assert page == {"base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "server_tool_limit": mcp_registry.MAX_TOOLS_PER_SERVER, "servers": [], "refresh": {"ok": True, "servers": 0}}
     assert (await SystemConfig.get_config()).mcp_config == {"base_url": "", "enabled": []}
     assert await McpServer.find_all().count() == 0
     assert await mcp_registry.offered(await _config_doc()) == []
@@ -375,6 +375,36 @@ async def test_servers_past_the_tool_limit_are_marked_and_withheld(mongo_client,
     # Only the first 40 of a server's tools are kept at all.
     assert len((await McpServer.find_one({"name": "general"})).tools) == mcp_registry.MAX_TOOLS_PER_SERVER
     assert rows["general"]["over_limit"] and rows["general"]["tools"] == []
+    # ...and the page says how many were not, so the cut is not silent.
+    assert rows["general"]["unread_tools"] == 59 and rows["bls"]["unread_tools"] == 0
+    assert (await mcp_registry.describe(config))["server_tool_limit"] == mcp_registry.MAX_TOOLS_PER_SERVER
+    # A server that later lists fewer is no longer marked.
+    mcp_host["tools"]["general/mcp"] = many("general", 3)
+    await mcp_registry.refresh(config)
+    assert (await McpServer.find_one({"name": "general"})).tools_unread == 0
+
+
+async def test_duplicate_records_are_removed_before_the_unique_index_is_built(mongo_client, mcp_host):
+    import datetime
+
+    collection = McpServer.get_motor_collection()
+    await collection.drop_indexes()
+    try:
+        old, new = datetime.datetime(2026, 1, 1), datetime.datetime(2026, 6, 1)
+        await collection.insert_many([
+            {"name": "ecfr", "base_url": BASE, "last_checked_at": old, "label": "stale"},
+            {"name": "ecfr", "base_url": BASE, "last_checked_at": new, "label": "current"},
+            {"name": "ecfr", "base_url": BASE, "last_checked_at": None, "label": "never checked"},
+            {"name": "bls", "base_url": BASE, "label": "only one"},
+        ])
+        assert await mcp_registry.drop_duplicate_records(collection) == 2
+        assert sorted([r["label"] async for r in collection.find({})]) == ["current", "only one"]
+        assert await mcp_registry.drop_duplicate_records(collection) == 0
+        # The index the model declares now builds.
+        await collection.create_index("name", unique=True)
+    finally:
+        await collection.delete_many({})
+        await collection.create_index("name", unique=True)
 
 
 async def test_an_address_with_credentials_or_a_query_and_a_malformed_name_are_refused(mongo_client):

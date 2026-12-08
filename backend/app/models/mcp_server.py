@@ -33,6 +33,9 @@ class McpServer(Document):
     index_tools: list[str] = []
     # From tools/list: {"name", "description", "input_schema", "read_only"}.
     tools: list[dict] = []
+    # How many more tools the server listed than are kept (the first
+    # ``mcp_registry.MAX_TOOLS_PER_SERVER``); chat never sees those.
+    tools_unread: int = 0
     # False once a refresh no longer finds the server in the index.
     listed: bool = True
 
