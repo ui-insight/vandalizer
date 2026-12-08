@@ -60,6 +60,18 @@ def _date(value: Optional[datetime.datetime]) -> str:
     return f"{value.strftime('%b')} {value.day}, {value.year}" if value else ""
 
 
+def _credited(named: list[str], tried: int) -> str:
+    """The people who chose to be named, then how many did not: "Rae RA, Boise State; Sam Lee and 2 others"."""
+    named = named[:3]
+    if not named:
+        return ""
+    others = tried - len(named)
+    listed = "; ".join(named)
+    if others <= 0:
+        return listed
+    return f"{listed} and {others} other{'' if others == 1 else 's'}"
+
+
 def _measured(meta: Optional[VerifiedItemMetadata]) -> bool:
     """Scored on test cases by a validation run, not a tier someone typed in."""
     return bool(meta and meta.quality_score is not None and (meta.test_case_count or 0) > 0)
@@ -83,6 +95,7 @@ def describe(
     verdicts: Optional[dict[str, int]] = None,
     changes_requested: int = 0,
     based_on: Optional[dict[str, Any]] = None,
+    named: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
     noun = _NOUN.get(kind, "item")
@@ -115,6 +128,9 @@ def describe(
         lines.append(f"{_people(tried)} tried it and reported back: {', '.join(said)}.")
         if changes_requested:
             lines.append(f"They asked for {_plural(changes_requested, 'change')}.")
+        credited = _credited(list(named or []), tried)
+        if credited:
+            lines.append(f"With feedback from {credited}.")
     credit = ""
     if meta is not None and (meta.credit_name or meta.credit_org):
         credit = ", ".join(part for part in (meta.credit_name, meta.credit_org) if part)
@@ -165,15 +181,16 @@ async def _metadata(kind: str, obj: Any) -> Optional[VerifiedItemMetadata]:
     return with_measured_quality(by_key.get(str(obj.id)), by_key.get(uuid) if uuid else None)
 
 
-async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int]:
-    """Verdict counts and changes asked for, over submitted evaluations of this item.
+async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int, list[str]]:
+    """Verdict counts, changes asked for, and the people who chose to be
+    named (latest first), over submitted evaluations of this item.
 
     One count per person: someone who evaluated it twice (an invite and a
     Home request) is one voice, by their latest report.
     """
     invites = await CatalogEvaluationInvite.find({"item_kind": kind, "item_ref": ref}).to_list()
     if not invites:
-        return {}, 0
+        return {}, 0, []
     submitted = await CatalogEvaluation.find(
         {"invite_uuid": {"$in": [i.uuid for i in invites]}, "status": "submitted"}
     ).sort("submitted_at").to_list()
@@ -185,7 +202,8 @@ async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int]:
         if verdict:
             verdicts[verdict] = verdicts.get(verdict, 0) + 1
         changes += len(evaluation.report.suggested_changes)
-    return verdicts, changes
+    named = [e.credit_label for e in reversed(list(latest.values())) if e.credit_opt_in and e.credit_label]
+    return verdicts, changes, named
 
 
 async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
@@ -223,7 +241,7 @@ async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
             return None
         if kind in ("search_set", "skill"):
             kind = "skill" if getattr(obj, "set_type", None) == "prompt" else "search_set"
-        verdicts, changes = await _evaluations(kind, ref)
+        verdicts, changes, named = await _evaluations(kind, ref)
         return describe(
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),
@@ -231,6 +249,7 @@ async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
             verdicts=verdicts,
             changes_requested=changes,
             based_on=await _based_on(kind, obj),
+            named=named,
         )
     except Exception:
         logger.exception("Could not read provenance for %s %s", kind, ref)

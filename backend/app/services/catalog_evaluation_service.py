@@ -289,7 +289,7 @@ async def public_invite_info(token: str) -> dict[str, Any]:
     the page needs the link's details to sign them in. A link that was
     turned off answers 410.
     """
-    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$ne": "everyone"}}) if token else None
+    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$nin": ["everyone", "debrief"]}}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
     if invite.revoked_at is not None:
@@ -321,7 +321,7 @@ async def open_evaluation(token: str, user: User, settings: Settings) -> dict[st
     chats or two sets of copies; its documents are copied into the
     evaluator's own files and its chat is created after that.
     """
-    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$ne": "everyone"}}) if token else None
+    invite = await CatalogEvaluationInvite.find_one({"token": token, "audience": {"$nin": ["everyone", "debrief"]}}) if token else None
     if invite is None:
         raise HTTPException(status_code=404, detail="This evaluation link isn't valid.")
     return await _open_invite(invite, user, settings)
@@ -345,7 +345,14 @@ def _turned_off(invite: Optional[CatalogEvaluationInvite]) -> bool:
     return invite is not None and invite.revoked_at is not None and invite.audience != "everyone"
 
 
-async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Settings) -> dict[str, Any]:
+async def _open_invite(
+    invite: CatalogEvaluationInvite, user: User, settings: Settings, *,
+    own_document_uuids: Optional[list[str]] = None, prior_run_note: str = "", item_version: Optional[str] = None,
+) -> dict[str, Any]:
+    """``own_document_uuids`` and ``prior_run_note`` are a debrief's: the
+    person's own documents the item was used on, and chat's account of what
+    it produced."""
+    debrief = invite.audience == "debrief"
     existing = await CatalogEvaluation.find_one({"invite_uuid": invite.uuid, "user_id": user.user_id})
     # An evaluation already under way can be resumed after the link expires,
     # as the email promises; a link that was turned off opens nothing.
@@ -360,7 +367,7 @@ async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Se
 
     from app.services import organization_service
 
-    if invite.audience == "everyone":
+    if invite.audience in ("everyone", "debrief"):
         catalog = await _home_catalog_details(invite)
         if catalog is None:
             raise HTTPException(status_code=409, detail="This item is no longer in the shared catalog.")
@@ -396,7 +403,17 @@ async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Se
         evaluator_email=user.email or "",
         evaluator_name=user.name or "",
         conversation_uuid=str(uuid_mod.uuid4()),
+        prior_run_note=prior_run_note.strip()[:6000] if debrief else "",
+        item_version=item_version if debrief else None,
+        # A debrief's card says the catalog team can read the conversation,
+        # and starting it is the person's click on that card.
+        transcript_notice=debrief,
     )
+    own = list(dict.fromkeys(own_document_uuids or []))[:MAX_DOCUMENTS] if debrief else []
+    if own:
+        owned = await SmartDocument.find({"uuid": {"$in": own}, "user_id": user.user_id}).to_list()
+        usable = {d.uuid for d in owned if not d.soft_deleted}
+        own = [u for u in own if u in usable]
     try:
         await evaluation.insert()
     except DuplicateKeyError:
@@ -415,11 +432,11 @@ async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Se
 
         conversation = ChatConversation(
             uuid=evaluation.conversation_uuid,
-            title=f"Evaluation: {invite.item_name}"[:200],
+            title=f"{'Debrief' if debrief else 'Evaluation'}: {invite.item_name}"[:200],
             user_id=user.user_id,
             team_id=team_id,
             catalog_evaluation_uuid=evaluation.uuid,
-            scope_document_uuids=copies or None,
+            scope_document_uuids=[*copies, *own] or None,
         )
         if invite.item_kind == "skill":
             # The Skill under evaluation is active from the start, as if they
@@ -448,9 +465,100 @@ async def _open_invite(invite: CatalogEvaluationInvite, user: User, settings: Se
         raise
 
     evaluation.provided_document_uuids = copies
+    evaluation.uploaded_document_uuids = own
     evaluation.updated_at = _now()
     await evaluation.save()
     return await _opened(evaluation, invite, created=True, copies=copies)
+
+
+# ---------------------------------------------------------------------------
+# Debriefs: started by the person, from their own chat, after using a sample
+# ---------------------------------------------------------------------------
+
+def _debrief_token(item_kind: str, item_ref: str) -> str:
+    # Not a secret: a debrief opens by item, for a signed-in person who can
+    # use that item. The token only makes "one record per item" a unique key,
+    # and the link endpoints never look up a debrief record.
+    return f"debrief:{item_kind}:{item_ref}"
+
+
+async def sample_item(item_kind: str, item_ref: str, user: User) -> dict[str, Any]:
+    """The sample-library item a chat tool's reference names, as ``resolve_catalog_item`` returns it."""
+    from app.services import catalog_provenance
+
+    obj = await catalog_provenance._load(item_kind, item_ref) if item_kind in catalog_provenance.KINDS else None
+    if obj is None or not getattr(obj, "verified", False):
+        raise HTTPException(status_code=404, detail="Only items in the sample library can be debriefed.")
+    library_kind = {"skill": "search_set"}.get(item_kind, item_kind)
+    return await resolve_catalog_item(library_kind, str(obj.id), user)
+
+
+async def debrief_status(user: User, item_kind: str, item_ref: str) -> Optional[str]:
+    """This person's debrief of the item: None, "in_progress" or "submitted"."""
+    invite = await CatalogEvaluationInvite.find_one({"token": _debrief_token(item_kind, item_ref)})
+    if invite is None:
+        return None
+    evaluation = await CatalogEvaluation.find_one({"invite_uuid": invite.uuid, "user_id": user.user_id})
+    return evaluation.status if evaluation else None
+
+
+async def open_debrief(
+    user: User, settings: Settings, *, item_kind: str, item_ref: str,
+    document_uuids: Optional[list[str]] = None, prior_run_note: str = "",
+) -> dict[str, Any]:
+    """Start (or resume) this person's debrief of a sample they used in their own chat.
+
+    Nobody invited them, so nobody is told when they submit: the report
+    joins the item's others on the Evaluations tab.
+    """
+    item = await sample_item(item_kind, item_ref, user)
+    token = _debrief_token(item["item_kind"], item["item_ref"])
+    invite = await CatalogEvaluationInvite.find_one({"token": token})
+    if invite is None:
+        invite = CatalogEvaluationInvite(
+            token=token, audience="debrief", document_mode="upload", created_by_user_id="system",
+            item_kind=item["item_kind"], item_ref=item["item_ref"], item_name=item["item_name"],
+            organization_ids=item["organization_ids"],
+        )
+        try:
+            await invite.insert()
+        except DuplicateKeyError:  # someone else's first debrief of this item, just now
+            invite = await CatalogEvaluationInvite.find_one({"token": token})
+            if invite is None:
+                raise
+    elif invite.item_name != item["item_name"]:
+        invite.item_name = item["item_name"]
+        await invite.save()
+    return await _open_invite(
+        invite, user, settings, own_document_uuids=document_uuids, prior_run_note=prior_run_note,
+        item_version=item["item_version"],
+    )
+
+
+async def credit_label_for(user: User) -> str:
+    """How the person would be named on an item: their name, and their office when it is on record."""
+    from app.models.organization import Organization
+
+    name = (user.name or "").strip()
+    if not name:
+        return ""
+    organization = await Organization.find_one({"uuid": user.organization_id}) if getattr(user, "organization_id", None) else None
+    office = (organization.name or "").strip() if organization else ""
+    return f"{name}, {office}"[:300] if office else name[:300]
+
+
+async def set_credit(evaluation_uuid: str, user: User, show_name: bool) -> dict[str, Any]:
+    """The evaluator's own choice to be named on the item. Theirs alone, before or after submitting."""
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid, "user_id": user.user_id})
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found.")
+    label = await credit_label_for(user) if show_name else ""
+    if show_name and not label:
+        raise HTTPException(status_code=422, detail="Add your name to your account first, so there is a name to show.")
+    evaluation.credit_opt_in = bool(show_name)
+    evaluation.credit_label = label
+    await evaluation.save()
+    return {"credit_opt_in": evaluation.credit_opt_in, "credit_label": evaluation.credit_label}
 
 
 async def _current_organization_ids(invite: CatalogEvaluationInvite) -> list[str]:
@@ -597,6 +705,8 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
             for u in doc_uuids if u in found and not found[u].soft_deleted
         ],
         "revoked": _turned_off(invite),
+        "self_started": bool(invite and invite.audience == "debrief"),
+        "prior_run_note": evaluation.prior_run_note,
         # Only what's wrong now: an earlier problem stays on the record for
         # admins, but a fixed item can be evaluated.
         "item_problem": problem,
@@ -725,6 +835,8 @@ async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
 # ---------------------------------------------------------------------------
 
 def _invite_status(invite: CatalogEvaluationInvite, evaluations: list[CatalogEvaluation]) -> str:
+    if invite.audience == "debrief":
+        return "open"  # anyone who uses the item can debrief it
     if invite.audience == "everyone":
         # A request is "open" while it is on Home, whoever has tried it.
         return "revoked" if invite.revoked_at is not None else "open"
@@ -752,6 +864,11 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "conversation_uuid": evaluation.conversation_uuid,
         "used_own_documents": bool(evaluation.uploaded_document_uuids),
         "item_problem": evaluation.item_problem,
+        "prior_run_note": evaluation.prior_run_note,
+        "item_version": evaluation.item_version,
+        "transcript_notice": evaluation.transcript_notice,
+        "credit_opt_in": evaluation.credit_opt_in,
+        "credit_label": evaluation.credit_label,
         "replies": [r.model_dump(mode="json", exclude={"by_user_id"}) for r in evaluation.replies],
         "report": evaluation.report.model_dump(),
     }

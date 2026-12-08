@@ -20,6 +20,7 @@ import { AlertTriangle, Check, ChevronRight, ClipboardCopy, Download, ExternalLi
 import { runModelLabel } from '../../lib/runModel'
 import { QualityBadge } from './QualityBadge'
 import { ProvenancePill, readProvenance } from './ProvenancePill'
+import { CreditChoice, DebriefOffer, readDebriefOffer } from './SampleDebrief'
 import { renderMarkdown } from './markdown'
 import { describeStepResults, stepResultsText } from './workflowStepResults'
 import { ExpandableValue, formatExtractedValue } from './extractionValue'
@@ -1438,6 +1439,7 @@ export function ToolStatusLine({
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
   const provenance = needsConfirmation ? readProvenance(obj?.provenance) : null
+  const debriefOffer = name === 'offer_sample_debrief' && !isActive ? readDebriefOffer(obj?.debrief_offer) : null
   const selectedSkill = name === 'select_skill' ? completedSkillSelection(result?.content) : undefined
   // An editor showing a workflow chat just changed reloads its steps.
   const editedWorkflowId = name === 'update_workflow' && !needsConfirmation && !isError && typeof obj?.workflow_id === 'string' ? obj.workflow_id : null
@@ -1585,6 +1587,7 @@ export function ToolStatusLine({
       </div>
       {!(needsConfirmation && name === 'propose_obligations') && (!isActive || activeHint) && (summaryText || unconfirmed) && <p className="agent-tool-summary">{unconfirmed ? 'No result was received for this call.' : summaryText}</p>}
       {result && name === 'use_core_skill' && !isError && <CoreSkillDetails value={obj?.skill} />}
+      {debriefOffer && <DebriefOffer offer={debriefOffer} />}
       {result && !isActive && !isError && !needsConfirmation && !canceled && result.quality && (
         <div className="agent-tool-evaluation"><QualityBadge quality={result.quality} showGrade /></div>
       )}
@@ -1667,7 +1670,8 @@ export function ToolStatusLine({
             // summary that differed from the saved report filed text the
             // evaluator had corrected (live QA).
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
-            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" /></div>
+            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
+              {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} initial={obj.credit_opt_in === true} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
             : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

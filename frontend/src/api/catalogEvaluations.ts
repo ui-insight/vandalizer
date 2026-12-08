@@ -59,14 +59,22 @@ export interface CatalogEvaluation {
   used_own_documents: boolean
   /** Why the item couldn't run for them; empty when it ran. */
   item_problem: string
+  /** A debrief: what chat said the item produced in the person's own chat. Chat's account, not a record. */
+  prior_run_note?: string
+  /** The person was told the catalog team can read this conversation before it began. */
+  transcript_notice?: boolean
+  /** They chose to be named on the item, and how. */
+  credit_opt_in?: boolean
+  credit_label?: string
   /** Messages the catalog team sent the evaluator about this report. */
   replies: { text: string; by_name: string; sent_at: string; emailed: boolean }[]
   report: EvaluationReport
 }
 
 export type EvaluationInviteStatus = 'created' | 'sent' | 'in_progress' | 'submitted' | 'expired' | 'revoked' | 'open'
-/** 'person': emailed to one address. 'everyone': an evaluation request on everyone's Home. */
-export type EvaluationAudience = 'person' | 'everyone'
+/** 'person': emailed to one address. 'everyone': an evaluation request on everyone's Home.
+ *  'debrief': started by people from their own chats after using the item there. */
+export type EvaluationAudience = 'person' | 'everyone' | 'debrief'
 
 export interface EvaluationInvite {
   uuid: string
@@ -187,4 +195,19 @@ export function listHomeEvaluationRequests() {
 
 export function openEvaluationRequest(requestUuid: string) {
   return apiFetch<OpenedEvaluation>(`/api/catalog-evaluations/requests/${encodeURIComponent(requestUuid)}/open`, { method: 'POST', timeoutMs: 120_000 })
+}
+
+/** Start or resume the signed-in person's debrief of a sample they used in their own chat. */
+export function openSampleDebrief(body: {
+  item_kind: EvaluationItemKind; item_ref: string; document_uuids?: string[]; what_it_produced?: string
+}) {
+  return apiFetch<OpenedEvaluation>('/api/catalog-evaluations/debrief', { method: 'POST', body: JSON.stringify(body), timeoutMs: 120_000 })
+}
+
+/** The evaluator's own choice to be named on the item they reported on. */
+export function setEvaluationCredit(evaluationUuid: string, showName: boolean) {
+  return apiFetch<{ credit_opt_in: boolean; credit_label: string }>(
+    `/api/catalog-evaluations/mine/${encodeURIComponent(evaluationUuid)}/credit`,
+    { method: 'PUT', body: JSON.stringify({ show_name: showName }) },
+  )
 }

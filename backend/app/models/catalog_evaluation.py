@@ -20,7 +20,9 @@ ItemKind = Literal["workflow", "search_set", "skill", "knowledge_base"]
 DocumentMode = Literal["provided", "synthetic", "upload"]
 # "person": an invite emailed to one address. "everyone": an evaluation
 # request shown on everyone's Home, which each person can choose to try.
-Audience = Literal["person", "everyone"]
+# "debrief": one standing record per sample-library item, for people who used
+# the item in their own chat and chose to say how it went.
+Audience = Literal["person", "everyone", "debrief"]
 Source = Literal["evaluator", "drafted"]
 Verdict = Literal["useful", "needs_fixes", "not_useful"]
 
@@ -183,6 +185,18 @@ class CatalogEvaluation(Document):
     # the chat). The report is then about the breakage, so admins see this first.
     item_problem: str = Field(default="", max_length=500)
     replies: list[EvaluationReply] = Field(default_factory=list)
+    # A debrief: what chat said the item produced in the person's own chat,
+    # before this conversation. Chat's account, not a record of the run.
+    prior_run_note: str = Field(default="", max_length=6000)
+    # The item's state when a debrief began (an invite records its own).
+    item_version: Optional[str] = None
+    # The person was told, before the conversation began, that the catalog
+    # team can read it. Only such conversations may be shown to examiners.
+    transcript_notice: bool = False
+    # They chose to be named on the item ("Rae RA, Boise State"). Off unless
+    # they tick it; the name and office are as they were when they chose.
+    credit_opt_in: bool = False
+    credit_label: str = Field(default="", max_length=300)
     started_at: datetime.datetime = Field(default_factory=_now)
     updated_at: datetime.datetime = Field(default_factory=_now)
     submitted_at: Optional[datetime.datetime] = None
