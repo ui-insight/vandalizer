@@ -337,6 +337,8 @@ async def test_a_chat_turn_offers_the_mcp_tools_and_streams_a_call(chat_harness,
     assert seen["tools"] == ["ecfr_search", "fetch_url"]
     assert "The sources: eCFR (The Code of Federal Regulations)." in seen["instructions"]
     call = next(c for c in chunks if c["kind"] == "tool_call")
+    # The card names the source from the start of the call, not only once the result is back.
+    assert call["external_source"] == "eCFR"
     assert (call["tool_name"], call["args"]) == ("ecfr_search", {"query": "200.403"})
     result = next(c for c in chunks if c["kind"] == "tool_result")
     assert result["content"] == {
@@ -733,6 +735,20 @@ async def test_a_turn_opens_a_source_and_calls_its_tool_in_the_next_step(monkeyp
     assert calls == [(BASE + "/nsf/mcp", "nsf_3", {"query": "awards"})]
     returned = [part.content for m in result.all_messages() for part in m.parts if isinstance(part, ToolReturnPart)]
     assert returned[0]["opened"] == "nsf" and returned[1] == {"source": "nsf (external source)", "result": "found"}
+
+
+@pytest.mark.asyncio
+async def test_the_card_is_told_which_source_a_call_concerns():
+    toolset = _toolset([_many("ecfr", 9), _server("nsf", label="NSF awards", tools=_many("nsf", 9).tools)])
+    # Opening: the source being opened, by name or by label; nothing for a name that is not one.
+    assert toolset.card_source("open_source", {"source": "nsf"}) == "NSF awards"
+    assert toolset.card_source("open_source", {"source": "nsf awards"}) == "NSF awards"
+    assert toolset.card_source("open_source", {"source": "nope"}) is None and toolset.card_source("open_source", {}) is None
+    # A tool: the source it belongs to, once that source is open; chat's own tools have none.
+    assert toolset.card_source("nsf_3", {}) is None
+    await _open(toolset, "nsf")
+    assert toolset.card_source("nsf_3", {"query": "x"}) == "NSF awards"
+    assert toolset.card_source("fetch_url", {}) is None
 
 
 def test_no_server_can_take_the_name_of_the_tool_that_opens_a_source():

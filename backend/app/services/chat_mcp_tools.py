@@ -146,6 +146,23 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
         """The tools chat has right now."""
         return frozenset(self._definitions) | (frozenset() if self.direct or not self._sources else {mcp_registry.OPEN_TOOL})
 
+    def card_source(self, tool_name: str, args: dict[str, Any]) -> str | None:
+        """The source a call concerns, for the chat card: the one a tool
+        belongs to, or the one ``open_source`` is asked to open. None for
+        a tool that is not from here."""
+        if tool_name == mcp_registry.OPEN_TOOL:
+            name = self._resolve(args.get("source"))
+            return self._remotes[name].label if name else None
+        owner = self._owner.get(tool_name)
+        return self._remotes[owner].label if owner else None
+
+    def _resolve(self, wanted: object) -> str:
+        """The source chat means: its name, or the label it read in the list."""
+        name = wanted.strip() if isinstance(wanted, str) else ""
+        if name in self._sources:
+            return name
+        return next((n for n, remote in self._remotes.items() if name and remote.label.lower() == name.lower()), "")
+
     def _open_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name=mcp_registry.OPEN_TOOL,
@@ -171,10 +188,7 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
         }
 
     async def _open_source(self, wanted: object) -> dict:
-        name = wanted.strip() if isinstance(wanted, str) else ""
-        if name not in self._sources:
-            # Chat may give the label it read instead of the name.
-            name = next((n for n, remote in self._remotes.items() if remote.label.lower() == name.lower()), "")
+        name = self._resolve(wanted)
         if not name:
             return {"error": "There is no such source. Use a name from the list in your instructions."}
         before = list(self._open)

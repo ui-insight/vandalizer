@@ -495,7 +495,10 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
               thinkingDurationRef.current = chunk.duration ?? null
               setThinkingDuration(chunk.duration ?? null)
             } else if (chunk.kind === 'tool_call') {
-              setActivityProgress({ phase: 'tool_running', tool_name: chunk.tool_name, tool_call_id: chunk.tool_call_id })
+              setActivityProgress({
+                phase: 'tool_running', tool_name: chunk.tool_name, tool_call_id: chunk.tool_call_id,
+                ...(chunk.external_source ? { external_source: chunk.external_source } : {}),
+              })
               // update_plan renders as the pinned checklist (plan_update
               // chunk), not as a tool status line.
               if (chunk.tool_name === 'update_plan') return
@@ -503,13 +506,18 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
                 tool_name: chunk.tool_name!,
                 tool_call_id: chunk.tool_call_id!,
                 args: chunk.args || {},
+                ...(chunk.external_source ? { external_source: chunk.external_source } : {}),
               }
               toolCallsRef.current = [...toolCallsRef.current, call]
               setActiveToolCalls([...toolCallsRef.current])
               segmentsRef.current.push({ kind: 'tool_call', call })
               setSegments([...segmentsRef.current])
             } else if (chunk.kind === 'tool_result') {
-              setActivityProgress({ phase: 'reviewing', tool_name: chunk.tool_name, tool_call_id: chunk.tool_call_id })
+              const reviewed = toolCallsRef.current.find(call => call.tool_call_id === chunk.tool_call_id)?.external_source
+              setActivityProgress({
+                phase: 'reviewing', tool_name: chunk.tool_name, tool_call_id: chunk.tool_call_id,
+                ...(reviewed ? { external_source: reviewed } : {}),
+              })
               if (chunk.tool_name === 'update_plan') return
               const res: ToolResultInfo = {
                 tool_name: chunk.tool_name!,

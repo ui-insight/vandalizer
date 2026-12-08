@@ -14,9 +14,42 @@ const result = (content: unknown) => ({ tool_name: 'ecfr_search', tool_call_id: 
 const SOURCE = 'eCFR (external source)'
 
 describe('a tool from an outside source', () => {
-  it('names the source on the card', () => {
-    render(<ToolStatusLine call={call} result={result({ source: SOURCE, result: '{"hits": 2}' })} />)
-    expect(screen.getByText(/eCFR \(external source\) · ecfr search/)).toBeInTheDocument()
+  it('names the source in plain words, with the tool and what was asked beside it', () => {
+    const { container } = render(<ToolStatusLine call={{ ...call, external_source: 'eCFR' }} result={result({ source: SOURCE, result: '{"hits": 2}' })} />)
+    expect(screen.getByText('Looked up eCFR (external source)')).toBeInTheDocument()
+    expect(container.querySelector('.agent-tool-target')).toHaveTextContent('ecfr search · participant support costs')
+  })
+
+  it('names the source while the call is still running, before any result', () => {
+    const { container } = render(<ToolStatusLine call={{ ...call, external_source: 'eCFR' }} isActive />)
+    expect(screen.getByText('Looking up eCFR (external source)')).toBeInTheDocument()
+    expect(container.querySelector('.agent-tool-target')).toHaveTextContent('ecfr search · participant support costs')
+  })
+
+  it('still names the source in a chat saved before the call carried it', () => {
+    const { container } = render(<ToolStatusLine call={call} result={result({ source: SOURCE, result: 'x' })} />)
+    expect(screen.getByText('Looked up eCFR (external source)')).toBeInTheDocument()
+    expect(container.querySelector('.agent-tool-target')).toHaveTextContent('ecfr search · participant support costs')
+  })
+
+  it('says which source was opened, and that opening sent nothing to it', () => {
+    const open = { tool_name: 'open_source', tool_call_id: 'o1', args: { source: 'nsf' }, external_source: 'NSF awards' }
+    const view = render(<ToolStatusLine call={open} isActive />)
+    expect(screen.getByText('Opening NSF awards')).toBeInTheDocument()
+    // The slug chat passed is not shown beside the name.
+    expect(view.container.querySelector('.agent-tool-target')).toBeNull()
+    view.unmount()
+    const { container } = render(<ToolStatusLine call={open} result={{ tool_name: 'open_source', tool_call_id: 'o1', quality: null, content: { opened: 'NSF awards', tools: ['a', 'b', 'c', 'd'], closed: ['eCFR'], note: 'model note' } }} />)
+    expect(screen.getByText('Opened NSF awards')).toBeInTheDocument()
+    expect(container).toHaveTextContent('4 tools ready. Nothing was sent to the source by opening it. Closed to make room: eCFR.')
+    expect(container).not.toHaveTextContent(/external source|model note/)
+  })
+
+  it('shows why a source could not be opened', () => {
+    const open = { tool_name: 'open_source', tool_call_id: 'o1', args: { source: 'nope' } }
+    const { container } = render(<ToolStatusLine call={open} result={{ tool_name: 'open_source', tool_call_id: 'o1', quality: null, content: { error: 'There is no such source. Use a name from the list in your instructions.' } }} />)
+    expect(container).toHaveTextContent('Opening a reference source')
+    expect(container).toHaveTextContent('There is no such source.')
   })
 
   it('shows the error without workflow recovery wording', () => {
