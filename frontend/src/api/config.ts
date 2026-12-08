@@ -171,31 +171,3 @@ export function getFeatureFlags() {
   return apiFetch<FeatureFlags>('/api/config/features')
 }
 
-
-export interface HomeEvaluation {
-  uuid: string
-  created_at: string | null
-  score: number | null
-  model: string | null
-  source: string | null
-  num_test_cases: number
-  num_runs: number
-  checks_failed: number
-  num_checks: number
-  accuracy: number | null
-  consistency: number | null
-  model_settings?: Record<string, unknown> | null
-  result_snapshot: Record<string, unknown>
-  extraction_config: Record<string, unknown> | null
-  score_breakdown: Record<string, unknown> | null
-}
-
-export function getHomeAlertEvidence(uuid: string) {
-  return apiFetch<{ runs: HomeEvaluation[]; linked_run: boolean }>(`/api/config/home-alerts/${encodeURIComponent(uuid)}/evidence`)
-}
-
-export function reviewHomeAlert(uuid: string, state: NonNullable<ActiveAlertItem['review_state']>) {
-  return apiFetch<ActiveAlertItem>(`/api/config/home-alerts/${encodeURIComponent(uuid)}`, {
-    method: 'PATCH', body: JSON.stringify({ state }),
-  })
-}

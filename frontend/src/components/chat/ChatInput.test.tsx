@@ -17,7 +17,7 @@ describe('ChatInput', () => {
     const add = vi.fn(), upload = vi.fn(), send = vi.fn()
     render(<ChatInput onSend={send} onAttachFile={upload} onAddExistingFiles={add} />)
     fireEvent.click(screen.getByRole('button', { name: /Add a source/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /From my files/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Add from my files/ }))
     expect(add).toHaveBeenCalledOnce()
     expect(upload).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
@@ -125,56 +125,117 @@ describe('composer controls explain themselves (#1014 items 45, 47)', () => {
   it('names what Add adds and what each source does', () => {
     render(<ChatInput onSend={vi.fn()} onAddKnowledge={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Add a source to this conversation/ }))
-    expect(screen.getByRole('menuitem', { name: /Add Website.*Reads the page at a link/ })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /Add Knowledge Base.*with references/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Upload files.*From your computer/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Add a website.*Paste a link to read/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Add a knowledge base.*with references/ })).toBeInTheDocument()
+    // The upload limits moved out of the row but are still stated.
+    expect(screen.getByText(/^Uploads: /)).toBeInTheDocument()
+  })
+
+  it.each(['Search the web', 'Build a workflow', 'Create an extraction', 'Create a page'])('starts a request from the + menu without sending it: %s', name => {
+    const send = vi.fn()
+    render(<ChatInput onSend={send} initialDraft="Keep my notes." />)
+    fireEvent.click(screen.getByRole('button', { name: /Add a source to this conversation/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${name}`) }))
+    const draft = (screen.getByRole('textbox', { name: 'Message input' }) as HTMLTextAreaElement).value
+    expect(draft).toMatch(/^Keep my notes\.\n\n\S/)
+    expect(draft.length).toBeGreaterThan('Keep my notes.'.length + 30)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(send).not.toHaveBeenCalled()
   })
 })
 
 
-it('offers New chat in the composer once the conversation has messages', () => {
+const openMore = () => fireEvent.click(screen.getByRole('button', { name: /^More chat options/ }))
+
+it('offers New chat under More once the conversation has messages', () => {
   // Support ticket: with the activity rail collapsed, its New chat was an
   // unlabeled icon and the chat window had no way to start over.
   const newChat = vi.fn()
   const view = render(<ChatInput onSend={vi.fn()} onNewChat={newChat} hasMessages={false} />)
+  openMore()
   expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull()
   view.rerender(<ChatInput onSend={vi.fn()} onNewChat={newChat} hasMessages />)
   fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
   expect(newChat).toHaveBeenCalledOnce()
+  // Choosing it closes the menu.
+  expect(screen.queryByRole('group', { name: 'More chat options' })).toBeNull()
 })
 
 it('shows the hand cursor on New chat (v5 retest ticket)', () => {
   // Tailwind v4 gives buttons the arrow cursor unless they ask for the hand.
   render(<ChatInput onSend={vi.fn()} onNewChat={vi.fn()} hasMessages />)
+  openMore()
   expect(screen.getByRole('button', { name: 'New chat' })).toHaveClass('cursor-pointer')
 })
 
-// The composer toolbar was regrouped (d9368664) without tests; these pin the
-// grouping it settled on (ported from the superseded PR #1118).
-describe('composer toolbar grouping', () => {
-  const bar = (hasMessages: boolean) => render(
+describe('composer keeps only per-message controls in view', () => {
+  const bar = (hasMessages: boolean, extra: Partial<Parameters<typeof ChatInput>[0]> = {}) => render(
     <ChatInput
       onSend={vi.fn()} onModelChange={vi.fn()} onNewChat={vi.fn()} hasMessages={hasMessages}
       memoryControl={<button type="button">Memory</button>}
       activityControl={<button type="button">Activity</button>}
       exportActions={<><button type="button">Copy chat</button><button type="button">Download chat</button></>}
+      contextMeter={<button type="button">Context usage</button>}
+      {...extra}
     />,
   )
+  const secondary = ['New chat', 'Activity', 'Memory', 'Copy chat', 'Download chat', 'Context usage']
 
-  it('groups Activity and Memory as assistant tools, and New chat and exports as conversation tools, with Send outside both', () => {
+  it('shows Add, the model, More and Send, and keeps everything else in the More menu', () => {
     bar(true)
-    const assistant = screen.getByRole('group', { name: 'Assistant tools' })
-    const conversation = screen.getByRole('group', { name: 'Conversation tools' })
-    for (const name of ['Activity', 'Memory']) expect(assistant).toContainElement(screen.getByRole('button', { name }))
-    for (const name of ['New chat', 'Copy chat', 'Download chat']) expect(conversation).toContainElement(screen.getByRole('button', { name }))
-    const send = screen.getByRole('button', { name: 'Send message' })
-    expect(assistant).not.toContainElement(send)
-    expect(conversation).not.toContainElement(send)
+    for (const name of [/Add a source/, /Choose chat model/, /^More chat options/, 'Send message']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    for (const name of secondary) expect(screen.queryByRole('button', { name })).toBeNull()
+    openMore()
+    const menu = screen.getByRole('group', { name: 'More chat options' })
+    for (const name of secondary) expect(menu).toContainElement(screen.getByRole('button', { name }))
+    expect(menu).not.toContainElement(screen.getByRole('button', { name: 'Send message' }))
   })
 
-  it('keeps Memory but leaves out Activity and the conversation tools before the first message', () => {
+  it('keeps Memory but leaves out Activity, New chat and the exports before the first message', () => {
     bar(false)
-    expect(screen.getByRole('group', { name: 'Assistant tools' })).toContainElement(screen.getByRole('button', { name: 'Memory' }))
-    expect(screen.queryByRole('button', { name: 'Activity' })).toBeNull()
-    expect(screen.queryByRole('group', { name: 'Conversation tools' })).toBeNull()
+    openMore()
+    expect(screen.getByRole('button', { name: 'Memory' })).toBeInTheDocument()
+    for (const name of ['Activity', 'New chat', 'Copy chat', 'Download chat']) expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+
+  it('closes More on Escape and on a click elsewhere, but not on Escape inside a dialog it opened', () => {
+    bar(true, { memoryControl: <div role="dialog" aria-label="Memory details"><button type="button">Forget</button></div> })
+    openMore()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Forget' }), { key: 'Escape' })
+    expect(screen.getByRole('group', { name: 'More chat options' })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Activity' }), { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: 'More chat options' })).toBeNull()
+    openMore()
+    fireEvent.click(document.body)
+    expect(screen.queryByRole('group', { name: 'More chat options' })).toBeNull()
+  })
+
+  it('brings the context meter out of the menu once the conversation is filling up', () => {
+    bar(true, { contextNearLimit: true })
+    expect(screen.getByRole('button', { name: 'Context usage' })).toBeInTheDocument()
+    openMore()
+    expect(screen.getByRole('group', { name: 'More chat options' })).not.toContainElement(screen.getByRole('button', { name: 'Context usage' }))
+  })
+
+  it('marks More when something in it needs attention', () => {
+    const view = bar(true)
+    expect(screen.getByRole('button', { name: 'More chat options' })).toBeInTheDocument()
+    view.unmount()
+    bar(true, { moreAttention: true })
+    expect(screen.getByRole('button', { name: 'More chat options. Something needs your attention.' })).toBeInTheDocument()
+  })
+
+  it('moves the controls under the draft once it has more than one line, until it is cleared', () => {
+    const { container } = bar(true)
+    const editor = container.querySelector('.chat-composer-editor')!
+    const input = screen.getByRole('textbox', { name: 'Message input' })
+    expect(editor).not.toHaveAttribute('data-multiline')
+    fireEvent.change(input, { target: { value: 'First line\nSecond line' } })
+    expect(editor).toHaveAttribute('data-multiline')
+    fireEvent.change(input, { target: { value: 'Short again' } })
+    expect(editor).toHaveAttribute('data-multiline')
+    fireEvent.change(input, { target: { value: '' } })
+    expect(editor).not.toHaveAttribute('data-multiline')
   })
 })

@@ -42,11 +42,11 @@ def _server(name="ecfr", tools=None, **fields):
     )
 
 
-def _toolset(servers, reserved=frozenset(), opened=None, remember=None):
+def _toolset(servers, reserved=frozenset(), used=None, remember=None):
     """Chat's toolset for these servers, as a turn builds it: each source
     with its own tools, as ``mcp_registry.offered`` gives them."""
     available = [given for server in servers for given in mcp_registry.within_limit([server], reserved)]
-    return chat_mcp_tools.McpToolset(BASE, available, opened, remember)
+    return chat_mcp_tools.McpToolset(BASE, available, used, remember)
 
 
 def _given(*servers):
@@ -393,8 +393,9 @@ async def test_a_chat_turn_starts_with_the_sources_its_conversation_opened_and_r
     seen, _ = await _turn(chat, monkeypatch, user, AsyncMock(return_value=available))
     # The opener, and the tools of the source this conversation had opened: not the other's.
     assert seen["tools"] == sorted(["fetch_url", "open_source"] + [f"nsf_{i}" for i in range(9)])
-    assert "- ecfr: ecfr" in seen["instructions"] and "Already open in this conversation: nsf." in seen["instructions"]
-    assert built["opened"] == ["nsf"]
+    # The instructions do not say what is open (the tools do), so they are the same every turn.
+    assert "- ecfr: ecfr" in seen["instructions"] and "Already open" not in seen["instructions"]
+    assert built["used"] == ["nsf"]
     # Opening another is written to the conversation, for its later turns.
     assert (await built["toolset"].call_tool("open_source", {"source": "ecfr"}, None, None))["opened"] == "ecfr"
     conversation.set.assert_awaited_once_with({"mcp_sources_open": ["nsf", "ecfr"]})
@@ -661,9 +662,13 @@ async def test_opening_a_source_gives_its_tools_and_records_it_for_later_turns()
 
     # A later turn of the same conversation starts with what was opened;
     # a name no longer available is ignored.
-    later = _toolset([_many("a", 10), _many("b", 10), _many("c", 10)], opened=["gone", "b"])
+    later = _toolset([_many("a", 10), _many("b", 10), _many("c", 10)], used=["gone", "b"], remember=remember)
     assert later.tool_names == {mcp_registry.OPEN_TOOL} | {f"b_{i}" for i in range(10)}
-    assert "Already open in this conversation: b. " in chat_mcp_tools.instructions(later)
+    # What is open is not in the instructions, which stay the same from turn to turn.
+    assert chat_mcp_tools.instructions(later) == chat_mcp_tools.instructions(toolset)
+    # A source that is away for now is still the conversation's when another is opened.
+    await _open(later, "a")
+    assert remembered[-1] == ["gone", "b", "a"]
     # A record that cannot be written does not cost the turn the source.
     async def broken(names):
         raise RuntimeError("database not ready")
@@ -680,15 +685,96 @@ async def test_opening_past_the_limit_closes_what_was_opened_longest_ago():
         remembered.append(names)
 
     servers = [_many("a", 20), _many("b", 20), _many("c", 20)]
-    toolset = _toolset(servers, opened=["a", "b"], remember=remember)
+    toolset = _toolset(servers, used=["a", "b"], remember=remember)
     assert len(toolset.tool_names) == 41
     result = await _open(toolset, "c")
     assert result["closed"] == ["a"] and "closed" in result["note"]
     assert {name.split("_")[0] for name in toolset.tool_names} == {"open", "b", "c"}
-    assert len(toolset.tool_names) <= mcp_registry.MAX_TOOLS + 1 and remembered == [["b", "c"]]
+    assert len(toolset.tool_names) <= mcp_registry.MAX_TOOLS + 1
+    # The closed source is still one this conversation used.
+    assert remembered == [["a", "b", "c"]]
     # Using a source again makes it the newest, so it is the last to be closed.
     await _open(toolset, "b")
-    assert (await _open(toolset, "a"))["closed"] == ["c"] and remembered[-1] == ["b", "a"]
+    assert (await _open(toolset, "a"))["closed"] == ["c"] and remembered[-1] == ["c", "b", "a"]
+
+
+@pytest.mark.asyncio
+async def test_a_closed_source_s_tool_is_still_callable_and_reopens_it(monkeypatch):
+    """History shows chat calling these tools. Were they simply gone, a
+    second call to one would end the turn as an unknown tool."""
+    sent = []
+
+    async def call_tool(url, name, arguments, *, allowed_hosts=None, timeout=0):
+        sent.append((url, name))
+        return "found", False
+
+    monkeypatch.setattr(mcp_client, "call_tool", call_tool)
+    remembered = []
+
+    async def remember(names):
+        remembered.append(names)
+
+    servers = [_many("a", 20), _many("b", 20), _many("c", 20)]
+    toolset = _toolset(servers, used=["a", "b", "c"], remember=remember)
+    assert toolset.closed_tool_names == {f"a_{i}" for i in range(20)}
+    tools = await toolset.get_tools(None)
+    # Offered under a short definition that takes any arguments, not its full one.
+    assert tools["a_3"].tool_def.parameters_json_schema == {"type": "object"}
+    assert "Closed to make room" in tools["a_3"].tool_def.description and "[a]" in tools["a_3"].tool_def.description
+    ctx = SimpleNamespace(deps=SimpleNamespace(system_config_doc=None))
+    result = await toolset.call_tool("a_3", {}, ctx, tools["a_3"])
+    assert result == {"source": "a (external source)", "result": "found"} and sent == [(BASE + "/a/mcp", "a_3")]
+    # It is open again, in place of the one used longest ago, and that is recorded.
+    assert "a_3" in toolset.tool_names and toolset.closed_tool_names == {f"b_{i}" for i in range(20)}
+    assert remembered == [["b", "c", "a"]]
+
+    # One model step that opens a source and calls a tool of the source that
+    # opening closes: the call is made, not a KeyError that fails the turn.
+    step = _toolset(servers, used=["a", "b"])
+    tools = await step.get_tools(None)
+    assert (await _open(step, "c"))["closed"] == ["a"]
+    assert (await step.call_tool("a_1", {}, ctx, tools["a_1"]))["result"] == "found"
+    # Only so many closed tools are kept; past that the longest closed are gone.
+    crowded = _toolset([_many(n, 30) for n in "abcd"], used=["a", "b", "c", "d"])
+    assert len(crowded.closed_tool_names) == chat_mcp_tools.CLOSED_TOOLS
+    assert "c_0" in crowded.closed_tool_names and "b_0" in crowded.closed_tool_names and "a_0" not in crowded.closed_tool_names
+    # A tool with no source this conversation used is an error chat can read.
+    assert "open_source" in (await crowded.call_tool("nope", {}, ctx, tools["a_1"]))["error"]
+
+
+@pytest.mark.asyncio
+async def test_closing_is_by_the_size_of_the_definitions_too(monkeypatch):
+    monkeypatch.setattr(mcp_registry, "MAX_DEFINITION_CHARS", 2 * sum(
+        mcp_registry._definition_chars(tool) for tool in mcp_registry.within_limit([_many("a", 5)], frozenset())[0].tools
+    ) + 10)
+    toolset = _toolset([_many(n, 5) for n in "abcdef"], used=["a", "b"])
+    assert not toolset.direct and len(toolset.tool_names) == 11
+    assert (await _open(toolset, "c"))["closed"] == ["a"]
+    assert toolset.closed_tool_names == {f"a_{i}" for i in range(5)}
+
+
+@pytest.mark.asyncio
+async def test_a_source_used_while_tools_are_handed_outright_stays_the_conversation_s(monkeypatch):
+    """More servers switched on later means the tools are opened on demand;
+    the conversation must not lose the one its history shows it calling."""
+    async def call_tool(url, name, arguments, *, allowed_hosts=None, timeout=0):
+        return "found", False
+
+    monkeypatch.setattr(mcp_client, "call_tool", call_tool)
+    remembered = []
+
+    async def remember(names):
+        remembered.append(names)
+
+    few = _toolset([_many("a", 5), _many("b", 5)], remember=remember)
+    assert few.direct
+    tools = await few.get_tools(None)
+    ctx = SimpleNamespace(deps=SimpleNamespace(system_config_doc=None))
+    await few.call_tool("b_2", {}, ctx, tools["b_2"])
+    await few.call_tool("b_3", {}, ctx, tools["b_3"])
+    assert remembered == [["b"]] and few.direct and len(few.tool_names) == 10
+    later = _toolset([_many("a", 5), _many("b", 5), _many("c", 30)], used=remembered[-1])
+    assert not later.direct and "b_2" in later.tool_names and "a_0" not in later.tool_names
 
 
 @pytest.mark.asyncio
@@ -947,7 +1033,7 @@ def test_a_tool_two_servers_list_belongs_to_the_first_and_is_counted_once():
     given = mcp_registry.within_limit([b, a], frozenset())
     assert [(g.server.name, len(g.tools)) for g in given] == [("a", 30), ("b", 11)]
     # Each source is offered with all of its own; the clash is settled when both are open.
-    assert len(_toolset([b, a], opened=["a", "b"]).tool_names) == 41 + 1
+    assert len(_toolset([b, a], used=["a", "b"]).tool_names) == 41 + 1
 
 
 @pytest.mark.asyncio

@@ -107,7 +107,7 @@ export function McpServersPanel() {
 
   const ready = page !== null
   const servers = page?.servers ?? []
-  const given = servers.reduce((n, s) => n + s.tools.length, 0)
+  const given = page?.chat_tool_count ?? 0
   const addressChanged = ready && address.trim() !== page.base_url
   // Unsaved edits, measured against what the server last answered (not a
   // remembered snapshot: the answer to a save can differ from what was sent,
@@ -160,7 +160,7 @@ export function McpServersPanel() {
           <fieldset style={{ marginTop: 20, border: 'none', padding: 0, minWidth: 0 }} disabled={busy || addressChanged}>
             <legend style={{ ...labelStyle, padding: 0 }}>Servers chat may use</legend>
             <div style={hintStyle}>
-              {given <= (page?.direct_tool_limit ?? 0) ? (
+              {page?.chat_tools_direct ? (
                 <>Chat can use {count(given)} from these servers now, and has them in every message.</>
               ) : (
                 <>

@@ -321,8 +321,8 @@ class ChatConversation(Document):
     # budget doesn't count (see trial_budget.BUDGET_EXEMPT_FEATURES).
     is_certification: bool = False
     # The outside reference sources (MCP servers, by name) this chat has
-    # opened, oldest first. Their tools are handed to later turns without
-    # opening them again (chat_mcp_tools).
+    # used, oldest first. Later turns start with the most recent of them
+    # open, as many as fit (chat_mcp_tools).
     mcp_sources_open: list[str] = []
     # Set when the chat was opened from a catalog evaluation invite: its turns
     # carry the evaluation interview and the evaluation tools.
