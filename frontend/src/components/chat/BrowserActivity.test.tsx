@@ -55,7 +55,7 @@ it('offers a manual read for an embedded form and attachment instructions for a 
   expect(send).toHaveBeenCalledWith(expect.stringContaining('Keep the current page open'))
   rerender(<BrowserActivity result={{ error: 'pdf_viewer' }} />)
   expect(screen.getByText('Attach the PDF to read it')).toBeVisible()
-  expect(screen.getByText(/Add a source → Add Document/)).toBeVisible()
+  expect(screen.getByText(/Add a source → Upload files/)).toBeVisible()
 })
 it('does not offer a retry that would bypass a refused write', () => {
   render(<BrowserActivity result={{ error: 'blocked_write_action' }} />)
