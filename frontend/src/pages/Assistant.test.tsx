@@ -236,6 +236,23 @@ describe('Assistant settings page', () => {
       await waitFor(() => expect(screen.getAllByText('Saved. eCFR: your saved choice is Off. Changes apply from your next message.')).toHaveLength(2))
     })
 
+    it('says before turning one on that chat will not have it yet, and why', async () => {
+      const down = { ...sources[1], note: 'Not answering right now, so chat cannot use it.' }
+      vi.mocked(getAssistantCapabilities).mockResolvedValue(page({ sources: [sources[0], down, sources[2]] }))
+      vi.mocked(setAssistantSource).mockResolvedValue(page({ sources: [sources[0], { ...down, enabled: true }, sources[2]] }))
+      render(<Assistant />)
+      fireEvent.click(await screen.findByRole('switch', { name: 'BLS (reference source)' }))
+      await waitFor(() => expect(setAssistantSource).toHaveBeenCalledExactlyOnceWith('bls', true))
+      expect(confirm.mock.calls[0][0].message).toBe(
+        'Are you sure you want to turn this on? This changes your own chats only, starting with your next message. Chat will not have it yet. Not answering right now, so chat cannot use it.',
+      )
+      // Turning one off says nothing about why it was out of use.
+      confirm.mockClear()
+      fireEvent.click(screen.getByRole('switch', { name: 'General (reference source)' }))
+      await waitFor(() => expect(confirm).toHaveBeenCalled())
+      expect(confirm.mock.calls[0][0].message).toBe('Are you sure you want to turn this off? This changes your own chats only, starting with your next message.')
+    })
+
     it('changes nothing when the confirmation is declined', async () => {
       confirm.mockResolvedValue(false)
       vi.mocked(getAssistantCapabilities).mockResolvedValue(page({ sources }))
