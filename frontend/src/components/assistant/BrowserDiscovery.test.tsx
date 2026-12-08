@@ -9,7 +9,7 @@ vi.mock('../../api/assistant', async (original) => ({ ...(await original<typeof 
 
 const capabilities = (browser: Partial<AssistantCapability> = {}): AssistantPage => ({
   capabilities: [{ id: 'browser', label: 'Use your browser', description: '', enabled: true, allowed: true, available: true, active: true, ...browser }],
-  always_on: [], can_set_limits: false,
+  sources: [], always_on: [], can_set_limits: false,
 })
 
 beforeEach(() => {

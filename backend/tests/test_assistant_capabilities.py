@@ -184,6 +184,43 @@ def _signed_in(admin=False, off=()):
 
 
 @pytest.mark.asyncio
+async def test_a_person_switches_one_reference_source_over_http(client):  # noqa: F811
+    user, config = _signed_in(), _config()
+    user.mcp_servers_off = []
+    cookies, headers = _auth()
+    rows = [
+        {"name": "ecfr", "label": "eCFR", "description": "", "institution": None, "enabled": True, "active": True, "note": None},
+    ]
+    with _as(user, config), patch("app.routers.assistant.mcp_registry.describe_for_person", AsyncMock(return_value=rows)) as described:
+        off = await client.put("/api/assistant/sources/ecfr", json={"on": False}, cookies=cookies, headers=headers)
+        on = await client.put("/api/assistant/sources/ecfr", json={"on": True}, cookies=cookies, headers=headers)
+        # Off must name a source on the person's page; On only removes their own "off".
+        not_theirs = await client.put("/api/assistant/sources/grants", json={"on": False}, cookies=cookies, headers=headers)
+        gone = await client.put("/api/assistant/sources/grants", json={"on": True}, cookies=cookies, headers=headers)
+        malformed = await client.put("/api/assistant/sources/Not%20A%20Name", json={"on": True}, cookies=cookies, headers=headers)
+        no_body = await client.put("/api/assistant/sources/ecfr", json={}, cookies=cookies, headers=headers)
+        page = await client.get("/api/assistant/capabilities", cookies=cookies, headers=headers)
+    assert (off.status_code, on.status_code, gone.status_code) == (200, 200, 200)
+    assert (not_theirs.status_code, malformed.status_code, no_body.status_code) == (422, 422, 422)
+    assert not_theirs.json()["detail"] == "Unknown source."
+    # Each change is one atomic set operation on the person's own list.
+    assert [call.args[0] for call in user.update.await_args_list] == [
+        {"$addToSet": {"mcp_servers_off": "ecfr"}},
+        {"$pull": {"mcp_servers_off": "ecfr"}},
+        {"$pull": {"mcp_servers_off": "grants"}},
+    ]
+    # The answer is the whole page, sources included, as the page route gives it.
+    assert off.json()["sources"] == rows and page.json()["sources"] == rows
+    assert described.await_args.args[0] is user
+
+
+@pytest.mark.asyncio
+async def test_the_source_switch_needs_a_signed_in_person(client):  # noqa: F811
+    response = await client.put("/api/assistant/sources/ecfr", json={"on": False})
+    assert response.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
 async def test_a_person_switches_one_capability_without_resending_the_others(client):  # noqa: F811
     user, config = _signed_in(off=["pages"]), _config()
     cookies, headers = _auth()

@@ -64,6 +64,8 @@ export interface EmailPreferences {
   onboarding: boolean
   nudges: boolean
   announcements: boolean
+  /** Administrators only: alerts that a chat reference source broke or recovered. Absent for everyone else. */
+  mcp_alerts?: boolean
 }
 
 export function getEmailPreferences() {
