@@ -105,6 +105,9 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
             return {"source": source, "error": f"{remote.label} could not be reached: {_storable(str(e))[:300]}"}
         if is_error:
             return {"source": source, "error": text[:2000] or "The source reported an error."}
+        if not text.strip():
+            # Only images or other content chat cannot read, or nothing at all.
+            return {"source": source, "result": "", "note": f"{remote.label} answered with no text chat can read."}
 
         def build(max_chars: int) -> dict:
             if len(text) <= max_chars:
