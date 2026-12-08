@@ -11,7 +11,7 @@ import pytest
 from app.models.catalog_evaluation import CatalogEvaluation, CatalogEvaluationInvite, EvaluationReport, SuggestedChange
 from app.models.library import LibraryItem, LibraryItemKind
 from app.models.search_set import SearchSet
-from app.models.verification import VerifiedItemMetadata
+from app.models.verification import VerificationRequest, VerifiedItemMetadata
 from app.models.workflow import Workflow
 from app.services.catalog_provenance import provenance_for
 
@@ -44,6 +44,7 @@ async def test_a_sample_extraction_reads_its_measured_result_and_its_evaluations
     await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), credit_name="Jane Doe", credit_org="University of Idaho").insert()
     await VerifiedItemMetadata(item_kind="search_set", item_id=ss.uuid, quality_score=92.0, quality_tier="excellent",
                                test_case_count=6, last_validated_at=NOW).insert()
+    await VerificationRequest(item_kind="search_set", item_id=ss.id, status="approved", submitter_user_id="author").insert()
     emailed = await _invite("search_set", ss.uuid, token="a")
     on_home = await _invite("search_set", ss.uuid, audience="everyone", token="b")
     await _evaluation(emailed, "ra1", "useful")
@@ -57,6 +58,7 @@ async def test_a_sample_extraction_reads_its_measured_result_and_its_evaluations
     assert pill["test_cases"] == 6 and pill["tried_by"] == 2
     assert pill["lines"] == [
         "Tested on 6 examples, last on Dec 2, 2026.",
+        "It scored 92 out of 100.",
         "An examiner reviewed it before it joined the sample library.",
         "2 people tried it and reported back: 2 useful once fixed.",
         "They asked for 3 changes.",
@@ -71,8 +73,9 @@ async def test_a_skill_is_read_as_a_skill_whichever_kind_the_caller_names(mongo_
     for kind in ("skill", "search_set"):
         pill = await provenance_for(kind, skill.uuid)
         assert pill["status"] == "tried" and pill["tried_by"] == 1
+        # It came with the site: no examiner's review is on record, so none is claimed.
         assert pill["lines"] == [
-            "An examiner reviewed it before it joined the sample library.",
+            "It is in the sample library.",
             "1 person tried it and reported back: 1 useful as it is.",
         ]
 
@@ -88,7 +91,7 @@ async def test_a_personal_copy_of_a_sample_workflow_names_the_sample_but_is_not_
     assert (await provenance_for("workflow", str(sample.id)))["status"] == "evaluated"
     pill = await provenance_for("workflow", str(copy.id))
     assert pill["status"] == "unreviewed" and pill["in_sample_library"] is False
-    assert pill["lines"][0] == 'Based on the sample "Award setup".'
+    assert pill["lines"][0] == 'A copy of the sample "Award setup".'
 
 
 async def test_a_missing_item_or_a_bad_id_gives_no_pill(mongo_client):
