@@ -180,8 +180,8 @@ async def existing_copy(
             copy_kind, copy = await _by_id(kind, bookmark.item_id)
         except OutcomeError:
             continue
-        row = await outcome_for(copy_kind, ref_of(copy_kind, copy))
-        return {"item_ref": ref_of(copy_kind, copy), "name": name_of(copy), "works": bool(row and row.works)}
+        recorded = await outcome_for(copy_kind, ref_of(copy_kind, copy))
+        return {"item_ref": ref_of(copy_kind, copy), "name": name_of(copy), "works": bool(recorded and recorded.works)}
     return None
 
 
