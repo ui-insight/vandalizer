@@ -268,11 +268,18 @@ describe('ReturningHome', () => {
     expect(screen.queryByText(/Nothing runs until you send it/)).not.toBeInTheDocument()
   })
 
-  it('always shows the task starters, with no way to hide them', () => {
-    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
-      onPrepareTask={vi.fn()} status={baseStatus} suggestionPills={[]} />)
-    expect(screen.getByRole('region', { name: 'Start an RA task' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Hide task starters/ })).not.toBeInTheDocument()
+  it('offers rotating ideas that can be hidden and shown again', () => {
+    localStorage.clear()
+    const onPrepareTask = vi.fn()
+    render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()}
+      onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
+      onPrepareTask={onPrepareTask} status={baseStatus} suggestionPills={[]} />)
+    expect(screen.getByRole('region', { name: 'Ideas to try' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Hide ideas/ }))
+    expect(screen.queryByRole('region', { name: 'Ideas to try' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show ideas to try' }))
+    expect(screen.getByRole('region', { name: 'Ideas to try' })).toBeInTheDocument()
+    localStorage.clear()
   })
 
   it('never offers results for a canceled run or an unknown status', () => {

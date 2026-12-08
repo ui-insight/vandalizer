@@ -16,7 +16,7 @@ import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
 import { ConceptStrip } from './ConceptTip'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
-import { HomeTaskShortcuts, type TaskDocument } from './HomeTaskShortcuts'
+import { HomeIdeas } from './HomeIdeas'
 import { CertificationRefreshNotice } from '../certification/CertificationRefreshNotice'
 import { HomePinnedProjects } from './HomePinnedProjects'
 import { HomeEvaluationRequests } from './HomeEvaluationRequests'
@@ -409,15 +409,15 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   )
 }
 
-export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttachFiles, onFocusComposer, onSendMessage, onOpenActivity, onChooseDocuments, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
+export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttachFiles, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
   onOpenActivity: (activityId: string) => void
-  onChooseDocuments?: () => void
   status: OnboardingStatus | null
   suggestionPills: string[] // Older callers may still provide these; unscoped run prompts are not rendered.
   workQueue?: ReactNode
   workspaceLabel?: string
   onOpenProjects?: () => void
-  onPrepareTask?: (prompt: string, document?: TaskDocument) => void
+  /** Puts an editable request in the composer without sending it. */
+  onPrepareTask?: (prompt: string) => void
 }) {
   const activities = [...new Map((status?.recent_activity || []).filter(item => item.type !== 'quality_alert').map(item => [item.id, item])).values()]
   const unfinished = activities.filter(item => item.type !== 'conversation' && (item.pending_review || ['running', 'queued', 'failed'].includes(item.status)))
@@ -451,7 +451,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttach
           <UploadPillButton label="Upload a document" disabled={disabled} onAttachFiles={onAttachFiles} />
           {onOpenProjects && <button type="button" className="home-text-action" onClick={onOpenProjects}>Open projects</button>}
         </div>
-        {onPrepareTask && <HomeTaskShortcuts documents={documents} disabled={disabled} onPrepare={onPrepareTask} onChooseDocuments={onChooseDocuments} />}
+        {onPrepareTask && <HomeIdeas disabled={disabled} onUse={onPrepareTask} />}
       </div>
       {onOpenProjects && <HomePinnedProjects disabled={disabled} />}
       {recent.length > 0 && <section className="home-activity" aria-label="Recent work">

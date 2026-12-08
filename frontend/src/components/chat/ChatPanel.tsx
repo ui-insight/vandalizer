@@ -1120,17 +1120,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               workQueue={<HomeWorkQueue />}
               workspaceLabel={workspaceLabel}
               onOpenProjects={() => setWorkspaceMode('projects')}
-              onPrepareTask={(prompt, document) => {
-                if (document) {
-                  setSelectedDocUuids([document.uuid])
-                  setSelectedDocNames({ [document.uuid]: document.title })
-                  setSelectedFolderUuids([])
-                  setSelectedFolderNames({})
-                }
+              onPrepareTask={prompt => {
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt }))
                 focusChat()
               }}
-              onChooseDocuments={() => setWorkspaceMode('files')}
             />
           </div>
         )}
