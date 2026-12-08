@@ -52,7 +52,7 @@ export function browserMessage(result: Result, args: Result = {}): string {
     case 'browser_timeout':
       return 'The browser did not answer in time. Check that the working tab is still open and that no permission window is waiting.'
     case 'pdf_viewer':
-      return 'Chrome opened the PDF. To let chat read its contents, download the file and choose Add a source → Add Document in this conversation.'
+      return 'Chrome opened the PDF. To let chat read its contents, download the file and choose Add a source → Upload files in this conversation.'
     case 'no_open_page':
       return 'The working tab was closed. Ask chat to open the site again.'
     case 'bad_url':
