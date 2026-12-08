@@ -99,6 +99,33 @@ describe('McpServersPanel', () => {
     expect(screen.queryByText('Not saved yet.')).not.toBeInTheDocument()
   })
 
+  it('emails administrators by default, and saves the switch only when it is changed', async () => {
+    render(<McpServersPanel />)
+    const email = await screen.findByLabelText('Email administrators when a server stops working or recovers')
+    expect(email).toBeChecked()
+    // Untouched, a save leaves the switch out, so it cannot overwrite another administrator's choice.
+    mockUpdate.mockResolvedValue({ ...PAGE, refresh: { ok: true, servers: 3 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP servers' }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    expect(mockUpdate.mock.calls[0][0]).not.toHaveProperty('alert_email')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save MCP servers' })).toBeEnabled())
+    fireEvent.click(email)
+    expect(screen.getByText('Not saved yet.')).toBeInTheDocument()
+    mockUpdate.mockResolvedValue({ ...PAGE, alert_email: false, refresh: { ok: true, servers: 3 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save MCP servers' }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ alert_email: false })))
+    await waitFor(() => expect(screen.getByLabelText('Email administrators when a server stops working or recovers')).not.toBeChecked())
+    expect(screen.queryByText('Not saved yet.')).not.toBeInTheDocument()
+  })
+
+  it('says when the address itself has stopped answering', async () => {
+    mockGet.mockResolvedValue({ ...PAGE, index_problem: 'Timed out after 10s.' })
+    render(<McpServersPanel />)
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'This address has stopped answering scheduled checks (Timed out after 10s.). Chat still offers the servers it last read, but calls to them may fail.',
+    )
+  })
+
   it('cannot save before the settings have loaded, or after they failed to', async () => {
     let answer: (page: typeof PAGE) => void = () => {}
     mockGet.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))

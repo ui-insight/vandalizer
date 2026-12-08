@@ -43,6 +43,7 @@ export function McpServersPanel() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [address, setAddress] = useState('')
   const [enabled, setEnabled] = useState<string[]>([])
+  const [alertEmail, setAlertEmail] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -52,6 +53,7 @@ export function McpServersPanel() {
     setPage(next)
     setAddress(next.base_url)
     setEnabled(next.servers.filter(s => s.enabled).map(s => s.name).sort())
+    setAlertEmail(next.alert_email !== false)
   }, [])
 
   const load = useCallback(() => {
@@ -64,7 +66,9 @@ export function McpServersPanel() {
   const save = async () => {
     setBusy(true); setError(null); setNotice(null)
     try {
-      const next = await updateMcpServers({ base_url: address.trim(), enabled })
+      const next = await updateMcpServers({
+        base_url: address.trim(), enabled, ...(emailChanged ? { alert_email: alertEmail } : {}),
+      })
       show(next)
       if (next.refresh && !next.refresh.ok) {
         setError(`Saved, but the address could not be read: ${next.refresh.error || 'no answer'}`)
@@ -110,7 +114,8 @@ export function McpServersPanel() {
   // as when a new address switches every server off). Reported to the Config
   // tab so leaving with edits in progress asks first, as its other sections do.
   const saved = servers.filter(s => s.enabled).map(s => s.name).sort()
-  const dirty = ready && (addressChanged || enabled.join('\n') !== saved.join('\n'))
+  const emailChanged = ready && alertEmail !== (page.alert_email !== false)
+  const dirty = ready && (addressChanged || emailChanged || enabled.join('\n') !== saved.join('\n'))
   const report = useContext(ConfigDraftContext)?.report
   useEffect(() => { report?.('MCP servers', dirty) }, [report, dirty])
   useEffect(() => () => report?.('MCP servers', false), [report])
@@ -139,6 +144,12 @@ export function McpServersPanel() {
           you switch on below: regulations, funding opportunities, award records and the like. Chat sends the
           person’s request to these servers when it uses one. Leave the address empty to disconnect.
         </div>
+        {page?.index_problem && !addressChanged && (
+          <div role="status" style={{ ...hintStyle, color: '#b91c1c' }}>
+            This address has stopped answering scheduled checks ({page.index_problem}). Chat still offers the
+            servers it last read, but calls to them may fail.
+          </div>
+        )}
         {addressChanged && servers.length > 0 && (
           <div style={{ ...hintStyle, color: '#92400e' }}>
             Saving a different address switches every server off. You choose again from the new address’s list.
@@ -215,6 +226,23 @@ export function McpServersPanel() {
               })}
             </ul>
           </fieldset>
+        )}
+
+        {page?.base_url && (
+          <div style={{ marginTop: 20 }}>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: '#111827' }}>
+              <input
+                type="checkbox" checked={alertEmail} disabled={busy} style={{ marginTop: 3 }}
+                onChange={e => { setAlertEmail(e.target.checked); setNotice(null) }}
+              />
+              <span>Email administrators when a server stops working or recovers</span>
+            </label>
+            <div style={hintStyle}>
+              Servers are checked every ten minutes. A server that fails two checks in a row, leaves the address’s
+              list or starts needing a personal key is withheld from chat, and administrators get a notification
+              in the bell: once when it breaks, and once after it has passed three checks in a row again.
+            </div>
+          </div>
         )}
 
         <div style={{ marginTop: 20, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>

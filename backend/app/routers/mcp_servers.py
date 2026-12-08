@@ -12,7 +12,7 @@ from app.dependencies import get_current_user
 from app.models.audit_log import AdminAuditLog
 from app.models.system_config import SystemConfig
 from app.models.user import User
-from app.services import mcp_registry
+from app.services import mcp_health, mcp_registry
 from app.utils.url_validation import allowed_private_hosts, validate_outbound_url
 
 router = APIRouter()
@@ -25,6 +25,8 @@ class McpSettings(BaseModel):
     enabled: Optional[list[Annotated[str, StringConstraints(pattern=mcp_registry.SERVER_NAME_PATTERN)]]] = Field(
         default=None, max_length=200,
     )
+    # Email administrators when a source breaks or recovers (on unless set false).
+    alert_email: Optional[bool] = None
 
 
 def _admin(user: User) -> None:
@@ -41,6 +43,9 @@ async def _page(config: SystemConfig, refreshed: dict | None = None) -> dict:
     page = await mcp_registry.describe(config.model_dump())
     if refreshed is not None:
         page["refresh"] = refreshed
+        if refreshed.get("ok"):
+            # It answered just now; the scheduled checks will say so in their turn.
+            page["index_problem"] = None
     return page
 
 
@@ -113,14 +118,22 @@ async def update_mcp_servers(body: McpSettings, user: User = Depends(get_current
         if after["base_url"] != mcp_registry.normalize_base_url(before.get("base_url")):
             after["enabled"] = []
             await mcp_registry.forget()
+            await mcp_health.reset()
+    if body.alert_email is not None:
+        after["alert_email"] = body.alert_email
     await mcp_registry.save_settings(after, updated_by=user.user_id)
+    if mcp_registry.normalize_base_url(after.get("base_url")) != mcp_registry.normalize_base_url(before.get("base_url")):
+        # Again now the new address is stored: a scheduled report that ran
+        # in between still took the old address for the current one.
+        await mcp_health.reset()
     if after != before:
         # Its own entry: this decides which outside services chat sends
         # people's questions to.
         await AdminAuditLog(
             user_id=user.user_id, action="update_mcp_servers",
             detail="Changed the MCP servers chat may use: "
-            f"{', '.join(after.get('enabled') or []) or '(none)'} at {after.get('base_url') or '(no address)'}",
+            f"{', '.join(after.get('enabled') or []) or '(none)'} at {after.get('base_url') or '(no address)'}"
+            f"; alert emails {'off' if after.get('alert_email') is False else 'on'}",
             payload={"before": before, "after": after},
         ).insert()
     if not after.get("base_url"):

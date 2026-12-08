@@ -435,7 +435,10 @@ async def refresh(config_doc: dict | None) -> dict:
     if not servers:
         return {"ok": False, "error": "The MCP index listed no servers."}
     if await _current_base_url() != url:
-        return {"ok": False, "error": "The MCP address was changed while it was being checked. Check again."}
+        return {
+            "ok": False, "superseded": True,
+            "error": "The MCP address was changed while it was being checked. Check again.",
+        }
 
     collection = McpServer.get_motor_collection()
     fresh: dict = {"tools": [], "status": "unknown", "last_checked_at": None, "last_ok_at": None,
@@ -528,7 +531,16 @@ async def describe(config_doc: dict | None) -> dict:
             "last_checked_at": utc_iso(server.last_checked_at),
             "last_error": server.last_error,
         })
-    return {"base_url": url, "tool_limit": MAX_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows}
+    from app.services import mcp_health
+
+    return {
+        "base_url": url, "tool_limit": MAX_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows,
+        # Whether administrators are emailed when a source breaks or recovers
+        # (they get a bell notification either way).
+        "alert_email": mcp_health.emails_on(config_doc),
+        # Set while the address itself has stopped answering scheduled checks.
+        "index_problem": await mcp_health.index_problem(url),
+    }
 
 
 async def describe_for_person(user: object, config_doc: dict | None) -> list[dict]:

@@ -32,6 +32,7 @@ FAILURE_KINDS = frozenset({
     "delivery_failed",
     "kb_source_failed",
     "project_kb_sync_failed",
+    "mcp_source_broken",
 })
 
 

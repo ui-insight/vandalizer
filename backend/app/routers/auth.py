@@ -488,21 +488,29 @@ async def update_profile(
     return await _user_response(user)
 
 
-def _email_prefs_response(prefs: dict | None) -> dict:
+# Emails only administrators are sent, so only they are shown the choice:
+# alerts that a chat reference source broke or recovered (mcp_health).
+_ADMIN_EMAIL_PREFS = ("mcp_alerts",)
+
+
+def _email_prefs_response(prefs: dict | None, user: User | None = None) -> dict:
     # Always return every known key so the settings UI never renders an
     # undefined checkbox; missing keys default to enabled (opt-out model).
     prefs = prefs or {}
-    return {
+    response = {
         "onboarding": prefs.get("onboarding", True),
         "nudges": prefs.get("nudges", True),
         "announcements": prefs.get("announcements", True),
     }
+    if user is not None and user.is_admin:
+        response.update({key: prefs.get(key, True) for key in _ADMIN_EMAIL_PREFS})
+    return response
 
 
 @router.get("/email-preferences", response_model=None)
 async def get_email_preferences(user: User = Depends(get_current_user)) -> dict:
     """Get the current user's email notification preferences."""
-    return _email_prefs_response(user.email_preferences)
+    return _email_prefs_response(user.email_preferences, user)
 
 
 @router.put("/email-preferences", response_model=None)
@@ -512,12 +520,12 @@ async def update_email_preferences(
 ) -> dict:
     """Update email notification preferences."""
     prefs = user.email_preferences or {}
-    for key in ("onboarding", "nudges", "announcements"):
+    for key in ("onboarding", "nudges", "announcements") + (_ADMIN_EMAIL_PREFS if user.is_admin else ()):
         if key in body:
             prefs[key] = bool(body[key])
     user.email_preferences = prefs
     await user.save()
-    return _email_prefs_response(prefs)
+    return _email_prefs_response(prefs, user)
 
 
 @router.post("/account/delete/preflight", response_model=None)
