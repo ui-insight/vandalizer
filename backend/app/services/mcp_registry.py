@@ -517,9 +517,8 @@ async def describe(config_doc: dict | None) -> dict:
         and NEEDS_CAPABILITY.get(s.name) not in admin_off
     ]
     live_names = {s.name for s in live}
-    given = {
-        g.server.name: [tool["name"] for tool in g.tools] for s in live for g in within_limit([s], reserved)
-    }
+    site = [g for s in live for g in within_limit([s], reserved)]
+    given = {g.server.name: [tool["name"] for tool in g.tools] for g in site}
     rows = []
     # The index's own order: it is the order its maintainers chose for a picker.
     for server in sorted(servers, key=lambda s: (not s.listed, s.position, s.name)):
@@ -564,6 +563,11 @@ async def describe(config_doc: dict | None) -> dict:
         # At or under this many tools in all, chat has them from the start;
         # over it, chat opens a source when a question needs it.
         "direct_tool_limit": DIRECT_TOOLS, "server_tool_limit": MAX_TOOLS_PER_SERVER, "servers": rows,
+        # How many different tools chat can use in all (two servers can list
+        # the same one), and whether a person with nothing switched off has
+        # them in every message.
+        "chat_tool_count": len({name for names in given.values() for name in names}),
+        "chat_tools_direct": bool(site) and handed_outright(site),
         # Whether administrators are emailed when a source breaks or recovers
         # (they get a bell notification either way).
         "alert_email": mcp_health.emails_on(config_doc),

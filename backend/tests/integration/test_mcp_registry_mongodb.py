@@ -234,6 +234,7 @@ async def test_clearing_the_address_disconnects_without_an_error(mongo_client, m
     assert page == {
         "base_url": "", "tool_limit": mcp_registry.MAX_TOOLS, "server_tool_limit": mcp_registry.MAX_TOOLS_PER_SERVER,
         "direct_tool_limit": mcp_registry.DIRECT_TOOLS, "servers": [], "refresh": {"ok": True, "servers": 0},
+        "chat_tool_count": 0, "chat_tools_direct": False,
         "alert_email": True, "index_problem": None,
     }
     assert (await SystemConfig.get_config()).mcp_config == {"base_url": "", "enabled": []}
@@ -393,6 +394,7 @@ async def test_more_tools_than_one_request_should_carry_are_all_available_to_ope
     assert [len(rows[n]["tools"]) for n in ("bls", "ecfr", "general")] == [30, 30, 40]
     assert not any(row["over_limit"] for row in rows.values())
     assert (page["tool_limit"], page["direct_tool_limit"]) == (mcp_registry.MAX_TOOLS, mcp_registry.DIRECT_TOOLS)
+    assert (page["chat_tool_count"], page["chat_tools_direct"]) == (100, False)
     # Only the first 40 of a server's tools are kept at all.
     assert len((await McpServer.find_one({"name": "general"})).tools) == mcp_registry.MAX_TOOLS_PER_SERVER
 
@@ -410,14 +412,17 @@ async def test_more_tools_than_one_request_should_carry_are_all_available_to_ope
     ctx = None
     assert (await toolset.call_tool(mcp_registry.OPEN_TOOL, {"source": "ecfr"}, ctx, None))["opened"] == "eCFR"
     assert opened == ["ecfr"] and len(toolset.tool_names) == 31
-    later = await chat_mcp_tools.toolset_for_turn(config, opened=opened, remember=remember)
+    later = await chat_mcp_tools.toolset_for_turn(config, used=opened, remember=remember)
     assert len(later.tool_names) == 31
     # Opening a second that does not fit beside the first closes the first.
     result = await later.call_tool(mcp_registry.OPEN_TOOL, {"source": "general"}, ctx, None)
-    assert result["closed"] == ["eCFR"] and opened == ["general"] and len(later.tool_names) == 41
-    # A source the person has since switched off is not reopened.
-    quiet = await chat_mcp_tools.toolset_for_turn(config, own_servers_off=frozenset({"general"}), opened=opened)
-    assert quiet.tool_names == {mcp_registry.OPEN_TOOL} and [s.name for s in quiet.servers] == ["ecfr", "bls"]
+    assert result["closed"] == ["eCFR"] and opened == ["ecfr", "general"] and len(later.tool_names) == 41
+    # The closed one's tools can still be called, which reopens it.
+    assert len(later.closed_tool_names) == 30
+    # A source the person has since switched off is not reopened; the other one this chat used is.
+    quiet = await chat_mcp_tools.toolset_for_turn(config, own_servers_off=frozenset({"general"}), used=opened)
+    assert len(quiet.tool_names) == 31 and [s.name for s in quiet.servers] == ["ecfr", "bls"]
+    assert [s.name for s in quiet.open_servers] == ["ecfr"] and not quiet.closed_tool_names
     rows = {row["name"]: row for row in (await mcp_registry.describe(config))["servers"]}
     # ...and the page says how many were not, so the cut is not silent.
     assert rows["general"]["unread_tools"] == 59 and rows["bls"]["unread_tools"] == 0

@@ -56,8 +56,14 @@ def _label(server: McpServer) -> str:
     return mcp_registry.one_line(server.label, 80) or server.name
 
 
-# Called with the names now open, oldest first, when chat opens a source.
+# Called with the sources this conversation has used, oldest first, when that changes.
 Remember = Callable[[list[str]], Awaitable[None]]
+
+# A closed source's tools stay callable under a short definition (calling one
+# reopens the source), for up to this many tools.
+CLOSED_TOOLS = 40
+# How many sources a conversation's record holds.
+_REMEMBERED = 60
 
 
 class McpToolset(AbstractToolset[AgenticChatDeps]):
@@ -65,14 +71,21 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
 
     ``available`` is what ``mcp_registry.offered`` says this person's chat
     may use. With few tools in all they are handed over outright. Otherwise
-    chat starts with the sources the conversation already opened, and
-    ``open_source`` adds one: its tools are in the next request of the same
-    turn and in later turns. When a newly opened source would take the
-    conversation past the limits, the ones opened longest ago are closed.
+    chat starts with the sources the conversation used before (``used``,
+    oldest first), and ``open_source`` adds one: its tools are in the next
+    request of the same turn and in later turns.
+
+    One conversation carries full definitions for at most
+    ``mcp_registry.MAX_TOOLS`` tools. Past that the sources used longest
+    ago are closed. A closed source's tools are not taken away, since the
+    conversation's history still shows chat calling them: they stay
+    callable under a one-line definition, and calling one reopens its
+    source and makes the call. So a tool chat has used never becomes an
+    unknown tool, which would end the turn if chat called it twice.
     """
 
     def __init__(
-        self, base_url: str, available: list[mcp_registry.Given], opened: list[str] | None = None,
+        self, base_url: str, available: list[mcp_registry.Given], used: list[str] | None = None,
         remember: Remember | None = None,
     ) -> None:
         self._sources: dict[str, mcp_registry.Given] = {}
@@ -88,19 +101,24 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
         usable = list(self._sources.values())
         self.direct = bool(usable) and mcp_registry.handed_outright(usable)
         self._remember = remember
+        # Kept whole, names that are not available right now included: a
+        # source that is down for a while is still this conversation's.
+        self._used: list[str] = list(dict.fromkeys(n for n in used or [] if isinstance(n, str)))
         self._open: list[str] = []
         self._definitions: dict[str, ToolDefinition] = {}
         self._owner: dict[str, str] = {}
-        self._set_open(list(self._sources) if self.direct else [n for n in opened or [] if n in self._sources])
+        # A closed source's tool → that source.
+        self._closed: dict[str, str] = {}
+        self._set_open()
 
-    def _set_open(self, names: list[str]) -> None:
-        """Open the most recently opened of *names* (oldest first) that fit together.
+    def _set_open(self) -> None:
+        """Open the most recently used sources that fit together.
 
-        Room goes to what was opened last. A tool two open sources both
-        list stays with the one opened first, and a source left with
+        Room goes to what was used last. A tool two open sources both
+        list stays with the one used first, and a source left with
         nothing of its own is not open.
         """
-        names = list(dict.fromkeys(names))
+        names = list(self._sources) if self.direct else [n for n in self._used if n in self._sources]
         fitting: set[str] = set()
         seen: set[str] = set()
         chars = 0
@@ -111,7 +129,7 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
                 fitting.add(name)
                 seen |= set(new)
                 chars += size
-        self._open, self._definitions, self._owner = [], {}, {}
+        self._open, self._definitions, self._owner, self._closed = [], {}, {}, {}
         for name in names:
             if name not in fitting:
                 continue
@@ -126,6 +144,15 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
                 self._owner[tool["name"]] = name
             if own:
                 self._open.append(name)
+        # The most recently closed first, while there is room for them.
+        for name in reversed(names):
+            if name in fitting:
+                continue
+            for tool in self._sources[name].tools:
+                if len(self._closed) >= CLOSED_TOOLS:
+                    return
+                if tool["name"] not in self._definitions:
+                    self._closed.setdefault(tool["name"], name)
 
     @property
     def id(self) -> str | None:
@@ -143,16 +170,21 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
 
     @property
     def tool_names(self) -> frozenset[str]:
-        """The tools chat has right now."""
+        """The tools chat has in full right now."""
         return frozenset(self._definitions) | (frozenset() if self.direct or not self._sources else {mcp_registry.OPEN_TOOL})
+
+    @property
+    def closed_tool_names(self) -> frozenset[str]:
+        """Tools of sources closed to make room; calling one reopens its source."""
+        return frozenset(self._closed)
 
     def _open_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name=mcp_registry.OPEN_TOOL,
             description=(
-                "Open one of the external reference sources listed in your instructions, by its name. Its "
-                "tools are then yours for the rest of this conversation. Nothing is sent to the source by "
-                "opening it. Open a source only when the question is about what it holds."
+                "Open one of the external reference sources listed in your instructions, by its name, to get "
+                "its tools. Nothing is sent to the source by opening it. Open a source only when the question "
+                "is about what it holds. With many open, the one used longest ago is closed to make room."
             ),
             parameters_json_schema={
                 "type": "object",
@@ -163,6 +195,13 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
 
     async def get_tools(self, ctx: RunContext[AgenticChatDeps]) -> dict[str, ToolsetTool[AgenticChatDeps]]:
         definitions = dict(self._definitions)
+        for tool, name in self._closed.items():
+            label = self._remotes[name].label
+            definitions[tool] = ToolDefinition(
+                name=tool,
+                description=f"[{label}] Closed to make room. Calling it reopens {label} and makes the call.",
+                parameters_json_schema={"type": "object"},
+            )
         if not self.direct and self._sources:
             definitions[mcp_registry.OPEN_TOOL] = self._open_definition()
         return {
@@ -170,36 +209,70 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
             for name, definition in definitions.items()
         }
 
-    async def _open_source(self, wanted: object) -> dict:
+    async def _use(self, name: str) -> None:
+        """Make *name* the most recently used source, and record it."""
+        used = [n for n in self._used if n != name] + [name]
+        if used == self._used:
+            return
+        self._used = used[-_REMEMBERED:]
+        self._set_open()
+        if self._remember is not None:
+            try:
+                await self._remember(list(self._used))
+            except Exception:  # noqa: BLE001 - the source is open for this turn either way
+                logger.warning("Could not record the MCP sources this chat has used", exc_info=True)
+
+    def _resolve(self, wanted: object) -> str:
+        """The source chat means: its name, or the label it read in the list."""
         name = wanted.strip() if isinstance(wanted, str) else ""
-        if name not in self._sources:
-            # Chat may give the label it read instead of the name.
-            name = next((n for n, remote in self._remotes.items() if remote.label.lower() == name.lower()), "")
+        if name in self._sources:
+            return name
+        return next((n for n, remote in self._remotes.items() if name and remote.label.lower() == name.lower()), "")
+
+    async def _open_source(self, wanted: object) -> dict:
+        name = self._resolve(wanted)
         if not name:
             return {"error": "There is no such source. Use a name from the list in your instructions."}
         before = list(self._open)
-        self._set_open([n for n in before if n != name] + [name])
+        await self._use(name)
         label = self._remotes[name].label
         tools = sorted(tool for tool, owner in self._owner.items() if owner == name)
-        if self._open != before and self._remember is not None:
-            try:
-                await self._remember(list(self._open))
-            except Exception:  # noqa: BLE001 - the source is open for this turn either way
-                logger.warning("Could not record the MCP sources this chat has open", exc_info=True)
         if not tools:
             return {"error": f"Everything {label} offers is already among your tools, from another source."}
         result: dict[str, Any] = {"opened": label, "tools": tools, "note": "These tools are yours now. Call them."}
         closed = [self._remotes[n].label for n in before if n not in self._open]
         if closed:
             result["closed"] = closed
-            result["note"] += " To make room, the sources opened longest ago were closed; open one again if you need it."
+            result["note"] += " To make room, the sources used longest ago were closed. Calling one of their tools reopens it."
         return result
+
+    def _source_of(self, tool: str) -> str:
+        """The source a tool chat does not have open belongs to: one closed
+        to make room, or any this conversation used. Empty when there is none."""
+        if tool in self._closed:
+            return self._closed[tool]
+        for name in reversed(self._used):
+            if name in self._sources and any(t["name"] == tool for t in self._sources[name].tools):
+                return name
+        return ""
 
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[AgenticChatDeps], tool: ToolsetTool[AgenticChatDeps],
     ) -> Any:
         if name == mcp_registry.OPEN_TOOL:
             return await self._open_source(tool_args.get("source"))
+        if name not in self._owner:
+            # Its source was closed to make room, perhaps by another call in
+            # this same step: reopen it, then make the call.
+            closed = self._source_of(name)
+            if closed:
+                await self._use(closed)
+            if name not in self._owner:
+                return {"error": "That tool is not available now. Open its source with open_source first."}
+        elif self.direct and self._owner[name] not in self._used:
+            # So the source is still this conversation's if more servers are
+            # switched on later and tools are no longer handed over outright.
+            await self._use(self._owner[name])
         remote = self._remotes[self._owner[name]]
         source = f"{remote.label} (external source)"
         try:
@@ -271,13 +344,12 @@ def instructions(toolset: McpToolset | None) -> str:
         + (f". {mcp_registry.one_line(s.description, 160).rstrip('.')}" if s.description else "")
         for s in servers
     )
-    opened = "; ".join(_label(s) for s in toolset.open_servers)
     return (
         "\n\nYou can look things up in external reference sources, read-only. Their tools are not all "
         f"loaded: call {mcp_registry.OPEN_TOOL} with a source's name to get its tools, then call them. A source "
-        "stays open for the rest of this conversation. Open one only when the question is about what it "
-        "holds, and do not say you cannot look something up while a source below could hold it. " + _TRUST
-        + (f"Already open in this conversation: {opened}. " if opened else "")
+        "you opened earlier in this conversation is still open if its tools are among yours. Open one only "
+        "when the question is about what it holds, and do not say you cannot look something up while a "
+        "source below could hold it. " + _TRUST
         + "The sources (name: what it is):\n" + listing
     )
 
@@ -324,12 +396,12 @@ async def switched_off_note(
 async def toolset_for_turn(
     config_doc: dict | None, capabilities_off: frozenset[str] = frozenset(),
     own_servers_off: frozenset[str] = frozenset(), *,
-    opened: list[str] | None = None, remember: Remember | None = None,
+    used: list[str] | None = None, remember: Remember | None = None,
 ) -> McpToolset | None:
     """This turn's MCP toolset, or None when the deployment offers no servers.
 
-    ``opened`` is the sources this conversation already opened, and
-    ``remember`` records the list when chat opens another.
+    ``used`` is the sources this conversation has used, oldest first, and
+    ``remember`` records the list when it changes.
 
     ``capabilities_off`` is what is switched off for this person on the
     Assistant page; a server that does that work is left out.
@@ -341,7 +413,7 @@ async def toolset_for_turn(
         available = await mcp_registry.offered(config_doc, capabilities_off, own_servers_off)
         if not available:
             return None
-        toolset = McpToolset(mcp_registry.base_url(config_doc), available, opened, remember)
+        toolset = McpToolset(mcp_registry.base_url(config_doc), available, used, remember)
     except Exception:  # noqa: BLE001 - never fail a chat turn over an optional source
         logger.warning("Could not read MCP servers for this chat turn", exc_info=True)
         return None

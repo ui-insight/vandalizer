@@ -22,6 +22,7 @@ const row = (over: Record<string, unknown>) => ({
 const ADDRESS = 'https://mcp.example.edu/mcp'
 const PAGE = {
   base_url: ADDRESS, tool_limit: 50, direct_tool_limit: 12, server_tool_limit: 40,
+  chat_tool_count: 2, chat_tools_direct: true,
   servers: [
     row({ enabled: true, status: 'ok', tools: ['ecfr_search', 'ecfr_get_regulation'], last_checked_at: '2026-12-07T18:00:00Z' }),
     row({ name: 'grants', label: 'Grants.gov', index_tools: ['grants_gov_search'], enabled: true, status: 'down', last_error: 'The MCP server answered HTTP 502.' }),
@@ -66,10 +67,11 @@ describe('McpServersPanel', () => {
 
   it('says chat opens a server when a question needs it once there are more tools than it is handed at once', async () => {
     const many = Array.from({ length: 13 }, (_, i) => `nsf_${i}`)
-    mockGet.mockResolvedValue({ ...PAGE, servers: [...PAGE.servers, row({ name: 'nsf', label: 'NSF awards', enabled: true, status: 'ok', tools: many })] })
+    // The count and the mode are the server's: two servers can list the same tool, which is one tool.
+    mockGet.mockResolvedValue({ ...PAGE, chat_tool_count: 15, chat_tools_direct: false, servers: [...PAGE.servers, row({ name: 'nsf', label: 'NSF awards', enabled: true, status: 'ok', tools: [...many, 'ecfr_search'] })] })
     render(<McpServersPanel />)
     expect(await screen.findByText(/Chat can use 15 tools from these servers now\. That is more than it is handed at once, so it is told what each server holds and opens one when a question needs it, with at most 50 tools open in a conversation\./)).toBeInTheDocument()
-    expect(details('NSF awards')).toHaveTextContent('Chat can use 13 tools from it.')
+    expect(details('NSF awards')).toHaveTextContent('Chat can use 14 tools from it.')
   })
 
   it('lets a server chat can no longer use be switched off', async () => {

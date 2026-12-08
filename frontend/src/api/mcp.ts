@@ -37,6 +37,10 @@ export interface McpServersPage {
   tool_limit: number
   /** With this many tools or fewer in all, chat has them in every message; over it, chat opens a server when a question needs it. */
   direct_tool_limit: number
+  /** How many different tools chat can use in all; two servers can list the same one. */
+  chat_tool_count: number
+  /** Whether chat has them in every message, for a person with nothing switched off. */
+  chat_tools_direct: boolean
   /** The most tools read from any one server. */
   server_tool_limit: number
   /** Whether administrators are emailed when a source breaks or recovers. On when absent. */
