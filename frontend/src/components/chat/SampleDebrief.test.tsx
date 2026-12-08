@@ -37,7 +37,7 @@ it('says who can read the debrief before the button, and opens it as its own con
   openSampleDebrief.mockResolvedValue({ conversation_uuid: 'c-debrief', started: false, documents: [{ uuid: 'd1', title: 'Award.pdf' }] })
   offer()
   expect(screen.getByText(/separate conversation that the catalog team can read/)).toBeInTheDocument()
-  expect(screen.getByText(/This conversation stays private, apart from the summary below if you leave it in/)).toBeInTheDocument()
+  expect(screen.getByText(/This conversation stays private, apart from what you leave ticked below/)).toBeInTheDocument()
   // What chat wrote about this conversation is shown before it can go anywhere.
   expect(screen.getByLabelText('The summary that would be sent')).toHaveTextContent('Filled 9 of 12 fields.')
   expect(screen.getByRole('checkbox', { name: /Send the catalog team chat’s summary/ })).toBeChecked()
@@ -61,8 +61,8 @@ it('sends no summary of this conversation when the person takes it out', async (
   expect(openSampleDebrief.mock.calls[0][0].what_it_produced).toBe('')
 })
 
-it('says the conversation stays private when chat wrote no summary', () => {
-  offer({ what_it_produced: '' })
+it('says the conversation stays private when chat wrote no summary and no files go along', () => {
+  offer({ what_it_produced: '', document_uuids: [] })
   expect(screen.getByText(/This conversation stays private\.$/)).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
@@ -173,4 +173,26 @@ it('shows no name box on a card from before the choice existed', () => {
   submitCard({})
   expect(screen.queryByRole('checkbox')).toBeNull()
   expect(screen.getByRole('button', { name: 'Submit feedback' })).toBeInTheDocument()
+})
+
+
+it('lists the files that would go along and sends none when the person takes them out', async () => {
+  openSampleDebrief.mockResolvedValue({ conversation_uuid: 'c-debrief', started: true, documents: [] })
+  offer({ documents: [{ uuid: 'd1', title: 'Award notice.pdf' }] })
+  expect(screen.getByLabelText('The files that would be attached')).toHaveTextContent('Award notice.pdf')
+  fireEvent.click(screen.getByRole('checkbox', { name: /Attach the file it was used on/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Tell us how it went' }))
+  await waitFor(() => expect(openSampleDebrief).toHaveBeenCalled())
+  expect(openSampleDebrief.mock.calls[0][0]).toMatchObject({ document_uuids: [] })
+})
+
+it('can open the debrief again from the same card', async () => {
+  openSampleDebrief.mockResolvedValue({ conversation_uuid: 'c-debrief', started: true, documents: [] })
+  offer()
+  fireEvent.click(screen.getByRole('button', { name: 'Tell us how it went' }))
+  await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1))
+  const again = await screen.findByRole('button', { name: 'Tell us how it went' })
+  expect(again).toBeEnabled()
+  fireEvent.click(again)
+  await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2))
 })

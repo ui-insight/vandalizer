@@ -12,6 +12,8 @@ export interface DebriefOfferInfo {
   item_name: string
   resume: boolean
   document_uuids: string[]
+  /** The person's documents the item was used on, by title, so the card can say what would go along. */
+  documents: { uuid: string; title: string }[]
   what_it_produced: string
 }
 
@@ -21,12 +23,20 @@ export function readDebriefOffer(value: unknown): DebriefOfferInfo | null {
   const raw = value as Record<string, unknown>
   if (typeof raw.item_ref !== 'string' || !raw.item_ref || typeof raw.item_name !== 'string') return null
   if (!KINDS.includes(raw.item_kind as EvaluationItemKind)) return null
+  const uuids = Array.isArray(raw.document_uuids) ? raw.document_uuids.filter((u): u is string => typeof u === 'string') : []
+  const titled = Array.isArray(raw.documents)
+    ? raw.documents.flatMap(d => (d && typeof d === 'object' && typeof (d as { uuid?: unknown }).uuid === 'string'
+      ? [{ uuid: (d as { uuid: string }).uuid, title: typeof (d as { title?: unknown }).title === 'string' ? (d as { title: string }).title : 'Untitled' }]
+      : []))
+    : []
   return {
     item_kind: raw.item_kind as EvaluationItemKind,
     item_ref: raw.item_ref,
     item_name: raw.item_name,
     resume: raw.resume === true,
-    document_uuids: Array.isArray(raw.document_uuids) ? raw.document_uuids.filter((u): u is string => typeof u === 'string') : [],
+    document_uuids: uuids,
+    // An offer made before titles were sent still lists its files, unnamed.
+    documents: titled.length ? titled : uuids.map((uuid, index) => ({ uuid, title: `File ${index + 1}` })),
     what_it_produced: typeof raw.what_it_produced === 'string' ? raw.what_it_produced : '',
   }
 }
@@ -45,6 +55,10 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
   // person, having read it, leaves it in.
   const [withSummary, setWithSummary] = useState(true)
   const summary = offer.resume ? '' : offer.what_it_produced
+  // Their files go along only if they leave them in: the debrief's chat can
+  // read them, and the catalog team can read that chat.
+  const documents = offer.resume ? [] : offer.documents
+  const [withDocuments, setWithDocuments] = useState(true)
 
   const start = async () => {
     if (opening) return
@@ -53,7 +67,8 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
     try {
       const opened = await openSampleDebrief({
         item_kind: offer.item_kind, item_ref: offer.item_ref,
-        document_uuids: offer.document_uuids, what_it_produced: withSummary ? summary : '',
+        document_uuids: withDocuments ? documents.map(d => d.uuid) : [],
+        what_it_produced: withSummary ? summary : '',
       })
       if (!opened.started) parkEvaluationKickoff(opened.conversation_uuid, opened.documents)
       navigate({
@@ -63,6 +78,8 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
           kb: undefined, project: undefined, workflow_share_token: undefined, conversation: opened.conversation_uuid,
         },
       })
+      // The card stays in this conversation: it can open the debrief again.
+      setOpening(false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That didn’t open. Try again in a moment.')
       setOpening(false)
@@ -80,8 +97,20 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
         </p>
         <p className="debrief-offer-notice">
           It opens as a separate conversation that the catalog team can read.
-          {summary ? ' This conversation stays private, apart from the summary below if you leave it in.' : ' This conversation stays private.'}
+          {summary || documents.length ? ' This conversation stays private, apart from what you leave ticked below.' : ' This conversation stays private.'}
         </p>
+        {documents.length > 0 && (
+          <div className="debrief-offer-summary">
+            <label>
+              <input type="checkbox" checked={withDocuments} disabled={opening} onChange={event => setWithDocuments(event.target.checked)} />
+              <span>Attach {documents.length === 1 ? 'the file' : `the ${documents.length} files`} it was used on</span>
+            </label>
+            <ul aria-label="The files that would be attached">
+              {documents.map(doc => <li key={doc.uuid}>{doc.title}</li>)}
+            </ul>
+            <small>Chat in the debrief can read and quote them, in a conversation the catalog team can read.</small>
+          </div>
+        )}
         {summary && (
           <div className="debrief-offer-summary">
             <label>

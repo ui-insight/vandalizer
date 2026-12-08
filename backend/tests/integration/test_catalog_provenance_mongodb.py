@@ -97,3 +97,48 @@ async def test_a_personal_copy_of_a_sample_workflow_names_the_sample_but_is_not_
 async def test_a_missing_item_or_a_bad_id_gives_no_pill(mongo_client):
     assert await provenance_for("workflow", "not-an-object-id") is None
     assert await provenance_for("knowledge_base", "no-such-kb") is None
+
+
+async def test_a_drop_flagged_on_the_results_row_shows_as_under_review(mongo_client):
+    ss = SearchSet(title="NIH award fields", uuid="ss-drop", space="x", status="active", set_type="extraction", user_id="system", verified=True)
+    await ss.insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), credit_name="Jane Doe").insert()
+    # Monitoring flags the uuid-keyed row, where an extraction's results are recorded.
+    await VerifiedItemMetadata(item_kind="search_set", item_id=ss.uuid, quality_score=82.0, quality_tier="good",
+                               test_case_count=6, last_validated_at=NOW, regression_pending_review=True).insert()
+    pill = await provenance_for("search_set", ss.uuid)
+    assert pill["status"] == "under_review"
+
+
+async def test_a_copy_names_its_source_only_to_someone_who_can_see_the_source(mongo_client):
+    from app.models.user import User
+
+    author = User(user_id="author", email="a@x.test", name="A")
+    teammate = User(user_id="mate", email="m@x.test", name="M")
+    await author.insert()
+    await teammate.insert()
+    private = Workflow(name="Confidential audit prep", user_id="author")
+    await private.insert()
+    team_copy = Workflow(name="Award setup (Copy)", user_id="author")
+    await team_copy.insert()
+    await LibraryItem(item_id=team_copy.id, kind=LibraryItemKind.WORKFLOW, added_by_user_id="author", cloned_from_id=private.id).insert()
+
+    theirs = await provenance_for("workflow", str(team_copy.id), teammate)
+    assert not any("Confidential" in line for line in theirs["lines"]) and theirs["status"] == "unreviewed"
+    assert not any("Confidential" in line for line in (await provenance_for("workflow", str(team_copy.id)))["lines"])
+    own = await provenance_for("workflow", str(team_copy.id), author)
+    assert own["lines"][0] == 'A copy of "Confidential audit prep".'
+
+
+async def test_reports_made_before_a_workflow_changed_are_said_to_be_about_an_earlier_version(mongo_client):
+    sample = Workflow(name="Award setup", user_id="system", verified=True)
+    await sample.insert()
+    sample = await Workflow.get(sample.id)
+    invite = CatalogEvaluationInvite(token="v", item_kind="workflow", item_ref=str(sample.id), item_name="x",
+                                     audience="person", created_by_user_id="admin", item_version=sample.updated_at.isoformat())
+    await invite.insert()
+    await _evaluation(invite, "ra1", "useful")
+    assert (await provenance_for("workflow", str(sample.id)))["lines"][-1] == "1 person tried it and reported back: 1 useful as it is."
+    sample.updated_at = sample.updated_at + datetime.timedelta(hours=1)
+    await sample.save()
+    assert (await provenance_for("workflow", str(sample.id)))["lines"][-1] == "That report was about an earlier version."

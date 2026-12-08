@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 /** What the server knows about an item before it is used in chat
  *  (backend `catalog_provenance.describe`). The wording is the server's. */
 export interface Provenance {
-  status: 'evaluated' | 'mixed' | 'weak' | 'works' | 'tried' | 'working_copy' | 'sample' | 'unreviewed' | 'under_review'
+  status: 'evaluated' | 'mixed' | 'weak' | 'outdated' | 'works' | 'tried' | 'not_useful' | 'working_copy' | 'sample' | 'unreviewed' | 'under_review'
   headline: string
   lines: string[]
   in_sample_library?: boolean
@@ -15,13 +15,16 @@ export interface Provenance {
   kept_by?: number
 }
 
-const STATUSES = ['evaluated', 'mixed', 'weak', 'works', 'tried', 'working_copy', 'sample', 'unreviewed', 'under_review']
+const STATUSES = ['evaluated', 'mixed', 'weak', 'outdated', 'works', 'tried', 'not_useful', 'working_copy', 'sample', 'unreviewed', 'under_review']
 
 const ICONS: Record<Provenance['status'], ReactNode> = {
   evaluated: <BadgeCheck size={15} aria-hidden="true" />,
   // Tested, and it did not do well: never the tick.
   mixed: <AlertTriangle size={15} aria-hidden="true" />,
   weak: <AlertTriangle size={15} aria-hidden="true" />,
+  // Its score is about an earlier version; people tried it and did not find it useful.
+  outdated: <AlertTriangle size={15} aria-hidden="true" />,
+  not_useful: <AlertTriangle size={15} aria-hidden="true" />,
   // The office's own word about its own copy: not the examiner's tick.
   works: <Handshake size={15} aria-hidden="true" />,
   tried: <Users size={15} aria-hidden="true" />,

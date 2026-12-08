@@ -68,8 +68,12 @@ async def test_a_debrief_opens_its_own_conversation_with_the_persons_documents_a
     assert offered["status"] == "offered"
     assert offered["debrief_offer"] == {
         "item_kind": "search_set", "item_ref": sample.uuid, "item_name": "NIH award fields", "resume": False,
-        "document_uuids": ["ra-doc"], "what_it_produced": "Filled 9 of 12 fields.",
+        "document_uuids": ["ra-doc"], "documents": [{"uuid": "ra-doc", "title": "Award.pdf"}],
+        "what_it_produced": "Filled 9 of 12 fields.",
     }
+    # Someone else's file is never listed on the card.
+    theirs = await tools.offer_sample_debrief(_ctx(own, rae), "extraction", sample.uuid, "", ["sam-doc", "ra-doc"])
+    assert theirs["debrief_offer"]["document_uuids"] == ["ra-doc"]
     # Offering starts nothing.
     assert await CatalogEvaluation.find().count() == 0
 
@@ -124,7 +128,8 @@ async def test_only_samples_can_be_debriefed_and_a_debrief_record_is_not_a_link(
     assert exc.value.status_code == 404
     own = await _own_chat(rae)
     refused = await tools.offer_sample_debrief(_ctx(own, rae), "extraction", "private-ss")
-    assert "error" in refused and "debrief_offer" not in refused
+    # Not a failure the person should see: no card, and chat told to say nothing.
+    assert refused["status"] == "not_offered" and "error" not in refused and "debrief_offer" not in refused
     assert "error" in await tools.offer_sample_debrief(_ctx(own, rae), "automation", sample.uuid)
 
     await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
@@ -291,7 +296,7 @@ async def test_an_item_limited_to_other_organizations_is_not_named_or_given_a_re
     await meta.save()
     own = await _own_chat(sam)  # Sam has no organization
     offered = await tools.offer_sample_debrief(_ctx(own, sam), "extraction", sample.uuid)
-    assert "error" in offered and "NIH award fields" not in str(offered)
+    assert offered["status"] == "not_offered" and "NIH award fields" not in str(offered)
     with pytest.raises(HTTPException) as exc:
         await svc.open_debrief(sam, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
     assert exc.value.status_code == 404 and "NIH award fields" not in str(exc.value.detail)
@@ -309,3 +314,113 @@ async def test_a_report_made_through_an_invite_also_stops_the_offer(mongo_client
     assert await svc.debrief_status(rae, "search_set", sample.uuid) == "submitted"
     own = await _own_chat(rae)
     assert (await tools.offer_sample_debrief(_ctx(own, rae), "extraction", sample.uuid))["status"] == "already_submitted"
+
+
+async def _filed(user, sample, verdict="useful"):
+    opened = await svc.open_debrief(user, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    await svc.save_progress(evaluation, EvaluationReportUpdate(
+        verdict=verdict, what_worked=ReportSection(text="Award number", source="evaluator"),
+    ).model_dump(exclude_none=True))
+    await svc.submit(evaluation)
+    return evaluation
+
+
+async def test_a_debrief_whose_conversation_was_deleted_starts_again(mongo_client):
+    import datetime
+
+    rae, _, sample = await _setup()
+    first = await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    await ChatConversation.find_one({"uuid": first["conversation_uuid"]}).delete()
+    # Just made: it may still be being set up, so it is left alone.
+    with pytest.raises(HTTPException) as exc:
+        await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    assert exc.value.status_code == 409
+    await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]}).set(
+        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)}
+    )
+    again = await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    assert again["created"] is True and again["conversation_uuid"] != first["conversation_uuid"]
+    assert await ChatConversation.find_one({"uuid": again["conversation_uuid"]}) is not None
+    assert await CatalogEvaluation.find({"user_id": "ra"}).count() == 1
+
+
+async def test_being_named_is_one_choice_per_person_and_item(mongo_client):
+    rae, _, sample = await _setup()
+    first = await _filed(rae, sample)
+    await svc.set_credit(first.uuid, rae, True)
+    # A second report on the same item, by an invite, starts with the choice made.
+    invite = CatalogEvaluationInvite(token="again", item_kind="search_set", item_ref=sample.uuid, item_name="NIH award fields",
+                                     audience="person", created_by_user_id="adm")
+    await invite.insert()
+    opened = await svc._open_invite(invite, rae, SETTINGS)
+    second = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    assert (second.credit_opt_in, second.credit_label) == (True, "Rae RA, Boise State")
+    await svc.save_progress(second, EvaluationReportUpdate(
+        verdict="needs_fixes", what_was_wrong=ReportSection(text="Missed the PI", source="evaluator"),
+    ).model_dump(exclude_none=True))
+    await svc.submit(second)
+    assert any("With feedback from Rae RA" in line for line in (await provenance_for("search_set", sample.uuid))["lines"])
+    # Unticking on either card takes the name off both.
+    await svc.set_credit(first.uuid, rae, False)
+    assert (await svc.get_credit(second.uuid, rae))["credit_opt_in"] is False
+    assert not any("With feedback from" in line for line in (await provenance_for("search_set", sample.uuid))["lines"])
+
+    # An examiner's removal is off the item: no other report brings the name back.
+    await svc.set_credit(second.uuid, rae, True)
+    await svc.remove_credit(first.uuid, User(user_id="ex", email="ex@x.test", name="Ex", is_examiner=True))
+    assert (await svc.get_credit(second.uuid, rae)) == {
+        "credit_opt_in": False, "credit_label": "", "credit_as": "Rae RA, Boise State", "credit_removed": True,
+    }
+    with pytest.raises(HTTPException) as exc:
+        await svc.set_credit(second.uuid, rae, True)
+    assert exc.value.status_code == 403
+    assert not any("With feedback from" in line for line in (await provenance_for("search_set", sample.uuid))["lines"])
+
+
+async def test_a_chat_turn_saving_an_older_copy_does_not_undo_a_name_choice(mongo_client):
+    rae, _, sample = await _setup()
+    opened = await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    loaded_by_the_turn = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    await svc.set_credit(opened["evaluation_uuid"], rae, True)
+    await svc.save_progress(loaded_by_the_turn, EvaluationReportUpdate(
+        verdict="useful", what_worked=ReportSection(text="Award number", source="evaluator"),
+    ).model_dump(exclude_none=True))
+    await svc.submit(loaded_by_the_turn)
+    saved = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    assert (saved.status, saved.report.verdict, saved.credit_opt_in, saved.credit_label) == (
+        "submitted", "useful", True, "Rae RA, Boise State",
+    )
+    # And an examiner's removal survives a late save the same way.
+    late = await CatalogEvaluation.find_one({"uuid": saved.uuid})
+    await svc.remove_credit(saved.uuid, User(user_id="ex", email="ex@x.test", name="Ex", is_examiner=True))
+    late.item_problem = "x"
+    await svc._save(late)
+    assert (await CatalogEvaluation.find_one({"uuid": saved.uuid})).credit_removed is True
+
+
+async def test_a_typed_name_cannot_imitate_a_recorded_office(mongo_client):
+    _, sam, _ = await _setup()
+    sam.name = "Sam Lee, NSF Program Office"
+    assert await svc.credit_label_for(sam) == "Sam Lee NSF Program Office"
+
+
+async def test_debriefing_a_skill_neither_pins_it_nor_accepts_a_newer_version(mongo_client):
+    from app.models.library import LibraryItem, LibraryItemKind
+    from app.models.search_set import SearchSetItem
+
+    rae, _, _ = await _setup()
+    skill = SearchSet(title="Budget review", uuid="sample-skill", status="active", set_type="prompt", user_id="system", verified=True)
+    await skill.insert()
+    await SearchSetItem(searchphrase="Check each cost line.", searchset="sample-skill", searchtype="prompt",
+                        title="Budget review", user_id="system").insert()
+    lib = await seed_catalog.get_or_create_verified_library()
+    row = LibraryItem(item_id=skill.id, kind=LibraryItemKind.SEARCH_SET, added_by_user_id="system", verified=True)
+    await row.insert()
+    lib.items.append(row.id)
+    await lib.save()
+    accepted_before = list((await User.find_one({"user_id": "ra"})).accepted_skills or [])
+    opened = await svc.open_debrief(rae, SETTINGS, item_kind="skill", item_ref="sample-skill")
+    conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
+    assert conversation.active_skill is None
+    assert list((await User.find_one({"user_id": "ra"})).accepted_skills or []) == accepted_before

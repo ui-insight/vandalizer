@@ -17,6 +17,7 @@ from pydantic_ai import RunContext
 from typing import Any, Optional
 
 from app.models.catalog_evaluation import CatalogEvaluation, EvaluationReportUpdate
+from app.models.document import SmartDocument
 from app.services import catalog_evaluation_service as evaluations
 from app.services.chat_deps import AgenticChatDeps
 
@@ -185,19 +186,30 @@ async def offer_sample_debrief(
         return {"error": "item_kind must be workflow, extraction, skill or knowledge_base."}
     try:
         item = await evaluations.sample_item(kind, item_ref, context.deps.user)
-    except HTTPException as exc:
-        return {"error": str(exc.detail),
-                "hint": "Only items shared with everyone can be debriefed. Do not mention a debrief for this one."}
+    except HTTPException:
+        # Nothing went wrong for the person: there is simply no card to show.
+        return {"status": "not_offered",
+                "assistant_instruction": "Only items shared with everyone can be debriefed, and this is not one. "
+                                         "Do not mention a debrief for it."}
     status = await evaluations.debrief_status(context.deps.user, item["item_kind"], item["item_ref"])
     if status == "submitted":
         return {"status": "already_submitted",
                 "assistant_instruction": "They already told the catalog team about this item. Do not offer again or mention it."}
+    # Only their own documents, by title: the card lists what would go along.
+    wanted = list(dict.fromkeys(document_uuids or []))[:evaluations.MAX_DOCUMENTS]
+    owned = {
+        d.uuid: d.title for d in (
+            await SmartDocument.find({"uuid": {"$in": wanted}, "user_id": context.deps.user_id}).to_list() if wanted else []
+        ) if not d.soft_deleted
+    }
+    documents = [{"uuid": u, "title": owned[u] or "Untitled"} for u in wanted if u in owned]
     return {
         "status": "offered",
         "debrief_offer": {
             "item_kind": item["item_kind"], "item_ref": item["item_ref"], "item_name": item["item_name"],
             "resume": status == "in_progress",
-            "document_uuids": list(document_uuids or [])[:evaluations.MAX_DOCUMENTS],
+            "document_uuids": [d["uuid"] for d in documents],
+            "documents": documents,
             "what_it_produced": (what_it_produced or "").strip()[:6000],
         },
         "assistant_instruction": (

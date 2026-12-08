@@ -484,7 +484,12 @@ async def _with_provenance(preview: dict, kind: str, ref: str, context: Any = No
     says who is looking: an office's own mark on its copy shows only to it."""
     from app.services.catalog_provenance import provenance_for
 
-    provenance = await provenance_for(kind, ref, getattr(getattr(context, "deps", None), "user", None))
+    deps = getattr(context, "deps", None)
+    if getattr(getattr(deps, "conversation", None), "catalog_evaluation_uuid", None):
+        # An evaluator gives their own verdict: what others said, and how it
+        # scored, stay off the card (and out of chat's hands) until they have.
+        return preview
+    provenance = await provenance_for(kind, ref, getattr(deps, "user", None))
     return {**preview, "provenance": provenance} if provenance else preview
 
 

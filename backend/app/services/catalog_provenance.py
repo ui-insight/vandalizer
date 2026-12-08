@@ -13,6 +13,7 @@ wording is built here, once, so the card, chat and the tests agree.
 
 from __future__ import annotations
 
+import copy
 import datetime
 import logging
 from typing import Any, Optional
@@ -44,8 +45,10 @@ HEADLINES = {
     "evaluated": "Formally evaluated",
     "mixed": "Evaluated · mixed results",
     "weak": "Evaluated · low results",
+    "outdated": "Changed since it was tested",
     "works": "Works for our office",
     "tried": "Tried by others",
+    "not_useful": "Tried · not found useful",
     "working_copy": "Working copy",
     "sample": "Sample · not yet evaluated",
     "unreviewed": "Not yet evaluated",
@@ -77,8 +80,15 @@ def _credited(named: list[str], tried: int) -> str:
 
 
 def _measured(meta: Optional[VerifiedItemMetadata]) -> bool:
-    """Scored on test cases by a validation run, not a tier someone typed in."""
-    return bool(meta and meta.quality_score is not None and (meta.test_case_count or 0) > 0)
+    """Scored by a validation run, not a tier someone typed in.
+
+    A workflow is scored on checks, not test cases, so its case count is 0:
+    the run's date is what says a run happened.
+    """
+    return bool(
+        meta and meta.quality_score is not None
+        and ((meta.test_case_count or 0) > 0 or meta.last_validated_at is not None)
+    )
 
 
 def _result(meta: Optional[VerifiedItemMetadata]) -> str:
@@ -94,6 +104,7 @@ def _result(meta: Optional[VerifiedItemMetadata]) -> str:
 
 def _status(
     *, in_library: bool, formal: str, tried: int, regression: bool, works: bool = False, copy: bool = False,
+    poor: bool = False,
 ) -> str:
     """``formal`` is the status a formal evaluation gives, or empty without one."""
     if regression:
@@ -103,7 +114,8 @@ def _status(
     if works:
         return "works"
     if tried:
-        return "tried"
+        # Tried, and most who reported did not find it useful: not a reason to prefer it.
+        return "not_useful" if poor else "tried"
     if in_library:
         return "sample"
     return "working_copy" if copy else "unreviewed"
@@ -136,6 +148,8 @@ def describe(
     mark: Optional[dict[str, Any]] = None,
     kept_by: int = 0,
     marked_elsewhere: bool = False,
+    stale_result: bool = False,
+    earlier_version: int = 0,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
     noun = _NOUN.get(kind, "item")
@@ -144,30 +158,39 @@ def describe(
     measured = _measured(meta)
     baseline = bool(meta and meta.official_baseline_pinned_at)
     regression = bool(meta and meta.regression_pending_review)
-    formal = _result(meta) if measured else "evaluated" if baseline else ""
+    # A score describes the version that was tested. A pinned baseline with
+    # no score says what it is checked against, not how it did.
+    formal = ("outdated" if stale_result else _result(meta)) if measured else ""
+    result = _result(meta) if measured else ""
+    poor = not kept_by and verdicts.get("not_useful", 0) > verdicts.get("useful", 0) + verdicts.get("needs_fixes", 0)
     copy = bool(based_on and based_on.get("name"))
     # Marked as working, then edited: the mark was about the earlier text.
     stale_mark = bool(mark and mark.get("changed"))
     status = _status(
         in_library=in_library, formal=formal, tried=tried or kept_by, regression=regression,
-        works=bool(mark) and not stale_mark, copy=copy,
+        works=bool(mark) and not stale_mark, copy=copy, poor=poor,
     )
 
     lines: list[str] = []
     if regression:
         lines.append("Its results dropped on the examples it is tested against. An examiner is checking it.")
     if measured and meta is not None:
-        line = f"Tested on {_plural(meta.test_case_count, 'example')}"
+        line = (
+            f"Tested on {_plural(meta.test_case_count, 'example')}" if meta.test_case_count
+            else "Tested against its checks" if kind == "workflow" else "Tested"
+        )
         when = _date(meta.last_validated_at)
         lines.append(f"{line}, last on {when}." if when else f"{line}.")
         # The result, not only that it was tested: a low score is said as one.
         score = f"It scored {round(meta.quality_score or 0)} out of 100"
-        if formal == "evaluated":
+        if result == "evaluated":
             lines.append(f"{score}.")
-        elif formal == "mixed":
+        elif result == "mixed":
             lines.append(f"{score}: right on some examples and wrong on others.")
         else:
             lines.append(f"{score}: wrong on many of its examples. Check its results before relying on them.")
+        if stale_result:
+            lines.append("It has been changed since it was tested, so that result is about an earlier version.")
     elif baseline:
         lines.append("An examiner recorded the results it is checked against.")
     if in_library:
@@ -186,6 +209,12 @@ def describe(
         if verdicts.get("not_useful"):
             said.append(f"{verdicts['not_useful']} not useful")
         lines.append(f"{_people(tried)} tried it and reported back: {', '.join(said)}.")
+        if earlier_version:
+            lines.append(
+                "That report was about an earlier version." if tried == 1
+                else "All of those reports were about an earlier version." if earlier_version >= tried
+                else f"{earlier_version} of those reports {'was' if earlier_version == 1 else 'were'} about an earlier version."
+            )
         if changes_requested:
             lines.append(f"They asked for {_plural(changes_requested, 'change')}.")
         credited = _credited(list(named or []), tried)
@@ -257,19 +286,29 @@ async def _metadata(kind: str, obj: Any) -> Optional[VerifiedItemMetadata]:
         keys.append(uuid)
     rows = await VerifiedItemMetadata.find({"item_kind": library_kind, "item_id": {"$in": keys}}).to_list()
     by_key = {row.item_id: row for row in rows}
-    return with_measured_quality(by_key.get(str(obj.id)), by_key.get(uuid) if uuid else None)
+    merged = with_measured_quality(by_key.get(str(obj.id)), by_key.get(uuid) if uuid else None)
+    # Monitoring flags a drop on whichever row holds the results, which for
+    # an extraction or knowledge base is the uuid-keyed one.
+    if merged is not None and not merged.regression_pending_review and any(r.regression_pending_review for r in rows):
+        merged = copy.copy(merged)
+        merged.regression_pending_review = True
+    return merged
 
 
-async def _evaluations(kind: str, ref: str, owner: Optional[str] = None) -> tuple[dict[str, int], int, list[str]]:
-    """Verdict counts, changes asked for, and the people who chose to be
-    named (latest first), over submitted evaluations of this item.
+async def _evaluations(
+    kind: str, ref: str, owner: Optional[str] = None, current_version: Optional[str] = None,
+) -> tuple[dict[str, int], int, list[str], int]:
+    """Verdict counts, changes asked for, the people who chose to be named
+    (latest first), and how many reports were about an earlier version, over
+    submitted evaluations of this item.
 
     One count per person: someone who evaluated it twice (an invite and a
     Home request) is one voice, by their latest report.
     """
     invites = await CatalogEvaluationInvite.find({"item_kind": kind, "item_ref": ref}).to_list()
     if not invites:
-        return {}, 0, []
+        return {}, 0, [], 0
+    invite_version = {i.uuid: i.item_version for i in invites}
     submitted = await CatalogEvaluation.find(
         {"invite_uuid": {"$in": [i.uuid for i in invites]}, "status": "submitted"}
     ).sort("submitted_at").to_list()
@@ -280,13 +319,51 @@ async def _evaluations(kind: str, ref: str, owner: Optional[str] = None) -> tupl
         latest.pop(owner, None)
     verdicts: dict[str, int] = {}
     changes = 0
+    earlier = 0
     for evaluation in latest.values():
         verdict = evaluation.report.verdict
         if verdict:
             verdicts[verdict] = verdicts.get(verdict, 0) + 1
+            reported_on = evaluation.item_version or invite_version.get(evaluation.invite_uuid)
+            if current_version and reported_on and reported_on != current_version:
+                earlier += 1
         changes += len(evaluation.report.suggested_changes)
     named = [e.credit_label for e in reversed(list(latest.values())) if e.credit_opt_in and e.credit_label]
-    return verdicts, changes, named
+    return verdicts, changes, named, earlier
+
+
+async def _current_version(kind: str, obj: Any, viewer: Any) -> Optional[str]:
+    """The item's version as an evaluation records it (``_resolve_object``), or None when unknown."""
+    if kind == "skill":
+        if viewer is None:
+            return None
+        try:
+            from app.services import skill_service
+
+            return (await skill_service.snapshot_skill(obj.uuid, viewer)).version
+        except Exception:
+            return None
+    updated = getattr(obj, "updated_at", None)
+    return updated.isoformat() if updated else None
+
+
+async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> bool:
+    """Whether the item changed after the run that scored it, by the checks
+    get_quality_info already reports. Unknown counts as not stale."""
+    try:
+        if kind == "search_set":
+            from app.services.chat_tools import _extraction_set_staleness
+            from app.services.quality_service import _get_latest_run
+
+            stale, _ = await _extraction_set_staleness(obj, await _get_latest_run("search_set", obj.uuid))
+            return bool(stale)
+        if kind == "workflow" and viewer is not None:
+            from app.services import workflow_service
+
+            return bool((await workflow_service.get_validation_plan(str(obj.id), viewer)).get("plan_stale"))
+    except Exception:
+        logger.warning("Could not check whether %s %s changed since it was tested", kind, getattr(obj, "id", ""))
+    return False
 
 
 async def _examiner_reviewed(kind: str, obj: Any) -> bool:
@@ -296,8 +373,12 @@ async def _examiner_reviewed(kind: str, obj: Any) -> bool:
     }) is not None
 
 
-async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
-    """The item a library copy was made from, when the copy recorded it."""
+async def _based_on(kind: str, obj: Any, viewer: Any = None) -> Optional[dict[str, Any]]:
+    """The item a library copy was made from, when the copy recorded it.
+
+    The source's name is its current one, so it is given only for a source
+    this viewer may see: a sample, or an item they can open themselves.
+    """
     row = await LibraryItem.find_one({"item_id": obj.id, "kind": _LIBRARY_KIND[kind].value, "cloned_from_id": {"$ne": None}})
     if row is None or row.cloned_from_id is None:
         return None
@@ -312,6 +393,19 @@ async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
         name = getattr(source, "title", None)
     if source is None or not name:
         return None
+    if not getattr(source, "verified", False):
+        from app.services import access_control
+
+        if viewer is None:
+            return None
+        if kind == "workflow":
+            allowed = await access_control.get_authorized_workflow(str(source.id), viewer)
+        elif kind == "knowledge_base":
+            allowed = await access_control.get_authorized_knowledge_base(source.uuid, viewer)
+        else:
+            allowed = await access_control.get_authorized_search_set(source.uuid, viewer)
+        if allowed is None:
+            return None
     return {"name": name, "in_sample_library": bool(getattr(source, "verified", False))}
 
 
@@ -337,15 +431,20 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
             kind = "skill" if getattr(obj, "set_type", None) == "prompt" else "search_set"
         from app.services.sample_outcome_service import pill_facts
 
-        verdicts, changes, named = await _evaluations(kind, ref, getattr(obj, "user_id", None))
+        verdicts, changes, named, earlier = await _evaluations(
+            kind, ref, getattr(obj, "user_id", None), await _current_version(kind, obj, viewer),
+        )
         copies = await pill_facts(kind, ref, viewer, obj)
+        meta = await _metadata(kind, obj)
         return describe(
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),
-            meta=await _metadata(kind, obj),
+            meta=meta,
+            stale_result=_measured(meta) and await _result_is_stale(kind, obj, viewer),
+            earlier_version=earlier,
             verdicts=verdicts,
             changes_requested=changes,
-            based_on=copies["based_on"] or await _based_on(kind, obj),
+            based_on=copies["based_on"] or await _based_on(kind, obj, viewer),
             named=named,
             mark=copies["mark"],
             kept_by=copies["kept_by"],
