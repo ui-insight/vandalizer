@@ -2569,6 +2569,8 @@ async def chat_stream(
     _org_name = (sys_config_doc or {}).get("org_name") or ""
     instructions_text = _brand_org_text(instruction_base, _org_name)
     # The note changes only when a switch does, so the cached prefix stays stable.
+    # The same holds for the outside sources' note below: it lists what can
+    # be opened, not what is open.
     capability_note = assistant_capabilities.instructions(
         assistant_capabilities.own_off(user) if user and team_access else frozenset(),
         assistant_capabilities.admin_off(sys_config_doc) if user and team_access else frozenset(),
@@ -2587,9 +2589,18 @@ async def chat_stream(
 
         # A person can switch a source off for their own chats (Assistant settings).
         own_servers_off = mcp_registry.servers_off(user)
-        mcp_toolset = await chat_mcp_tools.toolset_for_turn(sys_config_doc, capabilities_off, own_servers_off)
-        if mcp_toolset is not None:
-            capability_note += chat_mcp_tools.instructions(mcp_toolset.servers)
+
+
+        async def remember_open_sources(names: list[str]) -> None:
+            # Later turns of this chat start with the sources it used. Its own
+            # field, written alone, so nothing else about the chat is touched.
+            await conversation.set({"mcp_sources_open": names})
+
+        mcp_toolset = await chat_mcp_tools.toolset_for_turn(
+            sys_config_doc, capabilities_off, own_servers_off,
+            used=list(getattr(conversation, "mcp_sources_open", None) or []), remember=remember_open_sources,
+        )
+        capability_note += chat_mcp_tools.instructions(mcp_toolset)
         capability_note += await chat_mcp_tools.switched_off_note(sys_config_doc, own_servers_off, capabilities_off)
     instructions_text += capability_note
     from app.services.skill_service import core_skill_instructions, core_skills, skill_instructions
