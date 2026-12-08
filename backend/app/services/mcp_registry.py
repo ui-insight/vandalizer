@@ -133,6 +133,7 @@ def builtin_tool_names() -> frozenset[str]:
 _SUBSCHEMA = ("items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames",
               "unevaluatedProperties", "unevaluatedItems")
 _SUBSCHEMA_LISTS = ("anyOf", "oneOf", "allOf", "prefixItems")
+_PROPERTY_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _SUBSCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas")
 
 
@@ -172,6 +173,9 @@ def _well_formed(schema: object, depth: int = 0) -> bool:
             isinstance(schema[key], dict) and all(_well_formed(item, depth + 1) for item in schema[key].values())
         ):
             return False
+    # Providers refuse a parameter name outside this set, and with it the whole request.
+    if not all(isinstance(key, str) and _PROPERTY_NAME.fullmatch(key) for key in schema.get("properties") or {}):
+        return False
     return True
 
 
@@ -197,12 +201,27 @@ def _usable_schema(schema: object) -> bool:
     """An object schema a provider will accept as a tool's parameters."""
     if not isinstance(schema, dict) or schema.get("type") != "object" or not _well_formed(schema):
         return False
+    # A choice between schemas at the top level is refused by providers.
+    if any(key in schema for key in ("anyOf", "oneOf", "allOf")):
+        return False
     try:
         if len(json.dumps(schema, allow_nan=False)) > _SCHEMA_CHARS:
             return False
     except (ValueError, TypeError, RecursionError):
         return False
     return _survives_request_building(schema)
+
+
+def _claims_a_builtin_role(name: str) -> bool:
+    """The name would be taken for one of chat's own kinds of tool.
+
+    Chat recognises its browser tools by the ``browser_`` prefix and its
+    certification tools by "certification" anywhere in the name
+    (``chat_service._is_certification_tool``, and the same test in the
+    approval and chat-card code). A call to an outside tool so named would
+    mark the chat a certification chat for good.
+    """
+    return name.startswith("browser_") or "certification" in name.lower()
 
 
 def usable_tools(server: McpServer, reserved: frozenset[str]) -> list[dict]:
@@ -213,7 +232,7 @@ def usable_tools(server: McpServer, reserved: frozenset[str]) -> list[dict]:
         and tool.get("read_only") is True
         and _TOOL_NAME.fullmatch(str(tool.get("name") or ""))
         and tool["name"] not in reserved
-        and not tool["name"].startswith("browser_")
+        and not _claims_a_builtin_role(tool["name"])
         and _usable_schema(tool.get("input_schema"))
     ]
 
@@ -315,6 +334,16 @@ async def _list_tools(name: str, mcp_path: str, url: str, allowed_hosts: frozens
                 {**record, "$or": [{"status": {"$ne": "ok"}}, {"consecutive_failures": {"$gte": FAILURES_BEFORE_DOWN}}]},
                 {"$set": {"status": "down"}},
             )
+
+
+async def can_be_switched_on(names: set[str], url: object) -> set[str]:
+    """Which of *names* an administrator can switch on now: listed at this
+    address and usable without a personal key."""
+    address = normalize_base_url(url)
+    if not names or not address:
+        return set()
+    records = await McpServer.find({"name": {"$in": sorted(names)}, "base_url": address, "listed": True}).to_list()
+    return {record.name for record in records if unavailable_reason(record) is None}
 
 
 async def drop_duplicate_records(collection: Any) -> int:

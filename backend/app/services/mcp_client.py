@@ -193,13 +193,14 @@ async def _exchange(
 async def _send(
     method: str, url: str, *, timeout: float, allowed_hosts: frozenset[str] | None, body: dict | None = None,
 ) -> Any:
-    targets = await _pinned(url, allowed_hosts)
     try:
         content = None if body is None else json.dumps(body, allow_nan=False).encode()
     except (ValueError, TypeError, RecursionError) as e:
         raise McpError(f"The request could not be sent as JSON: {e}") from e
 
     async def exchange() -> tuple[bytes, str]:
+        # Resolving the name is part of the exchange and under its limit.
+        targets = await _pinned(url, allowed_hosts)
         # An address that accepts no connection has been sent nothing, so
         # the next one is tried; any other failure is the answer.
         for connect, headers, extensions, direct in targets[:-1]:

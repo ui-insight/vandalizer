@@ -258,6 +258,10 @@ async def test_an_unreachable_server_is_an_error_result_not_a_failed_turn(monkey
     assert await _call(monkeypatch, ("unknown tool", True)) == {
         "source": "eCFR (external source)", "error": "unknown tool",
     }
+    # An answer with no text (images only, or nothing) says so instead of looking like an empty find.
+    assert await _call(monkeypatch, ("  ", False)) == {
+        "source": "eCFR (external source)", "result": "", "note": "eCFR answered with no text chat can read.",
+    }
 
 
 @pytest.mark.asyncio
@@ -463,11 +467,35 @@ def _nested(depth):
     {"type": "object", "$defs": {"A": "nope"}},
     {"type": "object", "additionalProperties": "yes"},
     _nested(40),
+    # Well formed, but refused by providers, and with it every chat turn:
+    # a parameter name outside the allowed characters or length, at any
+    # depth, and a choice between schemas at the top level.
+    {"type": "object", "properties": {"$filter": {"type": "string"}}},
+    {"type": "object", "properties": {"q": {"type": "object", "properties": {"a b": {"type": "string"}}}}},
+    {"type": "object", "properties": {"x" * 65: {"type": "string"}}},
+    {"type": "object", "anyOf": [{"required": ["a"]}, {"required": ["b"]}]},
+    {"type": "object", "oneOf": [{"type": "object"}]},
+    {"type": "object", "allOf": [{"type": "object"}]},
 ])
 def test_a_tool_whose_schema_a_provider_would_refuse_is_dropped(schema):
     server = _server(tools=[{"name": "t", "read_only": True, "input_schema": schema}])
     assert mcp_registry.usable_tools(server, frozenset()) == []
     assert _toolset([server], frozenset()).tool_names == frozenset()
+
+
+@pytest.mark.parametrize("name", ["search_certifications", "Certification_lookup", "browser_open"])
+def test_a_tool_named_like_one_of_chats_own_kinds_is_never_offered(name):
+    # chat_service marks a chat a certification chat when a tool with
+    # "certification" in its name runs; an outside tool must not do that.
+    from app.services.chat_service import _is_certification_tool
+
+    server = _server(tools=[
+        {"name": name, "read_only": True, "input_schema": OBJECT},
+        {"name": "certify_search", "read_only": True, "input_schema": OBJECT},
+    ])
+    offered = [tool["name"] for tool in mcp_registry.usable_tools(server, frozenset())]
+    assert offered == ["certify_search"]
+    assert not any(_is_certification_tool(tool) for tool in offered)
 
 
 def test_a_schema_with_refs_and_no_properties_is_usable():
@@ -580,6 +608,17 @@ async def test_the_next_checked_address_is_tried_when_one_accepts_no_connection(
     assert await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {}) == ("from the third", False)
     # Each address once, and no more than three of them.
     assert tried == [PINNED, "203.0.113.8", "203.0.113.9"]
+
+    # Resolving the name counts against the same limit as the rest of the exchange.
+    import time
+
+    def slow(url, allowed):
+        time.sleep(0.5)
+        return [PINNED]
+
+    monkeypatch.setattr(mcp_client, "_resolve", slow)
+    with pytest.raises(mcp_client.McpError, match="Timed out"):
+        await mcp_client.call_tool(BASE + "/ecfr/mcp", "t", {}, timeout=0.1)
 
     # When none accepts, the failure is the usual one.
     tried.clear()
