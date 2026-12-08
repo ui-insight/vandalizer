@@ -472,6 +472,16 @@ def _confirm_fingerprint(tool_name: str, key: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+async def _with_provenance(preview: dict, kind: str, ref: str) -> dict:
+    """``preview`` with the item's provenance pill, for a card that uses a
+    workflow, Skill, extraction or knowledge base (``catalog_provenance``).
+    Left off when nothing can be read, so the card still shows."""
+    from app.services.catalog_provenance import provenance_for
+
+    provenance = await provenance_for(kind, ref)
+    return {**preview, "provenance": provenance} if provenance else preview
+
+
 async def _confirm_gate(
     context: "RunContext[AgenticChatDeps]",
     *,
@@ -3405,11 +3415,11 @@ async def run_workflow(
             "text": text[:200], "model": run_model,
             **({"project_context": project_context} if project_context else {}),
         },
-        preview={
+        preview=await _with_provenance({
             "action": "run_workflow",
             "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
             "needs_confirmation": True,
-        },
+        }, "workflow", workflow_id),
         confirmed=confirmed,
     )
     if gate is not None:
@@ -5633,7 +5643,7 @@ async def run_pin_on_project(
         context,
         tool_name="run_pin_on_project",
         key={"project": project.uuid, "pin_type": pin_type, "target_id": target_id, **({"project_context": project_context} if project_context else {})},
-        preview={
+        preview=await _with_provenance({
             "action": "run_pin_on_project",
             "preview": (
                 f'Run {pin_type} "{match["name"]}" on {len(doc_uuids)} '
@@ -5642,7 +5652,7 @@ async def run_pin_on_project(
             ),
             "needs_confirmation": True,
             "document_count": len(doc_uuids),
-        },
+        }, "workflow" if pin_type == "workflow" else "search_set", target_id),
         confirmed=confirmed,
     )
     if gate is not None:

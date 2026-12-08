@@ -1,0 +1,117 @@
+"""The provenance pill's wording, from the facts the catalog already records."""
+
+import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import catalog_provenance as provenance
+from app.services import chat_tools
+
+
+def _meta(**overrides):
+    base = dict(
+        quality_score=None, test_case_count=0, last_validated_at=None, official_baseline_pinned_at=None,
+        regression_pending_review=False, credit_name=None, credit_org=None,
+    )
+    return SimpleNamespace(**{**base, **overrides})
+
+
+def test_an_item_measured_on_examples_is_formally_evaluated():
+    pill = provenance.describe(
+        kind="workflow", in_library=True,
+        meta=_meta(quality_score=91.0, test_case_count=12,
+                   last_validated_at=datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc),
+                   credit_name="Jane Doe", credit_org="University of Idaho"),
+    )
+    assert pill["status"] == "evaluated" and pill["headline"] == "Formally evaluated"
+    assert pill["lines"] == [
+        "Tested on 12 examples, last on Dec 2, 2026.",
+        "An examiner reviewed it before it joined the sample library.",
+        "Written by Jane Doe, University of Idaho.",
+    ]
+    assert pill["test_cases"] == 12 and pill["credit"] == "Jane Doe, University of Idaho"
+
+
+def test_a_rating_someone_typed_in_is_not_an_evaluation():
+    pill = provenance.describe(kind="search_set", in_library=True, meta=_meta(quality_score=None, test_case_count=0))
+    assert pill["status"] == "sample"
+    assert pill["test_cases"] is None
+    assert "Nobody has reported on this extraction yet. You would be among the first to try it." in pill["lines"]
+    # A score with no cases behind it is not "tested on examples" either.
+    assert provenance.describe(kind="workflow", in_library=True, meta=_meta(quality_score=80.0))["status"] == "sample"
+
+
+def test_people_who_reported_back_are_counted_by_what_they_said():
+    pill = provenance.describe(
+        kind="skill", in_library=True, verdicts={"useful": 2, "needs_fixes": 1, "not_useful": 0}, changes_requested=4,
+    )
+    assert pill["status"] == "tried" and pill["tried_by"] == 3
+    assert "3 people tried it and reported back: 2 useful as it is, 1 useful once fixed." in pill["lines"]
+    assert "They asked for 4 changes." in pill["lines"]
+    one = provenance.describe(kind="skill", in_library=True, verdicts={"not_useful": 1}, changes_requested=1)
+    assert "1 person tried it and reported back: 1 not useful." in one["lines"]
+    assert "They asked for 1 change." in one["lines"]
+
+
+def test_a_regression_outranks_an_earlier_good_result():
+    pill = provenance.describe(
+        kind="workflow", in_library=True, verdicts={"useful": 5},
+        meta=_meta(quality_score=95.0, test_case_count=8, regression_pending_review=True),
+    )
+    assert pill["status"] == "under_review"
+    assert pill["lines"][0].startswith("Its results dropped")
+
+
+def test_an_item_nobody_has_looked_at_says_so_and_points_to_the_samples():
+    pill = provenance.describe(kind="workflow", in_library=False)
+    assert pill["status"] == "unreviewed" and pill["headline"] == "Not yet evaluated"
+    assert pill["lines"] == [
+        "This workflow has not been tested on examples or tried by other offices.",
+        "The sample library has starting points that have been.",
+    ]
+
+
+def test_a_copy_names_what_it_was_made_from_and_keeps_its_own_status():
+    pill = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Award setup", "in_sample_library": True})
+    assert pill["status"] == "unreviewed"  # the sample's evaluation is not the copy's
+    assert 'Based on the sample "Award setup".' in pill["lines"]
+    own = provenance.describe(kind="workflow", in_library=False, based_on={"name": "Mine", "in_sample_library": False})
+    assert 'Based on a copy of "Mine".' in own["lines"]
+
+
+def test_a_validated_item_of_your_own_counts_as_evaluated_without_an_examiner():
+    pill = provenance.describe(kind="search_set", in_library=False, meta=_meta(quality_score=88.0, test_case_count=1))
+    assert pill["status"] == "evaluated"
+    assert pill["lines"] == ["Tested on 1 example."]
+
+
+@pytest.mark.asyncio
+async def test_unknown_kinds_and_unreadable_records_give_no_pill(monkeypatch):
+    assert await provenance.provenance_for("automation", "x") is None
+    assert await provenance.provenance_for("workflow", "") is None
+
+    async def broken(kind, ref):
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(provenance, "_load", broken)
+    assert await provenance.provenance_for("workflow", "6566f0f0f0f0f0f0f0f0f0f0") is None
+
+
+@pytest.mark.asyncio
+async def test_a_card_keeps_its_preview_with_or_without_a_pill(monkeypatch):
+    preview = {"action": "run_workflow", "preview": "Run it"}
+
+    async def none(kind, ref):
+        return None
+
+    monkeypatch.setattr(provenance, "provenance_for", none)
+    assert await chat_tools._with_provenance(preview, "workflow", "w1") == preview
+
+    async def some(kind, ref):
+        return {"status": "sample", "headline": "Sample · not yet evaluated", "lines": []}
+
+    monkeypatch.setattr(provenance, "provenance_for", some)
+    out = await chat_tools._with_provenance(preview, "workflow", "w1")
+    assert out["provenance"]["status"] == "sample" and out["preview"] == "Run it"
+    assert "provenance" not in preview
