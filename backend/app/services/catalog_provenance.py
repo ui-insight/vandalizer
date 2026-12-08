@@ -1,0 +1,274 @@
+"""What is known about an item before someone approves using it in chat.
+
+The approval card for a workflow run or a Skill shows a provenance pill: was
+the item measured on examples, did an examiner accept it into the sample
+library, how many people tried it and what they said, and who wrote it. An
+item with none of that says so plainly, so the person can choose a sample
+that has it.
+
+Everything here is read from records that already exist (the catalog's
+metadata row, submitted catalog evaluations, a library copy's source). The
+wording is built here, once, so the card, chat and the tests agree.
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+from typing import Any, Optional
+
+from beanie import PydanticObjectId
+
+from app.models.catalog_evaluation import CatalogEvaluation, CatalogEvaluationInvite
+from app.models.knowledge import KnowledgeBase
+from app.models.library import LibraryItem, LibraryItemKind
+from app.models.search_set import SearchSet
+from app.models.verification import VerificationRequest, VerificationStatus, VerifiedItemMetadata
+from app.models.workflow import Workflow
+
+logger = logging.getLogger(__name__)
+
+# Kinds as catalog evaluations name them. A Skill is stored as a search set.
+KINDS = ("workflow", "search_set", "skill", "knowledge_base")
+_LIBRARY_KIND = {
+    "workflow": LibraryItemKind.WORKFLOW,
+    "search_set": LibraryItemKind.SEARCH_SET,
+    "skill": LibraryItemKind.SEARCH_SET,
+    "knowledge_base": LibraryItemKind.KNOWLEDGE_BASE,
+}
+_NOUN = {"workflow": "workflow", "search_set": "extraction", "skill": "Skill", "knowledge_base": "knowledge base"}
+
+# Shown first on the pill. Order matters only in ``_status``.
+HEADLINES = {
+    "under_review": "Under review",
+    "evaluated": "Formally evaluated",
+    "mixed": "Evaluated · mixed results",
+    "weak": "Evaluated · low results",
+    "tried": "Tried by others",
+    "sample": "Sample · not yet evaluated",
+    "unreviewed": "Not yet evaluated",
+}
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _people(count: int) -> str:
+    return "1 person" if count == 1 else f"{count} people"
+
+
+def _date(value: Optional[datetime.datetime]) -> str:
+    return f"{value.strftime('%b')} {value.day}, {value.year}" if value else ""
+
+
+def _measured(meta: Optional[VerifiedItemMetadata]) -> bool:
+    """Scored on test cases by a validation run, not a tier someone typed in."""
+    return bool(meta and meta.quality_score is not None and (meta.test_case_count or 0) > 0)
+
+
+def _result(meta: Optional[VerifiedItemMetadata]) -> str:
+    """How a measured item did, by the tier the site's own thresholds gave
+    its score: being tested is not the same as doing well."""
+    from app.services.verification_service import normalize_tier
+
+    tier = normalize_tier(getattr(meta, "quality_tier", None))
+    if tier in ("excellent", "good"):
+        return "evaluated"
+    return "mixed" if tier == "fair" else "weak"
+
+
+def _status(*, in_library: bool, formal: str, tried: int, regression: bool) -> str:
+    """``formal`` is the status a formal evaluation gives, or empty without one."""
+    if regression:
+        return "under_review"
+    if formal:
+        return formal
+    if tried:
+        return "tried"
+    return "sample" if in_library else "unreviewed"
+
+
+def describe(
+    *,
+    kind: str,
+    in_library: bool,
+    meta: Optional[VerifiedItemMetadata] = None,
+    verdicts: Optional[dict[str, int]] = None,
+    changes_requested: int = 0,
+    based_on: Optional[dict[str, Any]] = None,
+    examiner_reviewed: bool = False,
+) -> dict[str, Any]:
+    """The pill's content from the facts. Pure, so the wording is testable."""
+    noun = _NOUN.get(kind, "item")
+    verdicts = {k: v for k, v in (verdicts or {}).items() if v}
+    tried = sum(verdicts.values())
+    measured = _measured(meta)
+    baseline = bool(meta and meta.official_baseline_pinned_at)
+    regression = bool(meta and meta.regression_pending_review)
+    formal = _result(meta) if measured else "evaluated" if baseline else ""
+    status = _status(in_library=in_library, formal=formal, tried=tried, regression=regression)
+
+    lines: list[str] = []
+    if regression:
+        lines.append("Its results dropped on the examples it is tested against. An examiner is checking it.")
+    if measured and meta is not None:
+        line = f"Tested on {_plural(meta.test_case_count, 'example')}"
+        when = _date(meta.last_validated_at)
+        lines.append(f"{line}, last on {when}." if when else f"{line}.")
+        # The result, not only that it was tested: a low score is said as one.
+        score = f"It scored {round(meta.quality_score or 0)} out of 100"
+        if formal == "evaluated":
+            lines.append(f"{score}.")
+        elif formal == "mixed":
+            lines.append(f"{score}: right on some examples and wrong on others.")
+        else:
+            lines.append(f"{score}: wrong on many of its examples. Check its results before relying on them.")
+    elif baseline:
+        lines.append("An examiner recorded the results it is checked against.")
+    if in_library:
+        # Said only when a review is on record: samples that came with the
+        # site, or were made for a new team, joined without one.
+        lines.append(
+            "An examiner reviewed it before it joined the sample library." if examiner_reviewed
+            else "It is in the sample library."
+        )
+    if tried:
+        said = []
+        if verdicts.get("useful"):
+            said.append(f"{verdicts['useful']} useful as it is")
+        if verdicts.get("needs_fixes"):
+            said.append(f"{verdicts['needs_fixes']} useful once fixed")
+        if verdicts.get("not_useful"):
+            said.append(f"{verdicts['not_useful']} not useful")
+        lines.append(f"{_people(tried)} tried it and reported back: {', '.join(said)}.")
+        if changes_requested:
+            lines.append(f"They asked for {_plural(changes_requested, 'change')}.")
+    credit = ""
+    if meta is not None and (meta.credit_name or meta.credit_org):
+        credit = ", ".join(part for part in (meta.credit_name, meta.credit_org) if part)
+        lines.append(f"Written by {credit}.")
+    if based_on and based_on.get("name"):
+        source = "A copy of the sample" if based_on.get("in_sample_library") else "A copy of"
+        lines.append(f'{source} "{based_on["name"]}".')
+    if status == "sample":
+        lines.append(f"Nobody has reported on this {noun} yet. You would be among the first to try it.")
+    if status == "unreviewed":
+        lines.append(f"This {noun} has not been tested on examples or tried by other offices.")
+        lines.append("The sample library has starting points that have been.")
+
+    return {
+        "status": status,
+        "headline": HEADLINES[status],
+        "lines": lines,
+        "in_sample_library": in_library,
+        "credit": credit or None,
+        "test_cases": meta.test_case_count if measured and meta is not None else None,
+        "tried_by": tried,
+    }
+
+
+async def _load(kind: str, ref: str) -> Any:
+    """The object a chat tool's reference names: a workflow id, or a search set's / KB's uuid."""
+    if kind == "workflow":
+        try:
+            return await Workflow.get(PydanticObjectId(ref))
+        except Exception:
+            return None
+    if kind in ("search_set", "skill"):
+        return await SearchSet.find_one({"uuid": ref})
+    return await KnowledgeBase.find_one({"uuid": ref})
+
+
+async def _metadata(kind: str, obj: Any) -> Optional[VerifiedItemMetadata]:
+    """The catalog row with the newest measured result (see ``with_measured_quality``)."""
+    from app.services.verification_service import with_measured_quality
+
+    library_kind = _LIBRARY_KIND[kind].value
+    keys = [str(obj.id)]
+    uuid = getattr(obj, "uuid", None)
+    if uuid:
+        keys.append(uuid)
+    rows = await VerifiedItemMetadata.find({"item_kind": library_kind, "item_id": {"$in": keys}}).to_list()
+    by_key = {row.item_id: row for row in rows}
+    return with_measured_quality(by_key.get(str(obj.id)), by_key.get(uuid) if uuid else None)
+
+
+async def _evaluations(kind: str, ref: str) -> tuple[dict[str, int], int]:
+    """Verdict counts and changes asked for, over submitted evaluations of this item.
+
+    One count per person: someone who evaluated it twice (an invite and a
+    Home request) is one voice, by their latest report.
+    """
+    invites = await CatalogEvaluationInvite.find({"item_kind": kind, "item_ref": ref}).to_list()
+    if not invites:
+        return {}, 0
+    submitted = await CatalogEvaluation.find(
+        {"invite_uuid": {"$in": [i.uuid for i in invites]}, "status": "submitted"}
+    ).sort("submitted_at").to_list()
+    latest = {evaluation.user_id: evaluation for evaluation in submitted}
+    verdicts: dict[str, int] = {}
+    changes = 0
+    for evaluation in latest.values():
+        verdict = evaluation.report.verdict
+        if verdict:
+            verdicts[verdict] = verdicts.get(verdict, 0) + 1
+        changes += len(evaluation.report.suggested_changes)
+    return verdicts, changes
+
+
+async def _examiner_reviewed(kind: str, obj: Any) -> bool:
+    """Whether an examiner approved this item's request to be shared."""
+    return await VerificationRequest.find_one({
+        "item_kind": _LIBRARY_KIND[kind].value, "item_id": obj.id, "status": VerificationStatus.APPROVED.value,
+    }) is not None
+
+
+async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
+    """The item a library copy was made from, when the copy recorded it."""
+    row = await LibraryItem.find_one({"item_id": obj.id, "kind": _LIBRARY_KIND[kind].value, "cloned_from_id": {"$ne": None}})
+    if row is None or row.cloned_from_id is None:
+        return None
+    if kind == "workflow":
+        source: Any = await Workflow.get(row.cloned_from_id)
+        name = getattr(source, "name", None)
+    elif kind == "knowledge_base":
+        source = await KnowledgeBase.get(row.cloned_from_id)
+        name = getattr(source, "title", None)
+    else:
+        source = await SearchSet.get(row.cloned_from_id)
+        name = getattr(source, "title", None)
+    if source is None or not name:
+        return None
+    return {"name": name, "in_sample_library": bool(getattr(source, "verified", False))}
+
+
+async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
+    """The provenance pill for an item a chat tool is about to use, or None.
+
+    ``kind`` and ``ref`` are what the chat tools take: a workflow's id, or a
+    search set's, Skill's or knowledge base's uuid. The caller has already
+    checked the person may use the item. A failure here returns None: the
+    card must still show without its pill.
+    """
+    if kind not in KINDS or not ref:
+        return None
+    try:
+        obj = await _load(kind, ref)
+        if obj is None:
+            return None
+        if kind in ("search_set", "skill"):
+            kind = "skill" if getattr(obj, "set_type", None) == "prompt" else "search_set"
+        verdicts, changes = await _evaluations(kind, ref)
+        return describe(
+            kind=kind,
+            in_library=bool(getattr(obj, "verified", False)),
+            meta=await _metadata(kind, obj),
+            verdicts=verdicts,
+            changes_requested=changes,
+            based_on=await _based_on(kind, obj),
+            examiner_reviewed=await _examiner_reviewed(kind, obj),
+        )
+    except Exception:
+        logger.exception("Could not read provenance for %s %s", kind, ref)
+        return None

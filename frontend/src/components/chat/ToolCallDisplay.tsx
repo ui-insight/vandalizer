@@ -19,6 +19,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, ClipboardCopy, Download, ExternalLink, FileText, Loader2, Search, BookOpen, Globe, ScanText, Hammer, Workflow } from 'lucide-react'
 import { runModelLabel } from '../../lib/runModel'
 import { QualityBadge } from './QualityBadge'
+import { ProvenancePill, readProvenance } from './ProvenancePill'
 import { renderMarkdown } from './markdown'
 import { describeStepResults, stepResultsText } from './workflowStepResults'
 import { ExpandableValue, formatExtractedValue } from './extractionValue'
@@ -1456,6 +1457,7 @@ export function ToolStatusLine({
   if (source) meta = { ...meta, label: sourceLabel(name, source, isError || canceled || unconfirmed ? 'failed' : 'done') }
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
+  const provenance = needsConfirmation ? readProvenance(obj?.provenance) : null
   const selectedSkill = name === 'select_skill' ? completedSkillSelection(result?.content) : undefined
   // An editor showing a workflow chat just changed reloads its steps.
   const editedWorkflowId = name === 'update_workflow' && !needsConfirmation && !isError && typeof obj?.workflow_id === 'string' ? obj.workflow_id : null
@@ -1670,6 +1672,7 @@ export function ToolStatusLine({
         <section className="agent-approval" aria-label="Review proposed action">
           <strong>{decision === 'approved' ? 'Approval requested' : decision === 'canceled' ? (step?.heading ? 'Skip requested' : 'Cancellation requested')
             : step?.heading ? `${step.heading}: ${actionLabel}` : 'Your approval is needed'}</strong>
+          {provenance && <ProvenancePill provenance={provenance} />}
           {name === 'select_skill' && typeof obj?.when_to_use === 'string' && obj.when_to_use && <p className="break-words text-sm"><strong>When to use:</strong> {obj.when_to_use}</p>}
           {name === 'select_skill' && typeof obj?.skill_instructions === 'string' && (obj?.needs_review === true
             // Approving accepts a Skill someone else wrote: its instructions are shown, not hidden behind a click.

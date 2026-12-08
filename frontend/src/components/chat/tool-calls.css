@@ -42,3 +42,21 @@
 /* Short replies: details the reply tucked under "Show details". */
 .chat-reply-details { margin-top: 8px; }
 .chat-reply-details > summary { cursor: pointer; color: #475569; font-size: 0.9em; }
+
+/* What is known about a workflow or Skill, on the card that asks to use it. */
+.provenance-pill { --pill-tint:#f1f5f9; --pill-ink:#475569; --pill-edge:#d8dfe8; margin:8px 0 10px; font-size:12.5px; line-height:1.5; }
+.provenance-pill[data-status=evaluated] { --pill-tint:#eef8f2; --pill-ink:#27664a; --pill-edge:#bfe0cd; }
+.provenance-pill[data-status=tried] { --pill-tint:#eef5ff; --pill-ink:#245a9c; --pill-edge:#c4d9f5; }
+.provenance-pill[data-status=sample] { --pill-tint:#f4f0ff; --pill-ink:#6748a3; --pill-edge:#d9cdf5; }
+.provenance-pill[data-status=mixed], .provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
+.provenance-pill[data-status=weak], .provenance-pill[data-status=under_review] { --pill-tint:#fff1f2; --pill-ink:#a32d3d; --pill-edge:#f3c4cb; }
+.provenance-pill > summary { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; max-width:100%; padding:4px 12px 4px 5px; border:1px solid var(--pill-edge); border-radius:999px; background:linear-gradient(180deg,#fff,var(--pill-tint)); color:var(--pill-ink); cursor:pointer; list-style:none; box-shadow:0 1px 2px #172b4d0a; transition:box-shadow .15s ease; }
+.provenance-pill > summary::-webkit-details-marker { display:none; }
+.provenance-pill > summary:hover { box-shadow:0 2px 6px #172b4d14; }
+.provenance-pill > summary:focus-visible { outline:2px solid var(--pill-ink); outline-offset:2px; }
+.provenance-pill-icon { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--pill-ink); color:#fff; flex-shrink:0; }
+.provenance-pill-headline { font-weight:600; }
+.provenance-pill-brief { padding-left:8px; border-left:1px solid var(--pill-edge); color:#52607a; overflow-wrap:anywhere; }
+.provenance-pill > ul { list-style:none; margin:8px 0 0; padding:10px 12px; border:1px solid var(--pill-edge); border-radius:10px; background:#fff; color:#3b4658; }
+.provenance-pill > ul li + li { margin-top:4px; }
+@media (prefers-reduced-motion:reduce) { .provenance-pill > summary { transition:none; } }
