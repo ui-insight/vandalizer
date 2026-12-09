@@ -835,7 +835,7 @@
       "issued_at": "2026-10-09",
       "paragraphs": [
         "The original check uses field-name matches and execution metadata, which can come from different owned artifacts. It does not verify extracted values against this assigned document. Its three-, five- and eight-field tiers are preserved; the eight-field counter does not prove the named enrichment fields or source accuracy.",
-        "This module has 6 lessons in its displayed list. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
+        "This module has 10 lessons in its displayed list. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
         "Use the actual assigned source and saved configuration. Proposed work, saved work, execution, source-supported results and course completion are separate states. Original passing requirements and earned credit are preserved."
       ],
       "assessment_changed": false,
@@ -855,7 +855,7 @@
       "issued_at": "2026-10-09",
       "paragraphs": [
         "The original reflection rubric checks that all four answers are present. It does not assess the quality of the process map or establish the new course’s outcomes.",
-        "This module has 7 lessons in its displayed list. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
+        "This module has 10 lessons in its displayed list. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
         "Use the actual assigned source and saved configuration. Proposed work, saved work, execution, source-supported results and course completion are separate states. Original passing requirements and earned credit are preserved."
       ],
       "assessment_changed": false,

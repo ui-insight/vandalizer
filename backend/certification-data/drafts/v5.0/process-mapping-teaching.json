@@ -188,6 +188,90 @@
       }
     },
     {
+      "id": "process_mapping.set-up-a-project",
+      "revision": 2,
+      "title": "Set up a project for ongoing work",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to create a project, add files and tools to it, and tell when its sources are ready for chat.",
+      "content": "The first lesson described what a project is. This one sets one up. Use a project when one grant, submission or audit will keep producing documents and questions over weeks or months.\n\n**Walkthrough: a project for one award**\n\n1. Ask chat: \"Start a project for the Alpine Ecology award.\" Chat shows what it will create and waits for your approval. The project gets its own folder, its own knowledge, a place for pinned tools and its own chat.\n2. Add files. In the project's **Files** tab choose **Add → From my files**, select the documents, review the destination and click **Move files here**. The files move; no copy is made, and project members can now open them. Creating a project does not move any files by itself.\n3. Wait for indexing. Each file added to a project is prepared for project chat in the background. Check the project title and the **Project sources** badge: \"Knowledge available\" means retrieval can be attempted, and \"Knowledge not ready\" means it cannot yet.\n4. Ask across the set: \"What do these documents say about cost share?\" Check the passages the answer cites, and notice which files it did not draw on.\n5. Pin the tools you use on this award: \"Pin the compliance extraction to this project.\" A pin is a shortcut. Nothing is moved or copied.\n6. Run a pinned tool on the project's files: \"Run the intake workflow on everything in this project.\" Read the approval card to see which files it will use.\n7. Keep its status honest as the work moves: draft, active, submitted, awarded, closeout, archived. \"Mark this project submitted\" changes it after you approve.\n\n**Sharing:** a project can be shared with your team or through an invite link. Members can open the files you move in, so check a document's sensitivity before you add it.\n\n**Project or knowledge base?** A knowledge base suits one fairly fixed reference collection. A project suits work where files keep arriving and you also want the tools, chat history and results in one place.\n\nA project organizes the work. It does not check any answer for you. A project name on the screen is not proof that a particular passage was read.\n\n**Practice:** Name one piece of ongoing work that deserves a project. List the first three files you would move in, one tool you would pin, and who should be a member.",
+      "knowledge_check": {
+        "question": "You move three files into a project and immediately ask a question across all of them. What should you check first?",
+        "options": [
+          {
+            "text": "That the Project sources badge shows the knowledge is available.",
+            "correct": true,
+            "explanation": "The lesson says files are prepared in the background and the badge shows whether retrieval can be attempted."
+          },
+          {
+            "text": "Nothing; files in a project are ready the moment they arrive.",
+            "correct": false,
+            "explanation": "The lesson says indexing happens in the background and may not be finished."
+          },
+          {
+            "text": "That a copy of each file still exists in its old folder.",
+            "correct": false,
+            "explanation": "The lesson says the files move and no copy is made."
+          }
+        ]
+      }
+    },
+    {
+      "id": "process_mapping.set-up-an-automation",
+      "revision": 2,
+      "title": "Turn a tested method into an automation",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to set up an automation for a saved workflow or extraction, review it before it runs, and watch its results.",
+      "content": "An automation runs a saved workflow or extraction for you when something happens. Set one up only after you have run the method by hand and checked its output against a source.\n\n**What can start a run**\n\n- **Folder watch:** a new file arrives in a folder you choose.\n- **Schedule:** a set time, such as every Monday at 9 am.\n- **Microsoft 365 intake:** a file arrives in a connected SharePoint or OneDrive location.\n- **API trigger:** another system sends a request.\n\n**Walkthrough: proposals arriving in an Intake folder**\n\n1. Confirm the method. You have a saved extraction or workflow, and one manual run on a sample proposal gave values that matched the source.\n2. Ask chat: \"Run that workflow on every PDF added to my Intake folder and save the results to my Intake Results folder.\" You can also name file types to include, filenames to skip, the format of the results, and who should be emailed and when.\n3. Read the approval card. It shows the folder watched, the workflow or extraction to run, the file filters, the results destination and any recipients. Correct anything that is wider than you intended.\n4. Approve. The automation is created **Paused**, so nothing runs yet.\n5. Open **Automations** in the left sidebar, find it, review the same settings once more and switch it on.\n6. Test it with one sample file. Drop the file into the watched folder, then check the run in the activity list on the right: its status, each step and the result. Compare the values with the source as you would for a manual run.\n7. Look at the run history from time to time. Switch the automation off when the process changes or the folder is no longer used.\n\nYou can build the same thing without chat: **Automations → + New**, choose the trigger, choose the workflow, then switch it on.\n\n**Things to decide before you switch it on**\n\n- Who can put files in the watched folder? Every file that arrives will be processed.\n- Where do results go, and who can see that place?\n- What happens when a file is unreadable or a run fails, and who will notice?\n- Does any step send something outside your office? Delivery needs its own authorization.\n\nAn automation repeats a method. It does not review the results. Decide who checks them and how often.\n\n**Practice:** For a process you have mapped, write the trigger, the saved method it starts, where results go, and the one check a person still performs on each result.",
+      "knowledge_check": {
+        "question": "You approve an automation that chat proposed. What state is it in, and what comes next?",
+        "options": [
+          {
+            "text": "It is running, so files already in the folder have been processed.",
+            "correct": false,
+            "explanation": "The lesson says a chat-created automation starts Paused and nothing runs yet."
+          },
+          {
+            "text": "It is Paused; review its settings in Automations, switch it on and test with one sample file.",
+            "correct": true,
+            "explanation": "The lesson says to review the settings, switch it on and check one test run against the source."
+          },
+          {
+            "text": "It is Paused and can be switched on only by an administrator.",
+            "correct": false,
+            "explanation": "The lesson has you switch it on yourself from Automations after reviewing it."
+          }
+        ]
+      }
+    },
+    {
+      "id": "process_mapping.share-a-result-as-a-page",
+      "revision": 2,
+      "title": "Share a result as a Page",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to save a result as a Page, revise it, and choose who can read it.",
+      "content": "A Page is a saved, formatted report you can open, print and share by link. Use one when a result needs to reach someone who will not open your chat or your workflow, such as a summary for a PI or a status report for your director.\n\n**Three ways to make one**\n\n- Ask chat: \"Create a page that summarizes this award's key dates and budget by year.\" Chat shows a preview and waits for your approval before it saves the Page.\n- In chat, choose **Export → Save transcript as page** to keep a reply or a whole conversation.\n- On a completed workflow run, choose **Save as page**. A workflow's output settings can also create a Page after every run.\n\n**Revise it.** Ask chat for changes, such as \"move the budget table above the timeline\". Each change is saved as a new version, and earlier versions stay available.\n\n**Find it again.** Open **Files → Pages**, or **Library → Open saved pages**. A project also lists the Pages created in it.\n\n**Choose who can read it**\n\nA new Page is private to you. As its owner you can:\n\n- share it with one of your teams, so members who are signed in can read it; or\n- publish a chosen version, which creates a public link that anyone holding it can open without signing in.\n\nPublishing is something you do yourself in the Page's **Share** dialog. Chat and workflows cannot publish for you. Later edits stay unpublished until you publish again, so readers keep seeing the version you chose. **Remove public link** turns the link off. Copies that someone has already downloaded or printed cannot be recalled.\n\n**Before you share**\n\n1. Check each figure and date on the Page against its source. A tidy layout does not make a value correct.\n2. Read the Page as its audience will. Sharing a Page does not give readers access to your source documents, but any text quoted on the Page goes wherever the Page goes.\n3. Decide whether a public link is appropriate at all. A team share is enough for most internal reports.\n\n**Limits:** a Page is a fixed document. It can have a linked table of contents and sections that expand, but not live filters, forms or scripts. Use **Print / Save as PDF** when someone needs a file.\n\n**Practice:** Choose one result from your mapped process that someone else needs to see. State who the reader is, whether you would use a team share or a public link, and two values you would check against the source before sharing.",
+      "knowledge_check": {
+        "question": "You publish version 2 of a Page, then edit it to make version 3. What do people with the public link see?",
+        "options": [
+          {
+            "text": "Version 3, as soon as it is saved.",
+            "correct": false,
+            "explanation": "The lesson says later edits stay unpublished until you publish again."
+          },
+          {
+            "text": "Nothing; editing a Page turns its public link off.",
+            "correct": false,
+            "explanation": "The link stays on until you choose Remove public link."
+          },
+          {
+            "text": "Version 2, until you publish again.",
+            "correct": true,
+            "explanation": "The lesson says readers keep seeing the version you chose to publish."
+          }
+        ]
+      }
+    },
+    {
       "id": "process_mapping.glossary-review",
       "revision": 3,
       "title": "Review a process map before building",

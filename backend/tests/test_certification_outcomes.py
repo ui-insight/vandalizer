@@ -29,7 +29,7 @@ def test_draft_covers_every_module_with_traceable_teaching_and_calibration(desig
 def test_authored_outcomes_have_real_draft_lesson_replacements(design):
     contract = OutcomeContract.model_validate(design)
     drafts = {draft['module_id']: draft for draft in (json.loads(path.read_text()) for path in (DATA / 'drafts/v5.0').glob('*-teaching.json'))}
-    assert sum(len(draft['replacements']) for draft in drafts.values()) == 74
+    assert sum(len(draft['replacements']) for draft in drafts.values()) == 81
     for module in contract.modules:
         replaced = {lesson['id'] for lesson in drafts[module.module_id]['replacements']}
         assert all(set(outcome.lesson_ids) <= replaced for outcome in module.outcomes)

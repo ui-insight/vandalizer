@@ -160,6 +160,118 @@
       }
     },
     {
+      "id": "foundations.ask-chat-for-what-you-need",
+      "revision": 2,
+      "title": "Ask chat for what you need",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to write a request that names the source, the result and the limits, then steer chat with follow-ups.",
+      "content": "You do not need to know tool names. Describe the result you want and chat chooses how to get there. A request works best when it has four parts.\n\n**Source:** which documents to use. Select files with their checkboxes, or in chat choose **Add → From my files**, pick the files and click **Attach**. Name the file in your request when two have similar titles.\n\n**Result:** what you want back and in what form. \"Summarize this award notice in five bullets\" and \"Put the PI, sponsor, total budget and end date in a table\" are easier to check than \"tell me about this\".\n\n**Limits:** what chat should leave alone. Say \"propose it first, do not create anything yet\" when you want to review a plan, or \"use only the attached file\" when other sources would confuse the answer.\n\n**Evidence:** ask for the supporting passage beside each important value, and ask chat to say \"not found\" when the source is silent.\n\n**Walkthrough: one request, start to finish**\n\n1. Attach the sample proposal and ask: \"Using only this file, list the PI, sponsor and total requested budget, with the sentence each one came from. Say not found where the file is silent.\"\n2. Read the reply against the document. If the budget is the first-year figure, say so in a follow-up: \"That is year one. I need the total for the whole project period.\" You do not need to start over.\n3. Ask for a different form when you need one: \"Put that in a table\" or \"Draft a two-sentence note to the PI about the missing end date.\"\n4. When chat is about to create, change or run something, it usually shows an approval card that describes the action. Read the card. Reply \"go ahead\" to approve, or ask for a change. An action without a card may start as soon as you ask, so request a proposal first when you want to review.\n5. Keep what is worth keeping: \"Save that summary to my Grants folder\" writes a real document to your files after you approve. Each reply also has **Copy** and **Export** controls.\n\nFor longer work, chat keeps a checklist above the conversation. You can keep typing while it works; your messages wait their turn.\n\n**Choosing what chat can use:** open **Settings** beside the sliders icon in the chat box to see switches for web search, knowledge bases, workflows, Pages and projects. A switch that is off removes that ability from your own chats, and chat says so instead of working around it.\n\n**When you are stuck,** ask chat itself: \"What can you do with this file?\" or \"How do I share a folder with my team?\"\n\n**Practice:** Rewrite \"look at this proposal\" as a request with a source, a result, a limit and an evidence instruction. Then write the follow-up you would send if one value came back wrong.",
+      "knowledge_check": {
+        "question": "Chat returns the first-year budget when you needed the project total. What does this lesson suggest?",
+        "options": [
+          {
+            "text": "Send a follow-up that says which figure you need.",
+            "correct": true,
+            "explanation": "The lesson says to correct the result in a follow-up; you do not need to start over."
+          },
+          {
+            "text": "Start a new conversation and attach the file again.",
+            "correct": false,
+            "explanation": "The lesson says a follow-up in the same conversation is enough."
+          },
+          {
+            "text": "Accept the figure, since it appears in the document.",
+            "correct": false,
+            "explanation": "A real number from the document can still answer the wrong question; the lesson has you read the reply against the source."
+          }
+        ]
+      }
+    },
+    {
+      "id": "foundations.files-and-folders",
+      "revision": 2,
+      "title": "Files and folders: get your documents in",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to upload documents, organize them in personal and team folders, and choose exactly which files a task uses.",
+      "content": "Everything else in Vandalizer starts from a file. Use course samples or documents you are authorized to use while you learn.\n\n**Upload**\n\n1. Click **Files** in the left sidebar.\n2. Click **Upload**, or drag files onto the file list.\n3. PDF, Word, Excel, HTML and image files are supported. Vandalizer reads the text, including scanned pages, and prepares the file for search. A large or scanned file takes longer. Wait until it has finished processing before you rely on answers about it.\n\n**Organize**\n\nA personal folder is visible only to you. A team folder is shared with your current team: create one with **Add → New Team Folder**. It carries a **Team** badge. Decide who should see a document before you choose where it goes.\n\n**Choose files for a task**\n\n- In **Files**, tick the checkboxes beside the documents you want, then switch to **Chat**. The selected files appear as the context for your question.\n- In chat, choose **Add → From my files**, search, select and click **Attach**. This reuses the stored file. Nothing is moved or uploaded again.\n- You can also ask: \"What documents do I have about NSF proposals?\" Chat searches your workspace and lists what it finds.\n\nA file being in your workspace does not mean it was used. Check which files are attached before you read an answer, and open the document when two titles look alike.\n\n**Keep new work as a file:** ask chat to \"save this to my Grants folder\". After you approve, the saved document behaves like any upload: it appears in **Files**, can be downloaded, and can be used by a later extraction or knowledge base.\n\n**Web addresses are different.** Paste a public link and chat can read that page. Pages behind a sign-in and linked PDF downloads are not fetched; upload those files instead.\n\n**Practice:** You have two files named \"Budget Justification\". Describe how you would confirm which one a chat answer used, and where you would store the final version so your team can find it.",
+      "knowledge_check": {
+        "question": "You choose Add → From my files in chat and attach an existing document. What happens to that document?",
+        "options": [
+          {
+            "text": "It is uploaded a second time as a new copy.",
+            "correct": false,
+            "explanation": "The lesson says nothing is uploaded again."
+          },
+          {
+            "text": "It is reused where it is stored; nothing is moved or uploaded again.",
+            "correct": true,
+            "explanation": "The lesson says attaching from your files reuses the stored file."
+          },
+          {
+            "text": "It moves into a team folder so others can see it.",
+            "correct": false,
+            "explanation": "Attaching a file to chat does not move it or change who can see it."
+          }
+        ]
+      }
+    },
+    {
+      "id": "foundations.build-a-knowledge-base",
+      "revision": 2,
+      "title": "Knowledge bases: cited answers from a reference set",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to build a knowledge base from documents or web pages, ask it questions and check the passages it cites.",
+      "content": "A knowledge base is a set of reference documents or web pages prepared so chat can find the relevant passages and cite them. It suits material you consult again and again, such as a policy manual, sponsor guidelines or an office handbook.\n\n**Build one**\n\n1. Click **Knowledge** in the left sidebar, then **+ New**. Give it a name that says what it covers and for which year.\n2. Choose **Add Documents** to pick from your files, or **Add URLs** to add public web pages.\n3. Wait for its status to change from *building* to *ready*. A few short documents take seconds; a large manual takes minutes.\n4. Click **Chat** on the knowledge base and ask a question. The answer shows the passages it used, with a link back to each source.\n\nYou can also ask chat: \"Create a knowledge base called OSP Policy 2026 from these handbook PDFs.\" Chat shows what it will create and waits for your approval.\n\n**Read the citations, not only the answer.** Chat retrieves a limited number of passages that look relevant. It has not read the whole collection for each question. Open the cited passage and confirm it says what the answer claims, for the right year and the right sponsor. If the answer is \"not found\", the passage may exist under different wording, so rephrase before you conclude that the policy is silent.\n\n**Keep it current.** A knowledge base answers from what it holds. When a policy is replaced, add the new version and remove the old one, or answers will keep citing the earlier text. Deleting a whole knowledge base is done from its card in **Knowledge**; chat cannot delete one.\n\n**Knowledge base or project?** Use a knowledge base for one fairly fixed reference collection. Use a project when documents for one grant or effort keep arriving; the next module shows how.\n\nThe **Explore** tab in **Knowledge** lists knowledge bases others have shared. Check what a shared one covers and when it was last updated before you rely on it.\n\n**Practice:** Choose a reference document your office consults weekly. Write the name you would give its knowledge base, one question you would ask, and what you would check in the cited passage before using the answer.",
+      "knowledge_check": {
+        "question": "A knowledge base answer cites a passage. What does this lesson ask you to do before using the answer?",
+        "options": [
+          {
+            "text": "Nothing more; a citation shows the answer is correct.",
+            "correct": false,
+            "explanation": "The lesson says to open the cited passage and confirm it supports the claim."
+          },
+          {
+            "text": "Rebuild the knowledge base so the answer is fresh.",
+            "correct": false,
+            "explanation": "Rebuilding does not check whether the passage supports the answer."
+          },
+          {
+            "text": "Open the cited passage and confirm it says what the answer claims.",
+            "correct": true,
+            "explanation": "The lesson says to read the citation, including the year and sponsor it applies to."
+          }
+        ]
+      }
+    },
+    {
+      "id": "foundations.start-from-a-shared-example",
+      "revision": 2,
+      "title": "Start from a shared example",
+      "variant": "walkthrough",
+      "objective": "After this lesson, you'll be able to find a shared tool in Explore, judge its evidence, and adapt your own copy instead of building from nothing.",
+      "content": "You built your first extraction from an empty template so you could see every part. Most of the time a faster route exists: someone has already shared something close to what you need.\n\n**Find a starting point**\n\n1. Open **Library** and choose the **Explore** tab. It lists shared workflows, extractions, Skills, formatters and knowledge bases.\n2. Browse the **Featured** items and the collections, or search for the document type you work with. Items that ship with Vandalizer as examples are labeled **Starter example**.\n3. Open an item and read what it expects as input and what it produces.\n\n**Judge the evidence**\n\nEach item shows its validation evidence: where the rating came from, the recorded score, how many test cases it was measured on and when it was last validated. \"Author-provided rating\" means nobody measured it here. \"Not evaluated\" means there is no measurement at all. A starter example is a pattern to learn from, not a tested tool for your documents.\n\n**Make it yours**\n\n1. Choose **Save to Library**. This saves a reference that follows the original, so you can run it but its owner controls its content.\n2. To change it, make your own copy with **Duplicate** or **Add to my library**. A copy is independent: your edits do not affect the original, and later improvements to the original do not reach your copy.\n3. Rename the copy for your purpose. Remove the fields you do not need, add the ones you do, and rewrite each field's description in your office's terms.\n4. Run the copy on one document you know well and compare every value with the source, as you did in the lab.\n\nThe original's rating describes the original. Once you change fields, check your copy's results yourself. Later modules show how to add test cases so your copy earns its own score.\n\nYou can ask chat for the same thing: \"Find a shared extraction for subaward agreements\" or \"Build a template like this one, but add the cost-share amount.\" Review the approval card and the saved fields as usual.\n\n**Practice:** Pick a document type from your work. Describe the shared item you would look for, two things you would check in its validation evidence, and one field you would expect to change in your copy.",
+      "knowledge_check": {
+        "question": "You want to change the fields of a shared extraction you found in Explore. What does this lesson tell you to do?",
+        "options": [
+          {
+            "text": "Edit the saved reference, since saving it made it yours.",
+            "correct": false,
+            "explanation": "The lesson says a saved reference follows the original and its owner controls its content."
+          },
+          {
+            "text": "Make your own copy, change that, then check its results against a source.",
+            "correct": true,
+            "explanation": "The lesson says a copy is independent and its results need your own check."
+          },
+          {
+            "text": "Use it unchanged, because its rating already covers your documents.",
+            "correct": false,
+            "explanation": "The lesson says the original's rating describes the original, not your documents or your changes."
+          }
+        ]
+      }
+    },
+    {
       "id": "foundations.glossary-review",
       "revision": 3,
       "title": "Review evidence and recover interrupted work",
