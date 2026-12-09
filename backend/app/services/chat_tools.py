@@ -51,7 +51,12 @@ from app.services.chat_evaluation_tools import (
     save_evaluation_progress,
     submit_catalog_evaluation,
 )
-from app.services.chat_outcome_tools import mark_copy_as_working, save_copy_to_library, update_skill
+from app.services.chat_outcome_tools import (
+    mark_copy_as_working,
+    save_copy_to_library,
+    update_extraction_fields,
+    update_skill,
+)
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
 from app.services.certification_versions.runtime import course_operation
@@ -417,6 +422,7 @@ _APPROVE_BUTTON_LABELS = {
     "revise_html_artifact": "Save new version",
     "select_skill": "Use Skill",
     "update_skill": "Update Skill",
+    "update_extraction_fields": "Update fields",
     "save_copy_to_library": "Save copy",
     "mark_copy_as_working": "Mark as working",
     "propose_obligations": "Add to inbox",
@@ -1146,6 +1152,12 @@ async def search_knowledge_base(
         for entry in enriched:
             entry["citation_note"] = guidance
 
+    # What is known about the knowledge base, for the pill. On the first
+    # passage, not as an entry of its own, for the reason the notes are.
+    known = (await _with_provenance({}, "knowledge_base", uuid, context)).get("provenance")
+    if known and enriched:
+        enriched[0]["knowledge_base_provenance"] = known
+
     return enriched
 
 
@@ -1699,6 +1711,11 @@ async def search_library(
 ) -> list[dict]:
     """Search Library items by name or tags, including Skills and extraction templates.
 
+    Covers the person's own items, their team's, and the sample library
+    (results with verified=true are samples). The query can be a name or a
+    few words describing the task: when no item contains the phrase, items
+    matching most of its words are returned, best match first.
+
     Search-set results with set_type='prompt' are Skills: use get_skill and
     select_skill for those, never run_extraction. set_type='formatter' is an
     output formatter. Only set_type='extraction' (or legacy unset) is an extraction.
@@ -1715,6 +1732,7 @@ async def search_library(
         query=query,
         team_id=context.deps.team_id,
         kind=kind,
+        by_words=True,
     )
     return results[:MAX_RESULTS]
 
@@ -2865,7 +2883,9 @@ async def _execute_extraction(
     else:
         response["quality"] = _unscored_quality()
 
-    return response
+    # What is known about the template itself, beside what it just produced:
+    # the same pill an approval card carries.
+    return await _with_provenance(response, "search_set", ss.uuid, context)
 
 
 async def check_compliance(
@@ -8055,6 +8075,7 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     save_copy_to_library,
     mark_copy_as_working,
     update_skill,
+    update_extraction_fields,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,

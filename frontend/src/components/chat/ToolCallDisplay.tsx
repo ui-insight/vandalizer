@@ -1459,6 +1459,13 @@ export function ToolStatusLine({
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
   const provenance = needsConfirmation ? readProvenance(obj?.provenance) : null
+  // An extraction or a knowledge-base search runs without an approval card,
+  // so what is known about the item is shown with its result.
+  const firstPassage = Array.isArray(result?.content) ? (result.content[0] as Record<string, unknown> | null) : null
+  const resultProvenance = needsConfirmation || isActive || isError || !result ? null
+    : name === 'run_extraction' ? readProvenance(obj?.provenance)
+    : name === 'search_knowledge_base' ? readProvenance(firstPassage?.knowledge_base_provenance)
+    : null
   const debriefOffer = name === 'offer_sample_debrief' && !isActive ? readDebriefOffer(obj?.debrief_offer) : null
   const selectedSkill = name === 'select_skill' ? completedSkillSelection(result?.content) : undefined
   // An editor showing a workflow chat just changed reloads its steps.
@@ -1661,6 +1668,7 @@ export function ToolStatusLine({
         {typeof obj?.error_detail === 'string' && <p>{obj.error_detail}</p>}
         {onConfirm ? <button type="button" className="chat-action-btn" onClick={() => onConfirm(`Help me recover the failed ${name.replaceAll('_', ' ')} step. Review the existing results and explain the next action. Do not repeat completed changes without my approval.`)}>Review recovery options</button> : <p>Ask the Assistant to review this failed step. Keep completed results when deciding what to retry.</p>}
       </div>}
+      {resultProvenance && <div style={{ margin: "var(--workspace-space-8) 0 var(--workspace-space-8) var(--workspace-space-20)" }}><ProvenancePill provenance={resultProvenance} /></div>}
       {artifact && <button type="button" className="chat-action-btn" style={{ margin: "var(--workspace-space-8) 0 var(--workspace-space-8) var(--workspace-space-20)" }} onClick={artifact.open}>{artifact.label}</button>}
       {name === 'create_automation' && !isActive && !isError && (!needsConfirmation || approvalHistory) && <AutomationSettings settings={obj?.automation_settings} />}
       {needsConfirmation && approvalHistory && <section className="agent-approval" aria-label="Earlier action decision">

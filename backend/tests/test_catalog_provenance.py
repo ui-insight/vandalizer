@@ -204,7 +204,7 @@ def test_after_a_report_chat_offers_a_copy_that_fits_what_they_said():
     assert "works_for_them=true" in after_report("useful", "workflow")
     fixes = after_report("needs_fixes", "skill")
     assert "works_for_them=false" in fixes and "update_skill" in fixes and "mark_copy_as_working" in fixes
-    assert "edited in the Library" in after_report("not_useful", "search_set")
+    assert "update_extraction_fields" in after_report("needs_fixes", "search_set")
     assert after_report(None, "workflow") == ""
     block = evaluation_block({"item_kind": "workflow", "item_name": "Award setup", "status": "submitted",
                               "report": {"verdict": "needs_fixes"}})
