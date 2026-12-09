@@ -117,6 +117,7 @@ it('never links anywhere but an https address, and marks an evaluation of an ear
   expect(screen.getAllByRole('region', { name: /^Evaluation made elsewhere/ })).toHaveLength(1)
   // Not the headline: only a current, confirmed evaluation is named on the pill itself.
   expect(screen.getByText('Not yet evaluated')).toBeInTheDocument()
+})
 
 const KNOWN = { status: 'evaluated', headline: 'Formally evaluated', test_cases: 12, lines: ['Tested on 12 examples, last on Dec 2, 2026.'] }
 
