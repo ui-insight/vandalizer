@@ -404,9 +404,6 @@ def _edited_since_marked(outcome: SampleOutcome, version: Optional[str]) -> bool
 
 
 async def _by_ref(kind: str, ref: str) -> Any:
-    from app.models.knowledge import KnowledgeBase
-    from app.models.search_set import SearchSet
-    from app.models.workflow import Workflow
 
     try:
         return await _lookup(kind, ref)
