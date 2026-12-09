@@ -206,6 +206,32 @@ async def set_credit(evaluation_uuid: str, body: CreditRequest, user: User = Dep
     return await svc.set_credit(evaluation_uuid, user, body.show_name)
 
 
+@router.get("/summary", response_model=None)
+async def item_summaries(user: User = Depends(get_current_user)) -> list[dict]:
+    """Per item: reports, verdicts, changes asked for and followed up, copies kept."""
+    return await svc.item_summaries(user)
+
+
+@router.get("/evaluations/{evaluation_uuid}/transcript", response_model=None)
+@limiter.limit("30/minute")
+async def evaluation_transcript(request: Request, evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """A debrief's conversation, read-only. Each open is recorded in the audit log."""
+    return await svc.transcript(evaluation_uuid, user)
+
+
+class ChangeFollowupRequest(BaseModel):
+    status: Literal["open", "done", "declined"]
+    note: str = Field(default="", max_length=500)
+
+
+@router.put("/evaluations/{evaluation_uuid}/changes/{index}", response_model=None)
+async def set_change_followup(
+    evaluation_uuid: str, index: int, body: ChangeFollowupRequest, user: User = Depends(get_current_user),
+) -> dict:
+    """What the catalog team did about one change a report asked for."""
+    return await svc.set_change_followup(evaluation_uuid, user, index, body.status, body.note)
+
+
 class ReplyRequest(BaseModel):
     text: str = Field(min_length=1, max_length=svc.REPLY_MAX)
 

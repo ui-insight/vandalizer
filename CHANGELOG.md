@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Upgrade audited frontend and Python dependencies, including the compatible MSAL/cryptography and FastAPI/Starlette stacks. Replace unmaintained PyPDF2 with pypdf and verify saved PDF form values. Chroma's development port now binds to localhost. Three Chroma advisories still have no published fix; see `docs/v5-release-readiness.md` for residual risk and release gates.
 
 ### Added
+- **The catalog team sees what became of each sample.** Shared items → Evaluations now shows, beyond each report:
+  - **The debrief conversation, read-only.** A report from a debrief has "Read the conversation". It shows what was said and which steps chat ran, not what a step returned (that can carry the person's document). It is offered only for conversations whose owner was told beforehand that the catalog team can read them, which today means debriefs, and every open is written to the audit log with who opened it.
+  - **What was done about each suggested change.** Each change a filed report asked for can be marked Done or Not doing, with a note; it shows who decided and when, and the change is recorded in the audit log.
+  - **By item.** A second view lists each item people reported on or kept a copy of: reports, verdicts, changes asked for and how many are still open, and copies kept with how many were marked as working. Items with unanswered changes come first. Copies show the team they belong to, never the person.
+  - **Examiners hear of a debrief.** When someone files a debrief, examiners (or admins, where there are none) get a notification in the app. Nobody is emailed.
+  - **One reminder.** An evaluation or debrief left unfinished for three days gets a single email linking back to the conversation.
 - **Chat helps you make a sample your own.** After you try a shared workflow, extraction, Skill or knowledge base, chat can keep a copy for you. Each step shows an approval card first, and the shared original is never changed.
   - **It works as it is.** Chat offers to save your own copy to your library or your team's, marked "Works for our office" (or "Works for me" in your own library) with your name and the date.
   - **It needs changes.** Chat makes a working copy and revises it with you: a workflow's steps, a Skill's instructions (new), or a knowledge base's sources. An extraction's fields are still edited in the Library. When you say the copy works, chat marks it.

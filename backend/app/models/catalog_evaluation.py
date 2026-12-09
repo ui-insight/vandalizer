@@ -51,6 +51,23 @@ class SuggestedChange(BaseModel):
     text: str = Field(max_length=2000)
 
 
+class ChangeFollowup(BaseModel):
+    """What the catalog team did about one suggested change in a filed report.
+
+    Kept beside the report, not in it: the report is the evaluator's, and
+    chat can rewrite its lists while the interview is open.
+    """
+    # Position in ``report.suggested_changes`` and its text when decided, so
+    # a follow-up is never read against a different change.
+    index: int = Field(ge=0, le=49)
+    change_text: str = Field(default="", max_length=2000)
+    status: Literal["done", "declined"]
+    note: str = Field(default="", max_length=500)
+    by_user_id: str = ""
+    by_name: str = Field(default="", max_length=200)
+    at: datetime.datetime = Field(default_factory=_now)
+
+
 class OpenQuestion(BaseModel):
     text: str = Field(max_length=1000)
     owner: str = Field(default="", max_length=200)
@@ -185,6 +202,10 @@ class CatalogEvaluation(Document):
     # the chat). The report is then about the breakage, so admins see this first.
     item_problem: str = Field(default="", max_length=500)
     replies: list[EvaluationReply] = Field(default_factory=list)
+    # The catalog team's follow-up on each change the report asked for.
+    followups: list[ChangeFollowup] = Field(default_factory=list)
+    # One reminder at most for an evaluation left unfinished.
+    reminded_at: Optional[datetime.datetime] = None
     # A debrief: what chat said the item produced in the person's own chat,
     # before this conversation. Chat's account, not a record of the run.
     prior_run_note: str = Field(default="", max_length=6000)
