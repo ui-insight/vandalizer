@@ -188,6 +188,9 @@ anything and the note never changes a quality score.
    `definition_hash` equals step 1's and whose `models_used` is exactly the
    intended model (`model` is only what the run was started with). If a
    hash differs, the workflow was edited mid-evaluation: stop and say so.
+   `409 extraction_model_pinned` means an extraction step runs on the
+   model the site's extraction settings pin, whatever the run names: run
+   without `force_model` and name both models in the record's `model`.
 3. **Score** — with whatever the user's office uses (answer keys, a judge
    model, a rubric). Keep the per-document results.
 4. **Publish** — the user decides where (a static site, a repository). The

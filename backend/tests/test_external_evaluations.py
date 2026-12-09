@@ -93,7 +93,10 @@ def test_what_a_step_reads_is_part_of_it_and_the_document_it_is_pinned_to_is_not
 
 def test_an_optimizer_result_applied_here_is_said_and_is_not_the_evaluated_version():
     shown = svc.view(_row(), current_fingerprint=FP, overridden=True)
-    assert not shown["current"]
+    assert not shown["current"] and shown["overridden"] and not shown["changed"]
+    edited = svc.view(_row(), current_fingerprint="vf1:" + "1" * 64, overridden=True)
+    assert edited["changed"] and not edited["overridden"]
+    assert not svc.view(_row(), current_fingerprint=FP)["changed"]
     assert (
         "An optimizer result is applied to this workflow here, which changes what its steps send. "
         "Their evaluation did not include it."
@@ -118,9 +121,21 @@ def test_an_older_formatter_template_key_is_the_same_workflow():
 
 def test_knowledge_base_bindings_are_left_out():
     grounded = _item(kb_grounding={"enabled": True, "knowledge_bases": [{"kb_uuid": "a", "queries": ["q"]}]})
-    rebound = _item(kb_grounding={"enabled": True, "knowledge_bases": [], "_embedded_knowledge_bases": [{"title": "t"}]})
+    rebound = _item(kb_grounding={"enabled": True, "knowledge_bases": [], "_embedded_knowledge_bases": [{"title": "t", "queries": ["q"]}]})
     assert fp.fingerprint(grounded) == fp.fingerprint(rebound)
     assert fp.fingerprint(grounded) != FP  # grounding switched on is a change
+
+
+def test_what_a_grounded_step_searches_for_is_covered_however_it_is_written():
+    def grounded(**block):
+        return fp.fingerprint(_item(kb_grounding={"enabled": True, **block}))
+
+    per_base = grounded(knowledge_bases=[{"kb_uuid": "a", "queries": ["cost principles"]}])
+    assert per_base == grounded(knowledge_bases=["a"], queries=["cost principles"])
+    assert per_base == grounded(knowledge_bases=[], _embedded_knowledge_bases=[{"title": "t", "queries": ["cost principles "]}])
+    assert per_base == grounded(kb_uuid="a", query="cost principles")
+    assert per_base != grounded(knowledge_bases=[{"kb_uuid": "a", "queries": ["allowable costs"]}])
+    assert per_base != grounded(knowledge_bases=[{"kb_uuid": "a", "queries": []}])
 
 
 def test_an_export_file_names_its_workflow_or_is_refused():
@@ -148,6 +163,11 @@ def test_a_link_must_be_a_plain_https_address(url):
 def test_a_record_is_short_plain_lines_about_one_fingerprint():
     record = _record(summary="  Good\non  most\tfields ", caveats=["  one  ", "", "two"])
     assert record.summary == "Good on most fields" and record.caveats == ["one", "two"]
+    # Text that is only spaces is no text: saved as "", such a row could never be loaded again.
+    for blank in (dict(issuer="  \n "), dict(links=[{"label": " \t", "url": "https://e.edu/"}])):
+        with pytest.raises(ValidationError):
+            _record(**blank)
+    assert EvaluationRecord.model_validate(_record(issuer="  AI4RA  ").model_dump(mode="json")).issuer == "AI4RA"
     for bad in (dict(fingerprint="abc"), dict(issuer=""), dict(summary="x" * 401), dict(caveats=["x" * 301]),
                 dict(caveats=["c"] * 7), dict(links=[{"label": "L", "url": "https://e.edu/"}] * 6)):
         with pytest.raises(ValidationError):
@@ -208,14 +228,18 @@ def test_a_files_record_is_the_files_claim_and_shows_links_only_on_a_listed_site
     assert claimed["lines"][-1] == (
         "Nobody here has confirmed that, and its links are not shown because they are not on a site your administrators listed."
     )
+    # On a listed site the links show. It is still the file's claim: a page
+    # on a listed site does not make what the file says the site's own word.
     listed = svc.view(_row("import"), current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))
-    assert listed["confirmed"] and len(listed["links"]) == 1
+    assert not listed["confirmed"] and len(listed["links"]) == 1
+    assert listed["lines"][0].startswith("Its file says") and listed["lines"][-1] == "Nobody here has confirmed that."
+    assert provenance.describe(kind="workflow", in_library=False, external=[listed])["status"] == "unreviewed"
     # A look-alike host, and a record with one link elsewhere, are not listed.
-    assert not svc.view(_row("import"), current_fingerprint=FP, hosts=("uidaho.edu.evil.example",))["confirmed"]
-    assert not svc.view(_row("import", links=[{"label": "R", "url": "https://notai4ra.uidaho.edu.example/x"}]),
-                        current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))["confirmed"]
+    assert svc.view(_row("import"), current_fingerprint=FP, hosts=("uidaho.edu.evil.example",))["links"] == []
+    assert svc.view(_row("import", links=[{"label": "R", "url": "https://notai4ra.uidaho.edu.example/x"}]),
+                    current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))["links"] == []
     mixed = _row("import", links=[{"label": "R", "url": "https://evidence.ai4ra.uidaho.edu/x"}, {"label": "S", "url": "https://other.example/x"}])
-    assert not svc.view(mixed, current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))["confirmed"]
+    assert svc.view(mixed, current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))["links"] == []
     # No links at all: nothing to check it against.
     assert svc.view(_row("import", links=[]), current_fingerprint=FP, hosts=("ai4ra.uidaho.edu",))["lines"][-1] == "Nobody here has confirmed that."
 
@@ -300,3 +324,15 @@ def test_a_run_on_a_model_they_did_not_evaluate_says_so_under_the_first_line():
     unnamed = svc.view(_row(model=""), current_fingerprint=FP)
     for views, model in (([shown], "Kimi K3"), ([shown], None), ([shown], ""), ([earlier], "Qwen3.8-27B"), ([unnamed], "Qwen3.8-27B")):
         assert svc.with_run_model(views, model) == views
+    # The run's model is only a default some steps do not use: "this run will use" would not be true.
+    assert svc.with_run_model([shown], "Qwen3.8-27B", every_step=False) == [shown]
+
+
+def test_a_runs_model_is_every_steps_model_only_when_no_step_has_its_own():
+    plain = _item()
+    assert svc._own_models(plain) == (False, False)
+    assert svc._own_models(_item(model="kimi-k3")) == (True, False)
+    extracting = _item()
+    extracting["steps"][0]["tasks"].append({"name": "Extraction", "data": {"search_set_uuid": "s"}})
+    assert svc._own_models(extracting) == (False, True)
+    assert svc._own_models(None) == (False, False)

@@ -31,10 +31,11 @@ class EvaluationLink(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     url: str = Field(min_length=1, max_length=500)
 
-    @field_validator("label")
+    # Before the length check: a label of spaces is no label.
+    @field_validator("label", mode="before")
     @classmethod
-    def _one_line(cls, value: str) -> str:
-        return _line(value)
+    def _one_line(cls, value: object) -> object:
+        return _line(value) if isinstance(value, str) else value
 
     @field_validator("url")
     @classmethod
@@ -88,10 +89,12 @@ class EvaluationRecord(BaseModel):
             raise ValueError("not a workflow fingerprint (vf1: followed by 64 hex characters)")
         return value
 
-    @field_validator("issuer", "summary", "model", "sample", "method", "version")
+    # Before the length checks: an issuer of spaces is no issuer, and a row
+    # saved with one could never be loaded again.
+    @field_validator("issuer", "summary", "model", "sample", "method", "version", mode="before")
     @classmethod
-    def _one_line(cls, value: str) -> str:
-        return _line(value)
+    def _one_line(cls, value: object) -> object:
+        return _line(value) if isinstance(value, str) else value
 
     @field_validator("caveats", "requirements")
     @classmethod

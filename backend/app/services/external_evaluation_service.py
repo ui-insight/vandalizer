@@ -93,35 +93,55 @@ async def workflow_fingerprint_of(workflow_id: str) -> Optional[str]:
     return workflow_fingerprint.fingerprint(item) if item is not None else None
 
 
-async def overrides_applied(workflow_id: str, item: Optional[dict[str, Any]] = None) -> bool:
+async def overrides_applied(workflow_id: str) -> bool:
     """Whether runs of this workflow here use something its export does not
     carry: an optimizer result applied to the workflow (a rewritten prompt,
-    another model) or to one of its extractions. The fingerprint is of the
-    authored steps, so an evaluation of the file is not an evaluation of
-    what such a run sends."""
+    another model). The fingerprint is of the authored steps, so an
+    evaluation of the file is not an evaluation of what such a run sends.
+
+    An optimizer result applied to an extraction template is not counted:
+    it changes that template's own runs, and a workflow's extraction step
+    does not use it."""
     from beanie import PydanticObjectId
 
-    from app.models.search_set import SearchSet
     from app.models.workflow import Workflow
 
     try:
         workflow = await Workflow.get(PydanticObjectId(workflow_id))
     except Exception:
         return False
-    if workflow is None:
-        return False
-    if workflow.config_override:
-        return True
-    item = item if item is not None else await _exported_item(workflow_id)
-    uuids = [
-        task["data"]["search_set_uuid"]
-        for step in (item or {}).get("steps", []) for task in step.get("tasks", [])
-        if task.get("name") == "Extraction" and isinstance(task.get("data"), dict) and task["data"].get("search_set_uuid")
-    ]
-    if not uuids:
-        return False
-    return await SearchSet.find_one({"uuid": {"$in": uuids}, "extraction_config_override": {"$nin": [None, {}]}}) is not None
+    return bool(workflow is not None and workflow.config_override)
 
+
+def _own_models(item: Optional[dict[str, Any]]) -> tuple[bool, bool]:
+    """(some step names its own model, the workflow has an extraction step)."""
+    tasks = [task for step in (item or {}).get("steps", []) for task in step.get("tasks", []) if isinstance(task, dict)]
+    named = any(isinstance(t.get("data"), dict) and isinstance(t["data"].get("model"), str) and t["data"]["model"].strip() for t in tasks)
+    return named, any(t.get("name") == "Extraction" for t in tasks)
+
+
+async def forced_model_gap(workflow_id: str, model: str) -> Optional[str]:
+    """Why a run forced onto ``model`` would not put every step on it, or
+    None. An extraction step runs on the model the extraction settings pin
+    (the system's, or its template's), whatever the run names, and the run
+    would still list ``model`` as used."""
+    from app.models.system_config import SystemConfig
+
+    item = await _exported_item(workflow_id)
+    pinned = set()
+    system = (await SystemConfig.get_config()).get_extraction_config().get("model")
+    for step in (item or {}).get("steps", []):
+        for task in step.get("tasks", []):
+            if task.get("name") != "Extraction":
+                continue
+            embedded = (task.get("data") or {}).get("_embedded_search_set") or {}
+            own = (embedded.get("extraction_config") or {}).get("model")
+            for name in (own, system):
+                if isinstance(name, str) and name.strip():
+                    pinned.add(name.strip())
+                    break
+    other = sorted(name for name in pinned if not same_model(name, model))
+    return ", ".join(other) or None
 
 async def store_imported(records: list[EvaluationRecord], workflow_id: str, user_id: str) -> int:
     """Keep a file's records for the workflow it was imported as."""
@@ -210,9 +230,12 @@ def view(
     # ``overridden``: an optimizer result is applied here that the file they
     # evaluated does not carry, so runs here send something else.
     current = same_steps and not overridden
-    # A file's record is its author's claim until its links are somewhere the
-    # admins recognise. One posted with an admin's key is the admins' own.
-    confirmed = row.source == "api" or (bool(record.links) and all(_listed(link.url, hosts) for link in record.links))
+    # One posted with an admin's key is the admins' own. A file's record
+    # stays its author's claim: links on a site the admins listed are shown,
+    # but a page on a listed site does not make the claim the site's.
+    confirmed = row.source == "api"
+    listed = bool(record.links) and all(_listed(link.url, hosts) for link in record.links)
+    show_links = confirmed or listed
 
     what = f"version {record.version} " if record.version else ""
     when = f" on {_date(record.evaluated_on)}" if record.evaluated_on else ""
@@ -239,17 +262,22 @@ def view(
         )
     if confirmed:
         lines.append("That is their result on their own documents. It was not measured here.")
-    else:
+    elif record.links and not listed:
         lines.append(
             "Nobody here has confirmed that, and its links are not shown because they are not on a site your administrators listed."
-            if record.links else "Nobody here has confirmed that."
         )
+    else:
+        lines.append("Nobody here has confirmed that.")
     return {
         "uuid": row.uuid,
         "issuer": record.issuer,
         "lines": lines,
-        "links": [{"label": link.label, "url": link.url} for link in record.links] if confirmed else [],
+        "links": [{"label": link.label, "url": link.url} for link in record.links] if show_links else [],
         "current": current,
+        # Why it is not current, when it is not: the steps were edited, or
+        # an optimizer result is applied here.
+        "changed": not same_steps,
+        "overridden": same_steps and overridden,
         "confirmed": confirmed,
         "model": record.model,
     }
@@ -268,13 +296,16 @@ def same_model(evaluated: str, running: str) -> bool:
     return bool(a) and a == b
 
 
-def with_run_model(views: list[dict[str, Any]], run_model: Optional[str]) -> list[dict[str, Any]]:
+def with_run_model(
+    views: list[dict[str, Any]], run_model: Optional[str], *, every_step: bool = True,
+) -> list[dict[str, Any]]:
     """The views for a card about to run the workflow on ``run_model``: an
     evaluation of this version made with a different model says so, right
     under its first line. The fingerprint does not cover the model, so this
     is the one place the two are put side by side. Both names are stated
-    as written; nothing is said when either is unknown or they match."""
-    if not run_model:
+    as written; nothing is said when either is unknown or they match, or
+    when ``run_model`` is not what every step will run on (``every_step``)."""
+    if not run_model or not every_step:
         return views
     out = []
     for shown in views:
@@ -286,10 +317,15 @@ def with_run_model(views: list[dict[str, Any]], run_model: Optional[str]) -> lis
     return out
 
 
-async def for_workflow(workflow_id: str) -> list[dict[str, Any]]:
+async def for_workflow(
+    workflow_id: str, *, run_model: Optional[str] = None, run_model_forced: bool = False,
+) -> list[dict[str, Any]]:
     """The evaluations to show for a workflow here, newest first. Costs one
     small query for a workflow nobody has attached anything to on an install
-    with no posted records."""
+    with no posted records.
+
+    ``run_model`` is the model a run card is about to start the workflow
+    with, and ``run_model_forced`` whether every step is put on it."""
     off, hosts = await _settings()
     if off:
         return []
@@ -301,8 +337,14 @@ async def for_workflow(workflow_id: str) -> list[dict[str, Any]]:
         {"source": "api", "fingerprint": current},
         {"item_ids": workflow_id},
     ]}).sort("-updated_at").to_list())
-    overridden = bool(rows) and await overrides_applied(workflow_id, item)
+    overridden = bool(rows) and await overrides_applied(workflow_id)
     views = [view(row, current_fingerprint=current, hosts=hosts, overridden=overridden) for row in rows]
+    if run_model:
+        # The run's model is a default: a step that names its own keeps it
+        # unless the run forces one, and an extraction step runs on what the
+        # extraction settings pin. Say "this run will use" only when it will.
+        named, extracts = _own_models(item)
+        views = with_run_model(views, run_model, every_step=not extracts and (run_model_forced or not named))
     # About this version first, the admins' own before a file's claim.
     views.sort(key=lambda v: (not v["current"], not v["confirmed"]))
     return views[:MAX_SHOWN]

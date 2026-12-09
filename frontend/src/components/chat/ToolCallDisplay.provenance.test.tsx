@@ -108,13 +108,16 @@ it('never links anywhere but an https address, and marks an evaluation of an ear
       { issuer: 'Someone', current: false, confirmed: true, lines: ['Someone evaluated outside this site.'], links: [
         { label: 'Script', url: 'javascript:alert(1)' }, { label: 'Plain', url: 'http://example.edu/x' }, { label: 'Sly', url: 'https://evil.example\\.example.edu/x' }, { label: 'Fine', url: 'https://example.edu/x' },
       ] },
+      { issuer: 'Tuned', current: false, overridden: true, confirmed: true, lines: ['An optimizer result is applied to this workflow here.'], links: [] },
       { issuer: 'No lines', lines: [], links: [] },
       'not an evaluation',
     ],
   })
   expect(screen.getByText('Evaluated elsewhere · earlier version')).toBeInTheDocument()
   expect(screen.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['https://example.edu/x'])
-  expect(screen.getAllByRole('region', { name: /^Evaluation made elsewhere/ })).toHaveLength(1)
+  expect(screen.getAllByRole('region', { name: /^Evaluation made elsewhere/ })).toHaveLength(2)
+  // Not edited: an optimizer result is applied here. Not headed "earlier version".
+  expect(screen.getByText('Evaluated elsewhere · without the optimizer result applied here')).toBeInTheDocument()
   // Not the headline: only a current, confirmed evaluation is named on the pill itself.
   expect(screen.getByText('Not yet evaluated')).toBeInTheDocument()
 })

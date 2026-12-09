@@ -100,13 +100,9 @@ async def test_a_posted_evaluation_shows_on_every_copy_until_it_is_edited(mongo_
         "AI4RA evaluated outside this site on Dec 4, 2026: 15 documents × 5 runs, with moonshotai/kimi-k3."
     )
 
-    # A run card that is about to use another model says so; the same model does not.
-    other = await provenance_for("workflow", str(workflow.id), run_model="Qwen3.8-27B")
-    assert other["evaluations"][0]["model_differs"]
-    assert other["evaluations"][0]["lines"][1] == (
-        "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate."
-    )
-    assert "model_differs" not in (await provenance_for("workflow", str(workflow.id), run_model="Kimi K3"))["evaluations"][0]
+    # This workflow has an extraction step, which runs on what the extraction
+    # settings pin: the card cannot say what "this run will use", so it does not.
+    assert "model_differs" not in (await provenance_for("workflow", str(workflow.id), run_model="Qwen3.8-27B", run_model_forced=True))["evaluations"][0]
 
     # Posting it again with a corrected caveat replaces it.
     same, created = await svc.post(_record(fingerprint, caveats=["Answer keys now RA-reviewed"]), user_id="admin")
@@ -136,6 +132,15 @@ async def test_a_posted_evaluation_shows_on_every_copy_until_it_is_edited(mongo_
     overridden = await provenance_for("workflow", str(workflow.id))
     assert overridden["status"] == "sample" and not overridden["evaluations"][0]["current"]
     assert any("optimizer result is applied" in line for line in overridden["evaluations"][0]["lines"])
+    assert overridden["evaluations"][0]["overridden"] and not overridden["evaluations"][0]["changed"]
+    # One applied to its extraction template is that template's own: workflow runs do not use it.
+    workflow.config_override = None
+    await workflow.save()
+    template = await SearchSet.find_one({"uuid": "ss-origin"})
+    template.extraction_config_override = {"model": "other"}
+    await template.save()
+    assert not await svc.overrides_applied(str(workflow.id))
+    assert (await provenance_for("workflow", str(workflow.id)))["status"] == "evaluated_elsewhere"
     workflow.config_override = None
     await workflow.save()
 
@@ -167,18 +172,19 @@ async def test_a_files_evaluation_is_a_claim_about_that_import_only(mongo_client
     # The original, with the same fingerprint, shows nothing: nobody attached that file to it.
     assert (await provenance_for("workflow", str(workflow.id)))["evaluations"] == []
 
-    # The admins list the site: the links show and the headline says so.
+    # The admins list the site: the links show. It is still the file's claim.
     config = await SystemConfig.get_config()
     config.evaluation_link_hosts = ["ai4ra.uidaho.edu"]
     await config.save()
     listed = await provenance_for("workflow", imported["id"])
-    assert listed["status"] == "evaluated_elsewhere" and listed["evaluations"][0]["links"][0]["url"].endswith("/x")
+    assert listed["status"] == "unreviewed" and listed["evaluations"][0]["links"][0]["url"].endswith("/x")
+    assert not listed["evaluations"][0]["confirmed"]
     assert (await provenance_for("workflow", str(workflow.id)))["evaluations"] == []
 
     # The same file imported by someone else is the same record, on both.
     second = await eis.import_workflow(exported, "sam")
     assert await ExternalEvaluation.count() == 1
-    assert (await provenance_for("workflow", second["id"]))["status"] == "evaluated_elsewhere"
+    assert len((await provenance_for("workflow", second["id"]))["evaluations"]) == 1
 
     # Switched off: nothing is shown anywhere.
     config.external_evaluations_off = True
@@ -288,3 +294,52 @@ async def test_each_evaluation_endpoint_needs_its_own_scope(mongo_client):
         assert (await api.post("/api/mgmt/v1/evaluations", json={"issuer": "x", "fingerprint": "vf1:" + "0" * 64})).status_code == 403
         assert (await api.delete("/api/mgmt/v1/evaluations/abc")).status_code == 403
     assert await ExternalEvaluation.count() == 0
+
+
+async def _prompt_only(own_model=None) -> Workflow:
+    task = WorkflowStepTask(name="Prompt", data={"prompt": "List the deadlines.", **({"model": own_model} if own_model else {})})
+    await task.insert()
+    step = WorkflowStep(name="Checklist", tasks=[task.id], is_output=True)
+    await step.insert()
+    workflow = Workflow(name="RFA checklist", user_id="ra", steps=[step.id])
+    await workflow.insert()
+    return workflow
+
+
+async def test_the_card_says_this_run_will_use_another_model_only_when_it_will(mongo_client):
+    note = "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate."
+
+    async def lines(workflow, **run):
+        pill = await provenance_for("workflow", str(workflow.id), **run)
+        return pill["evaluations"][0]["lines"]
+
+    plain = await _prompt_only()
+    await svc.post(_record(await svc.workflow_fingerprint_of(str(plain.id))), user_id="admin")
+    # No step names its own model: the run's model is every step's.
+    assert (await lines(plain, run_model="Qwen3.8-27B"))[1] == note
+    assert note not in await lines(plain, run_model="Kimi K3")
+    assert note not in await lines(plain)
+
+    # A step names its own: only a run that forces its model overrides it.
+    pinned = await _prompt_only(own_model="moonshotai/kimi-k3")
+    await svc.post(_record(await svc.workflow_fingerprint_of(str(pinned.id))), user_id="admin")
+    assert note not in await lines(pinned, run_model="Qwen3.8-27B")
+    assert (await lines(pinned, run_model="Qwen3.8-27B", run_model_forced=True))[1] == note
+
+
+async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_on_it(mongo_client):
+    await User(user_id="ra", email="ra@x.test", name="Rae RA").insert()
+    workflow = await _workflow()
+    assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") is None
+    config = await SystemConfig.get_config()
+    config.extraction_config = {"model": "pinned-model"}
+    await config.save()
+    assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pinned-model"
+    assert await svc.forced_model_gap(str(workflow.id), "Pinned Model") is None
+    assert await svc.forced_model_gap(str((await _prompt_only()).id), "kimi-k3") is None
+    async with await _api(["workflows:run"]) as api:
+        refused = await api.post(f"/api/mgmt/v1/workflows/{workflow.id}/run", json={"document_uuids": ["d"], "model": "kimi-k3", "force_model": True})
+        assert refused.status_code == 409 and refused.json()["detail"]["pinned_models"] == ["pinned-model"]
+        from app.models.activity import ActivityEvent
+
+        assert await ActivityEvent.count() == 0

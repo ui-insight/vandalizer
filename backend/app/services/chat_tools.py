@@ -485,6 +485,7 @@ def _confirm_fingerprint(tool_name: str, key: dict) -> str:
 
 async def _with_provenance(
     preview: dict, kind: str, ref: str, context: Any = None, *, run_model: Optional[str] = None,
+    run_model_forced: bool = False,
 ) -> dict:
     """``preview`` with the item's provenance pill, for a card that uses a
     workflow, Skill, extraction or knowledge base (``catalog_provenance``).
@@ -499,7 +500,8 @@ async def _with_provenance(
         return preview
     viewer = getattr(deps, "user", None)
     provenance = await (
-        provenance_for(kind, ref, viewer, run_model=run_model) if run_model else provenance_for(kind, ref, viewer)
+        provenance_for(kind, ref, viewer, run_model=run_model, run_model_forced=run_model_forced)
+        if run_model else provenance_for(kind, ref, viewer)
     )
     return {**preview, "provenance": provenance} if provenance else preview
 
@@ -3468,7 +3470,7 @@ async def run_workflow(
             "action": "run_workflow",
             "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
             "needs_confirmation": True,
-        }, "workflow", workflow_id, context, run_model=run_model),
+        }, "workflow", workflow_id, context, run_model=run_model, run_model_forced=model_source == "named"),
         confirmed=confirmed,
     )
     if gate is not None:

@@ -506,7 +506,7 @@ async def export_workflow(
     # an evaluation of those runs would not be an evaluation of this file.
     from app.services import external_evaluation_service
 
-    data["overrides_applied"] = await external_evaluation_service.overrides_applied(workflow_id, data["items"][0])
+    data["overrides_applied"] = await external_evaluation_service.overrides_applied(workflow_id)
     return data
 
 
@@ -1327,6 +1327,21 @@ async def run_workflow_endpoint(
     if body.force_model and body.batch_mode and len(body.document_uuids) > 1:
         raise HTTPException(status_code=400, detail="force_model is not available in batch mode; start one run per document")
 
+    if body.force_model and body.model:
+        from app.services import external_evaluation_service
+
+        pinned = await external_evaluation_service.forced_model_gap(workflow_id, body.model)
+        if pinned:
+            # The run would list the named model as used while the
+            # extraction ran on another: refuse rather than misreport.
+            raise HTTPException(status_code=409, detail={
+                "error": "extraction_model_pinned",
+                "message": (
+                    f"This workflow's extraction step runs on {pinned}, which the extraction settings pin, "
+                    "whatever model a run names. Run it without force_model and report that model for the extraction."
+                ),
+                "pinned_models": pinned.split(", "),
+            })
     num_steps = max(0, len(wf.steps) - 1) if wf.steps else 0
     activity = await activity_service.activity_start(
         type=ActivityType.WORKFLOW_RUN,

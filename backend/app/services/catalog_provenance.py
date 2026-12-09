@@ -426,7 +426,9 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
     return None
 
 
-async def _external(kind: str, obj: Any, run_model: Optional[str] = None) -> list[dict[str, Any]]:
+async def _external(
+    kind: str, obj: Any, run_model: Optional[str] = None, run_model_forced: bool = False,
+) -> list[dict[str, Any]]:
     """Evaluations made outside this site. Workflows only, so far.
     ``run_model`` is the model the card is about to run the workflow on."""
     if kind != "workflow":
@@ -434,8 +436,8 @@ async def _external(kind: str, obj: Any, run_model: Optional[str] = None) -> lis
     try:
         from app.services import external_evaluation_service
 
-        return external_evaluation_service.with_run_model(
-            await external_evaluation_service.for_workflow(str(obj.id)), run_model,
+        return await external_evaluation_service.for_workflow(
+            str(obj.id), run_model=run_model, run_model_forced=run_model_forced,
         )
     except Exception:
         logger.warning("Could not read outside evaluations of workflow %s", getattr(obj, "id", ""), exc_info=True)
@@ -526,7 +528,7 @@ async def _visible_source(copies: dict[str, Any], viewer: Any) -> Optional[dict[
 
 
 async def provenance_for(
-    kind: str, ref: str, viewer: Any = None, *, run_model: Optional[str] = None,
+    kind: str, ref: str, viewer: Any = None, *, run_model: Optional[str] = None, run_model_forced: bool = False,
 ) -> Optional[dict[str, Any]]:
     """The provenance pill for an item a chat tool is about to use, or None.
 
@@ -539,8 +541,9 @@ async def provenance_for(
     office" mark is that office's own word, shown only to it; without a
     viewer it is left off.
 
-    ``run_model`` is the model a run card is about to use, when it is known:
-    an outside evaluation made with another model then says so.
+    ``run_model`` is the model a run card is about to use, when it is known,
+    and ``run_model_forced`` whether every step is put on it: an outside
+    evaluation made with another model then says so.
     """
     if kind not in KINDS or not ref:
         return None
@@ -571,7 +574,7 @@ async def provenance_for(
             kept_by=copies["kept_by"],
             marked_elsewhere=copies["marked_elsewhere"],
             examiner_reviewed=await _examiner_reviewed(kind, obj),
-            external=await _external(kind, obj, run_model),
+            external=await _external(kind, obj, run_model, run_model_forced),
         )
     except Exception:
         logger.exception("Could not read provenance for %s %s", kind, ref)

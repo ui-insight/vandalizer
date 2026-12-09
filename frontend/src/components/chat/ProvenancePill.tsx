@@ -11,8 +11,12 @@ export interface OutsideEvaluation {
   lines: string[]
   /** Empty for a record nobody here stands behind: its links are not shown. */
   links: { label: string; url: string }[]
-  /** False when the item was changed after it was evaluated. */
+  /** False when the evaluation is not about what runs here now. */
   current?: boolean
+  /** Why not: the item was edited after it was evaluated… */
+  changed?: boolean
+  /** …or an optimizer result is applied here that they did not evaluate. */
+  overridden?: boolean
   confirmed?: boolean
 }
 
@@ -77,7 +81,7 @@ function readEvaluations(value: unknown): OutsideEvaluation[] {
       const { label, url } = (link ?? {}) as Record<string, unknown>
       return typeof label === 'string' && label && typeof url === 'string' && /^https:\/\/[^\s\\]+$/.test(url) ? [{ label, url }] : []
     })
-    return [{ uuid: typeof raw.uuid === 'string' ? raw.uuid : undefined, issuer: raw.issuer, lines, links, current: raw.current !== false, confirmed: raw.confirmed === true }]
+    return [{ uuid: typeof raw.uuid === 'string' ? raw.uuid : undefined, issuer: raw.issuer, lines, links, current: raw.current !== false, changed: raw.changed === true, overridden: raw.overridden === true, confirmed: raw.confirmed === true }]
   })
 }
 
@@ -108,7 +112,7 @@ export function ProvenancePill({ provenance }: { provenance: Provenance }) {
       )}
       {(provenance.evaluations ?? []).map((evaluation, index) => (
         <section key={evaluation.uuid ?? index} className="provenance-outside" aria-label={`Evaluation made elsewhere by ${evaluation.issuer}`}>
-          <h4>Evaluated elsewhere{evaluation.current === false ? ' · earlier version' : ''}</h4>
+          <h4>Evaluated elsewhere{evaluation.overridden ? ' · without the optimizer result applied here' : evaluation.current === false ? ' · earlier version' : ''}</h4>
           <ul>
             {evaluation.lines.map(line => <li key={line}>{line}</li>)}
           </ul>

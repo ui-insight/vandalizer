@@ -20,7 +20,7 @@ The card that asks to run a workflow in chat carries a provenance pill. When an 
 - It never changes a quality score, tier, alert or gate. A workflow this site measured and found weak still says so; the outside evaluation is listed beneath.
 - The pill's headline reads **Evaluated elsewhere** only when nothing at all is known here (a sample nobody has reported on, or an untested copy).
 - Chat mentions it when asked how a workflow was evaluated or whether to trust it, and gives the cautions and links. It does not bring it up otherwise.
-- **When the run will use a different model.** The fingerprint does not cover the model. On the card that asks to run the workflow from chat, an evaluation made with another model adds: "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate." Names are compared as people write them, ignoring case, punctuation and a provider prefix (`moonshotai/kimi-k3` is `Kimi K3`); a longer name such as `…-instruct` or `…-mini` counts as a different model. Nothing is added when the record names no model, or when the card does not know the run's model (a project's pinned workflow).
+- **When the run will use a different model.** The fingerprint does not cover the model. On the card that asks to run the workflow from chat, an evaluation made with another model adds: "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate." Names are compared as people write them, ignoring case, punctuation and a provider prefix (`moonshotai/kimi-k3` is `Kimi K3`); a longer name such as `…-instruct` or `…-mini` counts as a different model. The line is added only when the run's model is what every step will run on. Nothing is added when a step names its own model (unless the person named a model for the run, which overrides it), when the workflow has an extraction step (it runs on the model the extraction settings pin), when the record names no model, or when the card does not know the run's model (a project's pinned workflow).
 
 ## Which workflow an evaluation is about: the fingerprint
 
@@ -37,13 +37,15 @@ The fingerprint is the same for the file that was evaluated, the copy imported a
 |---|---|
 | Each step's name and whether it is an output | The workflow's name and description |
 | What each step reads: the previous step, the uploaded documents, earlier steps | Which knowledge bases, documents and form templates a step is pinned to (different objects on every install) |
-| Each task's settings: prompts, format templates | An optimizer result applied to the workflow or to one of its extractions (see below) |
+| Each task's settings: prompts, format templates, what a grounded step searches its knowledge bases for | An optimizer result applied to the workflow (see below) |
 | An extraction's fields, their descriptions and options, and its settings | The model (chosen at run time; say it in the record) |
 | | Where results are delivered |
 
 So an evaluation shows on every copy of the workflow it was made on, and stops applying when someone edits a copy. On the workflow it was posted for, an edit turns it into "changed since, so that evaluation is about an earlier version".
 
-**Optimizer results.** When an optimizer result is applied to a workflow (a rewritten prompt, another model), its runs send something the export file does not carry. The fingerprint is of the authored steps, so on such a workflow an evaluation is shown with "An optimizer result is applied to this workflow here… Their evaluation did not include it" and does not count as being about the current version. `GET /workflows/{id}/export` reports `overrides_applied`, and posting an evaluation with that `workflow_id` is refused (`409 overrides_applied`) until the result is reverted.
+A grounded step whose knowledge base is not found on import loses that base's search queries, so that copy has a different fingerprint: it is not grounded the way the evaluated workflow was.
+
+**Optimizer results.** When an optimizer result is applied to a workflow (a rewritten prompt, another model), its runs send something the export file does not carry. One applied to an extraction template is not counted: a workflow's extraction step does not use it. The fingerprint is of the authored steps, so on such a workflow an evaluation is shown with "An optimizer result is applied to this workflow here… Their evaluation did not include it" and does not count as being about the current version. `GET /workflows/{id}/export` reports `overrides_applied`, and posting an evaluation with that `workflow_id` is refused (`409 overrides_applied`) until the result is reverted.
 
 To get a fingerprint:
 
@@ -118,8 +120,8 @@ Add an `evaluations` list to the item in the export file. Each entry is a record
 Anyone can write anything in a file, so a file's record is treated as a claim:
 
 - It applies only to the workflow the file was imported as, not to other workflows with the same fingerprint.
-- It is worded "Its file says …" and never changes the pill's headline.
-- Its links are shown only when every one of them points at a site listed in the admin setting `evaluation_link_hosts` (subdomains included). Once they are, it reads as a confirmed evaluation.
+- It is worded "Its file says …", ends "Nobody here has confirmed that", and never changes the pill's headline.
+- Its links are shown only when every one of them points at a site listed in the admin setting `evaluation_link_hosts` (subdomains included). It stays worded as the file's claim: a page on a listed site does not make the claim that site's. To have it read as the site's own, post it with a key.
 
 An exported workflow carries the records about exactly its current version, so a file passed between universities keeps its evaluations.
 
@@ -142,7 +144,7 @@ The loop, each step one Management API call (scopes in brackets):
 
 1. **Export** the workflow and note its `fingerprint` and `definition_hash` [`workflows:export`].
 1a. If the export says `overrides_applied: true`, stop: runs on this install use an optimizer result the file does not carry.
-2. **Run** it on each document, as many times as the design needs [`workflows:run`]. Send `"model": "…", "force_model": true` so every step runs on that model; without `force_model`, a step that names its own model keeps it. Each run in `GET /workflows/runs?workflow_id=…` reports `models_used` (what ran; `model` is only what the run was started with) and the `definition_hash` it started from: check both against step 1 so every scored run used the definition you exported and the model you will name in the record.
+2. **Run** it on each document, as many times as the design needs [`workflows:run`]. Send `"model": "…", "force_model": true` so every step runs on that model; without `force_model`, a step that names its own model keeps it. An extraction step is the exception: it runs on the model the extraction settings pin, when they pin one, and a forced run of such a workflow is refused (`409 extraction_model_pinned`, naming the pinned model) rather than started and misreported. Run it unforced and name both models in the record. Each run in `GET /workflows/runs?workflow_id=…` reports `models_used` (what ran; `model` is only what the run was started with) and the `definition_hash` it started from: check both against step 1 so every scored run used the definition you exported and the model you will name in the record.
 3. **Score** the outputs however the office chooses. Vandalizer takes no part in this.
 4. **Publish** the results wherever the office publishes: a static site, a repository, a shared drive with an https link.
 5. **Post** the record with the fingerprint from step 1 and the `workflow_id` [`evaluations:write`].

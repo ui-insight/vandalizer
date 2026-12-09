@@ -12,6 +12,8 @@ What it covers: each step's name, whether it is an output, what it reads
 (the previous step, the uploaded documents), and each task's name and settings (prompts, format templates, an extraction's fields and
 settings).
 
+A grounded step's search queries are covered too.
+
 What it leaves out, and so cannot tell apart: which knowledge bases and
 documents a step reads (they are different objects on every install), the
 model (chosen at run time, and recorded on the evaluation instead), and
@@ -38,7 +40,9 @@ _INSTALL_KEYS = frozenset({
     "_embedded_search_set", "_embedded_knowledge_base", "_embedded_knowledge_bases",
     "_embedded_document_ref", "_kb_meta", "_import_note",
 })
-_GROUNDING_INSTALL_KEYS = frozenset({"kb_uuid", "knowledge_bases", "_embedded_knowledge_bases", "queries", "_kb_meta"})
+_GROUNDING_INSTALL_KEYS = frozenset({
+    "kb_uuid", "knowledge_bases", "_embedded_knowledge_bases", "queries", "query", "_kb_meta",
+})
 # What a step reads (the previous step, the uploaded documents, earlier
 # steps), kept on the step itself. The document a step is pinned to is not
 # in it: that is a different object on every install.
@@ -69,6 +73,26 @@ def _search_set(embedded: Any) -> dict[str, Any]:
     }
 
 
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()] if isinstance(value, (list, tuple)) else []
+
+
+def _grounding_queries(grounding: dict[str, Any]) -> list[str]:
+    """What a grounded step searches its knowledge bases for: authored text,
+    unlike the bases themselves. The same queries are written three ways (a
+    shared list, one list per base, one list per exported base), so they are
+    read from all of them and kept as one sorted set."""
+    found = set(_strings(grounding.get("queries"))) | set(_strings(grounding.get("query")))
+    for key in ("knowledge_bases", "_embedded_knowledge_bases"):
+        entries = grounding.get(key)
+        for entry in entries if isinstance(entries, (list, tuple)) else []:
+            if isinstance(entry, dict):
+                found |= set(_strings(entry.get("queries")))
+    return sorted(found)
+
+
 def _task(task: Any) -> dict[str, Any]:
     task = task if isinstance(task, dict) else {}
     name = task.get("name", "")
@@ -80,7 +104,11 @@ def _task(task: Any) -> dict[str, Any]:
         data["format_template"] = data.pop("prompt")
     grounding = data.get("kb_grounding")
     if isinstance(grounding, dict):
-        data["kb_grounding"] = {k: v for k, v in grounding.items() if k not in _GROUNDING_INSTALL_KEYS}
+        kept = {k: v for k, v in grounding.items() if k not in _GROUNDING_INSTALL_KEYS}
+        queries = _grounding_queries(grounding)
+        if queries:
+            kept["queries"] = queries
+        data["kb_grounding"] = kept
     if "_embedded_search_set" in raw:
         data["search_set"] = _search_set(raw["_embedded_search_set"])
     return {"name": name, "data": data}
