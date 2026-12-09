@@ -428,7 +428,7 @@ async def _based_on(kind: str, obj: Any, viewer: Any = None) -> Optional[dict[st
 async def _visible_source(copies: dict[str, Any], viewer: Any) -> Optional[dict[str, Any]]:
     """A chat-made copy's source, named only to someone who can open it (a
     sample is open to everyone). Otherwise it is a copy of an unnamed item."""
-    based_on = copies.get("based_on")
+    based_on: Optional[dict[str, Any]] = copies.get("based_on")
     if not based_on or based_on.get("in_sample_library") or not copies.get("source"):
         return based_on
     from app.services import sample_outcome_service
