@@ -390,3 +390,55 @@ async def test_chat_changes_the_fields_of_an_extraction_the_person_owns_after_th
     # Asking for what is already so saves nothing and asks for no approval.
     same = await tools.update_extraction_fields(_ctx(conversation, rae, 5), "ext-own", change=[{"field": "PI name", "optional": True}])
     assert same["status"] == "unchanged"
+
+
+async def test_a_field_edit_is_approved_as_exactly_what_its_card_showed(mongo_client):
+    from app.models.search_set import SearchSetItem
+
+    rae, *_ = await _setup()
+    conversation = await _chat(rae)
+    await SearchSet(title="Award fields", uuid="ext-2", space="x", status="active", set_type="extraction", user_id="ra",
+                    cross_field_rules=[{"id": "r1", "type": "sum_equals", "source_fields": ["Direct costs", "Indirect"],
+                                        "target_field": "Total"}]).insert()
+    for name in ("Direct costs", "Indirect", "Total", "Fax number", "PI"):
+        await SearchSetItem(searchphrase=name, title=name, searchset="ext-2", searchtype="extraction", user_id="ra").insert()
+
+    # Two different edits in one reply are two cards, not one.
+    first = await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-2", add=[{"name": "Sponsor"}])
+    second = await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-2", remove=["Fax number"])
+    assert first["needs_confirmation"] and second["needs_confirmation"]
+    assert second["field_changes"] == ['Remove "Fax number".'] and not second.get("already_waiting")
+    # A revision sent as "confirmed" is not what was approved: it gets its own card and nothing is saved.
+    revised = await tools.update_extraction_fields(
+        _ctx(conversation, rae, 2), "ext-2", change=[{"field": "PI", "name": "Lead"}], confirmed=True)
+    assert revised.get("needs_confirmation") is True
+    assert sorted(i.searchphrase for i in await SearchSetItem.find({"searchset": "ext-2"}).to_list()) == [
+        "Direct costs", "Fax number", "Indirect", "PI", "Total"]
+
+    # A field a check uses is not removed; renamed, its check follows.
+    assert "checks" in (await tools.update_extraction_fields(_ctx(conversation, rae, 3), "ext-2", remove=["Total"]))["error"]
+    _, renamed = await _approve(tools.update_extraction_fields, conversation, rae, "ext-2",
+                                change=[{"field": "Total", "name": "Total award"}])
+    assert renamed["status"] == "updated"
+    assert (await SearchSet.find_one({"uuid": "ext-2"})).cross_field_rules[0]["target_field"] == "Total award"
+
+    # Wrongly typed values are refused, not saved as nonsense.
+    bad = await tools.update_extraction_fields(_ctx(conversation, rae, 6), "ext-2", change=[{"field": "PI", "allowed_values": "NIH, NSF"}])
+    assert "must be a list" in bad["error"]
+    assert "true or false" in (await tools.update_extraction_fields(
+        _ctx(conversation, rae, 6), "ext-2", change=[{"field": "PI", "optional": "false"}]))["error"]
+
+
+async def test_a_large_extraction_can_still_be_trimmed_and_an_oddly_spaced_field_found(mongo_client):
+    from app.models.search_set import SearchSetItem
+
+    rae, *_ = await _setup()
+    conversation = await _chat(rae)
+    await SearchSet(title="Big", uuid="ext-big", space="x", status="active", set_type="extraction", user_id="ra").insert()
+    for n in range(104):
+        await SearchSetItem(searchphrase=f"Field {n}", title=f"Field {n}", searchset="ext-big", searchtype="extraction").insert()
+    await SearchSetItem(searchphrase="Award  number\n(as printed)", searchset="ext-big", searchtype="extraction").insert()
+    card = await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-big", remove=["Field 1", "award number (as printed)"])
+    assert card.get("needs_confirmation") is True
+    assert "at most" in (await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-big", add=[{"name": "One more"}]))["error"]
+

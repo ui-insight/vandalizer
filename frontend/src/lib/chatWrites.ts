@@ -15,7 +15,8 @@ export function announceWorkspaceWrite(...targets: ChatWriteTarget[]) {
 /** React Query roots each target owns. Panels on local state listen for EVENT instead. */
 const QUERY_ROOTS: Record<ChatWriteTarget, string[]> = {
   knowledgeBases: ['knowledgeBases'],
-  library: ['workflows', 'searchSets'],
+  // searchSetItems: the fields of an extraction open in the editor.
+  library: ['workflows', 'searchSets', 'searchSetItems'],
   automations: [],
   projects: ['projects', 'project'],
   documents: ['documents'],
@@ -45,6 +46,8 @@ export function chatWriteTargets(result: ToolResultInfo): ChatWriteTarget[] {
     case 'unpin_from_project':
     case 'set_project_status': return value.ok === true ? ['projects'] : []
     case 'create_extraction_from_document': return has('extraction_set_uuid') ? ['library'] : []
+    // Fields changed: an open editor and the lists must not keep the old ones.
+    case 'update_extraction_fields': return value.status === 'updated' && has('extraction_set_uuid') ? ['library'] : []
     case 'create_workflow': return has('workflow_id') ? ['library'] : []
     case 'create_automation': return has('id') ? ['automations'] : []
     case 'save_to_folder': return has('document_uuid') ? ['documents'] : []
