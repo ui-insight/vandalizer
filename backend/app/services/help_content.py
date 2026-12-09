@@ -356,7 +356,7 @@ HELP_TOPICS: list[dict] = [
             "**To upload:**\n"
             "1. Click **Files** in the left sidebar\n"
             "2. Click **Upload** (or drag-and-drop onto the file list)\n"
-            "3. Supported: **PDF, DOCX, XLSX, HTML, images** — auto-OCR'd, "
+            "3. Supported: **PDF, Word, Excel, CSV, text and Markdown** — auto-OCR'd, "
             "text-extracted, and vector-indexed in seconds\n\n"
             "**Folders:**\n"
             "- **Personal folder** — only you see it\n"
@@ -489,7 +489,7 @@ HELP_TOPICS: list[dict] = [
             "modules", "lessons", "training", "tutorial", "learn vandalizer",
         ],
         "body": (
-            "Start with **Vandalizer Essentials** to learn AI literacy, extraction and process mapping. "
+            "Start with **Vandalizer Essentials** to learn AI literacy, extraction and process mapping, plus everyday use of chat, files, knowledge bases, shared examples, projects, automations and Pages. "
             "Choose **Vandalizer Architect** for workflow design, validation, batch processing and governance. "
             "Each program awards its own certificate. "
             "The V5 courses, **Vandalizer Core** (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
