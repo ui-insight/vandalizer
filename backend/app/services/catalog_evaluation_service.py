@@ -1031,7 +1031,7 @@ async def set_change_followup(
     kept = [f for f in _live_followups(evaluation) if f.index != index]
     if status != "open":
         kept.append(ChangeFollowup(
-            index=index, change_text=changes[index].text, status=status, note=(note or "").strip()[:500],
+            index=index, change_text=changes[index].text, status="done" if status == "done" else "declined", note=(note or "").strip()[:500],
             by_user_id=user.user_id, by_name=user.name or user.email or "The catalog team",
         ))
     kept.sort(key=lambda f: f.index)
@@ -1161,9 +1161,9 @@ async def item_summaries(user: User) -> list[dict[str, Any]]:
     }
     for outcome in outcomes:
         key = (str(outcome.sample_kind), str(outcome.sample_ref))
-        row = rows.get(key)
-        if row is None:
-            row = rows[key] = blank(key[0], key[1], outcome.source_name if outcome.source_ref == outcome.sample_ref else "")
+        if key not in rows:
+            rows[key] = blank(key[0], key[1], outcome.source_name if outcome.source_ref == outcome.sample_ref else "")
+        row = rows[key]
         row["copies_kept"] += 1
         row["copies_working"] += 1 if outcome.works else 0
         if len(row["copies"]) < 25:
