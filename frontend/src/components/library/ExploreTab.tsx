@@ -702,7 +702,7 @@ export function ExploreTab() {
                 <div className="flex items-center gap-3 mb-2">
                   <div>
                     <h2 className="text-xl font-bold text-gray-900">Sample library</h2>
-                    <p className="text-sm text-gray-500">Starting points, not finished tools. Try one in chat, then keep your own copy and change it until it fits your office.</p>
+                    <p className="text-sm text-gray-500">Starting points, not finished tools. Try one in chat. Saving one here keeps a link to the original; make a copy to change it until it fits your office.</p>
                   </div>
                 </div>
               </div>

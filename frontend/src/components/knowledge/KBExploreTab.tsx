@@ -424,7 +424,7 @@ export function KBExploreTab({ onAdopted }: KBExploreTabProps) {
                       Sample knowledge bases
                     </h2>
                     <p style={{ fontSize: 'var(--workspace-font-control)', color: C.textDim, margin: "var(--workspace-space-2) 0 0" }}>
-                      Starting points shared with everyone. Review a knowledge base's sources and measured quality, then try it in chat and keep your own copy.
+                      Starting points shared with everyone. Review a knowledge base's sources and measured quality before adding one.
                     </p>
                     <p style={{ fontSize: 'var(--workspace-font-meta)', color: C.textFaint, margin: "var(--workspace-space-4) 0 0" }}>
                       Built one that works for you? Share it from Mine — it doesn't need to be finished.
