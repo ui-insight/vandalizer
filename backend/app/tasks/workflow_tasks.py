@@ -1406,6 +1406,9 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             "last_progress_at": _dt.datetime.now(_dt.timezone.utc),
         }},
     )
+    from app.services.workflow_service import record_run_definition
+
+    record_run_definition(db, workflow_result_id, workflow_doc)
 
     # The builder refuses definitions it cannot honor (unknown task type, a
     # Code Execution task for a non-admin) instead of skipping the step; the
@@ -2102,6 +2105,9 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             _clear_pause_marker(db, _resume_act["_id"])
         return {"status": "error", "result_id": workflow_result_id}
     steps_data, _ = build_steps_data(db, workflow_doc, workflow_id, trigger_data)
+    from app.services.workflow_service import record_run_definition
+
+    record_run_definition(db, workflow_result_id, workflow_doc)
 
     user_id = workflow_doc.get("user_id")
 

@@ -7,7 +7,7 @@ import datetime
 import logging
 import re
 import uuid as uuid_mod
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from beanie import PydanticObjectId
 from bson import ObjectId
@@ -1545,24 +1545,54 @@ def compute_workflow_definition_hash(wf_data: dict | None) -> str:
 EARLIER_DEFINITION = "earlier-definition"
 
 
+MIXED_DEFINITION = "mixed"
+
+
+def record_run_definition(db: Any, workflow_result_id: object, workflow_doc: dict) -> None:
+    """Record, on a run, the authored definition the worker is about to
+    execute. Called wherever a run's steps are built (start, each resume, a
+    scheduled or folder-watch run), from the worker's own read of the
+    workflow: a run queued before an edit records the edit it ran with. A
+    run that was resumed on a different definition is marked mixed. Never raises.
+    """
+    try:
+        from bson import ObjectId
+
+        steps = []
+        for step_id in workflow_doc.get("steps", []):
+            step = db.workflow_step.find_one({"_id": step_id})
+            if not step:
+                continue
+            tasks = []
+            for task_id in step.get("tasks", []):
+                task = db.workflow_step_task.find_one({"_id": task_id})
+                if task:
+                    tasks.append({"name": task.get("name"), "data": _sanitize_for_json(task.get("data") or {})})
+            steps.append({"name": step.get("name"), "is_output": bool(step.get("is_output", False)), "tasks": tasks})
+        current = compute_workflow_definition_hash({
+            "steps": steps, "output_config": _sanitize_for_json(workflow_doc.get("output_config") or {}),
+        })
+        run_id = ObjectId(str(workflow_result_id))
+        db.workflow_result.update_one(
+            {"_id": run_id, "authored_definition_hash": None}, {"$set": {"authored_definition_hash": current}},
+        )
+        db.workflow_result.update_one(
+            {"_id": run_id, "authored_definition_hash": {"$nin": [None, current]}},
+            {"$set": {"authored_definition_hash": MIXED_DEFINITION}},
+        )
+    except Exception:
+        logger.warning("Could not record the definition run %s executes", workflow_result_id, exc_info=True)
+
+
 async def _graded_definition_hash(workflow_id: str, wf_data: dict | None, graded: list) -> str:
     """The definition the graded executions ran with. Validation scores past
-    executions, so when the workflow was changed after the oldest of them the
-    score is about an earlier definition, not the one in place now."""
-    try:
-        from app.models.workflow import WorkflowVersion
-
-        starts = [wr.start_time for wr in graded if getattr(wr, "start_time", None)]
-        if starts:
-            aware = [t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc) for t in starts]
-            if await WorkflowVersion.find(
-                {"workflow_id": str(workflow_id), "created_at": {"$gt": min(aware)}}
-            ).count():
-                return EARLIER_DEFINITION
-    except Exception:
-        logger.warning("Could not tell which definition workflow %s's graded runs used", workflow_id)
+    executions, each of which recorded the definition it started from: the
+    score is about that one, which may not be the one in place now. Unknown
+    ("") when an execution predates that record."""
+    hashes = {getattr(wr, "authored_definition_hash", None) for wr in graded}
+    if not graded or None in hashes or "" in hashes:
         return ""
-    return compute_workflow_definition_hash(wf_data)
+    return str(hashes.pop()) if len(hashes) == 1 else EARLIER_DEFINITION
 
 
 def _plan_staleness(
