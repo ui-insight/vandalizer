@@ -29,7 +29,11 @@ export default function Verification() {
   // with that row in view rather than making the reviewer find it.
   const [activeTab, setActiveTab] = useState<Tab>(TABS.some(t => t.key === search.tab && !t.adminOnly) ? search.tab as Tab : 'queue')
 
-  if (!user?.is_examiner) {
+  // An admin who is not an examiner manages evaluations too (and is who a
+  // filed debrief notifies where there are no examiners), so they get that
+  // section; the review sections stay with examiners.
+  const adminOnlyView = !user?.is_examiner && !!user?.is_admin
+  if (!user?.is_examiner && !adminOnlyView) {
     return (
       <PageLayout>
         <div className="mx-auto max-w-5xl">
@@ -42,17 +46,20 @@ export default function Verification() {
   }
 
   const isAdmin = !!user.is_admin
-  const visibleTabs = isAdmin ? TABS : TABS.filter(t => !t.adminOnly)
+  const visibleTabs = adminOnlyView
+    ? TABS.filter(t => t.key === 'queue' || t.key === 'evaluations' || t.key === 'examiners')
+    : isAdmin ? TABS : TABS.filter(t => !t.adminOnly)
+  const shownTab = visibleTabs.some(t => t.key === activeTab) ? activeTab : 'queue'
 
   return (
     <PageLayout>
-      <SectionPage title="Shared items" icon={ShieldCheck} label="Shared item sections" sections={visibleTabs} active={activeTab} onSelect={setActiveTab}>
-          {activeTab === 'queue' && <VerificationQueue focusRequestUuid={search.request} />}
-          {activeTab === 'catalog' && <VerifiedCatalog />}
-          {activeTab === 'evaluations' && <CatalogEvaluationsTab focusEvaluation={search.evaluation} />}
-          {activeTab === 'coverage' && <CatalogCoverageTab />}
-          {activeTab === 'collections' && <CollectionsManager />}
-          {activeTab === 'examiners' && isAdmin && <ExaminerManager />}
+      <SectionPage title="Shared items" icon={ShieldCheck} label="Shared item sections" sections={visibleTabs} active={shownTab} onSelect={setActiveTab}>
+          {shownTab === 'queue' && <VerificationQueue focusRequestUuid={search.request} />}
+          {shownTab === 'catalog' && <VerifiedCatalog />}
+          {shownTab === 'evaluations' && <CatalogEvaluationsTab focusEvaluation={search.evaluation} />}
+          {shownTab === 'coverage' && <CatalogCoverageTab />}
+          {shownTab === 'collections' && <CollectionsManager />}
+          {shownTab === 'examiners' && isAdmin && <ExaminerManager />}
       </SectionPage>
     </PageLayout>
   )

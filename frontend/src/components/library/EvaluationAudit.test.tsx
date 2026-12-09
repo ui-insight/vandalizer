@@ -71,7 +71,8 @@ it('records what was done about a suggested change, with who and when', async ()
   api.followup.mockResolvedValue(evaluation({
     followups: [{ index: 0, change_text: 'Read the PI from page 2', status: 'done', note: 'Now reads page 2.', by_name: 'Ex Aminer', at: '2026-12-08T00:00:00Z' }],
   }))
-  render(<EvaluationReportView evaluation={evaluation()} onChanged={onChanged} />)
+  const report = evaluation()
+  const { unmount } = render(<EvaluationReportView evaluation={report} onChanged={onChanged} />)
   const list = within(screen.getByRole('list', { name: 'Suggested changes and what was done about them' }))
   expect(list.getAllByRole('listitem')).toHaveLength(2)
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()  // nothing to save until something changes
@@ -82,6 +83,10 @@ it('records what was done about a suggested change, with who and when', async ()
   expect(await list.findByText(/Ex Aminer,/)).toBeInTheDocument()
   // The list is not reloaded: that would close the report and drop edits on its other changes.
   expect(onChanged).not.toHaveBeenCalled()
+  // Closed and reopened, the report still shows what was saved.
+  unmount()
+  render(<EvaluationReportView evaluation={report} />)
+  expect(await screen.findByText(/Ex Aminer,/)).toBeInTheDocument()
 })
 
 it('shows a saved follow-up and keeps the plain list for a report not yet filed', () => {

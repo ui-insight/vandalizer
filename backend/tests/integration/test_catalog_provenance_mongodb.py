@@ -175,8 +175,91 @@ async def test_a_workflow_is_outdated_by_the_definition_its_run_scored_not_by_it
     assert (await provenance_for("workflow", str(wf.id)))["status"] == "outdated"
     # An edit to a shared workflow clears the run's date and keeps its score:
     # still a tested item that changed, not one nobody has tested.
+    # Renaming a shared workflow clears the run's date and keeps its score.
+    # Its steps are still the ones the run scored, so it is not outdated.
     await run.set({"definition_hash": current})
     meta = await VerifiedItemMetadata.find_one({"item_id": str(wf.id)})
     await meta.set({"last_validated_at": None})
+    assert (await provenance_for("workflow", str(wf.id)))["status"] == "evaluated"
+    # A run from before runs recorded their definition: the cleared date is
+    # all there is to go on, and it reads as a tested item that changed.
+    await run.set({"definition_hash": None})
     pill = await provenance_for("workflow", str(wf.id))
     assert pill["status"] == "outdated" and pill["lines"][0] == "Tested against its checks."
+    # Showing the pill wrote nothing to the workflow.
+    assert (await Workflow.get(wf.id)).validation_plan_definition_hash is None
+    # The score was for executions made before the workflow was last changed.
+    await run.set({"definition_hash": workflow_service.EARLIER_DEFINITION})
+    await meta.set({"last_validated_at": NOW})
+    assert (await provenance_for("workflow", str(wf.id)))["status"] == "outdated"
+
+
+async def test_validation_records_that_the_graded_executions_predate_the_last_change(mongo_client):
+    from app.models.workflow import WorkflowResult, WorkflowVersion
+    from app.services import workflow_service
+
+    wf = Workflow(name="Award setup", user_id="system")
+    await wf.insert()
+    data = await workflow_service.get_workflow(str(wf.id))
+    ran = WorkflowResult(workflow=wf.id, status="completed", start_time=NOW)
+    await ran.insert()
+    same = await workflow_service._graded_definition_hash(str(wf.id), data, [ran])
+    assert same == workflow_service.compute_workflow_definition_hash(data)
+    await WorkflowVersion(workflow_id=str(wf.id), number=2, note="Changed a prompt", source="editor",
+                          created_at=NOW + datetime.timedelta(hours=1)).insert()
+    assert await workflow_service._graded_definition_hash(str(wf.id), data, [ran]) == workflow_service.EARLIER_DEFINITION
+
+
+async def test_a_knowledge_base_is_outdated_when_its_sources_changed_and_an_optimizer_apply_is_not_a_test(mongo_client):
+    from app.models.knowledge import KnowledgeBase, KnowledgeBaseSource
+    from app.models.validation_run import ValidationRun
+    from app.services.item_versions import content_version
+
+    kb = KnowledgeBase(uuid="kb-1", title="NIH policy", user_id="system", verified=True)
+    await kb.insert()
+    await KnowledgeBaseSource(uuid="s1", knowledge_base_uuid="kb-1", source_type="url", url="https://a.test", status="ready").insert()
+    await VerifiedItemMetadata(item_kind="knowledge_base", item_id="kb-1", quality_score=88.0, quality_tier="good",
+                               last_validated_at=NOW, validation_run_count=1).insert()
+    tested = await content_version("knowledge_base", kb)
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-1", run_type="kb_validation", score=88.0, user_id="system",
+                        definition_hash=tested, created_at=NOW).insert()
+    assert (await provenance_for("knowledge_base", "kb-1"))["status"] == "evaluated"
+    # A page still being fetched, or one the crawler will drop, is not a change.
+    await KnowledgeBaseSource(uuid="s2", knowledge_base_uuid="kb-1", source_type="url", url="https://nav.test", status="skipped").insert()
+    assert await content_version("knowledge_base", kb) == tested
+    await KnowledgeBaseSource(uuid="s3", knowledge_base_uuid="kb-1", source_type="url", url="https://b.test", status="ready").insert()
+    assert (await provenance_for("knowledge_base", "kb-1"))["status"] == "outdated"
+
+    # An extraction: applying an optimizer result is recorded as a run, but
+    # the run that measured it is the one before.
+    ss = SearchSet(title="Award fields", uuid="ss-opt", space="x", status="active", set_type="extraction", user_id="system", verified=True)
+    await ss.insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=92.0, quality_tier="excellent",
+                               last_validated_at=NOW, validation_run_count=1).insert()
+    await ValidationRun(item_kind="search_set", item_id="ss-opt", run_type="extraction", score=92.0, user_id="system",
+                        config_hash="what-was-tested", created_at=NOW).insert()
+    await ValidationRun(item_kind="search_set", item_id="ss-opt", run_type="extraction", score=92.0, user_id="system",
+                        source="optimizer_apply", created_at=NOW + datetime.timedelta(days=1)).insert()
+    assert (await provenance_for("search_set", "ss-opt"))["status"] == "outdated"
+
+
+async def test_a_copy_of_a_sample_limited_to_other_organizations_does_not_name_it(mongo_client):
+    from app.models.user import User
+
+    sample = SearchSet(title="NIH internal audit prep", uuid="ss-limited", space="x", status="active", set_type="extraction",
+                       user_id="system", verified=True)
+    copy_ = SearchSet(title="Audit prep (Copy)", uuid="ss-copy", space="x", status="active", set_type="extraction", user_id="u1")
+    await sample.insert()
+    await copy_.insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(sample.id), organization_ids=["org-a"]).insert()
+    await LibraryItem(item_id=copy_.id, kind=LibraryItemKind.SEARCH_SET, added_by_user_id="u1", cloned_from_id=sample.id).insert()
+    from app.models.organization import Organization
+
+    for org in ("org-a", "org-b"):
+        await Organization(uuid=org, name=org, org_type="university").insert()
+    outsider = User(user_id="u2", email="u2@x.test", name="Out Sider", organization_id="org-b")
+    await outsider.insert()
+    pill = await provenance_for("search_set", "ss-copy", outsider)
+    assert "NIH internal audit prep" not in str(pill)
+    await VerifiedItemMetadata.find_one({"item_id": str(sample.id)}).set({"organization_ids": []})
+    assert "NIH internal audit prep" in str(await provenance_for("search_set", "ss-copy", outsider))

@@ -28,6 +28,9 @@ function ChangeRow({ evaluation, index }: { evaluation: CatalogEvaluation; index
       // The row shows what was saved. The list is not reloaded: that would
       // close this report and drop edits on its other changes.
       setSaved(mine); setNote(mine?.note ?? '')
+      // The list's own copy of this report is brought up to date too, so the
+      // row still shows what was saved when the report is closed and reopened.
+      evaluation.followups = next.followups ?? []
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That wasn’t saved. Try again.')
     } finally { setBusy(false) }

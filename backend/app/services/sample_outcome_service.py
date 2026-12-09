@@ -28,6 +28,7 @@ from app.models.sample_outcome import SampleOutcome
 from app.models.team import Team
 from app.models.user import User
 from app.services import access_control, audit_service
+from app.services.item_versions import comparable
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ async def plan_mark(user: User, kind: str, ref: str) -> dict[str, Any]:
         "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
         "version": version,
         # Marked, and not edited since.
-        "already": bool(outcome and outcome.works and (outcome.marked_version or version) == version),
+        "already": bool(outcome and outcome.works and not _edited_since_marked(outcome, version)),
     }
 
 
@@ -395,34 +396,39 @@ def _summary(outcome: SampleOutcome, team_name: str) -> dict[str, Any]:
     }
 
 
+def _edited_since_marked(outcome: SampleOutcome, version: Optional[str]) -> bool:
+    """Whether the copy changed after it was said to work. Only when both
+    versions are content versions: a value recorded another way, or one
+    that could not be read, says nothing either way."""
+    return comparable(outcome.marked_version) and comparable(version) and outcome.marked_version != version
+
+
 async def _by_ref(kind: str, ref: str) -> Any:
+
+    try:
+        return await _lookup(kind, ref)
+    except Exception:
+        return None
+
+
+async def _lookup(kind: str, ref: str) -> Any:
+    """The item, or None when there is none. A failed read raises: "could not
+    look" must never be taken for "it is gone"."""
     from app.models.knowledge import KnowledgeBase
     from app.models.search_set import SearchSet
     from app.models.workflow import Workflow
 
-    try:
-        if kind == "workflow":
-            return await Workflow.get(PydanticObjectId(ref))
-        if kind == "knowledge_base":
-            return await KnowledgeBase.find_one(KnowledgeBase.uuid == ref)
-        return await SearchSet.find_one(SearchSet.uuid == ref)
-    except Exception:
-        return None
+    if kind == "workflow":
+        return await Workflow.get(PydanticObjectId(ref)) if PydanticObjectId.is_valid(ref) else None
+    if kind == "knowledge_base":
+        return await KnowledgeBase.find_one(KnowledgeBase.uuid == ref)
+    return await SearchSet.find_one(SearchSet.uuid == ref)
 
 
 async def _still_kept(rows: list[SampleOutcome]) -> list[SampleOutcome]:
     """The rows whose copy still exists. A deleted copy's row is removed, so
     a sample's count goes down when an office drops its copy."""
-    kept = []
-    for row in rows:
-        if await _by_ref(row.item_kind, row.item_ref) is None:
-            try:
-                await row.delete()
-            except Exception:
-                logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
-            continue
-        kept.append(row)
-    return kept
+    return [row for row, _ in await kept_copies(rows)]
 
 
 async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bool]]:
@@ -430,14 +436,20 @@ async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bo
     to work, and not edited since. A deleted copy's row is removed."""
     out = []
     for row in rows:
-        obj = await _by_ref(row.item_kind, row.item_ref)
+        try:
+            obj = await _lookup(row.item_kind, row.item_ref)
+        except Exception:
+            # Could not look: the record stays, counted as kept, its mark unconfirmed.
+            logger.warning("Could not check whether copy %s still exists", row.uuid)
+            out.append((row, False))
+            continue
         if obj is None:
             try:
                 await row.delete()
             except Exception:
                 logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
             continue
-        works = row.works and (not row.marked_version or await version_of(row.item_kind, obj) == row.marked_version)
+        works = row.works and not _edited_since_marked(row, await version_of(row.item_kind, obj))
         out.append((row, bool(works)))
     return out
 
@@ -468,9 +480,9 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -
         in_team = outcome.scope == "team" and bool(viewer_team) and viewer_team == outcome.team_id
         if outcome.works and (in_team or (outcome.scope == "personal" and viewer_id == outcome.user_id)):
             changed = False
-            if outcome.marked_version:
+            if comparable(outcome.marked_version):
                 obj = obj if obj is not None else await _by_ref(kind, ref)
-                changed = obj is not None and await version_of(kind, obj) != outcome.marked_version
+                changed = obj is not None and _edited_since_marked(outcome, await version_of(kind, obj))
             mark = {"scope": outcome.scope, "by": outcome.marked_by_name, "at": outcome.marked_at, "own": own,
                     "changed": changed}
     kept = await _still_kept(

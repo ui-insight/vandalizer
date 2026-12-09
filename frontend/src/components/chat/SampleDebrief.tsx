@@ -54,10 +54,13 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
   // Chat's summary of this conversation goes to the catalog team only if the
   // person, having read it, leaves it in.
   const [withSummary, setWithSummary] = useState(true)
-  const summary = offer.resume ? '' : offer.what_it_produced
+  // Shown on a "continue" card too: if that debrief's conversation has since
+  // been deleted, a new one starts, and it should not start empty. A debrief
+  // that really is resumed ignores them.
+  const summary = offer.what_it_produced
   // Their files go along only if they leave them in: the debrief's chat can
   // read them, and the catalog team can read that chat.
-  const documents = offer.resume ? [] : offer.documents
+  const documents = offer.documents
   const [withDocuments, setWithDocuments] = useState(true)
 
   const start = async () => {
