@@ -326,6 +326,40 @@ async def test_the_card_says_this_run_will_use_another_model_only_when_it_will(m
     assert note not in await lines(pinned, run_model="Qwen3.8-27B")
     assert (await lines(pinned, run_model="Qwen3.8-27B", run_model_forced=True))[1] == note
 
+    # Once they have also evaluated it on the run's model, that record comes first and nothing is added.
+    for n in range(3):
+        await svc.post(_record(await svc.workflow_fingerprint_of(str(plain.id)), issuer=f"Office {n}"), user_id="admin")
+    await svc.post(_record(await svc.workflow_fingerprint_of(str(plain.id)), model="Qwen3.8-27B", evaluated_on="2026-11-01"), user_id="admin")
+    pill = await provenance_for("workflow", str(plain.id), run_model="Qwen3.8-27B")
+    assert pill["evaluations"][0]["model"] == "Qwen3.8-27B" and len(pill["evaluations"]) == 3
+    assert not any("model_differs" in shown for shown in pill["evaluations"])
+
+
+async def test_a_step_linked_to_a_saved_prompt_is_fingerprinted_by_the_text_it_runs(mongo_client):
+    await SearchSet(title="Checklist prompt", uuid="saved-p", status="active", set_type="prompt", user_id="ra").insert()
+    saved = SearchSetItem(searchphrase="List the deadlines.", searchset="saved-p", searchtype="prompt", title="Checklist prompt", user_id="ra")
+    await saved.insert()
+    task = WorkflowStepTask(name="Prompt", data={"prompt": "An older inline copy.", "saved_prompt_uuid": "saved-p"})
+    await task.insert()
+    step = WorkflowStep(name="Checklist", tasks=[task.id], is_output=True)
+    await step.insert()
+    linked = Workflow(name="Linked", user_id="ra", steps=[step.id])
+    await linked.insert()
+
+    exported = await eis.export_workflow(str(linked.id), "")
+    # The file carries what the workflow runs, and is the same workflow as one with that text typed in.
+    assert exported["items"][0]["steps"][0]["tasks"][0]["data"]["prompt"] == "List the deadlines."
+    before = exported["items"][0]["fingerprint"]
+    assert before == await svc.workflow_fingerprint_of(str((await _prompt_only()).id))
+    # Where the saved item does not exist, the copy runs the text the file carried.
+    await SearchSet.find_one({"uuid": "saved-p"}).delete()
+    assert await svc.workflow_fingerprint_of((await eis.import_workflow(exported, "tam"))["id"]) == before
+    # Editing the saved item changes what runs, and the fingerprint.
+    await SearchSet(title="Checklist prompt", uuid="saved-p", status="active", set_type="prompt", user_id="ra").insert()
+    saved.searchphrase = "List every deadline and its time zone."
+    await saved.save()
+    assert await svc.workflow_fingerprint_of(str(linked.id)) != before
+
 
 async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_on_it(mongo_client):
     await User(user_id="ra", email="ra@x.test", name="Rae RA").insert()
@@ -336,6 +370,16 @@ async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_o
     await config.save()
     assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pinned-model"
     assert await svc.forced_model_gap(str(workflow.id), "Pinned Model") is None
+    # A model pinned for one pass counts; the template's own setting does not (workflow runs do not read it).
+    config.extraction_config = {"model": "", "mode": "two_pass", "two_pass": {"pass_2": {"model": "pass-two"}}}
+    await config.save()
+    assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pass-two"
+    template = await SearchSet.find_one({"uuid": "ss-origin"})
+    template.extraction_config = {**template.extraction_config, "model": "kimi-k3"}
+    await template.save()
+    assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pass-two"
+    config.extraction_config = {"model": "pinned-model"}
+    await config.save()
     assert await svc.forced_model_gap(str((await _prompt_only()).id), "kimi-k3") is None
     async with await _api(["workflows:run"]) as api:
         refused = await api.post(f"/api/mgmt/v1/workflows/{workflow.id}/run", json={"document_uuids": ["d"], "model": "kimi-k3", "force_model": True})

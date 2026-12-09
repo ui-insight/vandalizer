@@ -136,6 +136,28 @@ def test_what_a_grounded_step_searches_for_is_covered_however_it_is_written():
     assert per_base == grounded(kb_uuid="a", query="cost principles")
     assert per_base != grounded(knowledge_bases=[{"kb_uuid": "a", "queries": ["allowable costs"]}])
     assert per_base != grounded(knowledge_bases=[{"kb_uuid": "a", "queries": []}])
+    # A shared list no base falls back on is not searched with, and an import drops it.
+    assert per_base == grounded(knowledge_bases=[{"kb_uuid": "a", "queries": ["cost principles"]}], queries=["unused"])
+    # One base has its own, one falls back on the shared list: both are searched with.
+    both = grounded(knowledge_bases=[{"kb_uuid": "a", "queries": ["cost principles"]}, {"kb_uuid": "b"}], queries=["audit"])
+    assert both == grounded(knowledge_bases=[{"kb_uuid": "x", "queries": ["cost principles"]}, {"kb_uuid": "y", "queries": ["audit"]}])
+    assert grounded(queries=["no base named"]) == grounded()
+
+
+def test_a_link_to_a_saved_prompt_is_not_in_it_the_text_is():
+    assert fp.fingerprint(_item(saved_prompt_uuid="p-1")) == FP
+    linked = _item()
+    linked["steps"][1]["tasks"][0]["data"]["saved_formatter_uuid"] = "f-1"
+    assert fp.fingerprint(linked) == FP
+
+
+def test_the_models_the_extraction_settings_pin():
+    pins = svc._pinned_extraction_models
+    assert pins({"model": "", "mode": "two_pass", "two_pass": {"pass_1": {"model": ""}, "pass_2": {"model": "gpt-4o"}}}) == ["gpt-4o"]
+    assert pins({"model": "m", "two_pass": {"pass_1": {"model": "a"}}}) == ["m", "a"]
+    # One pass: the per-pass models are not used.
+    assert pins({"model": "", "mode": "one_pass", "two_pass": {"pass_2": {"model": "gpt-4o"}}}) == []
+    assert pins({}) == []
 
 
 def test_an_export_file_names_its_workflow_or_is_refused():
@@ -324,6 +346,9 @@ def test_a_run_on_a_model_they_did_not_evaluate_says_so_under_the_first_line():
     unnamed = svc.view(_row(model=""), current_fingerprint=FP)
     for views, model in (([shown], "Kimi K3"), ([shown], None), ([shown], ""), ([earlier], "Qwen3.8-27B"), ([unnamed], "Qwen3.8-27B")):
         assert svc.with_run_model(views, model) == views
+    # The same office also evaluated it on the run's model: "did not evaluate" would not be true.
+    on_qwen = svc.view(_row(model="Qwen3.8-27B"), current_fingerprint=FP)
+    assert svc.with_run_model([shown, on_qwen], "qwen3.8-27b") == [shown, on_qwen]
     # The run's model is only a default some steps do not use: "this run will use" would not be true.
     assert svc.with_run_model([shown], "Qwen3.8-27B", every_step=False) == [shown]
 

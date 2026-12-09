@@ -274,6 +274,24 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     """
     data = dict(task_data)
 
+    # --- Prompt / Formatter steps linked to a saved Library item: write the
+    # item's current text into the step. A run takes its text from the item
+    # (workflow_tasks._resolve_saved_prompt_formatter), and the inline copy
+    # can be older, so without this the file would carry text the workflow
+    # does not run, and its fingerprint would not change when the item does.
+    link_field, body_field = (
+        ("saved_prompt_uuid", "prompt") if task_name == "Prompt"
+        else ("saved_formatter_uuid", "format_template") if task_name in ("Formatter", "Format")
+        else (None, None)
+    )
+    if link_field and body_field and data.get(link_field):
+        linked = await SearchSet.find_one(SearchSet.uuid == data[link_field])
+        if linked:
+            first = await SearchSetItem.find_one(SearchSetItem.searchset == data[link_field])
+            body = (first.searchphrase if first else None) or (linked.extraction_config or {}).get("content")
+            if body:
+                data[body_field] = body
+
     # --- Extraction tasks: embed the search set definition ---
     if task_name == "Extraction" and data.get("search_set_uuid"):
         ss_uuid = data["search_set_uuid"]

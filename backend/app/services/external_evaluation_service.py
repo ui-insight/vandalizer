@@ -120,27 +120,30 @@ def _own_models(item: Optional[dict[str, Any]]) -> tuple[bool, bool]:
     return named, any(t.get("name") == "Extraction" for t in tasks)
 
 
+def _pinned_extraction_models(config: dict[str, Any]) -> list[str]:
+    """The models the system extraction settings pin: the one for every
+    extraction, and one per pass when extraction runs in two passes. These
+    win over the model a run names (``ExtractionEngine``)."""
+    pinned = [config.get("model")]
+    if config.get("mode", "two_pass") == "two_pass":
+        two_pass = config.get("two_pass") or {}
+        pinned += [(two_pass.get(name) or {}).get("model") for name in ("pass_1", "pass_2")]
+    return [name.strip() for name in pinned if isinstance(name, str) and name.strip()]
+
+
 async def forced_model_gap(workflow_id: str, model: str) -> Optional[str]:
     """Why a run forced onto ``model`` would not put every step on it, or
-    None. An extraction step runs on the model the extraction settings pin
-    (the system's, or its template's), whatever the run names, and the run
-    would still list ``model`` as used."""
+    None. An extraction step runs on the model the system extraction
+    settings pin, whatever the run names, and the run would still list
+    ``model`` as used. A template's own settings are not read here: a
+    workflow's extraction step does not use them."""
     from app.models.system_config import SystemConfig
 
     item = await _exported_item(workflow_id)
-    pinned = set()
-    system = (await SystemConfig.get_config()).get_extraction_config().get("model")
-    for step in (item or {}).get("steps", []):
-        for task in step.get("tasks", []):
-            if task.get("name") != "Extraction":
-                continue
-            embedded = (task.get("data") or {}).get("_embedded_search_set") or {}
-            own = (embedded.get("extraction_config") or {}).get("model")
-            for name in (own, system):
-                if isinstance(name, str) and name.strip():
-                    pinned.add(name.strip())
-                    break
-    other = sorted(name for name in pinned if not same_model(name, model))
+    if not _own_models(item)[1]:
+        return None
+    pinned = _pinned_extraction_models((await SystemConfig.get_config()).get_extraction_config())
+    other = sorted({name for name in pinned if not same_model(name, model)})
     return ", ".join(other) or None
 
 async def store_imported(records: list[EvaluationRecord], workflow_id: str, user_id: str) -> int:
@@ -307,6 +310,9 @@ def with_run_model(
     when ``run_model`` is not what every step will run on (``every_step``)."""
     if not run_model or not every_step:
         return views
+    # They did evaluate it on this model, in another record: nothing to say.
+    if any(shown.get("current") and same_model(shown.get("model") or "", run_model) for shown in views):
+        return views
     out = []
     for shown in views:
         evaluated = shown.get("model") or ""
@@ -345,8 +351,11 @@ async def for_workflow(
         # extraction settings pin. Say "this run will use" only when it will.
         named, extracts = _own_models(item)
         views = with_run_model(views, run_model, every_step=not extracts and (run_model_forced or not named))
-    # About this version first, the admins' own before a file's claim.
-    views.sort(key=lambda v: (not v["current"], not v["confirmed"]))
+    # About this version first, then one made with the model about to run,
+    # then the admins' own before a file's claim.
+    views.sort(key=lambda v: (
+        not v["current"], not (run_model and same_model(v.get("model") or "", run_model)), not v["confirmed"],
+    ))
     return views[:MAX_SHOWN]
 
 

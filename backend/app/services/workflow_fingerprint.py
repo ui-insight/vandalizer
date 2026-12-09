@@ -39,6 +39,9 @@ _INSTALL_KEYS = frozenset({
     "search_set_uuid", "kb_uuid", "knowledge_bases", "selected_document_uuid", "template_document_uuid",
     "_embedded_search_set", "_embedded_knowledge_base", "_embedded_knowledge_bases",
     "_embedded_document_ref", "_kb_meta", "_import_note",
+    # A link to a saved Library prompt or formatter. The export writes the
+    # linked item's current text into the step, which is what is hashed.
+    "saved_prompt_uuid", "saved_formatter_uuid",
 })
 _GROUNDING_INSTALL_KEYS = frozenset({
     "kb_uuid", "knowledge_bases", "_embedded_knowledge_bases", "queries", "query", "_kb_meta",
@@ -81,15 +84,23 @@ def _strings(value: Any) -> list[str]:
 
 def _grounding_queries(grounding: dict[str, Any]) -> list[str]:
     """What a grounded step searches its knowledge bases for: authored text,
-    unlike the bases themselves. The same queries are written three ways (a
-    shared list, one list per base, one list per exported base), so they are
-    read from all of them and kept as one sorted set."""
-    found = set(_strings(grounding.get("queries"))) | set(_strings(grounding.get("query")))
-    for key in ("knowledge_bases", "_embedded_knowledge_bases"):
-        entries = grounding.get(key)
-        for entry in entries if isinstance(entries, (list, tuple)) else []:
-            if isinstance(entry, dict):
-                found |= set(_strings(entry.get("queries")))
+    unlike the bases themselves. Read the way a run reads them
+    (``kb_grounding.grounding_targets``): each base's own queries, or the
+    shared list for a base that has none. A shared list no base falls back
+    on is not searched with, and an import drops it."""
+    shared = _strings(grounding.get("queries")) or _strings(grounding.get("query"))
+    # An export writes each base with the queries already resolved for it.
+    entries = grounding.get("_embedded_knowledge_bases") or grounding.get("knowledge_bases")
+    if isinstance(entries, str):
+        entries = [entries]
+    if not isinstance(entries, (list, tuple)) or not entries:
+        # The older single base, searched with the shared list. None named:
+        # nothing is searched.
+        return sorted(set(shared)) if _strings(grounding.get("kb_uuid")) else []
+    found: set[str] = set()
+    for entry in entries:
+        own = _strings(entry.get("queries")) if isinstance(entry, dict) else []
+        found |= set(own or shared)
     return sorted(found)
 
 
