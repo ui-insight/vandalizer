@@ -859,6 +859,7 @@ async def run_workflow(
         model=model,
         model_forced=bool(force_model and model),
         celery_task_id=celery_task_id,
+        authored_definition_hash=await _authored_hash(str(wf.id)),
     )
     await result.insert()
 
@@ -1097,6 +1098,7 @@ async def run_workflow_batch(
 
     batch_id = str(uuid_mod.uuid4())[:8]
 
+    authored_hash = await _authored_hash(str(wf.id))
     for doc_uuid in document_uuids:
         # Look up title for display
         doc = await SmartDocument.find_one(SmartDocument.uuid == doc_uuid)
@@ -1121,6 +1123,7 @@ async def run_workflow_batch(
             input_context=trigger_step_data,
             model=model,
             celery_task_id=celery_task_id,
+            authored_definition_hash=authored_hash,
         )
         await result.insert()
 
@@ -1545,24 +1548,24 @@ def compute_workflow_definition_hash(wf_data: dict | None) -> str:
 EARLIER_DEFINITION = "earlier-definition"
 
 
+async def _authored_hash(workflow_id: str) -> str | None:
+    """The workflow's definition hash now, for a run about to start. Never raises."""
+    try:
+        return compute_workflow_definition_hash(await get_workflow(workflow_id))
+    except Exception:
+        logger.warning("Could not record the definition workflow %s is run with", workflow_id)
+        return None
+
+
 async def _graded_definition_hash(workflow_id: str, wf_data: dict | None, graded: list) -> str:
     """The definition the graded executions ran with. Validation scores past
-    executions, so when the workflow was changed after the oldest of them the
-    score is about an earlier definition, not the one in place now."""
-    try:
-        from app.models.workflow import WorkflowVersion
-
-        starts = [wr.start_time for wr in graded if getattr(wr, "start_time", None)]
-        if starts:
-            aware = [t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc) for t in starts]
-            if await WorkflowVersion.find(
-                {"workflow_id": str(workflow_id), "created_at": {"$gt": min(aware)}}
-            ).count():
-                return EARLIER_DEFINITION
-    except Exception:
-        logger.warning("Could not tell which definition workflow %s's graded runs used", workflow_id)
+    executions, each of which recorded the definition it started from: the
+    score is about that one, which may not be the one in place now. Unknown
+    ("") when an execution predates that record."""
+    hashes = {getattr(wr, "authored_definition_hash", None) for wr in graded}
+    if not graded or None in hashes or "" in hashes:
         return ""
-    return compute_workflow_definition_hash(wf_data)
+    return str(hashes.pop()) if len(hashes) == 1 else EARLIER_DEFINITION
 
 
 def _plan_staleness(

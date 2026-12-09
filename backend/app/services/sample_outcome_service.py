@@ -345,7 +345,12 @@ async def plan_mark(user: User, kind: str, ref: str) -> dict[str, Any]:
         "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
         "version": version,
         # Marked, and not edited since.
-        "already": bool(outcome and outcome.works and not _edited_since_marked(outcome, version)),
+        # A mark with no content version (made before they were recorded, or
+        # when one could not be read) can be made again, which records one.
+        "already": bool(
+            outcome and outcome.works and comparable(outcome.marked_version)
+            and not _edited_since_marked(outcome, version)
+        ),
     }
 
 
@@ -428,10 +433,10 @@ async def _lookup(kind: str, ref: str) -> Any:
 async def _still_kept(rows: list[SampleOutcome]) -> list[SampleOutcome]:
     """The rows whose copy still exists. A deleted copy's row is removed, so
     a sample's count goes down when an office drops its copy."""
-    return [row for row, _ in await kept_copies(rows)]
+    return [row for row, _ in await kept_copies(rows, marks=False)]
 
 
-async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bool]]:
+async def kept_copies(rows: list[SampleOutcome], marks: bool = True) -> list[tuple[SampleOutcome, bool]]:
     """Each copy that still exists, with whether its mark still stands: said
     to work, and not edited since. A deleted copy's row is removed."""
     out = []
@@ -449,7 +454,8 @@ async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bo
             except Exception:
                 logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
             continue
-        works = row.works and not _edited_since_marked(row, await version_of(row.item_kind, obj))
+        # Reading a version costs several queries: only for a caller that uses the answer.
+        works = row.works and (not marks or not _edited_since_marked(row, await version_of(row.item_kind, obj)))
         out.append((row, bool(works)))
     return out
 

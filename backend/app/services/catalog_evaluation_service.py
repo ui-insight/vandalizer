@@ -413,15 +413,32 @@ async def _open_invite(
     # the same item starts with the choice already made (or already removed).
     earlier = await CatalogEvaluation.find(await _same_person_and_item(invite, user.user_id)).sort("-updated_at").to_list()
     reused: list[str] = []
+    abandoned_raw: Optional[dict] = None
     if abandoned is not None:
         # Read above for its name choice; now its record goes. The copies it
         # made are used again, so there is not a second set.
         kept = await SmartDocument.find(
             {"uuid": {"$in": list(abandoned.provided_document_uuids)}, "user_id": user.user_id}
         ).to_list() if abandoned.provided_document_uuids else []
-        reused = [d.uuid for d in kept if not d.soft_deleted]
-        if reused:
+        surviving = [d for d in kept if not d.soft_deleted]
+        reused = [d.uuid for d in surviving]
+        if len(surviving) < len(sources):
+            # Some copies were deleted since: those documents are copied
+            # again. A copy is matched to its document by title, so one that
+            # was renamed is kept and its document copied once more.
+            titles = [d.title for d in surviving]
+            missing = []
+            for source in sources:
+                if source.title in titles:
+                    titles.remove(source.title)
+                else:
+                    missing.append(source)
+            sources = missing
+        else:
             sources = []
+        # Kept as it was, to put back if the new one cannot be made: its
+        # name removal and its copies must not be lost to a failed restart.
+        abandoned_raw = await CatalogEvaluation.get_motor_collection().find_one({"uuid": abandoned.uuid})
         await _discard_abandoned(abandoned, settings)
     evaluation = CatalogEvaluation(
         credit_opt_in=bool(earlier and earlier[0].credit_opt_in) and not any(e.credit_removed for e in earlier),
@@ -497,6 +514,11 @@ async def _open_invite(
         # Leave nothing half-made: the next click starts again cleanly. Only
         # what this attempt copied; earlier copies are the person's files.
         await _undo_open(evaluation, made, settings)
+        if abandoned_raw is not None:
+            try:
+                await CatalogEvaluation.get_motor_collection().insert_one(abandoned_raw)
+            except Exception:
+                logger.exception("Could not put back evaluation %s after a failed restart", abandoned_raw.get("uuid"))
         raise
 
     evaluation.provided_document_uuids = copies
@@ -1338,7 +1360,16 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
     }).limit(200).to_list()
     collection = CatalogEvaluation.get_motor_collection()
     sent = 0
+    # A scheduled nudge like the others: off when promotional email is off,
+    # one such email per person per day, and so one reminder per run.
+    if not getattr(settings, "promotional_emails_enabled", True):
+        return 0
+    from app.services.engagement_service import _marketing_capped
+
+    written_to: set[str] = set()
     for evaluation in stale:
+        if evaluation.user_id in written_to:
+            continue  # their other unfinished ones wait for another day
         invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
         conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
         last_turn = _as_utc(conversation.updated_at) if conversation is not None else None
@@ -1348,6 +1379,10 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
         wants = bool(person and (person.email_preferences or {}).get("nudges", True))
         # Their address now, not the one they had when they began.
         address = (person.email if person else "") or ""
+        if person is not None and wants and _marketing_capped(person, now):
+            continue  # already written to today; left unclaimed for a later run
+        if invite is not None and not _turned_off(invite) and await item_problem(invite.item_kind, invite.item_ref):
+            continue  # nothing to come back to yet; reminded once it works
         # Claimed before sending: one attempt, never two reminders, whatever
         # fails afterwards. This field alone: they may be mid-turn.
         claimed = await collection.update_one(
@@ -1374,6 +1409,9 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
             if await send_email(address, subject, html, settings=settings,
                                 email_type="catalog_evaluation_reminder"):
                 sent += 1
+                written_to.add(evaluation.user_id)
+                if person is not None:
+                    await person.set({"last_marketing_email_at": now})
         except Exception:
             logger.exception("Reminder for evaluation %s failed", evaluation.uuid)
     return sent

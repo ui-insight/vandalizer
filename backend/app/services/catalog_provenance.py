@@ -377,7 +377,13 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
             run = await _measuring_run("search_set", obj.uuid)
             if run is None:
                 return None
-            stale, _ = await _extraction_set_staleness(obj, run)
+            stale, reasons = await _extraction_set_staleness(obj, run)
+            if stale and len(reasons) == 1 and "settings changed" in reasons[0] and run.extraction_config:
+                # A run made with a chosen model has that model in its
+                # settings. That is how it was tested, not an edit.
+                from app.services.search_set_service import effective_extraction_config
+
+                stale = _without_models(run.extraction_config) != _without_models(effective_extraction_config(obj) or {})
             return True if stale else (False if run.config_hash else None)
         if kind == "workflow":
             from app.services import workflow_service
@@ -401,6 +407,22 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
     except Exception:
         logger.warning("Could not check whether %s %s changed since it was tested", kind, getattr(obj, "id", ""))
     return None
+
+
+def _without_models(config: dict[str, Any]) -> dict[str, Any]:
+    """Extraction settings with the model choices taken out, and nothing
+    left behind where they were."""
+    out = {k: v for k, v in copy.deepcopy(config).items() if k != "model"}
+    passes = out.get("two_pass")
+    if isinstance(passes, dict):
+        for key in ("pass_1", "pass_2"):
+            if isinstance(passes.get(key), dict):
+                passes[key].pop("model", None)
+                if not passes[key]:
+                    passes.pop(key)
+        if not passes:
+            out.pop("two_pass")
+    return out
 
 
 async def _open_to(kind: str, source: Any, viewer: Any) -> bool:

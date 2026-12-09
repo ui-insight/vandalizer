@@ -187,6 +187,10 @@ class WorkflowResult(Document):
     # used, the settings each was sent with, and those models' System Config
     # entries. None / empty for runs created before these fields existed.
     run_config: Optional[dict] = None
+    # The authored definition this run started from
+    # (workflow_service.compute_workflow_definition_hash), so a validation
+    # that grades this run can say which definition its score is about.
+    authored_definition_hash: Optional[str] = None
     model_usage: list[dict] = []
     model_configs: list[dict] = []
     # Celery task id of the execution job, captured at enqueue time so a user

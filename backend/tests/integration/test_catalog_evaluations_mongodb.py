@@ -683,3 +683,32 @@ async def test_reopening_a_link_after_deleting_its_conversation_keeps_the_copies
     assert [d["uuid"] for d in again["documents"]] == [copy["uuid"]]
     assert await SmartDocument.find_one({"uuid": copy["uuid"]}) is not None
     assert await SmartDocument.find({"user_id": evaluator.user_id}).count() == 1
+
+
+async def test_a_restart_copies_again_only_what_is_missing_and_a_failed_one_loses_nothing(mongo_client):
+    import datetime
+
+    admin, evaluator, _, ss = await _setup()
+    await SmartDocument(title="Budget.pdf", path="b", downloadpath="b", uuid="admin-doc-2", user_id="admin", raw_text="Budget").insert()
+    invite = await _invite(admin, ss, document_uuids=["admin-doc", "admin-doc-2"])
+    first = await _open(invite, evaluator)
+    kept, dropped = first["documents"]
+    await svc.remove_credit(first["evaluation_uuid"], admin)
+    await ChatConversation.find_one({"uuid": first["conversation_uuid"]}).delete()
+    await SmartDocument.find_one({"uuid": dropped["uuid"]}).delete()
+    await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]}).set(
+        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)}
+    )
+
+    # The restart fails part-way: the earlier record, with the examiner's removal, is still there.
+    with patch.object(ChatConversation, "insert", AsyncMock(side_effect=RuntimeError("write failed"))), \
+            patch("app.services.storage.get_storage", return_value=SimpleNamespace(delete=AsyncMock())):
+        with pytest.raises(RuntimeError):
+            await _open(invite, evaluator)
+    back = await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]})
+    assert back is not None and back.credit_removed is True
+
+    again = await _open(invite, evaluator)
+    titles = sorted(d["title"] for d in again["documents"])
+    assert titles == ["Award.pdf", "Budget.pdf"] and kept["uuid"] in [d["uuid"] for d in again["documents"]]
+    assert (await CatalogEvaluation.find_one({"uuid": again["evaluation_uuid"]})).credit_removed is True

@@ -194,20 +194,25 @@ async def test_a_workflow_is_outdated_by_the_definition_its_run_scored_not_by_it
     assert (await provenance_for("workflow", str(wf.id)))["status"] == "outdated"
 
 
-async def test_validation_records_that_the_graded_executions_predate_the_last_change(mongo_client):
-    from app.models.workflow import WorkflowResult, WorkflowVersion
+async def test_validation_records_the_definition_the_graded_executions_ran_with(mongo_client):
+    from app.models.workflow import WorkflowResult
     from app.services import workflow_service
 
     wf = Workflow(name="Award setup", user_id="system")
     await wf.insert()
     data = await workflow_service.get_workflow(str(wf.id))
-    ran = WorkflowResult(workflow=wf.id, status="completed", start_time=NOW)
-    await ran.insert()
-    same = await workflow_service._graded_definition_hash(str(wf.id), data, [ran])
-    assert same == workflow_service.compute_workflow_definition_hash(data)
-    await WorkflowVersion(workflow_id=str(wf.id), number=2, note="Changed a prompt", source="editor",
-                          created_at=NOW + datetime.timedelta(hours=1)).insert()
-    assert await workflow_service._graded_definition_hash(str(wf.id), data, [ran]) == workflow_service.EARLIER_DEFINITION
+    now_hash = await workflow_service._authored_hash(str(wf.id))
+    assert now_hash == workflow_service.compute_workflow_definition_hash(data)
+    same = WorkflowResult(workflow=wf.id, status="completed", authored_definition_hash=now_hash)
+    older = WorkflowResult(workflow=wf.id, status="completed", authored_definition_hash="before-the-prompt-change")
+    unknown = WorkflowResult(workflow=wf.id, status="completed")
+    graded = workflow_service._graded_definition_hash
+    assert await graded(str(wf.id), data, [same, same]) == now_hash
+    # Edited in the editor after the runs (no version saved): the score is about what ran.
+    assert await graded(str(wf.id), data, [older]) == "before-the-prompt-change"
+    assert await graded(str(wf.id), data, [same, older]) == workflow_service.EARLIER_DEFINITION
+    # A run from before runs recorded this: not known, so nothing is claimed.
+    assert await graded(str(wf.id), data, [same, unknown]) == ""
 
 
 async def test_a_knowledge_base_is_outdated_when_its_sources_changed_and_an_optimizer_apply_is_not_a_test(mongo_client):
@@ -229,6 +234,10 @@ async def test_a_knowledge_base_is_outdated_when_its_sources_changed_and_an_opti
     assert await content_version("knowledge_base", kb) == tested
     await KnowledgeBaseSource(uuid="s3", knowledge_base_uuid="kb-1", source_type="url", url="https://b.test", status="ready").insert()
     assert (await provenance_for("knowledge_base", "kb-1"))["status"] == "outdated"
+    # A source being refetched is still part of it.
+    before = await content_version("knowledge_base", kb)
+    await KnowledgeBaseSource.find_one({"uuid": "s3"}).set({"status": "pending", "chunk_count": 12})
+    assert await content_version("knowledge_base", kb) == before
 
     # An extraction: applying an optimizer result is recorded as a run, but
     # the run that measured it is the one before.
@@ -263,3 +272,21 @@ async def test_a_copy_of_a_sample_limited_to_other_organizations_does_not_name_i
     assert "NIH internal audit prep" not in str(pill)
     await VerifiedItemMetadata.find_one({"item_id": str(sample.id)}).set({"organization_ids": []})
     assert "NIH internal audit prep" in str(await provenance_for("search_set", "ss-copy", outsider))
+
+
+async def test_an_extraction_tested_with_a_chosen_model_is_not_read_as_changed(mongo_client):
+    from app.models.validation_run import ValidationRun
+    from app.services.quality_service import compute_config_hash
+
+    ss = SearchSet(title="Award fields", uuid="ss-model", space="x", status="active", set_type="extraction", user_id="system",
+                   verified=True, extraction_config={"mode": "two_pass"})
+    await ss.insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=92.0, quality_tier="excellent",
+                               last_validated_at=NOW, validation_run_count=1).insert()
+    forced = {"mode": "two_pass", "model": "m-1", "two_pass": {"pass_1": {"model": "m-1"}, "pass_2": {"model": "m-1"}}}
+    run = ValidationRun(item_kind="search_set", item_id="ss-model", run_type="extraction", score=92.0, user_id="system",
+                        extraction_config=forced, config_hash=compute_config_hash(forced), created_at=NOW)
+    await run.insert()
+    assert (await provenance_for("search_set", "ss-model"))["status"] == "evaluated"
+    await ss.set({"extraction_config": {"mode": "one_pass"}})
+    assert (await provenance_for("search_set", "ss-model"))["status"] == "outdated"
