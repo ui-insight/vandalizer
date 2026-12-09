@@ -205,6 +205,7 @@ def after_report(verdict: object, kind: object) -> str:
     revise = {
         "workflow": "update_workflow",
         "skill": "update_skill",
+        "search_set": "update_extraction_fields",
         "knowledge_base": "add_documents_to_kb or add_url_to_kb",
     }.get(str(kind))
     how = (

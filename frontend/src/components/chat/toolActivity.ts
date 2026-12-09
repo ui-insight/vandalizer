@@ -89,6 +89,7 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   save_copy_to_library:            { label: 'Saving your copy',                category: 'write' },
   mark_copy_as_working:            { label: 'Marking your copy as working',    category: 'write' },
   update_skill:                    { label: 'Updating Skill',                  category: 'write' },
+  update_extraction_fields:        { label: 'Updating extraction fields',      category: 'write' },
 }
 
 export function getToolMeta(name: string) {

@@ -80,3 +80,42 @@ it('shows the whole new text on the card that asks to change a Skill', () => {
   expect(within(approval).getByText('Reviewing a budget')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Update Skill' })).toBeInTheDocument()
 })
+
+const KNOWN = { status: 'evaluated', headline: 'Formally evaluated', test_cases: 12, lines: ['Tested on 12 examples, last on Dec 2, 2026.'] }
+
+it('shows what is known about an extraction template with the result of running it', () => {
+  render(<ToolStatusLine
+    call={{ tool_name: 'run_extraction', tool_call_id: 'e1', args: { extraction_set_uuid: 's1' } }}
+    result={{ tool_name: 'run_extraction', tool_call_id: 'e1', quality: null, content: {
+      extraction_set: 'Award fields', entities: [{ 'Award number': 'R01-123' }], documents_processed: 1, provenance: KNOWN,
+    } }}
+  />)
+  expect(screen.getByText('Formally evaluated')).toBeInTheDocument()
+  expect(screen.getByText('Tested on 12 examples, last on Dec 2, 2026.')).toBeInTheDocument()
+})
+
+it('shows what is known about a knowledge base with its search results, without counting it as a passage', () => {
+  render(<ToolStatusLine
+    call={{ tool_name: 'search_knowledge_base', tool_call_id: 'k1', args: { query: 'cost share' } }}
+    result={{ tool_name: 'search_knowledge_base', tool_call_id: 'k1', quality: null, content: [
+      { content: 'Cost share is required.', source_name: 'PAPPG.pdf', knowledge_base_provenance: KNOWN },
+      { content: 'It must be documented.', source_name: 'PAPPG.pdf' },
+    ] }}
+  />)
+  expect(screen.getByText('Formally evaluated')).toBeInTheDocument()
+  expect(document.querySelectorAll('.provenance-pill')).toHaveLength(1)
+})
+
+it('shows no pill with a failed extraction or a search that sent none', () => {
+  const { unmount } = render(<ToolStatusLine
+    call={{ tool_name: 'run_extraction', tool_call_id: 'e2', args: {} }}
+    result={{ tool_name: 'run_extraction', tool_call_id: 'e2', quality: null, content: { error: 'Extraction timed out.', provenance: KNOWN } }}
+  />)
+  expect(document.querySelector('.provenance-pill')).toBeNull()
+  unmount()
+  render(<ToolStatusLine
+    call={{ tool_name: 'search_knowledge_base', tool_call_id: 'k2', args: { query: 'x' } }}
+    result={{ tool_name: 'search_knowledge_base', tool_call_id: 'k2', quality: null, content: [{ content: 'A passage.', source_name: 'S' }] }}
+  />)
+  expect(document.querySelector('.provenance-pill')).toBeNull()
+})

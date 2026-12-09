@@ -83,8 +83,10 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         "extractions", "Extractions and compliance checks",
-        "Pulls details such as sponsor names and award amounts from documents using a saved extraction, and checks requirements.",
-        ("list_extraction_sets", "run_extraction", "check_compliance", "create_extraction_from_document"),
+        "Pulls details such as sponsor names and award amounts from documents using a saved extraction, checks requirements, "
+        "and can change the fields of an extraction you own.",
+        ("list_extraction_sets", "run_extraction", "check_compliance", "create_extraction_from_document",
+         "update_extraction_fields"),
     ),
     Capability(
         "workflows", "Workflows",

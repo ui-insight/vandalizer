@@ -1031,8 +1031,17 @@ async def search_libraries(
     query: str,
     team_id: str | None = None,
     kind: str | None = None,
+    by_words: bool = False,
 ) -> list[dict]:
+    """Items whose name, tags, note or when-to-use contain ``query``.
+
+    ``by_words``: when nothing contains the whole phrase, items that contain
+    most of its words, best match first. For a search made from a description
+    of a task ("review an NIH budget"), which is rarely a phrase in a name.
+    """
     results: list[dict] = []
+    loose: list[tuple[int, dict]] = []
+    words = _search_words(query) if by_words else []
     seen_item_ids: set[str] = set()
     libs = await list_libraries(user, team_id=team_id)
     for lib in libs:
@@ -1057,8 +1066,32 @@ async def search_libraries(
             if query.lower() in name_lower or query.lower() in tags_str or query.lower() in note_str or query.lower() in when_str:
                 seen_item_ids.add(item["id"])
                 results.append(item)
+            elif words:
+                text = " ".join((name_lower, tags_str, note_str, when_str))
+                found = sum(1 for word in words if word in text)
+                # More than half the words, so one common word is not a match.
+                if found * 2 > len(words) or (len(words) <= 2 and found == len(words)):
+                    seen_item_ids.add(item["id"])
+                    loose.append((found, item))
 
-    return results
+    if results or not loose:
+        return results
+    loose.sort(key=lambda pair: -pair[0])
+    return [item for _, item in loose]
+
+
+_SEARCH_STOPWORDS = frozenset(
+    "a an and are for from how into our that the this with what when which your about each need want "
+    "can does have help some them they use used using make made".split()
+)
+
+
+def _search_words(query: str) -> list[str]:
+    """The words of a task description worth matching on."""
+    import re
+
+    words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 2 and w not in _SEARCH_STOPWORDS]
+    return list(dict.fromkeys(words))[:12]
 
 
 # ---------------------------------------------------------------------------
