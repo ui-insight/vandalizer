@@ -621,7 +621,7 @@ export function AutomationCreationWizard({ onClose, onCreate }: Props) {
                     </span>
                     <ChevronRight size={16} style={{ color: '#9ca3af', flexShrink: 0 }} />
                   </button>
-                  <p id="wizard-action-help" className="wizard-field-help">{actionId ? 'Selected. Open the picker to review or change your selection.' : 'Required. Choose an action from your library, your team, or Explore.'}</p>
+                  <p id="wizard-action-help" className="wizard-field-help">{actionId ? 'Selected. Open the picker to review or change your selection.' : 'Required. Choose an action from your library, your team, or the Sample library.'}</p>
                   {showPicker && (
                     <ItemPickerModal
                       kind={actionType === 'extraction' ? 'extraction' : 'workflow'}

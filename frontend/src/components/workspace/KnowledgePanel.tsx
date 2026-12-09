@@ -40,7 +40,7 @@ type TabKey = 'mine' | 'team' | 'explore'
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'mine', label: 'Mine' },
   { key: 'team', label: 'Team' },
-  { key: 'explore', label: 'Explore' },
+  { key: 'explore', label: 'Sample library' },
 ]
 
 const STATUS_BADGE: Record<string, { label: string; color: string; bg: string }> = {
@@ -2236,7 +2236,7 @@ activeTab === 'mine' && (
                     title: 'Remove from My Knowledge Bases?',
                     message: (
                       <>
-                        Remove <strong>{kb?.title || 'this knowledge base'}</strong> from My Knowledge Bases? This only removes your bookmark; the original knowledge base is unaffected, and you can add it again from Explore.
+                        Remove <strong>{kb?.title || 'this knowledge base'}</strong> from My Knowledge Bases? This only removes your bookmark; the original knowledge base is unaffected, and you can add it again from the Sample library.
                       </>
                     ),
                     confirmLabel: 'Remove',
@@ -2258,7 +2258,7 @@ activeTab === 'mine' && (
             emptyComponent={!isProjectScoped && activeTab === 'mine' && !search ? <KnowledgeExplainer /> : undefined}
             emptyMessage={
               isProjectScoped
-                ? `No knowledge bases pinned to ${activeProjectTitle || 'this project'}. Pin one here or from Explore, or switch to "Show all".`
+                ? `No knowledge bases pinned to ${activeProjectTitle || 'this project'}. Pin one here or from the Sample library, or switch to "Show all".`
                 : activeTab === 'team'
                   ? 'No knowledge bases shared with your team yet.'
                   : 'No knowledge bases found.'

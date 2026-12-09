@@ -148,7 +148,7 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
                 + "), that it is used to decide what "
                 "to fix, and that the team may write back to them here. Do not summarize it again. "
                 + (f"Then, as your last line: {offer}" if offer else
-                   "Offer that they can try other catalog items from Explore.")
+                   "Offer that they can try other items from the Sample library.")
             )}
 
 

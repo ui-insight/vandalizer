@@ -421,10 +421,10 @@ export function KBExploreTab({ onAdopted }: KBExploreTabProps) {
                   </div>
                   <div>
                     <h2 style={{ fontSize: 'var(--workspace-font-page-title)', fontWeight: 700, color: 'var(--workspace-text)', margin: 0 }}>
-                      Explore knowledge bases
+                      Sample knowledge bases
                     </h2>
                     <p style={{ fontSize: 'var(--workspace-font-control)', color: C.textDim, margin: "var(--workspace-space-2) 0 0" }}>
-                      Browse shared knowledge bases. Review their sources and measured quality before adding one.
+                      Starting points shared with everyone. Review a knowledge base's sources and measured quality before adding one.
                     </p>
                     <p style={{ fontSize: 'var(--workspace-font-meta)', color: C.textFaint, margin: "var(--workspace-space-4) 0 0" }}>
                       Built one that works for you? Share it from Mine — it doesn't need to be finished.

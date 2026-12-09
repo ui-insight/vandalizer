@@ -198,7 +198,7 @@ export function ItemPickerModal({ kind, onSelect, onClose, currentId, inline }: 
     { value: 'team', label: 'Team', icon: Users },
     ...(kind === 'formatter'
       ? []
-      : [{ value: 'explore' as const, label: 'Explore', icon: Compass }]),
+      : [{ value: 'explore' as const, label: 'Sample library', icon: Compass }]),
   ]
 
 

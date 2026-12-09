@@ -1226,9 +1226,9 @@ async def list_knowledge_bases(
 
     Groups:
     - "mine": the Knowledge panel's Mine tab — KBs the user created plus ones
-      added to My Knowledge Bases from Explore.
+      added to My Knowledge Bases from the Sample library.
     - "team": the Team tab — KBs shared with the user's current team.
-    - "verified": verified organization KBs, browsed on the Explore tab.
+    - "verified": verified organization KBs, browsed on the Sample library tab.
     - "project": each project's own KB. These live inside their project and
       are not on the Knowledge panel.
     There is no "everyone" group; verified KBs are the ones open to the whole
