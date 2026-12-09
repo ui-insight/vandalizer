@@ -351,3 +351,180 @@ async def update_skill(
             + "If they are revising a copy of a sample, offer to try it again on their document."
         ),
     }
+
+
+_MAX_FIELDS = 100
+_MAX_FIELD_NAME = 200
+
+
+def _field_text(value: Any, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+async def update_extraction_fields(
+    context: RunContext[AgenticChatDeps], extraction_set_uuid: str,
+    add: Optional[list[dict]] = None, change: Optional[list[dict]] = None, remove: Optional[list[str]] = None,
+    confirmed: bool = False,
+) -> dict:
+    """Add, change or remove the fields of an extraction the person owns.
+
+    Only for an extraction they can edit; for a shared sample, make their
+    copy first with save_copy_to_library and change the copy. Send every
+    change the person asked for in one call. The approval card lists each
+    one. Preview first; save only after they approve. Fields are named
+    exactly as list_extraction_sets or a run_extraction result names them.
+
+    Args:
+        context: The call context.
+        extraction_set_uuid: The extraction's uuid.
+        add: New fields. Each: {"name": "...", "description": "what to pull and how (optional)",
+            "optional": false, "allowed_values": ["..."] (optional)}.
+        change: Changes to existing fields. Each: {"field": "current name", "name": "new name (optional)",
+            "description": "... (optional; empty string clears it)", "optional": true/false (optional),
+            "allowed_values": [...] (optional; empty list clears them)}.
+        remove: Names of fields to remove.
+        confirmed: Must be true to save. If false, returns a preview for the person to approve.
+    """
+    from app.services import access_control, assistant_capabilities, audit_service, search_set_service
+    from app.services.chat_tools import _armed_stash, _confirm_gate
+    from app.services.verification_service import check_and_flag_stale_verification
+
+    refused = assistant_capabilities.refusal(context, _CAPABILITY["search_set"])
+    if refused is not None:
+        return refused
+    user = context.deps.user
+    # One edit waits per extraction; approving runs exactly what its card showed.
+    key = {"extraction_set_uuid": extraction_set_uuid}
+    stash = _armed_stash(context, "update_extraction_fields", key) if confirmed else None
+    if stash:
+        add, change, remove = stash.get("add"), stash.get("change"), stash.get("remove")
+    add, change, remove = list(add or []), list(change or []), list(remove or [])
+    if not (add or change or remove):
+        return {"error": "Nothing to change. Pass fields to add, change or remove."}
+    ss = await access_control.get_authorized_search_set(extraction_set_uuid, user, manage=True)
+    if ss is None or (isinstance(ss.set_type, str) and ss.set_type != "extraction"):
+        return {
+            "error": "That extraction was not found, or this person cannot edit it.",
+            "hint": "A shared extraction is edited as a copy: call save_copy_to_library for it, then change the copy.",
+        }
+    items = await ss.get_extraction_items()
+    by_name = {(i.searchphrase or "").strip().lower(): i for i in items}
+
+    def find(name: Any) -> Any:
+        return by_name.get(_field_text(name, _MAX_FIELD_NAME).lower())
+
+    lines: list[str] = []
+    to_add: list[dict] = []
+    to_change: list[tuple[Any, dict]] = []
+    to_remove: list[Any] = []
+    # Names as they will be once this is applied, to catch two fields with one name.
+    names_after = set(by_name)
+    for name in remove:
+        item = find(name)
+        if item is None:
+            return {"error": f'There is no field named "{_field_text(name, _MAX_FIELD_NAME)}" to remove.',
+                    "hint": "Fields: " + ", ".join(i.searchphrase for i in items)}
+        if item not in to_remove:
+            to_remove.append(item)
+            names_after.discard((item.searchphrase or "").strip().lower())
+            lines.append(f'Remove "{item.searchphrase}".')
+    for entry in change:
+        if not isinstance(entry, dict):
+            return {"error": "Each change is an object with the field's current name in `field`."}
+        item = find(entry.get("field"))
+        if item is None or item in to_remove:
+            return {"error": f'There is no field named "{_field_text(entry.get("field"), _MAX_FIELD_NAME)}" to change.',
+                    "hint": "Fields: " + ", ".join(i.searchphrase for i in items)}
+        updates: dict[str, Any] = {}
+        parts: list[str] = []
+        if entry.get("name") is not None:
+            new_name = _field_text(entry["name"], _MAX_FIELD_NAME)
+            if not new_name:
+                return {"error": "A field needs a name."}
+            if new_name != item.searchphrase:
+                old_key = (item.searchphrase or "").strip().lower()
+                if new_name.lower() != old_key and new_name.lower() in names_after:
+                    return {"error": f'There is already a field named "{new_name}".'}
+                names_after.discard(old_key)
+                names_after.add(new_name.lower())
+                # The title follows the name unless it was given its own.
+                updates["searchphrase"] = new_name
+                if not item.title or item.title == item.searchphrase:
+                    updates["title"] = new_name
+                parts.append(f'rename to "{new_name}"')
+        if entry.get("description") is not None:
+            description = _field_text(entry["description"], 2000)
+            if description != (item.description or ""):
+                updates["description"] = description
+                parts.append(f'description: "{description}"' if description else "clear its description")
+        if entry.get("optional") is not None and bool(entry["optional"]) != bool(item.is_optional):
+            updates["is_optional"] = bool(entry["optional"])
+            parts.append("make it optional" if entry["optional"] else "make it required")
+        if entry.get("allowed_values") is not None:
+            values = [_field_text(v, 200) for v in (entry["allowed_values"] or []) if _field_text(v, 200)][:50]
+            if values != list(item.enum_values or []):
+                updates["enum_values"] = values
+                parts.append("allowed values: " + ", ".join(values) if values else "allow any value")
+        if updates:
+            to_change.append((item, updates))
+            lines.append(f'Change "{item.searchphrase}": {"; ".join(parts)}.')
+    for entry in add:
+        if not isinstance(entry, dict):
+            return {"error": "Each new field is an object with a `name`."}
+        name = _field_text(entry.get("name"), _MAX_FIELD_NAME)
+        if not name:
+            return {"error": "A new field needs a name."}
+        if name.lower() in names_after:
+            return {"error": f'There is already a field named "{name}".'}
+        names_after.add(name.lower())
+        description = _field_text(entry.get("description"), 2000)
+        values = [_field_text(v, 200) for v in (entry.get("allowed_values") or []) if _field_text(v, 200)][:50]
+        to_add.append({"name": name, "description": description, "optional": bool(entry.get("optional")), "values": values})
+        lines.append(f'Add "{name}"' + (f": {description}" if description else "") + ".")
+    if not lines:
+        return {"status": "unchanged", "message": "The extraction already has those fields as described; nothing was saved."}
+    if not names_after:
+        return {"error": "An extraction needs at least one field."}
+    if len(names_after) > _MAX_FIELDS:
+        return {"error": f"An extraction can have at most {_MAX_FIELDS} fields."}
+
+    title = ss.title or "Untitled extraction"
+    pending = await _confirm_gate(
+        context, tool_name="update_extraction_fields", key=key, confirmed=confirmed,
+        preview={
+            "action": "update_extraction_fields", "title": title, "approval_label": "Update fields",
+            "preview": f'Change the fields of your extraction "{title}": ' + " ".join(lines)
+                       + (" It is shared with everyone, so it will be flagged for an examiner to look at again."
+                          if ss.verified else ""),
+            "field_changes": lines,
+            "needs_confirmation": True,
+        },
+        stash={"add": add, "change": change, "remove": remove},
+    )
+    if pending is not None:
+        return pending
+
+    for item in to_remove:
+        await search_set_service.delete_item(str(item.id))
+    for item, updates in to_change:
+        await search_set_service.update_item(str(item.id), **updates)
+    for field in to_add:
+        await search_set_service.add_item(
+            extraction_set_uuid, field["name"], searchtype="extraction", title=field["name"], user_id=user.user_id,
+            is_optional=field["optional"], enum_values=field["values"], description=field["description"] or None,
+        )
+    await check_and_flag_stale_verification("search_set", str(ss.id))
+    await audit_service.log_event(
+        action="extraction.fields_updated_in_chat", actor_user_id=user.user_id, resource_type="search_set",
+        resource_id=extraction_set_uuid, resource_name=title, team_id=ss.team_id,
+        detail={"changes": lines[:50], "conversation_uuid": getattr(context.deps.conversation, "uuid", None)},
+    )
+    now = [i.searchphrase for i in await ss.get_extraction_items()]
+    return {
+        "status": "updated", "extraction_set_uuid": extraction_set_uuid, "title": title,
+        "changed": lines, "fields": now,
+        "assistant_instruction": (
+            "Saved. Say what changed in one line. Any earlier test result was about the fields as they were. "
+            "If they are revising a copy of a sample, offer to run it again on their document."
+        ),
+    }

@@ -346,3 +346,47 @@ async def test_a_mark_recorded_before_content_versions_is_not_read_as_changed(mo
     assert _edited_since_marked(old, None) is False
     old.marked_version = "h:aaa"
     assert _edited_since_marked(old, "h:bbb") is True and _edited_since_marked(old, "h:aaa") is False
+
+
+async def test_chat_changes_the_fields_of_an_extraction_the_person_owns_after_they_approve(mongo_client):
+    from app.models.audit_log import AuditLog
+    from app.models.search_set import SearchSetItem
+
+    rae, tam, sam, *_ = await _setup()
+    conversation = await _chat(rae)
+    await SearchSet(title="Award fields", uuid="ext-own", space="x", status="active", set_type="extraction", user_id="ra").insert()
+    for name in ("Award number", "PI", "Fax number"):
+        await SearchSetItem(searchphrase=name, title=name, searchset="ext-own", searchtype="extraction", user_id="ra").insert()
+    await SearchSet(title="Shared fields", uuid="ext-sample", space="x", status="active", set_type="extraction",
+                    user_id="system", verified=True).insert()
+
+    # Not theirs to edit: a sample, or somebody else's.
+    refused = await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-sample", remove=["x"])
+    assert "save_copy_to_library" in refused["hint"]
+    assert "error" in await tools.update_extraction_fields(_ctx(conversation, sam, 1), "ext-own", remove=["PI"])
+    # A change that cannot be made says why, and saves nothing.
+    assert "no field named" in (await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-own", remove=["Nope"]))["error"]
+    assert "already a field" in (await tools.update_extraction_fields(
+        _ctx(conversation, rae, 1), "ext-own", add=[{"name": "pi"}]))["error"]
+    assert "at least one field" in (await tools.update_extraction_fields(
+        _ctx(conversation, rae, 1), "ext-own", remove=["Award number", "PI", "Fax number"]))["error"]
+
+    card, updated = await _approve(
+        tools.update_extraction_fields, conversation, rae, "ext-own",
+        add=[{"name": "Sponsor", "description": "The funding agency", "allowed_values": ["NIH", "NSF"]}],
+        change=[{"field": "pi", "name": "PI name", "optional": True}],
+        remove=["Fax number"],
+    )
+    assert card["approval_label"] == "Update fields"
+    assert card["field_changes"] == [
+        'Remove "Fax number".', 'Change "PI": rename to "PI name"; make it optional.', 'Add "Sponsor": The funding agency.',
+    ]
+    # Nothing was saved by the preview.
+    assert updated["status"] == "updated" and sorted(updated["fields"]) == ["Award number", "PI name", "Sponsor"]
+    saved = {i.searchphrase: i for i in await SearchSetItem.find({"searchset": "ext-own"}).to_list()}
+    assert saved["PI name"].is_optional is True and saved["PI name"].title == "PI name"
+    assert saved["Sponsor"].enum_values == ["NIH", "NSF"] and saved["Sponsor"].description == "The funding agency"
+    assert await AuditLog.find_one({"action": "extraction.fields_updated_in_chat", "resource_id": "ext-own"}) is not None
+    # Asking for what is already so saves nothing and asks for no approval.
+    same = await tools.update_extraction_fields(_ctx(conversation, rae, 5), "ext-own", change=[{"field": "PI name", "optional": True}])
+    assert same["status"] == "unchanged"
