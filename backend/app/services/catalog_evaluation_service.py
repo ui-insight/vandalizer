@@ -25,6 +25,7 @@ from app.config import Settings
 from app.models.activity import ActivityStatus, ActivityType
 from app.models.catalog_evaluation import (
     Audience,
+    ChangeFollowup,
     EvaluationReply,
     CatalogEvaluation,
     CatalogEvaluationInvite,
@@ -38,7 +39,7 @@ from app.models.search_set import SearchSet, SearchSetItem
 from app.models.user import User
 from app.models.verification import VerifiedItemMetadata
 from app.models.workflow import Workflow
-from app.services import access_control, activity_service
+from app.services import access_control, activity_service, audit_service
 from app.services.document_service import extraction_in_flight
 
 logger = logging.getLogger(__name__)
@@ -628,13 +629,16 @@ async def _own_evaluation(evaluation_uuid: str, user: User) -> CatalogEvaluation
 
 
 _CREDIT_FIELDS = ("credit_opt_in", "credit_label", "credit_removed")
+# Written by the catalog team and the reminder task, each alone, while the
+# person's chat may hold an older copy of the record.
+_TEAM_FIELDS = ("followups", "replies", "reminded_at")
 
 
 async def _save(evaluation: CatalogEvaluation) -> None:
     """Save an evaluation loaded earlier, without its credit fields: those
     are written only by the person's own tick and an examiner's removal, and
     a whole-record save here would put back the value this copy was read with."""
-    await evaluation.set(evaluation.model_dump(exclude={"id", "revision_id", *_CREDIT_FIELDS}))
+    await evaluation.set(evaluation.model_dump(exclude={"id", "revision_id", *_CREDIT_FIELDS, *_TEAM_FIELDS}))
 
 
 async def _same_person_and_item(invite: Optional[CatalogEvaluationInvite], user_id: str) -> dict[str, Any]:
@@ -997,6 +1001,9 @@ async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
 
     try:
         invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+        if invite is not None and invite.audience == "debrief":
+            await _tell_examiners(evaluation, invite)
+            return
         inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
         if invite is None or inviter is None:
             return
@@ -1025,9 +1032,352 @@ async def _tell_inviter(evaluation: CatalogEvaluation) -> None:
         logger.exception("Could not tell the inviter about evaluation %s", evaluation.uuid)
 
 
+async def _tell_examiners(evaluation: CatalogEvaluation, invite: CatalogEvaluationInvite) -> None:
+    """Nobody invited a debrief, so the people who look after the sample
+    library hear of it: examiners, or admins where there are none. In the
+    app only: a debrief is one of many, not something to email about."""
+    from app.services import notification_service
+
+    examiners = await User.find({"is_examiner": True}).limit(50).to_list()
+    if not examiners:
+        examiners = await User.find({"is_admin": True}).limit(50).to_list()
+    who = evaluation.evaluator_name or evaluation.evaluator_email or "Someone"
+    verdict = VERDICT_LABELS.get(evaluation.report.verdict or "", "no verdict")
+    for examiner in examiners:
+        if examiner.user_id == evaluation.user_id:
+            continue
+        try:
+            await notification_service.create_notification(
+                user_id=examiner.user_id, kind="catalog_evaluation_submitted",
+                title=f"{who} reported back on {invite.item_name}",
+                body=f"Verdict: {verdict}. They used it in their own work and chose to say how it went.",
+                link=f"/verification?tab=evaluations&evaluation={evaluation.uuid}",
+                item_kind="catalog_evaluation", item_id=evaluation.uuid, item_name=invite.item_name,
+            )
+        except Exception:
+            logger.warning("Could not tell %s about debrief %s", examiner.user_id, evaluation.uuid)
+
+
 # ---------------------------------------------------------------------------
 # Admin results
 # ---------------------------------------------------------------------------
+
+def _live_followups(evaluation: CatalogEvaluation) -> list[ChangeFollowup]:
+    """Follow-ups that still match the change they were decided on."""
+    changes = evaluation.report.suggested_changes
+    live = [f for f in evaluation.followups if f.index < len(changes) and changes[f.index].text == f.change_text]
+    return sorted(live, key=lambda f: f.index)
+
+
+async def set_change_followup(
+    evaluation_uuid: str, user: User, index: int, status: str, note: str = "",
+) -> dict[str, Any]:
+    """Record what the catalog team did about one change a filed report asked for.
+
+    ``status`` is "done", "declined" or "open" (clears the follow-up).
+    """
+    require_manager(user)
+    if status not in ("open", "done", "declined"):
+        raise HTTPException(status_code=422, detail="status must be open, done or declined.")
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid})
+    if evaluation is None or evaluation.status != "submitted":
+        raise HTTPException(status_code=404, detail="Only a submitted evaluation's changes can be followed up.")
+    changes = evaluation.report.suggested_changes
+    if index < 0 or index >= len(changes):
+        raise HTTPException(status_code=404, detail="That change is not in this report.")
+    # One change's entry at a time, in the database: two people (or two rows
+    # saved at once) following up different changes must both be kept.
+    # Built first, so a bad value fails before anything is removed; then one
+    # update replaces this change's entry, so two saves for the same change
+    # leave one entry, not two.
+    added = []
+    if status != "open":
+        added = [ChangeFollowup(
+            index=index, change_text=changes[index].text, status="done" if status == "done" else "declined",
+            note=(note or "").strip()[:500],
+            by_user_id=user.user_id, by_name=(user.name or user.email or "The catalog team")[:200],
+        ).model_dump()]
+    others = {"$filter": {"input": {"$ifNull": ["$followups", []]}, "cond": {"$ne": ["$$this.index", index]}}}
+    await CatalogEvaluation.get_motor_collection().update_one(
+        {"uuid": evaluation.uuid}, [{"$set": {"followups": {"$concatArrays": [others, {"$literal": added}]}}}],
+    )
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid}) or evaluation
+    invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+    await audit_service.log_event(
+        action="catalog_evaluation.change_followup", actor_user_id=user.user_id, resource_type="catalog_evaluation",
+        resource_id=evaluation.uuid, resource_name=invite.item_name if invite else None,
+        detail={"index": index, "status": status, "change": changes[index].text[:300], "note": (note or "").strip()[:500]},
+    )
+    return serialize_evaluation(evaluation)
+
+
+TRANSCRIPT_MAX_MESSAGES = 400
+
+
+def _transcript_entries(message: Any) -> list[dict[str, Any]]:
+    """One saved message as transcript lines: what was said and the names of
+    the steps run. Something the person typed while chat was working is
+    saved inside chat's message (a ``queued_user`` segment); it is given as
+    their own line, where it came."""
+    at = getattr(message, "created_at", None)
+    role = message.role.value
+
+    def entry(who: str, text: str, steps: list[str]) -> list[dict[str, Any]]:
+        text = (text or "").strip()
+        steps = [s for s in steps if s]
+        return [{"role": who, "text": text, "steps": steps, "at": at}] if text or steps else []
+
+    segments = [s for s in (message.segments or []) if isinstance(s, dict)]
+    if role != "assistant" or not any(s.get("kind") == "queued_user" for s in segments):
+        steps = [str(call.get("tool_name") or "") for call in (message.tool_calls or []) if isinstance(call, dict)]
+        return entry(role, message.message or "", steps)
+    out: list[dict[str, Any]] = []
+    texts: list[str] = []
+    steps = []
+    for segment in segments:
+        kind = segment.get("kind")
+        if kind == "queued_user":
+            out += entry("assistant", "\n\n".join(texts), steps)
+            texts, steps = [], []
+            out += entry("user", str(segment.get("content") or ""), [])
+        elif kind == "text":
+            texts.append(str(segment.get("content") or ""))
+        elif kind == "tool_call" and isinstance(segment.get("call"), dict):
+            steps.append(str(segment["call"].get("tool_name") or ""))
+    return out + entry("assistant", "\n\n".join(texts), steps)
+
+
+async def transcript(evaluation_uuid: str, user: User) -> dict[str, Any]:
+    """The evaluation's conversation, read-only, for the catalog team.
+
+    Only a conversation whose owner was told beforehand that the catalog
+    team can read it (``transcript_notice``): a debrief. What was said, and
+    which steps chat ran, not what the steps returned: a tool result can
+    carry the whole of a person's document. Every open is audit-logged.
+    """
+    from beanie.operators import In
+
+    from app.models.chat import ChatMessage
+
+    require_manager(user)
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid})
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Evaluation not found.")
+    if not evaluation.transcript_notice:
+        raise HTTPException(
+            status_code=403,
+            detail="This conversation can't be opened: the person was not told beforehand that the catalog team could read it.",
+        )
+    conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
+    if conversation is None or conversation.catalog_evaluation_uuid != evaluation.uuid:
+        raise HTTPException(status_code=404, detail="The person deleted this conversation. Their report is still here.")
+    invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+    ids = list(conversation.messages)[:TRANSCRIPT_MAX_MESSAGES]
+    by_id = {m.id: m for m in await ChatMessage.find(In(ChatMessage.id, ids)).to_list()} if ids else {}
+    messages: list[dict[str, Any]] = []
+    for message_id in ids:
+        message = by_id.get(message_id)
+        if message is not None and message.role.value in ("user", "assistant"):
+            messages.extend(_transcript_entries(message))
+    # Recorded before anything is handed over: a conversation is never read
+    # without a record of who read it.
+    from app.models.audit_log import AuditLog
+
+    try:
+        await AuditLog(
+            uuid=str(uuid_mod.uuid4()), timestamp=_now(), actor_user_id=user.user_id, actor_type="user",
+            action="catalog_evaluation.transcript_opened", resource_type="catalog_evaluation",
+            resource_id=evaluation.uuid, resource_name=invite.item_name if invite else None,
+            detail={"conversation_uuid": evaluation.conversation_uuid, "evaluator_user_id": evaluation.user_id,
+                    "messages": len(messages)},
+        ).insert()
+    except Exception:
+        logger.exception("Could not record the opening of evaluation %s's conversation", evaluation.uuid)
+        raise HTTPException(
+            status_code=503,
+            detail="The conversation wasn't opened, because opening it couldn't be recorded. Try again in a moment.",
+        )
+    return {
+        "evaluation_uuid": evaluation.uuid,
+        "item_name": invite.item_name if invite else "",
+        "evaluator_name": evaluation.evaluator_name or evaluation.evaluator_email or "",
+        "prior_run_note": evaluation.prior_run_note,
+        "truncated": len(conversation.messages) > TRANSCRIPT_MAX_MESSAGES,
+        "messages": messages,
+    }
+
+
+async def item_summaries(user: User) -> list[dict[str, Any]]:
+    """One row per item people have reported on or kept a copy of: what came
+    back, what was asked for and what was done about it, worst first."""
+    from app.models.sample_outcome import SampleOutcome
+    from app.models.team import Team
+
+    require_manager(user)
+    invites = await CatalogEvaluationInvite.find({}).sort("-created_at").limit(2000).to_list()
+    evaluations = await CatalogEvaluation.find(
+        {"invite_uuid": {"$in": [i.uuid for i in invites]}}
+    ).to_list() if invites else []
+    by_invite: dict[str, list[CatalogEvaluation]] = {}
+    for evaluation in evaluations:
+        by_invite.setdefault(evaluation.invite_uuid, []).append(evaluation)
+
+    def blank(kind: str, ref: str, name: str) -> dict[str, Any]:
+        return {
+            "item_kind": kind, "item_ref": ref, "item_name": name,
+            "in_progress": 0, "submitted": 0, "item_problems": 0,
+            "verdicts": {"useful": 0, "needs_fixes": 0, "not_useful": 0},
+            "changes": {"asked": 0, "done": 0, "declined": 0, "open": 0},
+            "last_submitted_at": None, "copies_kept": 0, "copies_working": 0, "copies": [],
+        }
+
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for invite in invites:
+        row = rows.setdefault((invite.item_kind, invite.item_ref), blank(invite.item_kind, invite.item_ref, invite.item_name))
+        for evaluation in by_invite.get(invite.uuid, []):
+            if evaluation.item_problem:
+                row["item_problems"] += 1
+            if evaluation.status != "submitted":
+                row["in_progress"] += 1
+                continue
+            row["submitted"] += 1
+            if evaluation.report.verdict:
+                row["verdicts"][evaluation.report.verdict] += 1
+            asked = len(evaluation.report.suggested_changes)
+            followed = _live_followups(evaluation)
+            done = sum(1 for f in followed if f.status == "done")
+            row["changes"]["asked"] += asked
+            row["changes"]["done"] += done
+            row["changes"]["declined"] += len(followed) - done
+            row["changes"]["open"] += asked - len(followed)
+            if evaluation.submitted_at and (row["last_submitted_at"] is None or evaluation.submitted_at > row["last_submitted_at"]):
+                row["last_submitted_at"] = evaluation.submitted_at
+
+    # Copies people kept of a sample. Whose they are is theirs: the catalog
+    # team sees the team, never the person.
+    from app.services import sample_outcome_service
+
+    # Only copies that still exist, and a mark only while it stands: the same
+    # facts the pill shows.
+    kept = await sample_outcome_service.kept_copies(
+        await SampleOutcome.find({"sample_ref": {"$ne": None}}).sort("-created_at").limit(500).to_list()
+    )
+    outcomes = [row for row, _ in kept]
+    standing = {row.uuid for row, works in kept if works}
+    team_ids = {o.team_id for o in outcomes if o.team_id and PydanticObjectId.is_valid(o.team_id)}
+    # A team of one is a person (every account gets "<name>'s Team"), and
+    # this view never names a person: such a team is not named.
+    from app.models.team import TeamMembership
+
+    teams = {}
+    for t in (await Team.find({"_id": {"$in": [PydanticObjectId(t) for t in team_ids]}}).to_list() if team_ids else []):
+        shared = await TeamMembership.find({"team": t.id}).count() > 1
+        teams[str(t.id)] = t.name if shared else ""
+    for outcome in outcomes:
+        key = (str(outcome.sample_kind), str(outcome.sample_ref))
+        if key not in rows:
+            rows[key] = blank(key[0], key[1], "")
+        row = rows[key]
+        if not row["item_name"] and outcome.source_ref == outcome.sample_ref:
+            row["item_name"] = outcome.source_name  # a copy made straight from the sample knows its name
+        works = outcome.uuid in standing
+        row["copies_kept"] += 1
+        row["copies_working"] += 1 if works else 0
+        if len(row["copies"]) < 25:
+            row["copies"].append({
+                "name": outcome.item_name, "scope": outcome.scope,
+                "team_name": teams.get(outcome.team_id or "", "") if outcome.scope == "team" else "",
+                "works": works, "marked_at": outcome.marked_at if works else None, "created_at": outcome.created_at,
+                "from_evaluation": bool(outcome.evaluation_uuid),
+            })
+    out = [row for row in rows.values() if row["submitted"] or row["in_progress"] or row["copies_kept"]]
+    for row in out:
+        if not row["item_name"]:
+            # Only copies of copies were kept: ask the sample itself.
+            sample = await sample_outcome_service._by_ref(row["item_kind"], row["item_ref"])
+            meta = await VerifiedItemMetadata.find_one({
+                "item_kind": "search_set" if row["item_kind"] == "skill" else row["item_kind"], "item_id": str(sample.id),
+            }) if sample is not None else None
+            row["item_name"] = (
+                (meta.display_name if meta else None) or sample_outcome_service.name_of(sample)
+                if sample is not None else "A sample that was removed"
+            )
+    # Where the work is: unanswered changes and poor verdicts first.
+    out.sort(key=lambda r: (
+        -r["changes"]["open"], -(r["verdicts"]["needs_fixes"] + r["verdicts"]["not_useful"]), -r["submitted"], r["item_name"],
+    ))
+    return out
+
+
+REMIND_AFTER = datetime.timedelta(days=3)
+
+
+REMIND_WITHIN = datetime.timedelta(days=14)
+
+
+def _as_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
+    """A chat timestamp is saved without a zone, in the server's local time."""
+    if value is None:
+        return None
+    return value.astimezone(datetime.timezone.utc)
+
+
+async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime] = None) -> int:
+    """Email each person once whose evaluation or debrief has sat unfinished for three days. Returns how many.
+
+    Only one left between three days and two weeks ago: nobody is written to
+    about something they dropped months back. Not sent to someone who turned
+    nudge emails off, or who has been in the conversation since.
+    """
+    from app.services.email_service import catalog_evaluation_reminder_email, send_email
+
+    now = now or _now()
+    stale = await CatalogEvaluation.find({
+        "status": "in_progress", "reminded_at": None,
+        "updated_at": {"$lte": now - REMIND_AFTER, "$gte": now - REMIND_WITHIN},
+    }).limit(200).to_list()
+    collection = CatalogEvaluation.get_motor_collection()
+    sent = 0
+    for evaluation in stale:
+        invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
+        conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
+        last_turn = _as_utc(conversation.updated_at) if conversation is not None else None
+        if last_turn is not None and last_turn > now - REMIND_AFTER:
+            continue  # they were here since; look again another day
+        person = await User.find_one({"user_id": evaluation.user_id})
+        wants = bool(person and (person.email_preferences or {}).get("nudges", True))
+        # Their address now, not the one they had when they began.
+        address = (person.email if person else "") or ""
+        # Claimed before sending: one attempt, never two reminders, whatever
+        # fails afterwards. This field alone: they may be mid-turn.
+        claimed = await collection.update_one(
+            # Still unfinished and still untouched: the list was read a while ago.
+            {"uuid": evaluation.uuid, "reminded_at": None, "status": "in_progress",
+             "updated_at": {"$lte": now - REMIND_AFTER}},
+            {"$set": {"reminded_at": now}},
+        )
+        if not claimed.modified_count:
+            continue
+        # Nothing to resume, nobody to write to, or they asked not to be nudged.
+        if (
+            invite is None or _turned_off(invite) or not address or not wants
+            or conversation is None or not conversation.messages
+        ):
+            continue
+        base = settings.frontend_url.rstrip("/")
+        subject, html = catalog_evaluation_reminder_email(
+            evaluator_name=evaluation.evaluator_name, item_name=invite.item_name,
+            next_step=evaluation.progress_note, resume_url=f"{base}/?mode=chat&conversation={evaluation.conversation_uuid}",
+            frontend_url=base,
+        )
+        try:
+            if await send_email(address, subject, html, settings=settings,
+                                email_type="catalog_evaluation_reminder"):
+                sent += 1
+        except Exception:
+            logger.exception("Reminder for evaluation %s failed", evaluation.uuid)
+    return sent
+
 
 def _invite_status(invite: CatalogEvaluationInvite, evaluations: list[CatalogEvaluation]) -> str:
     if invite.audience == "debrief":
@@ -1066,6 +1416,7 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "credit_label": evaluation.credit_label,
         "credit_removed": evaluation.credit_removed,
         "replies": [r.model_dump(mode="json", exclude={"by_user_id"}) for r in evaluation.replies],
+        "followups": [f.model_dump(mode="json", exclude={"by_user_id"}) for f in _live_followups(evaluation)],
         "report": evaluation.report.model_dump(),
     }
 

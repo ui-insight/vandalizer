@@ -13,6 +13,7 @@ import {
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
 import { EvaluationReportBody, VERDICT_LABELS } from './EvaluationReportBody'
+import { ChangeFollowups, EvaluationTranscriptPanel, ItemSummaryTable } from './EvaluationAudit'
 import type { VerifiedCatalogItem } from '../../types/library'
 
 /** How an invite and its results refer to a catalog row. */
@@ -261,7 +262,9 @@ export function EvaluationReportView({ evaluation, onChanged }: { evaluation: Ca
           <p className="text-slate-500">Chat's account, written before the debrief. It is not a record of the run.</p>
         </div>
       )}
-      <EvaluationReportBody report={evaluation.report} />
+      <EvaluationReportBody report={evaluation.report}
+        changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} /> : undefined} />
+      <EvaluationTranscriptPanel evaluation={evaluation} />
       <EvaluationCreditLine evaluation={evaluation} onChanged={onChanged} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
         <p className="text-xs text-gray-500">Not submitted yet. Next step: {evaluation.progress_note}</p>
@@ -499,7 +502,9 @@ function DataStatement() {
 export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: string } = {}) {
   const { data, error, loading, load } = useAdminQuery(listEvaluationInvites)
   const [filter, setFilter] = useState<'all' | 'submitted' | 'in_progress' | 'waiting'>('all')
-  const invites = (data ?? []).filter(invite =>
+  const [view, setView] = useState<'reports' | 'items'>('reports')
+  const [item, setItem] = useState<{ ref: string; name: string } | null>(null)
+  const invites = (data ?? []).filter(invite => !item || invite.item_ref === item.ref).filter(invite =>
     filter === 'all' ? true
       : filter === 'waiting' ? invite.status === 'sent' || invite.status === 'created'
         // A debrief row stays "open" however many reports it holds, so it is
@@ -511,6 +516,16 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
         Invite people to evaluate an item from the Catalog tab (the clipboard button on each item). Their reports appear here.
       </p>
       <DataStatement />
+      <div className="mb-3 flex gap-1 border-b border-gray-200" role="tablist" aria-label="Evaluations view">
+        {([['reports', 'Reports'], ['items', 'By item']] as const).map(([value, label]) => (
+          <button key={value} type="button" role="tab" aria-selected={view === value} onClick={() => setView(value)}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${view === value ? 'border-gray-900 font-medium text-gray-900' : 'border-transparent text-gray-500'}`}>{label}</button>
+        ))}
+      </div>
+      {view === 'items' ? <ItemSummaryTable onPick={(ref, name) => { setItem({ ref, name }); setFilter('all'); setView('reports') }} /> : <>
+      {item && (
+        <p className="mb-2 text-sm">Showing <strong>{item.name}</strong> <button type="button" className="ml-1 underline" onClick={() => setItem(null)}>Show all</button></p>
+      )}
       <div className="mb-3 flex flex-wrap gap-2">
         {([['all', 'All'], ['submitted', 'Submitted'], ['in_progress', 'In progress'], ['waiting', 'Not started']] as const).map(([value, label]) => (
           <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}
@@ -522,6 +537,7 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-8 text-center text-sm text-gray-500">Loading...</p>
           : <EvaluationInviteList invites={invites} onChanged={load} showItem focusEvaluation={focusEvaluation} />}
+      </>}
     </div>
   )
 }

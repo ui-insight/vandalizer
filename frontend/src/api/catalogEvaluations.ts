@@ -70,7 +70,63 @@ export interface CatalogEvaluation {
   credit_removed?: boolean
   /** Messages the catalog team sent the evaluator about this report. */
   replies: { text: string; by_name: string; sent_at: string; emailed: boolean }[]
+  /** What the catalog team did about each change the report asked for. A change with none is still open. */
+  followups?: ChangeFollowup[]
   report: EvaluationReport
+}
+
+export interface ChangeFollowup {
+  /** Position in `report.suggested_changes`. */
+  index: number
+  change_text: string
+  status: 'done' | 'declined'
+  note: string
+  by_name: string
+  at: string
+}
+
+export type ChangeFollowupStatus = 'open' | 'done' | 'declined'
+
+export function setChangeFollowup(evaluationUuid: string, index: number, status: ChangeFollowupStatus, note: string) {
+  return apiFetch<CatalogEvaluation>(
+    `/api/catalog-evaluations/evaluations/${encodeURIComponent(evaluationUuid)}/changes/${index}`,
+    { method: 'PUT', body: JSON.stringify({ status, note }) },
+  )
+}
+
+export interface EvaluationTranscript {
+  evaluation_uuid: string
+  item_name: string
+  evaluator_name: string
+  prior_run_note: string
+  truncated: boolean
+  /** What was said, and the names of the steps chat ran. Not what the steps returned. */
+  messages: { role: 'user' | 'assistant'; text: string; steps: string[]; at: string | null }[]
+}
+
+/** A debrief's conversation, read-only. The server records each open in the audit log. */
+export function getEvaluationTranscript(evaluationUuid: string) {
+  return apiFetch<EvaluationTranscript>(`/api/catalog-evaluations/evaluations/${encodeURIComponent(evaluationUuid)}/transcript`)
+}
+
+export interface EvaluationItemSummary {
+  item_kind: EvaluationItemKind
+  item_ref: string
+  item_name: string
+  in_progress: number
+  submitted: number
+  item_problems: number
+  verdicts: { useful: number; needs_fixes: number; not_useful: number }
+  changes: { asked: number; done: number; declined: number; open: number }
+  last_submitted_at: string | null
+  copies_kept: number
+  copies_working: number
+  /** Copies people kept of the sample. The team is shown, never the person. */
+  copies: { name: string; scope: 'personal' | 'team'; team_name: string; works: boolean; marked_at: string | null; created_at: string; from_evaluation: boolean }[]
+}
+
+export function listEvaluationSummaries() {
+  return apiFetch<EvaluationItemSummary[]>('/api/catalog-evaluations/summary')
 }
 
 export type EvaluationInviteStatus = 'created' | 'sent' | 'in_progress' | 'submitted' | 'expired' | 'revoked' | 'open'
