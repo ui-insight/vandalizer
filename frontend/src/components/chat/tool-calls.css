@@ -50,7 +50,7 @@
 .provenance-pill[data-status=working_copy] { --pill-tint:#f3f4f6; --pill-ink:#4b5563; --pill-edge:#d5d9df; }
 .provenance-pill[data-status=tried] { --pill-tint:#eef5ff; --pill-ink:#245a9c; --pill-edge:#c4d9f5; }
 .provenance-pill[data-status=sample] { --pill-tint:#f4f0ff; --pill-ink:#6748a3; --pill-edge:#d9cdf5; }
-.provenance-pill[data-status=mixed], .provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
+.provenance-pill[data-status=mixed], .provenance-pill[data-status=outdated], .provenance-pill[data-status=not_useful], .provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
 .provenance-pill[data-status=weak], .provenance-pill[data-status=under_review] { --pill-tint:#fff1f2; --pill-ink:#a32d3d; --pill-edge:#f3c4cb; }
 .provenance-pill > summary { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; max-width:100%; padding:4px 12px 4px 5px; border:1px solid var(--pill-edge); border-radius:999px; background:linear-gradient(180deg,#fff,var(--pill-tint)); color:var(--pill-ink); cursor:pointer; list-style:none; box-shadow:0 1px 2px #172b4d0a; transition:box-shadow .15s ease; }
 .provenance-pill > summary::-webkit-details-marker { display:none; }
@@ -80,6 +80,7 @@
 .debrief-offer-summary label { display:flex; align-items:flex-start; gap:8px; font-weight:500; color:#263446; cursor:pointer; }
 .debrief-offer-summary input { margin-top:4px; }
 .debrief-offer-summary blockquote { max-height:160px; margin:6px 0; padding:6px 8px; overflow:auto; border-left:3px solid #d9cdf5; color:#3b4658; white-space:pre-wrap; }
+.debrief-offer-summary ul { margin:6px 0; padding-left:26px; list-style:disc; color:#3b4658; }
 .debrief-offer-summary small { display:block; color:#64748b; font-size:12px; }
 .credit-choice label { display:flex; align-items:flex-start; gap:8px; cursor:pointer; }
 .credit-choice input { margin-top:3px; }

@@ -174,7 +174,9 @@ async def test_a_working_copy_is_revised_then_marked_and_then_shared(mongo_clien
     assert team_outcome.scope == "team" and team_outcome.source_ref == copy_uuid
     assert team_outcome.sample_ref == "sample-skill"
     seen = await provenance_for("skill", shared["item_ref"], tam)
-    assert seen["headline"] == "Works for our office" and seen["lines"][0] == 'A copy of "OSP budget review".'
+    # The teammate cannot open Rae's own copy, so it is not named to them; she sees it.
+    assert seen["headline"] == "Works for our office" and seen["lines"][0] == "A copy of another Skill."
+    assert (await provenance_for("skill", shared["item_ref"], rae))["lines"][0] == 'A copy of "OSP budget review".'
     assert (await provenance_for("skill", "sample-skill", tam))["kept_by"] == 2
 
 
@@ -333,3 +335,14 @@ async def test_a_copy_is_refused_when_its_capability_is_off(mongo_client):
     assert "turned off" in refused["error"]
     ctx.deps.capabilities_off = frozenset({"skills"})
     assert (await tools.save_copy_to_library(ctx, "workflow", str(sample.id))).get("needs_confirmation") is True
+
+
+async def test_a_mark_recorded_before_content_versions_is_not_read_as_changed(mongo_client):
+    from app.models.sample_outcome import SampleOutcome
+    from app.services.sample_outcome_service import _edited_since_marked
+
+    old = SampleOutcome(uuid="o", item_kind="skill", item_ref="x", item_name="x", user_id="u", works=True, marked_version="3fa9c0de")
+    assert _edited_since_marked(old, "h:3fa9c0de") is False
+    assert _edited_since_marked(old, None) is False
+    old.marked_version = "h:aaa"
+    assert _edited_since_marked(old, "h:bbb") is True and _edited_since_marked(old, "h:aaa") is False

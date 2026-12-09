@@ -16,8 +16,6 @@ sample.
 from __future__ import annotations
 
 import datetime
-import hashlib
-import json
 import logging
 import uuid as uuid_mod
 from typing import Any, Optional
@@ -30,6 +28,7 @@ from app.models.sample_outcome import SampleOutcome
 from app.models.team import Team
 from app.models.user import User
 from app.services import access_control, audit_service
+from app.services.item_versions import comparable
 
 logger = logging.getLogger(__name__)
 
@@ -128,16 +127,9 @@ async def outcome_for(kind: str, ref: str) -> Optional[SampleOutcome]:
 
 async def version_of(kind: str, obj: Any) -> str:
     """A value that changes when the item is edited. Empty when unknown."""
-    if kind in ("search_set", "skill"):
-        items = await obj.get_items()
-        raw = json.dumps([
-            getattr(obj, "title", None),
-            [[i.searchphrase, i.title, i.searchtype, i.description, i.is_optional, i.enum_values] for i in items],
-            getattr(obj, "extraction_config", None),
-        ], sort_keys=True, default=str)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
-    updated = getattr(obj, "updated_at", None)
-    return updated.isoformat() if updated else ""
+    from app.services.item_versions import content_version
+
+    return await content_version(kind, obj) or ""
 
 
 async def existing_copy(
@@ -353,7 +345,7 @@ async def plan_mark(user: User, kind: str, ref: str) -> dict[str, Any]:
         "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
         "version": version,
         # Marked, and not edited since.
-        "already": bool(outcome and outcome.works and (outcome.marked_version or version) == version),
+        "already": bool(outcome and outcome.works and not _edited_since_marked(outcome, version)),
     }
 
 
@@ -402,6 +394,13 @@ def _summary(outcome: SampleOutcome, team_name: str) -> dict[str, Any]:
         "destination": "team" if outcome.scope == "team" else "mine", "team_name": team_name,
         "works": outcome.works, "copied_from": outcome.source_name or None,
     }
+
+
+def _edited_since_marked(outcome: SampleOutcome, version: Optional[str]) -> bool:
+    """Whether the copy changed after it was said to work. Only when both
+    versions are content versions: a value recorded another way, or one
+    that could not be read, says nothing either way."""
+    return comparable(outcome.marked_version) and comparable(version) and outcome.marked_version != version
 
 
 async def _by_ref(kind: str, ref: str) -> Any:
@@ -460,9 +459,9 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -
         in_team = outcome.scope == "team" and bool(viewer_team) and viewer_team == outcome.team_id
         if outcome.works and (in_team or (outcome.scope == "personal" and viewer_id == outcome.user_id)):
             changed = False
-            if outcome.marked_version:
+            if comparable(outcome.marked_version):
                 obj = obj if obj is not None else await _by_ref(kind, ref)
-                changed = obj is not None and await version_of(kind, obj) != outcome.marked_version
+                changed = obj is not None and _edited_since_marked(outcome, await version_of(kind, obj))
             mark = {"scope": outcome.scope, "by": outcome.marked_by_name, "at": outcome.marked_at, "own": own,
                     "changed": changed}
     kept = await _still_kept(
@@ -470,6 +469,8 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -
     )
     return {
         "based_on": based_on,
+        # What to check before showing the source's name to this viewer.
+        "source": (outcome.source_kind, outcome.source_ref) if outcome and outcome.source_ref else None,
         "mark": mark,
         # Marked, but by an office this viewer is not in.
         "marked_elsewhere": bool(outcome and outcome.works and mark is None),

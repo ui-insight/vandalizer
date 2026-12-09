@@ -502,7 +502,9 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
   const invites = (data ?? []).filter(invite =>
     filter === 'all' ? true
       : filter === 'waiting' ? invite.status === 'sent' || invite.status === 'created'
-        : invite.status === filter)
+        // A debrief row stays "open" however many reports it holds, so it is
+        // matched by what its reports are.
+        : invite.status === filter || invite.evaluations.some(evaluation => evaluation.status === filter))
   return (
     <div>
       <p className="mb-3 text-sm text-gray-600">

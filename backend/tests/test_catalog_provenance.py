@@ -229,3 +229,62 @@ def test_a_mark_made_before_the_copy_was_edited_is_not_shown_as_current():
         "It has been changed since then, so that was about the earlier version.",
         "It has not been tested on examples.",
     ]
+
+
+_DEC_2 = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+
+
+def test_a_validated_workflow_is_evaluated_though_it_has_checks_not_test_cases():
+    pill = provenance.describe(
+        kind="workflow", in_library=False,
+        meta=_meta(quality_score=91.0, quality_tier="excellent", test_case_count=0, last_validated_at=_DEC_2),
+    )
+    assert pill["status"] == "evaluated"
+    assert pill["lines"] == ["Tested against its checks, last on Dec 2, 2026.", "It scored 91 out of 100."]
+
+
+def test_a_pinned_baseline_does_not_make_a_low_or_missing_score_formally_evaluated():
+    low = provenance.describe(
+        kind="workflow", in_library=True,
+        meta=_meta(quality_score=35.0, quality_tier=None, last_validated_at=_DEC_2, official_baseline_pinned_at=_DEC_2),
+    )
+    assert low["status"] == "weak" and low["headline"] == "Evaluated · low results"
+    unscored = provenance.describe(kind="workflow", in_library=True, meta=_meta(official_baseline_pinned_at=_DEC_2))
+    assert unscored["status"] == "sample"
+    assert unscored["lines"][0] == "An examiner recorded the results it is checked against."
+
+
+def test_an_item_most_people_did_not_find_useful_is_not_one_to_prefer():
+    pill = provenance.describe(kind="workflow", in_library=True, verdicts={"not_useful": 3})
+    assert pill["status"] == "not_useful" and pill["headline"] == "Tried · not found useful"
+    split = provenance.describe(kind="workflow", in_library=True, verdicts={"not_useful": 1, "needs_fixes": 1})
+    assert split["status"] == "tried"
+
+
+def test_a_score_from_before_the_item_changed_is_said_to_be_about_an_earlier_version():
+    pill = provenance.describe(
+        kind="search_set", in_library=False, stale_result=True,
+        meta=_meta(quality_score=92.0, quality_tier="excellent", test_case_count=6, last_validated_at=_DEC_2),
+    )
+    assert pill["status"] == "outdated" and pill["headline"] == "Changed since it was tested"
+    assert pill["lines"][-1] == "It has been changed since it was tested, so that result is about an earlier version."
+
+
+def test_reports_about_an_earlier_version_are_counted_as_that():
+    lines = provenance.describe(kind="workflow", in_library=True, verdicts={"useful": 3}, earlier_version=2)["lines"]
+    assert "2 of those reports were about an earlier version." in lines
+    lines = provenance.describe(kind="workflow", in_library=True, verdicts={"useful": 1}, earlier_version=1)["lines"]
+    assert "That report was about an earlier version." in lines
+
+
+@pytest.mark.asyncio
+async def test_an_evaluation_chat_shows_no_pill_so_the_evaluator_judges_for_themselves(monkeypatch):
+    async def some(kind, ref, viewer=None):
+        return {"status": "tried", "headline": "Tried by others", "lines": ["3 people tried it"]}
+
+    monkeypatch.setattr(provenance, "provenance_for", some)
+    preview = {"action": "run_workflow", "preview": "Run it"}
+    evaluating = SimpleNamespace(deps=SimpleNamespace(user=None, conversation=SimpleNamespace(catalog_evaluation_uuid="e1")))
+    assert await chat_tools._with_provenance(preview, "workflow", "w1", evaluating) == preview
+    ordinary = SimpleNamespace(deps=SimpleNamespace(user=None, conversation=SimpleNamespace(catalog_evaluation_uuid=None)))
+    assert "provenance" in await chat_tools._with_provenance(preview, "workflow", "w1", ordinary)

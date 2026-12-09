@@ -1542,6 +1542,29 @@ def compute_workflow_definition_hash(wf_data: dict | None) -> str:
     return compute_config_hash(canonical)
 
 
+EARLIER_DEFINITION = "earlier-definition"
+
+
+async def _graded_definition_hash(workflow_id: str, wf_data: dict | None, graded: list) -> str:
+    """The definition the graded executions ran with. Validation scores past
+    executions, so when the workflow was changed after the oldest of them the
+    score is about an earlier definition, not the one in place now."""
+    try:
+        from app.models.workflow import WorkflowVersion
+
+        starts = [wr.start_time for wr in graded if getattr(wr, "start_time", None)]
+        if starts:
+            aware = [t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc) for t in starts]
+            if await WorkflowVersion.find(
+                {"workflow_id": str(workflow_id), "created_at": {"$gt": min(aware)}}
+            ).count():
+                return EARLIER_DEFINITION
+    except Exception:
+        logger.warning("Could not tell which definition workflow %s's graded runs used", workflow_id)
+        return ""
+    return compute_workflow_definition_hash(wf_data)
+
+
 def _plan_staleness(
     plan: list[dict],
     stored_hash: str | None,
@@ -3181,6 +3204,7 @@ async def validate_workflow(workflow_id: str, user: User | None = None) -> dict:
         static_diagnostics=static_diagnostics,
         plan_stale=plan_stale,
         models_used=models_used,
+        graded=last_results,
     )
 
 
@@ -3623,8 +3647,13 @@ async def _build_result(
     static_diagnostics: list[dict] | None = None,
     plan_stale: bool = False,
     models_used: list[str] | None = None,
+    graded: list | None = None,
 ) -> dict:
-    """Compute separate quality / stability scores, combined score, grade, and persist."""
+    """Compute separate quality / stability scores, combined score, grade, and persist.
+
+    ``graded`` is the executions that were scored, so the run can record
+    which definition they ran with.
+    """
     models_used = models_used or []
     statuses = [c["status"] for c in checks]
     fail_count = statuses.count("FAIL")
@@ -3781,6 +3810,7 @@ async def _build_result(
         user_id=(wf_data or {}).get("user_id", ""),
         model=models_used[0] if len(models_used) == 1 else None,
         model_settings={"models_used": models_used} if models_used else None,
+        definition_hash=await _graded_definition_hash(workflow_id, wf_data, graded or []),
     )
 
     return result_dict
