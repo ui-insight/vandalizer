@@ -401,28 +401,29 @@ async def _by_ref(kind: str, ref: str) -> Any:
     from app.models.workflow import Workflow
 
     try:
-        if kind == "workflow":
-            return await Workflow.get(PydanticObjectId(ref))
-        if kind == "knowledge_base":
-            return await KnowledgeBase.find_one(KnowledgeBase.uuid == ref)
-        return await SearchSet.find_one(SearchSet.uuid == ref)
+        return await _lookup(kind, ref)
     except Exception:
         return None
+
+
+async def _lookup(kind: str, ref: str) -> Any:
+    """The item, or None when there is none. A failed read raises: "could not
+    look" must never be taken for "it is gone"."""
+    from app.models.knowledge import KnowledgeBase
+    from app.models.search_set import SearchSet
+    from app.models.workflow import Workflow
+
+    if kind == "workflow":
+        return await Workflow.get(PydanticObjectId(ref)) if PydanticObjectId.is_valid(ref) else None
+    if kind == "knowledge_base":
+        return await KnowledgeBase.find_one(KnowledgeBase.uuid == ref)
+    return await SearchSet.find_one(SearchSet.uuid == ref)
 
 
 async def _still_kept(rows: list[SampleOutcome]) -> list[SampleOutcome]:
     """The rows whose copy still exists. A deleted copy's row is removed, so
     a sample's count goes down when an office drops its copy."""
-    kept = []
-    for row in rows:
-        if await _by_ref(row.item_kind, row.item_ref) is None:
-            try:
-                await row.delete()
-            except Exception:
-                logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
-            continue
-        kept.append(row)
-    return kept
+    return [row for row, _ in await kept_copies(rows)]
 
 
 async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bool]]:
@@ -430,7 +431,13 @@ async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bo
     to work, and not edited since. A deleted copy's row is removed."""
     out = []
     for row in rows:
-        obj = await _by_ref(row.item_kind, row.item_ref)
+        try:
+            obj = await _lookup(row.item_kind, row.item_ref)
+        except Exception:
+            # Could not look: the record stays, counted as kept, its mark unconfirmed.
+            logger.warning("Could not check whether copy %s still exists", row.uuid)
+            out.append((row, False))
+            continue
         if obj is None:
             try:
                 await row.delete()

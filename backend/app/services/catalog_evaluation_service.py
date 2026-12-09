@@ -1075,15 +1075,20 @@ async def set_change_followup(
         raise HTTPException(status_code=404, detail="That change is not in this report.")
     # One change's entry at a time, in the database: two people (or two rows
     # saved at once) following up different changes must both be kept.
-    collection = CatalogEvaluation.get_motor_collection()
-    await collection.update_one({"uuid": evaluation.uuid}, {"$pull": {"followups": {"index": index}}})
+    # Built first, so a bad value fails before anything is removed; then one
+    # update replaces this change's entry, so two saves for the same change
+    # leave one entry, not two.
+    added = []
     if status != "open":
-        followup = ChangeFollowup(
+        added = [ChangeFollowup(
             index=index, change_text=changes[index].text, status="done" if status == "done" else "declined",
             note=(note or "").strip()[:500],
-            by_user_id=user.user_id, by_name=user.name or user.email or "The catalog team",
-        )
-        await collection.update_one({"uuid": evaluation.uuid}, {"$push": {"followups": followup.model_dump()}})
+            by_user_id=user.user_id, by_name=(user.name or user.email or "The catalog team")[:200],
+        ).model_dump()]
+    others = {"$filter": {"input": {"$ifNull": ["$followups", []]}, "cond": {"$ne": ["$$this.index", index]}}}
+    await CatalogEvaluation.get_motor_collection().update_one(
+        {"uuid": evaluation.uuid}, [{"$set": {"followups": {"$concatArrays": [others, {"$literal": added}]}}}],
+    )
     evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid}) or evaluation
     invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
     await audit_service.log_event(
@@ -1248,10 +1253,14 @@ async def item_summaries(user: User) -> list[dict[str, Any]]:
     outcomes = [row for row, _ in kept]
     standing = {row.uuid for row, works in kept if works}
     team_ids = {o.team_id for o in outcomes if o.team_id and PydanticObjectId.is_valid(o.team_id)}
-    teams = {
-        str(t.id): t.name
-        for t in (await Team.find({"_id": {"$in": [PydanticObjectId(t) for t in team_ids]}}).to_list() if team_ids else [])
-    }
+    # A team of one is a person (every account gets "<name>'s Team"), and
+    # this view never names a person: such a team is not named.
+    from app.models.team import TeamMembership
+
+    teams = {}
+    for t in (await Team.find({"_id": {"$in": [PydanticObjectId(t) for t in team_ids]}}).to_list() if team_ids else []):
+        shared = await TeamMembership.find({"team": t.id}).count() > 1
+        teams[str(t.id)] = t.name if shared else ""
     for outcome in outcomes:
         key = (str(outcome.sample_kind), str(outcome.sample_ref))
         if key not in rows:
@@ -1325,16 +1334,21 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
             continue  # they were here since; look again another day
         person = await User.find_one({"user_id": evaluation.user_id})
         wants = bool(person and (person.email_preferences or {}).get("nudges", True))
+        # Their address now, not the one they had when they began.
+        address = (person.email if person else "") or ""
         # Claimed before sending: one attempt, never two reminders, whatever
         # fails afterwards. This field alone: they may be mid-turn.
         claimed = await collection.update_one(
-            {"uuid": evaluation.uuid, "reminded_at": None}, {"$set": {"reminded_at": now}},
+            # Still unfinished and still untouched: the list was read a while ago.
+            {"uuid": evaluation.uuid, "reminded_at": None, "status": "in_progress",
+             "updated_at": {"$lte": now - REMIND_AFTER}},
+            {"$set": {"reminded_at": now}},
         )
         if not claimed.modified_count:
             continue
         # Nothing to resume, nobody to write to, or they asked not to be nudged.
         if (
-            invite is None or _turned_off(invite) or not evaluation.evaluator_email or not wants
+            invite is None or _turned_off(invite) or not address or not wants
             or conversation is None or not conversation.messages
         ):
             continue
@@ -1345,7 +1359,7 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
             frontend_url=base,
         )
         try:
-            if await send_email(evaluation.evaluator_email, subject, html, settings=settings,
+            if await send_email(address, subject, html, settings=settings,
                                 email_type="catalog_evaluation_reminder"):
                 sent += 1
         except Exception:

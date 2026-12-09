@@ -146,6 +146,10 @@ async def test_the_rollup_puts_unanswered_changes_first_and_shows_copies_without
 
     team = Team(uuid="team-osp", name="Sponsored Programs", owner_user_id="ra")
     await team.insert()
+    from app.models.team import TeamMembership
+
+    for member in ("ra", "sam"):
+        await TeamMembership(team=team.id, user_id=member).insert()
     now = datetime.datetime.now(datetime.timezone.utc)
     from app.models.search_set import SearchSet
     from app.models.workflow import Workflow
@@ -367,3 +371,81 @@ def test_the_reminder_email_has_a_way_off_and_runs_in_the_morning():
     assert "https://v.test/account" in html and "Manage email preferences" in html
     schedule = celery.conf.beat_schedule["catalog-evaluation-reminders"]["schedule"]
     assert schedule.hour == {8} and schedule.minute == {30}
+
+
+async def test_two_saves_for_one_change_leave_one_follow_up_and_a_bad_save_removes_nothing(mongo_client):
+    import asyncio
+
+    rae, _, sample = await _setup()
+    examiner = await _examiner()
+    evaluation = await _debrief(rae, sample)
+    await asyncio.gather(
+        svc.set_change_followup(evaluation.uuid, examiner, 0, "done"),
+        svc.set_change_followup(evaluation.uuid, examiner, 0, "declined"),
+    )
+    saved = await CatalogEvaluation.find_one({"uuid": evaluation.uuid})
+    assert [f.index for f in saved.followups] == [0]
+    # A very long name is cut, not a failure that leaves the change with no answer.
+    wordy = User(user_id="wordy", email="w@x.test", name="W" * 400, is_examiner=True)
+    await svc.set_change_followup(evaluation.uuid, wordy, 0, "done")
+    saved = await CatalogEvaluation.find_one({"uuid": evaluation.uuid})
+    assert [(f.index, f.status, len(f.by_name)) for f in saved.followups] == [(0, "done", 200)]
+    await svc.set_change_followup(evaluation.uuid, examiner, 0, "open")
+    assert (await CatalogEvaluation.find_one({"uuid": evaluation.uuid})).followups == []
+
+
+async def test_a_team_of_one_is_not_named_and_a_copy_that_could_not_be_checked_is_kept(mongo_client, monkeypatch):
+    from app.models.search_set import SearchSet
+    from app.models.team import Team, TeamMembership
+    from app.services import sample_outcome_service
+
+    rae, sam, sample = await _setup()
+    examiner = await _examiner()
+    solo = Team(uuid="t-solo", name="Rae RA's Team", owner_user_id="ra")
+    office = Team(uuid="t-office", name="Sponsored Programs", owner_user_id="ra")
+    await solo.insert()
+    await office.insert()
+    await TeamMembership(team=solo.id, user_id="ra", role="owner").insert()
+    await TeamMembership(team=office.id, user_id="ra", role="owner").insert()
+    await TeamMembership(team=office.id, user_id="sam").insert()
+    for n, team in enumerate((solo, office)):
+        await SearchSet(title=f"Copy {n}", uuid=f"copy-{n}", space="x", status="active", set_type="extraction", user_id="ra").insert()
+        await SampleOutcome(uuid=f"o-{n}", item_kind="search_set", item_ref=f"copy-{n}", item_name=f"Copy {n}", user_id="ra",
+                            scope="team", team_id=str(team.id), source_kind="search_set", source_ref=sample.uuid,
+                            source_name="NIH award fields", sample_kind="search_set", sample_ref=sample.uuid).insert()
+    [row] = await svc.item_summaries(examiner)
+    assert sorted(copy["team_name"] for copy in row["copies"]) == ["", "Sponsored Programs"]
+    assert "Rae" not in str(row["copies"])
+
+    async def down(kind, ref):
+        raise RuntimeError("read timed out")
+
+    monkeypatch.setattr(sample_outcome_service, "_lookup", down)
+    [row] = await svc.item_summaries(examiner)
+    assert row["copies_kept"] == 2 and await SampleOutcome.find().count() == 2
+
+
+async def test_a_reminder_is_not_sent_to_someone_who_finished_meanwhile_and_goes_to_their_current_address(mongo_client, monkeypatch):
+    from app.services import email_service
+
+    sent = []
+    rae, sam, sample = await _setup()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    evaluations = {}
+    for user in (rae, sam):
+        evaluations[user.user_id] = await _debrief(user, sample, submit=False)
+        await _say(evaluations[user.user_id].conversation_uuid, "user", "It missed the PI name.")
+        await ChatConversation.find_one({"uuid": evaluations[user.user_id].conversation_uuid}).set(
+            {"updated_at": datetime.datetime.now() - datetime.timedelta(days=5)})
+    await CatalogEvaluation.find().update_many({"$set": {"updated_at": now - datetime.timedelta(days=4)}})
+    await User.find_one({"user_id": "sam"}).set({"email": "sam.new@x.test"})
+
+    async def fake_send(to, subject, html, **kwargs):
+        sent.append(to)
+        # While the first email is going out, the other person files theirs.
+        await CatalogEvaluation.find({"reminded_at": None}).update_many({"$set": {"status": "submitted"}})
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", fake_send)
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and len(sent) == 1
+    assert sent[0] in ("ra@other.test", "sam.new@x.test") and "sam@x.test" not in sent
