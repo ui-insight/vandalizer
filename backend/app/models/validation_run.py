@@ -49,6 +49,10 @@ class ValidationRun(Document):
     result_snapshot: dict = {}  # Full validation result payload
     extraction_config: dict = {}  # Extraction config used for this run
     config_hash: Optional[str] = None
+    # Workflow runs: the hash of the definition that was scored
+    # (workflow_service.compute_workflow_definition_hash), so "changed since
+    # it was tested" compares with the run, not with when the plan was saved.
+    definition_hash: Optional[str] = None
     user_id: str
     # Provenance tag — distinguishes a user-triggered validation run from an
     # auto-recorded apply event (Phase 4 of loop closure). Values:

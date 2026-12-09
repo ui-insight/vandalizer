@@ -87,7 +87,16 @@ def _measured(meta: Optional[VerifiedItemMetadata]) -> bool:
     """
     return bool(
         meta and meta.quality_score is not None
-        and ((meta.test_case_count or 0) > 0 or meta.last_validated_at is not None)
+        and ((meta.test_case_count or 0) > 0 or meta.last_validated_at is not None or _edited_since_run(meta))
+    )
+
+
+def _edited_since_run(meta: Optional[VerifiedItemMetadata]) -> bool:
+    """A shared item edited after its last run: the edit clears the run's
+    date (``check_and_flag_stale_verification``) and leaves its score."""
+    return bool(
+        meta and meta.quality_score is not None and meta.last_validated_at is None
+        and (getattr(meta, "validation_run_count", 0) or 0) > 0
     )
 
 
@@ -160,10 +169,11 @@ def describe(
     regression = bool(meta and meta.regression_pending_review)
     # A score describes the version that was tested. A pinned baseline with
     # no score says what it is checked against, not how it did.
+    stale_result = stale_result or _edited_since_run(meta)
     formal = ("outdated" if stale_result else _result(meta)) if measured else ""
     result = _result(meta) if measured else ""
     poor = not kept_by and verdicts.get("not_useful", 0) > verdicts.get("useful", 0) + verdicts.get("needs_fixes", 0)
-    copy = bool(based_on and based_on.get("name"))
+    copy = bool(based_on)
     # Marked as working, then edited: the mark was about the earlier text.
     stale_mark = bool(mark and mark.get("changed"))
     status = _status(
@@ -229,6 +239,9 @@ def describe(
     if based_on and based_on.get("name"):
         source = "A copy of the sample" if based_on.get("in_sample_library") else "A copy of"
         lines.append(f'{source} "{based_on["name"]}".')
+    elif based_on:
+        # Made from an item this viewer cannot open: said, not named.
+        lines.append(f"A copy of another {noun}.")
     if mark:
         # An office's own word about its own copy, said as that.
         lines.append(_marked(mark))
@@ -305,10 +318,11 @@ async def _evaluations(
     One count per person: someone who evaluated it twice (an invite and a
     Home request) is one voice, by their latest report.
     """
+    from app.services.item_versions import comparable
+
     invites = await CatalogEvaluationInvite.find({"item_kind": kind, "item_ref": ref}).to_list()
     if not invites:
         return {}, 0, [], 0
-    invite_version = {i.uuid: i.item_version for i in invites}
     submitted = await CatalogEvaluation.find(
         {"invite_uuid": {"$in": [i.uuid for i in invites]}, "status": "submitted"}
     ).sort("submitted_at").to_list()
@@ -324,8 +338,9 @@ async def _evaluations(
         verdict = evaluation.report.verdict
         if verdict:
             verdicts[verdict] = verdicts.get(verdict, 0) + 1
-            reported_on = evaluation.item_version or invite_version.get(evaluation.invite_uuid)
-            if current_version and reported_on and reported_on != current_version:
+            # The version the person had in front of them, recorded when
+            # they began. An invite's own version says when it was sent.
+            if comparable(current_version) and comparable(evaluation.item_version) and evaluation.item_version != current_version:
                 earlier += 1
         changes += len(evaluation.report.suggested_changes)
     named = [e.credit_label for e in reversed(list(latest.values())) if e.credit_opt_in and e.credit_label]
@@ -333,18 +348,10 @@ async def _evaluations(
 
 
 async def _current_version(kind: str, obj: Any, viewer: Any) -> Optional[str]:
-    """The item's version as an evaluation records it (``_resolve_object``), or None when unknown."""
-    if kind == "skill":
-        if viewer is None:
-            return None
-        try:
-            from app.services import skill_service
+    """The item's content version, as an evaluation records it when it begins."""
+    from app.services.item_versions import content_version
 
-            return (await skill_service.snapshot_skill(obj.uuid, viewer)).version
-        except Exception:
-            return None
-    updated = getattr(obj, "updated_at", None)
-    return updated.isoformat() if updated else None
+    return await content_version(kind, obj)
 
 
 async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> bool:
@@ -357,10 +364,19 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> bool:
 
             stale, _ = await _extraction_set_staleness(obj, await _get_latest_run("search_set", obj.uuid))
             return bool(stale)
-        if kind == "workflow" and viewer is not None:
+        if kind == "workflow":
             from app.services import workflow_service
+            from app.services.quality_service import _get_latest_run
 
-            return bool((await workflow_service.get_validation_plan(str(obj.id), viewer)).get("plan_stale"))
+            run = await _get_latest_run("workflow", str(obj.id))
+            if run is not None and run.definition_hash:
+                # Against the definition the run scored.
+                current = workflow_service.compute_workflow_definition_hash(await workflow_service.get_workflow(str(obj.id)))
+                return current != run.definition_hash
+            # A run from before runs recorded their definition: the plan's
+            # staleness is the nearest thing known.
+            if viewer is not None:
+                return bool((await workflow_service.get_validation_plan(str(obj.id), viewer)).get("plan_stale"))
     except Exception:
         logger.warning("Could not check whether %s %s changed since it was tested", kind, getattr(obj, "id", ""))
     return False
@@ -397,7 +413,7 @@ async def _based_on(kind: str, obj: Any, viewer: Any = None) -> Optional[dict[st
         from app.services import access_control
 
         if viewer is None:
-            return None
+            return {"name": "", "in_sample_library": False}
         if kind == "workflow":
             allowed = await access_control.get_authorized_workflow(str(source.id), viewer)
         elif kind == "knowledge_base":
@@ -405,8 +421,26 @@ async def _based_on(kind: str, obj: Any, viewer: Any = None) -> Optional[dict[st
         else:
             allowed = await access_control.get_authorized_search_set(source.uuid, viewer)
         if allowed is None:
-            return None
+            return {"name": "", "in_sample_library": False}
     return {"name": name, "in_sample_library": bool(getattr(source, "verified", False))}
+
+
+async def _visible_source(copies: dict[str, Any], viewer: Any) -> Optional[dict[str, Any]]:
+    """A chat-made copy's source, named only to someone who can open it (a
+    sample is open to everyone). Otherwise it is a copy of an unnamed item."""
+    based_on = copies.get("based_on")
+    if not based_on or based_on.get("in_sample_library") or not copies.get("source"):
+        return based_on
+    from app.services import sample_outcome_service
+
+    source_kind, source_ref = copies["source"]
+    try:
+        if viewer is not None:
+            await sample_outcome_service.load(source_kind, source_ref, viewer)
+            return based_on
+    except sample_outcome_service.OutcomeError:
+        pass
+    return {**based_on, "name": ""}
 
 
 async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[dict[str, Any]]:
@@ -444,7 +478,7 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
             earlier_version=earlier,
             verdicts=verdicts,
             changes_requested=changes,
-            based_on=copies["based_on"] or await _based_on(kind, obj, viewer),
+            based_on=await _visible_source(copies, viewer) or await _based_on(kind, obj, viewer),
             named=named,
             mark=copies["mark"],
             kept_by=copies["kept_by"],

@@ -216,6 +216,7 @@ async def persist_validation_run(
     extraction_config: Optional[dict] = None,
     model_settings: Optional[dict] = None,
     source: Optional[str] = None,
+    definition_hash: Optional[str] = None,
 ) -> ValidationRun:
     """Create a ValidationRun from a validation result dict and update quality metadata.
 
@@ -323,6 +324,7 @@ async def persist_validation_run(
         result_snapshot=result,
         extraction_config=extraction_config or {},
         config_hash=cfg_hash,
+        definition_hash=definition_hash,
         user_id=user_id,
         source=source,
         created_at=datetime.datetime.now(tz=datetime.timezone.utc),

@@ -337,7 +337,7 @@ async def test_a_debrief_whose_conversation_was_deleted_starts_again(mongo_clien
         await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
     assert exc.value.status_code == 409
     await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]}).set(
-        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)}
+        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)}
     )
     again = await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
     assert again["created"] is True and again["conversation_uuid"] != first["conversation_uuid"]
@@ -424,3 +424,62 @@ async def test_debriefing_a_skill_neither_pins_it_nor_accepts_a_newer_version(mo
     conversation = await ChatConversation.find_one({"uuid": opened["conversation_uuid"]})
     assert conversation.active_skill is None
     assert list((await User.find_one({"user_id": "ra"})).accepted_skills or []) == accepted_before
+
+
+async def test_restarting_a_deleted_evaluation_keeps_the_record_until_a_new_one_can_be_made(mongo_client):
+    import datetime
+
+    from app.models.verification import VerifiedItemMetadata
+
+    rae, _, sample = await _setup()
+    first = await _filed_unsubmitted(rae, sample)
+    await svc.set_credit(first.uuid, rae, True)
+    await svc.remove_credit(first.uuid, User(user_id="ex", email="ex@x.test", name="Ex", is_examiner=True))
+    await ChatConversation.find_one({"uuid": first.conversation_uuid}).delete()
+    await CatalogEvaluation.find_one({"uuid": first.uuid}).set(
+        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)}
+    )
+    # The card offers a fresh debrief, with its summary and files, not "continue".
+    own = await _own_chat(rae)
+    offered = await tools.offer_sample_debrief(_ctx(own, rae), "extraction", sample.uuid, "Filled 9 of 12.", ["ra-doc"])
+    assert offered["debrief_offer"]["resume"] is False
+
+    # The item is limited to another organization meanwhile: nothing new can
+    # start, and the saved partial report is still there.
+    meta = await VerifiedItemMetadata.find_one({"item_kind": "search_set", "item_id": str(sample.id)})
+    await meta.set({"organization_ids": ["org-elsewhere"]})
+    with pytest.raises(HTTPException):
+        await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    kept = await CatalogEvaluation.find_one({"uuid": first.uuid})
+    assert kept is not None and kept.report.verdict == "useful"
+
+    await meta.set({"organization_ids": []})
+    again = await svc.open_debrief(rae, SETTINGS, item_kind="search_set", item_ref=sample.uuid, prior_run_note="Filled 9 of 12.")
+    fresh = await CatalogEvaluation.find_one({"uuid": again["evaluation_uuid"]})
+    assert again["created"] is True and fresh.prior_run_note == "Filled 9 of 12."
+    assert await CatalogEvaluation.find_one({"uuid": first.uuid}) is None
+    # The examiner's removal outlives the record that carried it.
+    assert fresh.credit_removed is True
+    with pytest.raises(HTTPException) as exc:
+        await svc.set_credit(fresh.uuid, rae, True)
+    assert exc.value.status_code == 403
+    # Every evaluation records the version the person began with.
+    assert fresh.item_version and fresh.item_version.startswith("h:")
+
+
+async def _filed_unsubmitted(user, sample):
+    opened = await svc.open_debrief(user, SETTINGS, item_kind="search_set", item_ref=sample.uuid)
+    evaluation = await CatalogEvaluation.find_one({"uuid": opened["evaluation_uuid"]})
+    await svc.save_progress(evaluation, EvaluationReportUpdate(
+        verdict="useful", what_worked=ReportSection(text="Award number", source="evaluator"),
+    ).model_dump(exclude_none=True))
+    return await CatalogEvaluation.find_one({"uuid": evaluation.uuid})
+
+
+async def test_a_skill_debrief_tells_chat_the_skill_is_not_active(mongo_client):
+    from app.services.catalog_evaluation_prompt import evaluation_block
+
+    block = evaluation_block({"self_started": True, "item_kind": "skill", "item_name": "Budget review", "status": "in_progress"})
+    assert "No Skill is active in this conversation" in block and "select_skill" in block
+    other = evaluation_block({"self_started": True, "item_kind": "workflow", "item_name": "Award setup", "status": "in_progress"})
+    assert "No Skill is active" not in other
