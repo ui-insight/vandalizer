@@ -3781,6 +3781,7 @@ async def _build_result(
         user_id=(wf_data or {}).get("user_id", ""),
         model=models_used[0] if len(models_used) == 1 else None,
         model_settings={"models_used": models_used} if models_used else None,
+        definition_hash=compute_workflow_definition_hash(wf_data),
     )
 
     return result_dict

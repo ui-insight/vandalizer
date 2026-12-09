@@ -174,7 +174,9 @@ async def test_a_working_copy_is_revised_then_marked_and_then_shared(mongo_clien
     assert team_outcome.scope == "team" and team_outcome.source_ref == copy_uuid
     assert team_outcome.sample_ref == "sample-skill"
     seen = await provenance_for("skill", shared["item_ref"], tam)
-    assert seen["headline"] == "Works for our office" and seen["lines"][0] == 'A copy of "OSP budget review".'
+    # The teammate cannot open Rae's own copy, so it is not named to them; she sees it.
+    assert seen["headline"] == "Works for our office" and seen["lines"][0] == "A copy of another Skill."
+    assert (await provenance_for("skill", shared["item_ref"], rae))["lines"][0] == 'A copy of "OSP budget review".'
     assert (await provenance_for("skill", "sample-skill", tam))["kept_by"] == 2
 
 

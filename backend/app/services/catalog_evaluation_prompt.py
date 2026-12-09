@@ -249,6 +249,12 @@ def evaluation_block(context: dict, message: str = "") -> str:
             "above: do not run the item again unless they ask you to, and never say someone asked for their take. "
             "Where the rules mention the person who invited them, say the catalog team instead."
         )
+        if context.get("item_kind") == "skill":
+            lines.append(
+                "- No Skill is active in this conversation, whatever \"Running the item\" says: a debrief does "
+                "not select it. If they ask to try it again here, call select_skill for it and wait for them to "
+                "approve its card before applying it. Never apply its instructions from memory."
+            )
         lines.append(
             "- Your first message: one line naming the item and that the catalog team can read this conversation, "
             "then point 1 (how they do this task today). They were already told on the card they clicked; say it "

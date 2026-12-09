@@ -16,8 +16,6 @@ sample.
 from __future__ import annotations
 
 import datetime
-import hashlib
-import json
 import logging
 import uuid as uuid_mod
 from typing import Any, Optional
@@ -128,16 +126,9 @@ async def outcome_for(kind: str, ref: str) -> Optional[SampleOutcome]:
 
 async def version_of(kind: str, obj: Any) -> str:
     """A value that changes when the item is edited. Empty when unknown."""
-    if kind in ("search_set", "skill"):
-        items = await obj.get_items()
-        raw = json.dumps([
-            getattr(obj, "title", None),
-            [[i.searchphrase, i.title, i.searchtype, i.description, i.is_optional, i.enum_values] for i in items],
-            getattr(obj, "extraction_config", None),
-        ], sort_keys=True, default=str)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
-    updated = getattr(obj, "updated_at", None)
-    return updated.isoformat() if updated else ""
+    from app.services.item_versions import content_version
+
+    return await content_version(kind, obj) or ""
 
 
 async def existing_copy(
@@ -470,6 +461,8 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -
     )
     return {
         "based_on": based_on,
+        # What to check before showing the source's name to this viewer.
+        "source": (outcome.source_kind, outcome.source_ref) if outcome and outcome.source_ref else None,
         "mark": mark,
         # Marked, but by an office this viewer is not in.
         "marked_elsewhere": bool(outcome and outcome.works and mark is None),

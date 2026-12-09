@@ -352,16 +352,18 @@ def _turned_off(invite: Optional[CatalogEvaluationInvite]) -> bool:
 
 async def _open_invite(
     invite: CatalogEvaluationInvite, user: User, settings: Settings, *,
-    own_document_uuids: Optional[list[str]] = None, prior_run_note: str = "", item_version: Optional[str] = None,
+    own_document_uuids: Optional[list[str]] = None, prior_run_note: str = "",
 ) -> dict[str, Any]:
     """``own_document_uuids`` and ``prior_run_note`` are a debrief's: the
     person's own documents the item was used on, and chat's account of what
     it produced."""
     debrief = invite.audience == "debrief"
     existing = await CatalogEvaluation.find_one({"invite_uuid": invite.uuid, "user_id": user.user_id})
-    if existing is not None and await _abandoned(existing):
-        # They deleted the conversation: start again rather than point at nothing.
-        await existing.delete()
+    # They deleted the conversation: start again rather than point at
+    # nothing. The old record goes only once every check below has passed
+    # and a replacement is about to be made.
+    abandoned = existing if existing is not None and await _abandoned(existing) else None
+    if abandoned is not None:
         existing = None
     # An evaluation already under way can be resumed after the link expires,
     # as the email promises; a link that was turned off opens nothing.
@@ -410,6 +412,9 @@ async def _open_invite(
     # Being named is one choice per person and item, so a second report on
     # the same item starts with the choice already made (or already removed).
     earlier = await CatalogEvaluation.find(await _same_person_and_item(invite, user.user_id)).sort("-updated_at").to_list()
+    if abandoned is not None:
+        # Read above for its name choice; now it and its document copies go.
+        await _discard_abandoned(abandoned, settings)
     evaluation = CatalogEvaluation(
         credit_opt_in=bool(earlier and earlier[0].credit_opt_in) and not any(e.credit_removed for e in earlier),
         credit_label=earlier[0].credit_label if earlier and not any(e.credit_removed for e in earlier) else "",
@@ -420,7 +425,8 @@ async def _open_invite(
         evaluator_name=user.name or "",
         conversation_uuid=str(uuid_mod.uuid4()),
         prior_run_note=prior_run_note.strip()[:6000] if debrief else "",
-        item_version=item_version if debrief else None,
+        # What they have in front of them as they begin, whichever way they came.
+        item_version=await _item_version_now(invite),
         # A debrief's card says the catalog team can read the conversation,
         # and starting it is the person's click on that card.
         transcript_notice=debrief,
@@ -485,7 +491,9 @@ async def _open_invite(
     evaluation.provided_document_uuids = copies
     evaluation.uploaded_document_uuids = own
     evaluation.updated_at = _now()
-    await evaluation.save()
+    # These fields alone: a name choice or an examiner's removal may have
+    # reached this record while its documents were being copied.
+    await evaluation.set({"provided_document_uuids": copies, "uploaded_document_uuids": own, "updated_at": evaluation.updated_at})
     return await _opened(evaluation, invite, created=True, copies=copies)
 
 
@@ -531,7 +539,12 @@ async def debrief_status(user: User, item_kind: str, item_ref: str) -> Optional[
     if any(e.status == "submitted" for e in mine):
         return "submitted"
     debriefs = {i.uuid for i in invites if i.audience == "debrief"}
-    return next((e.status for e in mine if e.invite_uuid in debriefs), None)
+    for evaluation in mine:
+        # One whose conversation was deleted will start afresh, so the card
+        # must offer a new debrief, with its summary and files.
+        if evaluation.invite_uuid in debriefs and not await _abandoned(evaluation):
+            return evaluation.status
+    return None
 
 
 async def open_debrief(
@@ -563,7 +576,6 @@ async def open_debrief(
         await invite.save()
     return await _open_invite(
         invite, user, settings, own_document_uuids=document_uuids, prior_run_note=prior_run_note,
-        item_version=item["item_version"],
     )
 
 
@@ -630,13 +642,42 @@ async def _credit_scope(evaluation: CatalogEvaluation) -> dict[str, Any]:
     return await _same_person_and_item(invite, evaluation.user_id)
 
 
+_SETUP_GRACE_SECONDS = 300
+
+
+async def _item_version_now(invite: CatalogEvaluationInvite) -> Optional[str]:
+    """The content version of the invite's item as it is now."""
+    from app.services.item_versions import content_version
+
+    if invite.item_kind == "workflow":
+        obj: Any = await Workflow.get(PydanticObjectId(invite.item_ref)) if PydanticObjectId.is_valid(invite.item_ref) else None
+    elif invite.item_kind == "knowledge_base":
+        obj = await KnowledgeBase.find_one({"uuid": invite.item_ref})
+    else:
+        obj = await SearchSet.find_one({"uuid": invite.item_ref})
+    return await content_version(invite.item_kind, obj) if obj is not None else None
+
+
+async def _discard_abandoned(evaluation: CatalogEvaluation, settings: Settings) -> None:
+    """Remove an abandoned evaluation and the document copies made for it,
+    so starting again does not leave a second set in the person's files."""
+    await _undo_open(evaluation, list(evaluation.provided_document_uuids), settings)
+    # _undo_open logs and carries on; the record must be gone before another
+    # is made for the same person and invite.
+    leftover = await CatalogEvaluation.find_one({"uuid": evaluation.uuid})
+    if leftover is not None:
+        await leftover.delete()
+
+
 async def _abandoned(evaluation: CatalogEvaluation) -> bool:
-    """An unfinished evaluation whose conversation was deleted. One made in
-    the last minute may still be being set up by another tab."""
+    """An unfinished evaluation whose conversation was deleted. A recent one
+    may still be being set up by another tab: copying an invite's documents
+    can take as long as the page waits for it (two minutes), so one is not
+    judged abandoned until well past that."""
     if evaluation.status == "submitted":
         return False
     updated = evaluation.updated_at if evaluation.updated_at.tzinfo else evaluation.updated_at.replace(tzinfo=datetime.timezone.utc)
-    if (_now() - updated).total_seconds() < 60:
+    if (_now() - updated).total_seconds() < _SETUP_GRACE_SECONDS:
         return False
     return await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}) is None
 
@@ -740,11 +781,11 @@ async def _undo_open(evaluation: CatalogEvaluation, copies: list[str], settings:
     from app.services.document_manager import get_document_manager
     from app.services.storage import get_storage
 
-    storage = get_storage(settings)
+    storage = get_storage(settings) if copies else None
     for doc_uuid in copies:
         try:
             doc = await SmartDocument.find_one({"uuid": doc_uuid})
-            if doc is not None:
+            if doc is not None and storage is not None:
                 await doc.delete()
                 await storage.delete(doc.path)
         except Exception:
