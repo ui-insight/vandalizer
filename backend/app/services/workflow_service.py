@@ -7,7 +7,7 @@ import datetime
 import logging
 import re
 import uuid as uuid_mod
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from beanie import PydanticObjectId
 from bson import ObjectId
@@ -859,7 +859,6 @@ async def run_workflow(
         model=model,
         model_forced=bool(force_model and model),
         celery_task_id=celery_task_id,
-        authored_definition_hash=await _authored_hash(str(wf.id)),
     )
     await result.insert()
 
@@ -1098,7 +1097,6 @@ async def run_workflow_batch(
 
     batch_id = str(uuid_mod.uuid4())[:8]
 
-    authored_hash = await _authored_hash(str(wf.id))
     for doc_uuid in document_uuids:
         # Look up title for display
         doc = await SmartDocument.find_one(SmartDocument.uuid == doc_uuid)
@@ -1123,7 +1121,6 @@ async def run_workflow_batch(
             input_context=trigger_step_data,
             model=model,
             celery_task_id=celery_task_id,
-            authored_definition_hash=authored_hash,
         )
         await result.insert()
 
@@ -1548,13 +1545,43 @@ def compute_workflow_definition_hash(wf_data: dict | None) -> str:
 EARLIER_DEFINITION = "earlier-definition"
 
 
-async def _authored_hash(workflow_id: str) -> str | None:
-    """The workflow's definition hash now, for a run about to start. Never raises."""
+MIXED_DEFINITION = "mixed"
+
+
+def record_run_definition(db: Any, workflow_result_id: object, workflow_doc: dict) -> None:
+    """Record, on a run, the authored definition the worker is about to
+    execute. Called wherever a run's steps are built (start, each resume, a
+    scheduled or folder-watch run), from the worker's own read of the
+    workflow: a run queued before an edit records the edit it ran with. A
+    run that was resumed on a different definition is marked mixed. Never raises.
+    """
     try:
-        return compute_workflow_definition_hash(await get_workflow(workflow_id))
+        from bson import ObjectId
+
+        steps = []
+        for step_id in workflow_doc.get("steps", []):
+            step = db.workflow_step.find_one({"_id": step_id})
+            if not step:
+                continue
+            tasks = []
+            for task_id in step.get("tasks", []):
+                task = db.workflow_step_task.find_one({"_id": task_id})
+                if task:
+                    tasks.append({"name": task.get("name"), "data": _sanitize_for_json(task.get("data") or {})})
+            steps.append({"name": step.get("name"), "is_output": bool(step.get("is_output", False)), "tasks": tasks})
+        current = compute_workflow_definition_hash({
+            "steps": steps, "output_config": _sanitize_for_json(workflow_doc.get("output_config") or {}),
+        })
+        run_id = ObjectId(str(workflow_result_id))
+        db.workflow_result.update_one(
+            {"_id": run_id, "authored_definition_hash": None}, {"$set": {"authored_definition_hash": current}},
+        )
+        db.workflow_result.update_one(
+            {"_id": run_id, "authored_definition_hash": {"$nin": [None, current]}},
+            {"$set": {"authored_definition_hash": MIXED_DEFINITION}},
+        )
     except Exception:
-        logger.warning("Could not record the definition workflow %s is run with", workflow_id)
-        return None
+        logger.warning("Could not record the definition run %s executes", workflow_result_id, exc_info=True)
 
 
 async def _graded_definition_hash(workflow_id: str, wf_data: dict | None, graded: list) -> str:

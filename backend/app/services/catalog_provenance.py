@@ -378,12 +378,17 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
             if run is None:
                 return None
             stale, reasons = await _extraction_set_staleness(obj, run)
-            if stale and len(reasons) == 1 and "settings changed" in reasons[0] and run.extraction_config:
-                # A run made with a chosen model has that model in its
-                # settings. That is how it was tested, not an edit.
+            if stale and len(reasons) == 1 and "settings changed" in reasons[0] and run.model and run.config_hash:
+                # A run made with a chosen model has that model written over
+                # its settings. That is how it was tested, not an edit: it is
+                # unchanged if the set's settings, with the same model
+                # written over them, are what the run recorded.
+                from app.services.extraction_validation_service import _force_model_config
+                from app.services.quality_service import compute_config_hash
                 from app.services.search_set_service import effective_extraction_config
 
-                stale = _without_models(run.extraction_config) != _without_models(effective_extraction_config(obj) or {})
+                forced = _force_model_config(effective_extraction_config(obj) or None, run.model)
+                stale = compute_config_hash(forced) != run.config_hash
             return True if stale else (False if run.config_hash else None)
         if kind == "workflow":
             from app.services import workflow_service
@@ -407,22 +412,6 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
     except Exception:
         logger.warning("Could not check whether %s %s changed since it was tested", kind, getattr(obj, "id", ""))
     return None
-
-
-def _without_models(config: dict[str, Any]) -> dict[str, Any]:
-    """Extraction settings with the model choices taken out, and nothing
-    left behind where they were."""
-    out = {k: v for k, v in copy.deepcopy(config).items() if k != "model"}
-    passes = out.get("two_pass")
-    if isinstance(passes, dict):
-        for key in ("pass_1", "pass_2"):
-            if isinstance(passes.get(key), dict):
-                passes[key].pop("model", None)
-                if not passes[key]:
-                    passes.pop(key)
-        if not passes:
-            out.pop("two_pass")
-    return out
 
 
 async def _open_to(kind: str, source: Any, viewer: Any) -> bool:

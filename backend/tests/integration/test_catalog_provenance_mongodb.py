@@ -194,21 +194,40 @@ async def test_a_workflow_is_outdated_by_the_definition_its_run_scored_not_by_it
     assert (await provenance_for("workflow", str(wf.id)))["status"] == "outdated"
 
 
-async def test_validation_records_the_definition_the_graded_executions_ran_with(mongo_client):
-    from app.models.workflow import WorkflowResult
+async def test_a_run_records_the_definition_the_worker_executes_and_validation_reads_it(mongo_client):
+    from pymongo import MongoClient
+
+    from app.models.workflow import WorkflowResult, WorkflowStep, WorkflowStepTask
     from app.services import workflow_service
 
-    wf = Workflow(name="Award setup", user_id="system")
+    task = WorkflowStepTask(name="Prompt", data={"prompt": "Summarise the award."})
+    await task.insert()
+    step = WorkflowStep(name="Summarise", tasks=[task.id], is_output=True)
+    await step.insert()
+    wf = Workflow(name="Award setup", user_id="system", steps=[step.id], output_config={"format": "markdown"})
     await wf.insert()
     data = await workflow_service.get_workflow(str(wf.id))
-    now_hash = await workflow_service._authored_hash(str(wf.id))
-    assert now_hash == workflow_service.compute_workflow_definition_hash(data)
+    now_hash = workflow_service.compute_workflow_definition_hash(data)
+
+    # The worker's own read of the workflow gives the same hash the editor's does.
+    name = WorkflowResult.get_motor_collection().database.name
+    db = MongoClient("mongodb://127.0.0.1:27017")[name]
+    run = WorkflowResult(workflow=wf.id, status="running")
+    await run.insert()
+    doc = db.workflow.find_one({"_id": wf.id})
+    workflow_service.record_run_definition(db, run.id, doc)
+    assert (await WorkflowResult.get(run.id)).authored_definition_hash == now_hash
+    # The prompt is changed while the run waits at an approval; it resumes on the new text.
+    await task.set({"data": {"prompt": "Summarise the award in one line."}})
+    workflow_service.record_run_definition(db, run.id, doc)
+    assert (await WorkflowResult.get(run.id)).authored_definition_hash == workflow_service.MIXED_DEFINITION
+
     same = WorkflowResult(workflow=wf.id, status="completed", authored_definition_hash=now_hash)
     older = WorkflowResult(workflow=wf.id, status="completed", authored_definition_hash="before-the-prompt-change")
     unknown = WorkflowResult(workflow=wf.id, status="completed")
     graded = workflow_service._graded_definition_hash
     assert await graded(str(wf.id), data, [same, same]) == now_hash
-    # Edited in the editor after the runs (no version saved): the score is about what ran.
+    # Edited after the runs: the score is about what ran.
     assert await graded(str(wf.id), data, [older]) == "before-the-prompt-change"
     assert await graded(str(wf.id), data, [same, older]) == workflow_service.EARLIER_DEFINITION
     # A run from before runs recorded this: not known, so nothing is claimed.
@@ -285,8 +304,15 @@ async def test_an_extraction_tested_with_a_chosen_model_is_not_read_as_changed(m
                                last_validated_at=NOW, validation_run_count=1).insert()
     forced = {"mode": "two_pass", "model": "m-1", "two_pass": {"pass_1": {"model": "m-1"}, "pass_2": {"model": "m-1"}}}
     run = ValidationRun(item_kind="search_set", item_id="ss-model", run_type="extraction", score=92.0, user_id="system",
-                        extraction_config=forced, config_hash=compute_config_hash(forced), created_at=NOW)
+                        model="m-1", extraction_config=forced, config_hash=compute_config_hash(forced), created_at=NOW)
     await run.insert()
     assert (await provenance_for("search_set", "ss-model"))["status"] == "evaluated"
     await ss.set({"extraction_config": {"mode": "one_pass"}})
+    assert (await provenance_for("search_set", "ss-model"))["status"] == "outdated"
+    # Tested as configured, then given another model: that is a change.
+    plain = {"mode": "two_pass", "model": "big-model"}
+    await ss.set({"extraction_config": plain})
+    await run.set({"model": "big-model", "extraction_config": plain, "config_hash": compute_config_hash(plain)})
+    assert (await provenance_for("search_set", "ss-model"))["status"] == "evaluated"
+    await ss.set({"extraction_config": {"mode": "two_pass", "model": "small-model"}})
     assert (await provenance_for("search_set", "ss-model"))["status"] == "outdated"

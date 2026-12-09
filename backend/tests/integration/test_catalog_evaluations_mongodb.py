@@ -689,7 +689,8 @@ async def test_a_restart_copies_again_only_what_is_missing_and_a_failed_one_lose
     import datetime
 
     admin, evaluator, _, ss = await _setup()
-    await SmartDocument(title="Budget.pdf", path="b", downloadpath="b", uuid="admin-doc-2", user_id="admin", raw_text="Budget").insert()
+    # Two documents with one title: a copy is known by the document it was made from.
+    await SmartDocument(title="Award.pdf", path="b", downloadpath="b", uuid="admin-doc-2", user_id="admin", raw_text="Budget").insert()
     invite = await _invite(admin, ss, document_uuids=["admin-doc", "admin-doc-2"])
     first = await _open(invite, evaluator)
     kept, dropped = first["documents"]
@@ -709,6 +710,7 @@ async def test_a_restart_copies_again_only_what_is_missing_and_a_failed_one_lose
     assert back is not None and back.credit_removed is True
 
     again = await _open(invite, evaluator)
-    titles = sorted(d["title"] for d in again["documents"])
-    assert titles == ["Award.pdf", "Budget.pdf"] and kept["uuid"] in [d["uuid"] for d in again["documents"]]
+    fresh = await CatalogEvaluation.find_one({"uuid": again["evaluation_uuid"]})
+    assert sorted(fresh.provided_document_sources.values()) == ["admin-doc", "admin-doc-2"]
+    assert kept["uuid"] in fresh.provided_document_uuids and len(fresh.provided_document_uuids) == 2
     assert (await CatalogEvaluation.find_one({"uuid": again["evaluation_uuid"]})).credit_removed is True

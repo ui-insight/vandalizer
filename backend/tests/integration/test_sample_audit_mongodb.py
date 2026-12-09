@@ -494,3 +494,26 @@ async def test_the_reminder_obeys_the_controls_on_scheduled_nudges(mongo_client,
     monkeypatch.undo()
     monkeypatch.setattr(email_service, "send_email", fake_send)
     assert await svc.remind_unfinished(SETTINGS, now=later) == 1 and sent[-1] == "sam@x.test"
+
+
+async def test_the_reminder_run_takes_the_oldest_first_and_stops_after_its_share(mongo_client, monkeypatch):
+    from app.services import email_service
+
+    sent = []
+
+    async def fake_send(to, subject, html, **kwargs):
+        sent.append(to)
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", fake_send)
+    monkeypatch.setattr(svc, "_REMIND_SENDS", 1)
+    rae, sam, sample = await _setup()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for user, days in ((rae, 4), (sam, 9)):
+        evaluation = await _debrief(user, sample, submit=False)
+        await _say(evaluation.conversation_uuid, "user", "It missed the PI name.")
+        await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}).set(
+            {"updated_at": datetime.datetime.now() - datetime.timedelta(days=days)})
+        await CatalogEvaluation.find_one({"uuid": evaluation.uuid}).set({"updated_at": now - datetime.timedelta(days=days)})
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and sent == ["sam@x.test"]
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and sent == ["sam@x.test", "ra@other.test"]

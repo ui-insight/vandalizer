@@ -413,6 +413,7 @@ async def _open_invite(
     # the same item starts with the choice already made (or already removed).
     earlier = await CatalogEvaluation.find(await _same_person_and_item(invite, user.user_id)).sort("-updated_at").to_list()
     reused: list[str] = []
+    copy_sources: dict[str, str] = {}
     abandoned_raw: Optional[dict] = None
     if abandoned is not None:
         # Read above for its name choice; now its record goes. The copies it
@@ -422,20 +423,16 @@ async def _open_invite(
         ).to_list() if abandoned.provided_document_uuids else []
         surviving = [d for d in kept if not d.soft_deleted]
         reused = [d.uuid for d in surviving]
-        if len(surviving) < len(sources):
-            # Some copies were deleted since: those documents are copied
-            # again. A copy is matched to its document by title, so one that
-            # was renamed is kept and its document copied once more.
-            titles = [d.title for d in surviving]
-            missing = []
-            for source in sources:
-                if source.title in titles:
-                    titles.remove(source.title)
-                else:
-                    missing.append(source)
-            sources = missing
+        made_from = dict(abandoned.provided_document_sources or {})
+        copy_sources = {uuid: made_from[uuid] for uuid in reused if uuid in made_from}
+        if made_from:
+            # Only the documents whose own copy is gone are copied again.
+            have = set(copy_sources.values())
+            sources = [source for source in sources if source.uuid not in have]
         else:
-            sources = []
+            # A record from before copies recorded their document: nothing
+            # says which is which, so the copies that remain are what it has.
+            sources = [] if reused else sources
         # Kept as it was, to put back if the new one cannot be made: its
         # name removal and its copies must not be lost to a failed restart.
         abandoned_raw = await CatalogEvaluation.get_motor_collection().find_one({"uuid": abandoned.uuid})
@@ -478,6 +475,7 @@ async def _open_invite(
             copy = await copy_document_into(source, settings, user=user, team_id=None, folder="0", title=source.title)
             copies.append(copy["uuid"])
             made.append(copy["uuid"])
+            copy_sources[copy["uuid"]] = source.uuid
 
         conversation = ChatConversation(
             uuid=evaluation.conversation_uuid,
@@ -526,7 +524,10 @@ async def _open_invite(
     evaluation.updated_at = _now()
     # These fields alone: a name choice or an examiner's removal may have
     # reached this record while its documents were being copied.
-    await evaluation.set({"provided_document_uuids": copies, "uploaded_document_uuids": own, "updated_at": evaluation.updated_at})
+    await evaluation.set({
+        "provided_document_uuids": copies, "provided_document_sources": copy_sources,
+        "uploaded_document_uuids": own, "updated_at": evaluation.updated_at,
+    })
     return await _opened(evaluation, invite, created=True, copies=copies)
 
 
@@ -1335,6 +1336,8 @@ REMIND_AFTER = datetime.timedelta(days=3)
 
 
 REMIND_WITHIN = datetime.timedelta(days=14)
+_REMIND_SCAN = 5000
+_REMIND_SENDS = 200
 
 
 def _as_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
@@ -1357,7 +1360,10 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
     stale = await CatalogEvaluation.find({
         "status": "in_progress", "reminded_at": None,
         "updated_at": {"$lte": now - REMIND_AFTER, "$gte": now - REMIND_WITHIN},
-    }).limit(200).to_list()
+    # Oldest first: they age out of the window soonest. Rows that are skipped
+    # stay unclaimed and come back every day, so the run looks past them (up
+    # to a bound) and stops after enough emails for one morning.
+    }).sort("updated_at").limit(_REMIND_SCAN).to_list()
     collection = CatalogEvaluation.get_motor_collection()
     sent = 0
     # A scheduled nudge like the others: off when promotional email is off,
@@ -1368,6 +1374,8 @@ async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime]
 
     written_to: set[str] = set()
     for evaluation in stale:
+        if sent >= _REMIND_SENDS:
+            break
         if evaluation.user_id in written_to:
             continue  # their other unfinished ones wait for another day
         invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
