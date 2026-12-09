@@ -39,17 +39,17 @@ class EvaluationLink(BaseModel):
     @field_validator("url")
     @classmethod
     def _web_address(cls, value: str) -> str:
-        from urllib.parse import urlsplit
+        from app.services.browser_policy import host_of
 
         value = value.strip()
-        try:
-            parts = urlsplit(value)
-        except ValueError:
-            raise ValueError("not a web address")
         # https only: the link is shown to people as somewhere to read results.
-        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
-            raise ValueError("links must be https:// addresses without sign-in details")
-        if any(ord(c) < 33 or ord(c) == 127 for c in value):
+        # ``host_of`` reads the host the way a browser will, and refuses an
+        # address a browser would read differently (a backslash, sign-in
+        # details, stray whitespace), so the site that is checked against
+        # the admins' list is the site the link opens.
+        if not value.lower().startswith("https://") or host_of(value) is None:
+            raise ValueError("links must be plain https:// addresses without sign-in details")
+        if "\\" in value or any(ord(c) < 33 or ord(c) == 127 for c in value):
             raise ValueError("not a web address")
         return value
 

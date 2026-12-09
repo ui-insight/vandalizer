@@ -36,11 +36,14 @@ The fingerprint is the same for the file that was evaluated, the copy imported a
 | Covered | Not covered |
 |---|---|
 | Each step's name and whether it is an output | The workflow's name and description |
-| Each task's settings: prompts, format templates | Which knowledge bases and documents a step reads (different objects on every install) |
+| What each step reads: the previous step, the uploaded documents, earlier steps | Which knowledge bases, documents and form templates a step is pinned to (different objects on every install) |
+| Each task's settings: prompts, format templates | An optimizer result applied to the workflow or to one of its extractions (see below) |
 | An extraction's fields, their descriptions and options, and its settings | The model (chosen at run time; say it in the record) |
 | | Where results are delivered |
 
 So an evaluation shows on every copy of the workflow it was made on, and stops applying when someone edits a copy. On the workflow it was posted for, an edit turns it into "changed since, so that evaluation is about an earlier version".
+
+**Optimizer results.** When an optimizer result is applied to a workflow (a rewritten prompt, another model), its runs send something the export file does not carry. The fingerprint is of the authored steps, so on such a workflow an evaluation is shown with "An optimizer result is applied to this workflow here… Their evaluation did not include it" and does not count as being about the current version. `GET /workflows/{id}/export` reports `overrides_applied`, and posting an evaluation with that `workflow_id` is refused (`409 overrides_applied`) until the result is reverted.
 
 To get a fingerprint:
 
@@ -99,7 +102,7 @@ curl -s -X POST "$BASE/api/mgmt/v1/evaluations" -H "X-API-Key: $K" -H "Content-T
 ```
 
 - Give `fingerprint`, `workflow_id`, or both. With both, the site checks that the workflow still has that fingerprint and answers `409 fingerprint_mismatch` if it was edited after the evaluation. Send both whenever the evaluation was made from an export: it is the check that stops a result being attached to different text.
-- Posting the same evaluation again (same fingerprint, issuer and first link) replaces it, so a corrected caveat is one more call.
+- Posting the same evaluation again replaces it, so a corrected caveat is one more call. "The same" means the same fingerprint, issuer, first link, model, version and date; change any of those and it is a second evaluation beside the first.
 - `GET /evaluations?fingerprint=…` lists them; `DELETE /evaluations/{uuid}` removes one.
 
 ### 2. Carry it in the workflow file
@@ -138,7 +141,8 @@ There is no form for these in the admin pages yet.
 The loop, each step one Management API call (scopes in brackets):
 
 1. **Export** the workflow and note its `fingerprint` and `definition_hash` [`workflows:export`].
-2. **Run** it on each document, as many times as the design needs [`workflows:run`]. Each run in `GET /workflows/runs?workflow_id=…` reports the `model` that ran and the `definition_hash` it started from: check both against step 1 so every scored run used the definition you exported and the model you intended.
+1a. If the export says `overrides_applied: true`, stop: runs on this install use an optimizer result the file does not carry.
+2. **Run** it on each document, as many times as the design needs [`workflows:run`]. Send `"model": "…", "force_model": true` so every step runs on that model; without `force_model`, a step that names its own model keeps it. Each run in `GET /workflows/runs?workflow_id=…` reports `models_used` (what ran; `model` is only what the run was started with) and the `definition_hash` it started from: check both against step 1 so every scored run used the definition you exported and the model you will name in the record.
 3. **Score** the outputs however the office chooses. Vandalizer takes no part in this.
 4. **Publish** the results wherever the office publishes: a static site, a repository, a shared drive with an https link.
 5. **Post** the record with the fingerprint from step 1 and the `workflow_id` [`evaluations:write`].

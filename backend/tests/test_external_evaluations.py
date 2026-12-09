@@ -76,6 +76,40 @@ def test_an_extraction_is_fingerprinted_by_its_fields_not_its_id_or_title():
     assert fp.fingerprint(with_set("a")) != fp.fingerprint(with_set("a", description="The sponsor's number"))
 
 
+def test_what_a_step_reads_is_part_of_it_and_the_document_it_is_pinned_to_is_not():
+    def reading(**data):
+        item = _item()
+        item["steps"][1]["data"] = data
+        return fp.fingerprint(item)
+
+    assert reading(x=10, y=20) == FP  # layout only
+    assert reading(input_sources=["workflow_documents"]) != FP
+    assert reading(input_sources=["workflow_documents"]) != reading(input_sources=["step_input"])
+    assert reading(input_source="select_document", selected_document_uuid="a") == reading(input_source="select_document", selected_document_uuid="")
+    # A form's template and a grounded step's older single base are objects on one install.
+    assert fp.fingerprint(_item(template_document_uuid="doc-1")) == fp.fingerprint(_item(template_document_uuid="")) == FP
+    assert fp.fingerprint(_item(kb_grounding={"enabled": True, "kb_uuid": "a"})) == fp.fingerprint(_item(kb_grounding={"enabled": True, "kb_uuid": ""}))
+
+
+def test_an_optimizer_result_applied_here_is_said_and_is_not_the_evaluated_version():
+    shown = svc.view(_row(), current_fingerprint=FP, overridden=True)
+    assert not shown["current"]
+    assert (
+        "An optimizer result is applied to this workflow here, which changes what its steps send. "
+        "Their evaluation did not include it."
+    ) in shown["lines"]
+    assert not any("changed since" in line for line in shown["lines"])
+    pill = provenance.describe(kind="workflow", in_library=True, external=[shown])
+    assert pill["status"] == "sample" and pill["evaluated_by"] is None
+
+
+def test_a_posted_record_carried_back_in_by_a_file_is_shown_once():
+    posted, carried, other = _row("api"), _row("import"), _row("import", issuer="Elsewhere")
+    again = _row("import")
+    assert svc._without_repeats([carried, posted, other, again]) == [posted, other]
+    assert svc._without_repeats([carried, again]) == [carried]
+
+
 def test_an_older_formatter_template_key_is_the_same_workflow():
     old = _item()
     old["steps"][1]["tasks"][0]["data"] = {"prompt": "# Checklist"}
@@ -103,6 +137,8 @@ def test_an_export_file_names_its_workflow_or_is_refused():
 @pytest.mark.parametrize("url", [
     "http://evidence.example.edu/x", "javascript:alert(1)", "https://user:pw@example.edu/", "https:///nohost",
     "https://example.edu/a b", "ftp://example.edu/x",
+    # A browser reads the backslash as a slash and opens evil.example.
+    "https://evil.example\\.ai4ra.uidaho.edu/x", "https://evil.example\\@ai4ra.uidaho.edu/x", "https:evil.example/x",
 ])
 def test_a_link_must_be_a_plain_https_address(url):
     with pytest.raises(ValidationError):
@@ -133,6 +169,10 @@ def test_a_malformed_record_in_a_file_is_skipped_and_a_missing_fingerprint_is_th
 
 def test_posting_the_same_evaluation_again_is_the_same_one_but_a_files_content_is_exact():
     assert svc.identity(_record()) == svc.identity(_record(caveats=["Corrected caveat"], issuer="ai4ra"))
+    # The same office evaluating it again, on another model, date or version, is another evaluation.
+    for other in (dict(model="Qwen3.8-27B"), dict(evaluated_on="2027-01-10"), dict(version="v2")):
+        assert svc.identity(_record()) != svc.identity(_record(**other))
+    assert svc.identity(_record(links=[], summary="")) != svc.identity(_record(links=[], summary="", model="Qwen3.8-27B"))
     assert svc.identity(_record()) != svc.identity(_record(links=[{"label": "Results", "url": "https://e.edu/other"}]))
     assert svc.identity(_record(), exact=True) != svc.identity(_record(caveats=["Corrected caveat"]), exact=True)
 

@@ -119,6 +119,25 @@ async def test_a_posted_evaluation_shows_on_every_copy_until_it_is_edited(mongo_
     assert exported["items"][0]["evaluations"][0]["issuer"] == "AI4RA"
     copy = await eis.import_workflow({**exported, "items": [{k: v for k, v in exported["items"][0].items() if k != "evaluations"}]}, "tam")
     assert (await provenance_for("workflow", copy["id"]))["status"] == "evaluated_elsewhere"
+    # Imported here with the record still in the file: shown once, as the posted one, and exported once.
+    carried = await eis.import_workflow(exported, "sam")
+    assert await ExternalEvaluation.count() == 2
+    shown = (await provenance_for("workflow", carried["id"]))["evaluations"]
+    assert len(shown) == 1 and shown[0]["confirmed"] and shown[0]["links"]
+    assert len((await eis.export_workflow(carried["id"], ""))["items"][0]["evaluations"]) == 1
+
+    # The same office on another model is a second evaluation, not a replacement.
+    _, created = await svc.post(_record(fingerprint, model="Qwen3.8-27B"), user_id="admin")
+    assert created and len((await provenance_for("workflow", str(workflow.id)))["evaluations"]) == 2
+
+    # An optimizer result applied here is not in what they evaluated.
+    workflow.config_override = {"prompt_rewrite": {"Extraction": "Shorter."}}
+    await workflow.save()
+    overridden = await provenance_for("workflow", str(workflow.id))
+    assert overridden["status"] == "sample" and not overridden["evaluations"][0]["current"]
+    assert any("optimizer result is applied" in line for line in overridden["evaluations"][0]["lines"])
+    workflow.config_override = None
+    await workflow.save()
 
     # Edited: the workflow it was posted for says it is about an earlier version.
     await _edit_prompt(workflow, "Explain each requirement in one line.")
@@ -230,6 +249,18 @@ async def test_an_agent_can_export_evaluate_and_attach_through_the_api(mongo_cli
         assert bad_link.status_code == 422 and bad_link.json()["detail"][0]["field"] == "links.0.url"
         assert (await api.post("/api/mgmt/v1/evaluations", json={**body, "score": 97})).status_code == 422
         assert (await api.post("/api/mgmt/v1/evaluations", json={**body, "workflow_id": "69c1cacb087d19fbd759ef8a"})).status_code == 404
+        # An optimizer result applied to it: its runs are not runs of the export.
+        assert exported["overrides_applied"] is False
+        workflow.config_override = {"model": "other"}
+        await workflow.save()
+        assert (await api.get(f"/api/mgmt/v1/workflows/{wf_id}/export")).json()["overrides_applied"] is True
+        refused = await api.post("/api/mgmt/v1/evaluations", json=body)
+        assert refused.status_code == 409 and refused.json()["detail"]["error"] == "overrides_applied"
+        workflow.config_override = None
+        await workflow.save()
+        # A link a browser would open somewhere else is refused.
+        sly = await api.post("/api/mgmt/v1/evaluations", json={**body, "links": [{"label": "R", "url": "https://evil.example\\.ai4ra.uidaho.edu/x"}]})
+        assert sly.status_code == 422
         # Edited after it was evaluated: the stale fingerprint is not attached to the new text.
         await _edit_prompt(workflow, "Explain each requirement briefly.")
         mismatch = await api.post("/api/mgmt/v1/evaluations", json=body)
@@ -244,7 +275,14 @@ async def test_an_agent_can_export_evaluate_and_attach_through_the_api(mongo_cli
 async def test_each_evaluation_endpoint_needs_its_own_scope(mongo_client):
     await User(user_id="ra", email="ra@x.test", name="Rae RA").insert()
     workflow = await _workflow()
-    async with await _api(["workflows:read", "validation:write"]) as api:
+    async with await _api(["workflows:read", "validation:write", "workflows:run"]) as api:
+        # Refused before anything is recorded as started.
+        run = f"/api/mgmt/v1/workflows/{workflow.id}/run"
+        assert (await api.post(run, json={"document_uuids": ["d"], "force_model": True})).status_code == 400
+        assert (await api.post(run, json={"document_uuids": ["a", "b"], "model": "m", "force_model": True, "batch_mode": True})).status_code == 400
+        from app.models.activity import ActivityEvent
+
+        assert await ActivityEvent.count() == 0
         assert (await api.get(f"/api/mgmt/v1/workflows/{workflow.id}/export")).status_code == 403
         assert (await api.get("/api/mgmt/v1/evaluations")).status_code == 403
         assert (await api.post("/api/mgmt/v1/evaluations", json={"issuer": "x", "fingerprint": "vf1:" + "0" * 64})).status_code == 403

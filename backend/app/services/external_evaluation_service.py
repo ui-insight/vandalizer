@@ -21,7 +21,6 @@ import json
 import logging
 import re
 from typing import Any, Optional
-from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 from pymongo.errors import DuplicateKeyError
@@ -43,13 +42,18 @@ def _now() -> datetime.datetime:
 
 def identity(record: EvaluationRecord, *, exact: bool = False) -> str:
     """What makes two posts the same evaluation: the workflow, who evaluated
-    it and where the results are. Posting it again with a corrected caveat
-    replaces the first. ``exact`` (records from files) is the whole content:
+    it, where the results are, the model, their version label and the date.
+    Posting it again with a corrected caveat replaces the first. ``exact`` (records from files) is the whole content:
     one person's file never rewrites what another person's file said."""
     if exact:
         key: Any = record.model_dump(mode="json")
     else:
-        key = [record.fingerprint, record.issuer.casefold(), record.links[0].url if record.links else record.summary.casefold()]
+        # One office can evaluate one workflow more than once: on another
+        # model, on a later date, as a new version of its own test set.
+        key = [
+            record.fingerprint, record.issuer.casefold(), record.links[0].url if record.links else record.summary.casefold(),
+            record.model.casefold(), record.version.casefold(), str(record.evaluated_on or ""),
+        ]
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:40]
 
 
@@ -72,15 +76,51 @@ def parse_records(raw: Any, *, fingerprint: Optional[str] = None) -> list[Evalua
     return records
 
 
-async def workflow_fingerprint_of(workflow_id: str) -> Optional[str]:
-    """The fingerprint of a workflow here, from its export form."""
+async def _exported_item(workflow_id: str) -> Optional[dict[str, Any]]:
     from app.services import export_import_service
 
     try:
         exported = await export_import_service.export_workflow(workflow_id, "", with_evaluations=False)
-    except ValueError:
+    except Exception:
         return None
-    return workflow_fingerprint.fingerprint(exported["items"][0])
+    item: dict[str, Any] = exported["items"][0]
+    return item
+
+
+async def workflow_fingerprint_of(workflow_id: str) -> Optional[str]:
+    """The fingerprint of a workflow here, from its export form."""
+    item = await _exported_item(workflow_id)
+    return workflow_fingerprint.fingerprint(item) if item is not None else None
+
+
+async def overrides_applied(workflow_id: str, item: Optional[dict[str, Any]] = None) -> bool:
+    """Whether runs of this workflow here use something its export does not
+    carry: an optimizer result applied to the workflow (a rewritten prompt,
+    another model) or to one of its extractions. The fingerprint is of the
+    authored steps, so an evaluation of the file is not an evaluation of
+    what such a run sends."""
+    from beanie import PydanticObjectId
+
+    from app.models.search_set import SearchSet
+    from app.models.workflow import Workflow
+
+    try:
+        workflow = await Workflow.get(PydanticObjectId(workflow_id))
+    except Exception:
+        return False
+    if workflow is None:
+        return False
+    if workflow.config_override:
+        return True
+    item = item if item is not None else await _exported_item(workflow_id)
+    uuids = [
+        task["data"]["search_set_uuid"]
+        for step in (item or {}).get("steps", []) for task in step.get("tasks", [])
+        if task.get("name") == "Extraction" and isinstance(task.get("data"), dict) and task["data"].get("search_set_uuid")
+    ]
+    if not uuids:
+        return False
+    return await SearchSet.find_one({"uuid": {"$in": uuids}, "extraction_config_override": {"$nin": [None, {}]}}) is not None
 
 
 async def store_imported(records: list[EvaluationRecord], workflow_id: str, user_id: str) -> int:
@@ -146,7 +186,9 @@ async def _settings() -> tuple[bool, tuple[str, ...]]:
 
 
 def _listed(url: str, hosts: tuple[str, ...]) -> bool:
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    from app.services.browser_policy import host_of
+
+    host = (host_of(url) or "").rstrip(".")
     return bool(host) and any(host == entry or host.endswith("." + entry) for entry in hosts)
 
 
@@ -158,11 +200,16 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
-def view(row: ExternalEvaluation, *, current_fingerprint: Optional[str], hosts: tuple[str, ...] = ()) -> dict[str, Any]:
+def view(
+    row: ExternalEvaluation, *, current_fingerprint: Optional[str], hosts: tuple[str, ...] = (), overridden: bool = False,
+) -> dict[str, Any]:
     """One evaluation as the pill shows it. Pure: the wording is built here,
     once, so the card, chat and the tests agree."""
     record = row.record
-    current = bool(current_fingerprint) and record.fingerprint == current_fingerprint
+    same_steps = bool(current_fingerprint) and record.fingerprint == current_fingerprint
+    # ``overridden``: an optimizer result is applied here that the file they
+    # evaluated does not carry, so runs here send something else.
+    current = same_steps and not overridden
     # A file's record is its author's claim until its links are somewhere the
     # admins recognise. One posted with an admin's key is the admins' own.
     confirmed = row.source == "api" or (bool(record.links) and all(_listed(link.url, hosts) for link in record.links))
@@ -183,8 +230,13 @@ def view(row: ExternalEvaluation, *, current_fingerprint: Optional[str], hosts: 
         lines.append(_sentence(f"They caution: {caveat}"))
     for requirement in record.requirements:
         lines.append(_sentence(f"To run as evaluated: {requirement}"))
-    if not current:
+    if not same_steps:
         lines.append("This workflow has been changed since, so that evaluation is about an earlier version.")
+    elif overridden:
+        lines.append(
+            "An optimizer result is applied to this workflow here, which changes what its steps send. "
+            "Their evaluation did not include it."
+        )
     if confirmed:
         lines.append("That is their result on their own documents. It was not measured here.")
     else:
@@ -243,15 +295,33 @@ async def for_workflow(workflow_id: str) -> list[dict[str, Any]]:
         return []
     if await ExternalEvaluation.find_one({"$or": [{"source": "api"}, {"item_ids": workflow_id}]}) is None:
         return []
-    current = await workflow_fingerprint_of(workflow_id)
-    rows = await ExternalEvaluation.find({"$or": [
+    item = await _exported_item(workflow_id)
+    current = workflow_fingerprint.fingerprint(item) if item is not None else None
+    rows = _without_repeats(await ExternalEvaluation.find({"$or": [
         {"source": "api", "fingerprint": current},
         {"item_ids": workflow_id},
-    ]}).sort("-updated_at").to_list()
-    views = [view(row, current_fingerprint=current, hosts=hosts) for row in rows]
+    ]}).sort("-updated_at").to_list())
+    overridden = bool(rows) and await overrides_applied(workflow_id, item)
+    views = [view(row, current_fingerprint=current, hosts=hosts, overridden=overridden) for row in rows]
     # About this version first, the admins' own before a file's claim.
     views.sort(key=lambda v: (not v["current"], not v["confirmed"]))
     return views[:MAX_SHOWN]
+
+
+def _without_repeats(rows: list[ExternalEvaluation]) -> list[ExternalEvaluation]:
+    """One row per evaluation. An export writes a posted record into the
+    file, and importing that file here keeps it again as the file's claim:
+    the posted one is the one to show."""
+    posted = {identity(row.record) for row in rows if row.source == "api"}
+    seen: set[str] = set()
+    kept = []
+    for row in rows:
+        key = identity(row.record)
+        if (row.source != "api" and key in posted) or (row.source != "api" and key in seen):
+            continue
+        seen.add(key)
+        kept.append(row)
+    return kept
 
 
 def for_export(rows: list[ExternalEvaluation]) -> list[dict[str, Any]]:
@@ -264,8 +334,8 @@ async def to_export(workflow_id: str, fingerprint: str) -> list[dict[str, Any]]:
     this version. One about an earlier version stays behind."""
     rows = await ExternalEvaluation.find({"fingerprint": fingerprint, "$or": [
         {"source": "api"}, {"item_ids": workflow_id},
-    ]}).sort("-updated_at").limit(MAX_PER_FILE).to_list()
-    return for_export(rows)
+    ]}).sort("-updated_at").to_list()
+    return for_export(_without_repeats(rows)[:MAX_PER_FILE])
 
 
 def published_schema() -> dict[str, Any]:

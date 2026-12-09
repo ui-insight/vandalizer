@@ -106,7 +106,7 @@ it('never links anywhere but an https address, and marks an evaluation of an ear
     status: 'unreviewed', headline: 'Not yet evaluated', lines: [],
     evaluations: [
       { issuer: 'Someone', current: false, confirmed: true, lines: ['Someone evaluated outside this site.'], links: [
-        { label: 'Script', url: 'javascript:alert(1)' }, { label: 'Plain', url: 'http://example.edu/x' }, { label: 'Fine', url: 'https://example.edu/x' },
+        { label: 'Script', url: 'javascript:alert(1)' }, { label: 'Plain', url: 'http://example.edu/x' }, { label: 'Sly', url: 'https://evil.example\\.example.edu/x' }, { label: 'Fine', url: 'https://example.edu/x' },
       ] },
       { issuer: 'No lines', lines: [], links: [] },
       'not an evaluation',

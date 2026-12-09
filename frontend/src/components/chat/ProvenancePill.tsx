@@ -75,7 +75,7 @@ function readEvaluations(value: unknown): OutsideEvaluation[] {
     if (typeof raw.issuer !== 'string' || !lines.length) return []
     const links = (Array.isArray(raw.links) ? raw.links : []).flatMap(link => {
       const { label, url } = (link ?? {}) as Record<string, unknown>
-      return typeof label === 'string' && label && typeof url === 'string' && /^https:\/\/[^\s]+$/.test(url) ? [{ label, url }] : []
+      return typeof label === 'string' && label && typeof url === 'string' && /^https:\/\/[^\s\\]+$/.test(url) ? [{ label, url }] : []
     })
     return [{ uuid: typeof raw.uuid === 'string' ? raw.uuid : undefined, issuer: raw.issuer, lines, links, current: raw.current !== false, confirmed: raw.confirmed === true }]
   })

@@ -178,12 +178,16 @@ anything and the note never changes a quality score.
 1. **Export** — `GET /workflows/{id}/export`. Save the file. Note
    `.items[0].fingerprint` (`vf1:…`, the same on every install with this
    exact workflow) and `.definition_hash` (what runs on this install record).
-2. **Run** — `POST /workflows/{id}/run` per document, with `model` set, as
-   many repeats as the design calls for. Confirm the plan and the token
-   spend with the user first. Afterwards read
+   If `.overrides_applied` is true, stop and tell the user: an optimizer
+   result is applied, so runs here are not runs of the exported file.
+2. **Run** — `POST /workflows/{id}/run` per document, with `model` set and
+   `"force_model": true` (otherwise a step that names its own model keeps
+   it), as many repeats as the design calls for. Confirm the plan and the
+   token spend with the user first. Afterwards read
    `GET /workflows/runs?workflow_id={id}` and keep only runs whose
-   `definition_hash` equals step 1's and whose `model` is the intended one.
-   If any differ, the workflow was edited mid-evaluation: stop and say so.
+   `definition_hash` equals step 1's and whose `models_used` is exactly the
+   intended model (`model` is only what the run was started with). If a
+   hash differs, the workflow was edited mid-evaluation: stop and say so.
 3. **Score** — with whatever the user's office uses (answer keys, a judge
    model, a rubric). Keep the per-document results.
 4. **Publish** — the user decides where (a static site, a repository). The
@@ -208,6 +212,9 @@ anything and the note never changes a quality score.
 
    `409 fingerprint_mismatch` means the workflow changed after step 1: the
    result is about different text. Do not retry without the fingerprint.
+   `409 overrides_applied` means an optimizer result is applied to it.
+   Posting again replaces a record only when fingerprint, issuer, first
+   link, model, version and date all match; otherwise it adds another.
 
 Rules for the record:
 

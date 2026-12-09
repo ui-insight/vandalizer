@@ -8,14 +8,16 @@ computed from the export form instead, with everything an install assigns
 taken out, so the file someone evaluated, the copy imported here and a copy
 of that copy all have the same one, until somebody edits a step.
 
-What it covers: each step's name, whether it is an output, and each task's
-name and settings (prompts, format templates, an extraction's fields and
+What it covers: each step's name, whether it is an output, what it reads
+(the previous step, the uploaded documents), and each task's name and settings (prompts, format templates, an extraction's fields and
 settings).
 
 What it leaves out, and so cannot tell apart: which knowledge bases and
 documents a step reads (they are different objects on every install), the
 model (chosen at run time, and recorded on the evaluation instead), and
-where results are delivered.
+where results are delivered. An optimizer result applied to a workflow is
+not in its export either; ``external_evaluation_service.overrides_applied``
+is how the pill and the API account for that.
 
 No database and no app imports: ``python -m app.services.workflow_fingerprint
 file.vandalizer.json`` prints the fingerprint of an export file.
@@ -32,11 +34,15 @@ PREFIX = VERSION + ":"
 
 # Task settings that name an object on one install, or that an import adds.
 _INSTALL_KEYS = frozenset({
-    "search_set_uuid", "kb_uuid", "knowledge_bases", "selected_document_uuid",
+    "search_set_uuid", "kb_uuid", "knowledge_bases", "selected_document_uuid", "template_document_uuid",
     "_embedded_search_set", "_embedded_knowledge_base", "_embedded_knowledge_bases",
     "_embedded_document_ref", "_kb_meta", "_import_note",
 })
-_GROUNDING_INSTALL_KEYS = frozenset({"knowledge_bases", "_embedded_knowledge_bases", "queries", "_kb_meta"})
+_GROUNDING_INSTALL_KEYS = frozenset({"kb_uuid", "knowledge_bases", "_embedded_knowledge_bases", "queries", "_kb_meta"})
+# What a step reads (the previous step, the uploaded documents, earlier
+# steps), kept on the step itself. The document a step is pinned to is not
+# in it: that is a different object on every install.
+_STEP_INPUT_KEYS = ("input_sources", "input_source")
 
 
 def _field(item: Any) -> dict[str, Any]:
@@ -80,19 +86,25 @@ def _task(task: Any) -> dict[str, Any]:
     return {"name": name, "data": data}
 
 
+def _step(step: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "name": step.get("name", ""),
+        "is_output": bool(step.get("is_output", False)),
+        "tasks": [_task(task) for task in step.get("tasks") or []],
+    }
+    data = step.get("data")
+    reads = {key: data[key] for key in _STEP_INPUT_KEYS if isinstance(data, dict) and key in data}
+    if reads:
+        out["input"] = reads
+    return out
+
+
 def canonical(item: Any) -> dict[str, Any]:
     """What the fingerprint is the hash of. ``item`` is one entry of an
     export file's ``items`` (``export_import_service.export_workflow``)."""
     item = item if isinstance(item, dict) else {}
     return {
-        "steps": [
-            {
-                "name": step.get("name", ""),
-                "is_output": bool(step.get("is_output", False)),
-                "tasks": [_task(task) for task in step.get("tasks") or []],
-            }
-            for step in item.get("steps") or [] if isinstance(step, dict)
-        ],
+        "steps": [_step(step) for step in item.get("steps") or [] if isinstance(step, dict)],
     }
 
 

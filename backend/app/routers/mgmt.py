@@ -132,10 +132,13 @@ class WorkflowRunItem(BaseModel):
     trigger_type: Optional[str] = None
     is_passive: bool
     document_title: Optional[str] = None
-    # What ran: the model, and the workflow's definition when the run began
-    # (compare with ``definition_hash`` from GET /workflows/{id}/export to
-    # confirm a run used the definition you exported).
+    # ``models_used`` is what ran. ``model`` is only the default the run was
+    # started with: a step that names its own model does not use it unless
+    # the run was started with ``force_model``. ``definition_hash`` is the
+    # workflow's definition when the run began (compare with the one from
+    # GET /workflows/{id}/export to confirm a run used what you exported).
     model: Optional[str] = None
+    model_forced: bool = False
     models_used: list[str] = []
     definition_hash: Optional[str] = None
 
@@ -468,6 +471,7 @@ async def list_workflow_runs(
                 is_passive=r.is_passive,
                 document_title=r.document_title,
                 model=r.model,
+                model_forced=bool(r.model_forced),
                 models_used=list(r.models_used or []),
                 definition_hash=r.authored_definition_hash,
             )
@@ -498,6 +502,11 @@ async def export_workflow(
     data["definition_hash"] = workflow_service.compute_workflow_definition_hash(
         await workflow_service.get_workflow(workflow_id),
     )
+    # True when runs here use an optimizer result this file does not carry:
+    # an evaluation of those runs would not be an evaluation of this file.
+    from app.services import external_evaluation_service
+
+    data["overrides_applied"] = await external_evaluation_service.overrides_applied(workflow_id, data["items"][0])
     return data
 
 
@@ -602,6 +611,15 @@ async def post_evaluation(
                 "error": "fingerprint_mismatch",
                 "message": "That workflow is not the one that was evaluated: its fingerprint here differs.",
                 "workflow_fingerprint": current,
+            })
+        if await svc.overrides_applied(body.workflow_id):
+            raise HTTPException(status_code=409, detail={
+                "error": "overrides_applied",
+                "message": (
+                    "An optimizer result is applied to that workflow, so its runs here send something its "
+                    "export does not carry. Revert it and evaluate again, or post with the fingerprint alone "
+                    "if the evaluation was made from the file on another install."
+                ),
             })
         fingerprint = current
     if not fingerprint:
@@ -1244,6 +1262,9 @@ class RunWorkflowBody(BaseModel):
     document_uuids: list[str]
     model: Optional[str] = None
     batch_mode: bool = False
+    # Run every step on ``model``, including steps that name their own.
+    # Without it ``model`` is only the default for steps that name none.
+    force_model: bool = False
 
 
 class RunExtractionBody(BaseModel):
@@ -1300,6 +1321,11 @@ async def run_workflow_endpoint(
     wf = await get_authorized_workflow(workflow_id, user)
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
+    # Before anything is recorded as started.
+    if body.force_model and not body.model:
+        raise HTTPException(status_code=400, detail="force_model needs a model")
+    if body.force_model and body.batch_mode and len(body.document_uuids) > 1:
+        raise HTTPException(status_code=400, detail="force_model is not available in batch mode; start one run per document")
 
     num_steps = max(0, len(wf.steps) - 1) if wf.steps else 0
     activity = await activity_service.activity_start(
@@ -1332,6 +1358,7 @@ async def run_workflow_endpoint(
             body.model,
             activity_id=str(activity.id),
             user=user,
+            force_model=body.force_model,
         )
         activity.workflow_session_id = session_id
         await activity.save()

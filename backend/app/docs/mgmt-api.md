@@ -119,14 +119,16 @@ An office can evaluate a workflow outside Vandalizer and attach a note saying so
 # The whole workflow as an import file, with its fingerprint and this install's definition_hash:
 curl "$BASE/api/mgmt/v1/workflows/$WORKFLOW_ID/export" -H "X-API-Key: $K"
 
-# Each run reports the model that ran and the definition_hash it started from:
+# Each run reports models_used (what ran) and the definition_hash it started from.
+# Start runs with "force_model": true to put every step on the model you name:
 curl "$BASE/api/mgmt/v1/workflows/runs?workflow_id=$WORKFLOW_ID" -H "X-API-Key: $K"
 
 # The fingerprint of an export file, without importing it:
 curl -X POST "$BASE/api/mgmt/v1/evaluations/fingerprint" -H "X-API-Key: $K" \
   -H "Content-Type: application/json" --data @workflow.vandalizer.json
 
-# Attach an evaluation (409 fingerprint_mismatch if the workflow was edited since):
+# Attach an evaluation (409 fingerprint_mismatch if the workflow was edited since,
+# 409 overrides_applied if an optimizer result is applied to it):
 curl -X POST "$BASE/api/mgmt/v1/evaluations" -H "X-API-Key: $K" -H "Content-Type: application/json" -d '{
   "workflow_id": "'"$WORKFLOW_ID"'", "fingerprint": "'"$FINGERPRINT"'",
   "issuer": "Sponsored Programs, Example University", "evaluated_on": "2026-12-04",
