@@ -23,6 +23,8 @@ from app.models.user_config import UserModelConfig
 from app.models.workflow import Workflow, WorkflowResult
 from app.schemas.config import (
     HomeDocument,
+    HomeIdea,
+    HomeIdeasPayload,
     ModelInfo,
     OnboardingStatusResponse,
     RecentActivityItem,
@@ -251,6 +253,44 @@ async def update_theme(req: UpdateThemeConfigRequest, user: User = Depends(get_c
         icon_data_url=config.icon_data_url,
         icon_hide_in_nav=config.icon_hide_in_nav,
     )
+
+
+# ---------------------------------------------------------------------------
+# "Ideas to try" on the chat home
+# ---------------------------------------------------------------------------
+
+
+def _stored_home_ideas(config: SystemConfig) -> HomeIdeasPayload:
+    stored = getattr(config, "home_ideas", None)
+    if stored is None:
+        return HomeIdeasPayload(ideas=None)
+    ideas: list[HomeIdea] = []
+    for item in stored:
+        # A row that no longer validates is skipped rather than failing the
+        # home for everyone.
+        try:
+            ideas.append(HomeIdea.model_validate(item))
+        except ValueError:
+            logger.warning("Skipping an invalid stored home idea: %r", item)
+    return HomeIdeasPayload(ideas=ideas)
+
+
+@router.get("/home-ideas", response_model=HomeIdeasPayload)
+async def get_home_ideas(user: User = Depends(get_current_user)) -> HomeIdeasPayload:
+    """The admin-edited ideas, or `ideas: null` while the built-in list is in use."""
+    return _stored_home_ideas(await SystemConfig.get_config())
+
+
+@router.put("/home-ideas", response_model=HomeIdeasPayload)
+async def update_home_ideas(req: HomeIdeasPayload, user: User = Depends(get_current_user)) -> HomeIdeasPayload:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    config = await SystemConfig.get_config()
+    config.home_ideas = None if req.ideas is None else [idea.model_dump() for idea in req.ideas]
+    config.updated_at = datetime.datetime.now(datetime.timezone.utc)
+    config.updated_by = user.user_id
+    await config.save()
+    return _stored_home_ideas(config)
 
 
 # ---------------------------------------------------------------------------

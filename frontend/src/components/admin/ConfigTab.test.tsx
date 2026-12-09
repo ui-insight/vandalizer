@@ -78,6 +78,8 @@ vi.mock('../../api/mcp', () => ({
 vi.mock('../../api/config', () => ({
   getThemeConfig: (...a: unknown[]) => mockGetThemeConfig(...a),
   updateThemeConfig: (...a: unknown[]) => mockUpdateThemeConfig(...a),
+  getHomeIdeas: async () => ({ ideas: null }),
+  updateHomeIdeas: async (ideas: unknown) => ({ ideas }),
 }))
 
 const mockConfirm = vi.fn()
@@ -160,10 +162,17 @@ function makeConfig(overrides: Partial<SystemConfigData> = {}): SystemConfigData
 }
 
 /** Render and wait until the loaded form (not the spinner) is on screen. */
-async function renderConfigTab() {
+async function renderConfigTab(section?: string) {
   const utils = render(<ConfigTab />)
   await screen.findByText('Available Models')
+  if (section) openSection(section)
   return utils
+}
+
+/** Shows one settings area, as choosing it in the section list does. A section
+ *  with unsaved edits has ", unsaved changes" after its name. */
+function openSection(label: string) {
+  fireEvent.click(screen.getByRole('link', { name: new RegExp(`^${label}(, unsaved changes)?$`) }))
 }
 
 /** Queries scoped to the Available Models panel. Model names also appear in
@@ -176,7 +185,15 @@ function modelsPanel() {
   return within(el)
 }
 
+// jsdom applies a fragment navigation a task later, so a section link clicked
+// at the end of one test would change the address under the next. Section
+// links still run their handler; tests that need an address set it directly.
+document.addEventListener('click', event => {
+  if ((event.target as Element).closest?.('a[href^="#"]')) event.preventDefault()
+})
+
 beforeEach(() => {
+  window.history.replaceState(null, '', window.location.pathname)
   mockGetSystemConfig.mockReset().mockResolvedValue(makeConfig())
   mockUpdateSystemConfig.mockReset().mockResolvedValue({ status: 'ok' })
   mockUpdateCompliancePolicyConfig.mockReset().mockResolvedValue({ enabled: false, check_on_upload: true, rules: '' })
@@ -206,6 +223,85 @@ beforeEach(() => {
 })
 
 // ---------------------------------------------------------------------------
+// 0. One settings area at a time
+// ---------------------------------------------------------------------------
+
+describe('ConfigTab — section navigation', () => {
+  const shownSections = () => [...document.querySelectorAll<HTMLElement>('[data-config-section]')]
+    .filter(el => !el.hidden).map(el => el.dataset.configSection)
+
+  it('opens on Models and shows only the chosen area', async () => {
+    await renderConfigTab()
+    expect(shownSections()).toEqual(['models'])
+    expect(screen.getByRole('link', { name: 'Models' })).toHaveAttribute('aria-current', 'page')
+    expect(document.querySelectorAll('[data-config-section]')).toHaveLength(12)
+
+    openSection('Retention')
+    expect(shownSections()).toEqual(['retention'])
+    expect(screen.getByRole('link', { name: 'Retention' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Models' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('groups the areas and gives each a link to its own address', async () => {
+    await renderConfigTab()
+    const nav = screen.getByRole('navigation', { name: 'Configuration sections' })
+    expect(within(nav).getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['AI', 'Connections', 'Policy', 'Organization'])
+    for (const link of within(nav).getAllByRole('link')) {
+      const id = link.getAttribute('href')!.slice(1)
+      expect(document.getElementById(id)?.closest('[data-config-section]')).not.toBeNull()
+    }
+  })
+
+  it('offers Save Processing Settings only on the areas it saves', async () => {
+    await renderConfigTab()
+    expect(screen.queryByRole('button', { name: 'Save Processing Settings' })).not.toBeInTheDocument()
+    for (const label of ['OCR and search', 'Extraction', 'Quality gates']) {
+      openSection(label)
+      expect(screen.getAllByRole('button', { name: 'Save Processing Settings' }).length).toBeGreaterThan(0)
+    }
+    openSection('Branding')
+    expect(screen.queryByRole('button', { name: 'Save Processing Settings' })).not.toBeInTheDocument()
+  })
+
+  it('marks the area that holds unsaved changes, and only that one', async () => {
+    await renderConfigTab('Quality gates')
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Excellent score threshold' }), { target: { value: '95' } })
+    expect(await screen.findByRole('link', { name: 'Quality gates, unsaved changes' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Extraction' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'OCR and search' })).toBeInTheDocument()
+
+    openSection('Compliance checks')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Activate compliance checks' }))
+    expect(await screen.findByRole('link', { name: 'Compliance checks, unsaved changes' })).toBeInTheDocument()
+
+    openSection('Quality gates')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
+    expect(await screen.findByRole('link', { name: 'Quality gates' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Compliance checks, unsaved changes' })).toBeInTheDocument()
+  })
+
+  it('opens the area named in the address, and the area holding a linked field', async () => {
+    window.history.replaceState(null, '', '#cfg-retention')
+    await renderConfigTab()
+    await waitFor(() => expect(shownSections()).toEqual(['retention']))
+    window.history.replaceState(null, '', '#cfg-extraction-advanced')
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(shownSections()).toEqual(['extraction']))
+  })
+
+  it('switches to the area with an invalid value when a save is refused', async () => {
+    await renderConfigTab('Quality gates')
+    const field = screen.getByRole('spinbutton', { name: 'Excellent score threshold' })
+    fireEvent.change(field, { target: { value: '150' } })
+    openSection('Extraction')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
+    await waitFor(() => expect(shownSections()).toEqual(['quality']))
+    expect(field).toHaveFocus()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // 1. Every panel renders
 // ---------------------------------------------------------------------------
 
@@ -219,6 +315,7 @@ describe('ConfigTab — panel inventory', () => {
       'Authentication',
       'Endpoints',
       'UI Theme & Branding',
+      'Ideas to try',
       'Extraction Configuration',
       'Quality & Verification Gates',
       'Support Contacts',
@@ -266,7 +363,7 @@ describe('ConfigTab — OCR provider', () => {
   })
 
   it('saves the provider, parsed options, async flag and timeout', async () => {
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     selectProvider('docling')
     fireEvent.change(screen.getByLabelText('Conversion Options (JSON)'), {
@@ -285,7 +382,7 @@ describe('ConfigTab — OCR provider', () => {
   })
 
   it('blocks the save on malformed options JSON instead of dropping them', async () => {
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     selectProvider('docling')
     fireEvent.change(screen.getByLabelText('Conversion Options (JSON)'), {
@@ -330,7 +427,7 @@ describe('ConfigTab — OCR provider', () => {
         raw: 'HTTP 500: Internal server error',
       },
     })
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     selectProvider('docling')
     fireEvent.click(screen.getByRole('button', { name: /Test Connection/i }))
@@ -412,7 +509,7 @@ describe('ConfigTab — allowed private hosts', () => {
   })
 
   it('saves the hosts as a trimmed list, accepting newline or comma separators', async () => {
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     fireEvent.change(screen.getByLabelText('Allowed private hosts'), {
       target: { value: ' mindrouter.example.edu \n\ndata-api.example.edu, third.example.edu\n' },
@@ -435,7 +532,7 @@ describe('ConfigTab — allowed private hosts', () => {
 describe('ConfigTab — browser allowed sites', () => {
   it('shows the saved domains one per line and saves an edited list', async () => {
     mockGetSystemConfig.mockResolvedValue(makeConfig({ browser_allowed_domains: ['example.edu', 'grants.gov'] }))
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     const field = screen.getByLabelText('Browser allowed sites') as HTMLTextAreaElement
     expect(field.value).toBe('example.edu\ngrants.gov')
@@ -449,7 +546,7 @@ describe('ConfigTab — browser allowed sites', () => {
 
   it('saves an empty list when the field is cleared, which removes the limit', async () => {
     mockGetSystemConfig.mockResolvedValue(makeConfig({ browser_allowed_domains: ['example.edu'] }))
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
     fireEvent.change(screen.getByLabelText('Browser allowed sites'), { target: { value: '' } })
     fireEvent.click(screen.getAllByRole('button', { name: /Save Processing Settings/i })[0])
     await waitFor(() => expect(mockUpdateSystemConfig).toHaveBeenCalledTimes(1))
@@ -490,7 +587,7 @@ describe('ConfigTab — "***" API-key sentinel (plans 003 / 011)', () => {
     // field holds the "***" sentinel, meaning the saved key.
     mockGetSystemConfig.mockResolvedValue(makeConfig({ web_search_provider: 'tavily', web_search_api_key: '***' }))
     mockTestWebSearch.mockResolvedValue({ status: 'ok', result_count: 3, message: 'Web search returned 3 result(s).' })
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     fireEvent.change(screen.getByLabelText('Web search provider'), { target: { value: 'searxng' } })
     fireEvent.change(screen.getByLabelText('Web search endpoint'), { target: { value: 'https://searx.campus.edu' } })
@@ -504,7 +601,7 @@ describe('ConfigTab — "***" API-key sentinel (plans 003 / 011)', () => {
   })
 
   it('never sends an empty OCR key for an untouched field, and sends an edited one', async () => {
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
 
     fireEvent.click(screen.getAllByRole('button', { name: /Save Processing Settings/i })[0])
     await waitFor(() => expect(mockUpdateSystemConfig).toHaveBeenCalledTimes(1))
@@ -527,7 +624,7 @@ describe('ConfigTab — "***" API-key sentinel (plans 003 / 011)', () => {
   })
 
   it('prefills an edited OAuth provider secret with the sentinel and echoes it back', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Authentication')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit provider' }))
     const secret = await screen.findByLabelText('Client Secret')
@@ -569,7 +666,7 @@ describe('ConfigTab — auth-methods floor (plan 003)', () => {
   })
 
   it('sends the selected methods to the auth-methods endpoint', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Authentication')
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Methods' }))
     await waitFor(() => expect(mockUpdateAuthMethods).toHaveBeenCalledWith(['password', 'oauth']))
@@ -605,7 +702,7 @@ describe('ConfigTab — models addressed by id (plan 011)', () => {
 
 describe('ConfigTab — theme save', () => {
   it('saves the theme through the theme endpoint, not the config endpoint', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Branding')
 
     // Two bound inputs show the colour (a native picker and a hex field).
     const hexField = await screen.findByRole('textbox', { name: 'Highlight color' })
@@ -626,7 +723,7 @@ describe('ConfigTab — theme save', () => {
 
 describe('ConfigTab — support contact recovery', () => {
   it('retains a failed addition and applies the saved contact only after retry succeeds', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Support contacts')
     fireEvent.click(screen.getByRole('button', { name: 'Add Contact' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Support contact name' }), { target: { value: 'Research support' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Support contact user ID' }), { target: { value: 'research-support' } })
@@ -647,7 +744,7 @@ describe('ConfigTab — support contact recovery', () => {
 
 it('does not permit blank branding defaults to overwrite a failed read', async () => {
   mockGetThemeConfig.mockRejectedValueOnce(new Error('Branding unavailable'))
-  await renderConfigTab()
+  await renderConfigTab('Branding')
   const retry = await screen.findByRole('button', { name: 'Retry branding settings' })
   expect(screen.queryByRole('button', { name: 'Save Theme' })).not.toBeInTheDocument()
   expect(mockUpdateThemeConfig).not.toHaveBeenCalled()
@@ -658,7 +755,7 @@ it('does not permit blank branding defaults to overwrite a failed read', async (
 
 
 it('retries only the list after an accepted provider edit fails to refresh', async () => {
-  await renderConfigTab()
+  await renderConfigTab('Authentication')
   fireEvent.click(screen.getByRole('button', { name: 'Edit provider' }))
   fireEvent.change(await screen.findByLabelText('Display Name'), { target: { value: 'Updated campus identity' } })
   mockGetSystemConfig.mockRejectedValueOnce(new Error('Provider list unavailable'))
@@ -673,21 +770,23 @@ it('retries only the list after an accepted provider edit fails to refresh', asy
 
 describe('ConfigTab — save scope and draft protection (#1010)', () => {
   it('keeps compliance dirty after saving processing settings, then clears only its own successful save', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Compliance checks')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Activate compliance checks' }))
     await screen.findByText(/Unsaved changes: Compliance/)
+    openSection('Extraction')
     fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
     await screen.findAllByText('Processing settings saved.')
     expect(mockUpdateCompliancePolicyConfig).not.toHaveBeenCalled()
     expect(mockUpdateSystemConfig.mock.calls[0][0]).not.toHaveProperty('compliance_config')
     expect(screen.getByText(/Unsaved changes: Compliance/)).toBeInTheDocument()
+    openSection('Compliance checks')
     fireEvent.click(screen.getByRole('button', { name: 'Save Compliance Settings' }))
     await waitFor(() => expect(screen.queryByText(/Unsaved changes:/)).not.toBeInTheDocument())
     expect(mockUpdateCompliancePolicyConfig).toHaveBeenCalledWith(expect.objectContaining({ enabled: true }))
   })
 
   it.each(['150', '-1', ''])('blocks invalid excellent threshold %s and focuses its field', async value => {
-    await renderConfigTab()
+    await renderConfigTab('Quality gates')
     const field = screen.getByRole('spinbutton', { name: 'Excellent score threshold' })
     fireEvent.change(field, { target: { value } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
@@ -698,7 +797,7 @@ describe('ConfigTab — save scope and draft protection (#1010)', () => {
   })
 
   it('rejects inverted tier ordering and allows a corrected save', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Quality gates')
     const good = screen.getByRole('spinbutton', { name: 'Good score threshold' })
     fireEvent.change(good, { target: { value: '95' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
@@ -714,7 +813,7 @@ describe('ConfigTab — save scope and draft protection (#1010)', () => {
   it('retains unsaved edits made while a save request is pending', async () => {
     let finish!: (value: unknown) => void
     mockUpdateSystemConfig.mockReturnValue(new Promise(resolve => { finish = resolve }))
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
     const endpoint = screen.getByRole('textbox', { name: 'OCR endpoint' })
     fireEvent.change(endpoint, { target: { value: 'https://first.example.test' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save Processing Settings' })[0])
@@ -726,7 +825,7 @@ describe('ConfigTab — save scope and draft protection (#1010)', () => {
   })
 
   it('warns on page unload only while a draft differs from its saved values', async () => {
-    await renderConfigTab()
+    await renderConfigTab('OCR and search')
     const initial = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(initial)
     expect(initial.defaultPrevented).toBe(false)
@@ -747,7 +846,9 @@ describe('ConfigTab — save scope and draft protection (#1010)', () => {
     const other = createRoute({ getParentRoute: () => root, path: '/other', component: () => <p>Other section</p> })
     const router = createRouter({ routeTree: root.addChildren([config, other]), history: createMemoryHistory({ initialEntries: ['/config'] }) })
     render(<RouterProvider router={router} />)
-    const endpoint = await screen.findByRole('textbox', { name: 'OCR endpoint' })
+    await screen.findByText('Available Models')
+    openSection('OCR and search')
+    const endpoint = screen.getByRole('textbox', { name: 'OCR endpoint' })
     fireEvent.change(endpoint, { target: { value: 'https://draft.example.test' } })
     await screen.findByText(/Unsaved changes: Processing settings/)
     mockConfirm.mockResolvedValueOnce(false)
@@ -763,7 +864,7 @@ describe('ConfigTab — save scope and draft protection (#1010)', () => {
 
 
 it('rejects compliance overlap that is larger than its chunk', async () => {
-  await renderConfigTab()
+  await renderConfigTab('Compliance checks')
   fireEvent.click(screen.getByRole('checkbox', { name: 'Activate compliance checks' }))
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Compliance chunk size' }), { target: { value: '500' } })
   const overlap = screen.getByRole('spinbutton', { name: 'Compliance chunk overlap' })
@@ -776,7 +877,7 @@ it('rejects compliance overlap that is larger than its chunk', async () => {
 
 describe('ConfigTab — advanced settings', () => {
   it('keeps advanced drafts when collapsed and opens invalid fields before focusing them', async () => {
-    await renderConfigTab()
+    await renderConfigTab('Extraction')
     const details = document.getElementById('cfg-extraction-advanced') as HTMLDetailsElement
     expect(details.open).toBe(false)
     fireEvent.click(screen.getByText('Advanced extraction: chunking, consensus and images'))

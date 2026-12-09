@@ -8,10 +8,12 @@ export const ConfigDraftContext = createContext<{
 /** Drafts stay in component memory; credentials are never put in browser storage.
  * markSaved captures the submitted render, so edits made during a request stay dirty.
  */
-export function useConfigDraft(name: string, value: unknown, ready = true) {
+export function useConfigDraft(name: string, value: unknown, ready = true, silent = false) {
   const snapshot = JSON.stringify(value)
   const [baseline, setBaseline] = useState<string | null>(ready ? snapshot : null)
-  const report = useContext(ConfigDraftContext)?.report
+  const context = useContext(ConfigDraftContext)
+  // A silent draft tracks its own dirtiness without joining the unsaved list.
+  const report = silent ? undefined : context?.report
   useEffect(() => {
     if (!ready) setBaseline(null)
     else if (baseline === null) setBaseline(snapshot)

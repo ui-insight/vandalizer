@@ -259,13 +259,13 @@ describe('ReturningHome', () => {
     expect(screen.queryByText(/Nothing runs until you send it/)).not.toBeInTheDocument()
   })
 
-  it('offers rotating ideas that can be hidden and shown again', () => {
+  it('offers rotating ideas that can be hidden and shown again', async () => {
     localStorage.clear()
     const onPrepareTask = vi.fn()
     render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()}
       onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       onPrepareTask={onPrepareTask} status={baseStatus} suggestionPills={[]} />)
-    expect(screen.getByRole('region', { name: 'Ideas to try' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Ideas to try' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Hide ideas/ }))
     expect(screen.queryByRole('region', { name: 'Ideas to try' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show ideas to try' }))

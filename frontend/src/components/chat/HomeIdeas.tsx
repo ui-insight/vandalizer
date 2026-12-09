@@ -1,9 +1,10 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   BookOpen, FileSearch, FolderKanban, Gauge, Globe, GraduationCap, LayoutTemplate, Lightbulb, Shuffle, Table2, Workflow, Zap,
   type LucideIcon,
 } from 'lucide-react'
-import { dealIdeas, ideaHasBlank, readIdeasHidden, writeIdeasHidden, type HomeIdea, type IdeaCategory } from './ideaPool'
+import { getHomeIdeas } from '../../api/config'
+import { HOME_IDEAS, dealIdeas, ideaHasBlank, readIdeasHidden, recalledIdeaPool, rememberIdeaPool, toHomeIdeas, writeIdeasHidden, type HomeIdea, type IdeaCategory } from './ideaPool'
 
 const CATEGORY_ICONS: Record<IdeaCategory, LucideIcon> = {
   Documents: FileSearch,
@@ -16,6 +17,21 @@ const CATEGORY_ICONS: Record<IdeaCategory, LucideIcon> = {
   Automate: Zap,
   Quality: Gauge,
   Learn: GraduationCap,
+}
+
+/** The ideas to deal from: the administrator's list, else the built-in one.
+ *  Undefined while loading; a failed load falls back to the built-in list. */
+function useIdeaPool(): HomeIdea[] | undefined {
+  const [pool, setPool] = useState(recalledIdeaPool)
+  useEffect(() => {
+    let current = true
+    getHomeIdeas()
+      .then(result => (result.ideas ? toHomeIdeas(result.ideas) : HOME_IDEAS))
+      .catch(() => recalledIdeaPool() ?? HOME_IDEAS)
+      .then(next => { rememberIdeaPool(next); if (current) setPool(previous => previous ?? next) })
+    return () => { current = false }
+  }, [])
+  return pool
 }
 
 /**
@@ -32,15 +48,29 @@ export function HomeIdeas({ disabled, onSend, onPrepare }: {
   onPrepare: (prompt: string) => void
 }) {
   const descriptionId = useId()
+  const pool = useIdeaPool()
   const [hidden, setHidden] = useState(readIdeasHidden)
-  // Nothing is dealt while hidden, so hiding does not use up unseen ideas.
-  const [ideas, setIdeas] = useState<HomeIdea[]>(() => (readIdeasHidden() ? [] : dealIdeas()))
+  const [ideas, setIdeas] = useState<HomeIdea[]>([])
   // Bumped on every deal so the cards replay their entrance.
   const [round, setRound] = useState(0)
 
-  const deal = () => { setIdeas(dealIdeas(ideas.map(idea => idea.id))); setRound(value => value + 1) }
+  const deal = (from: HomeIdea[]) => { setIdeas(dealIdeas(ideas.map(idea => idea.id), Math.random, from)); setRound(value => value + 1) }
   const hide = () => { writeIdeasHidden(true); setHidden(true) }
-  const show = () => { writeIdeasHidden(false); setHidden(false); if (ideas.length === 0) deal() }
+  const show = () => { writeIdeasHidden(false); setHidden(false); if (pool && ideas.length === 0) deal(pool) }
+
+  // The first hand, once the list is known. Nothing is dealt while hidden, so
+  // hiding does not use up unseen ideas.
+  const dealt = useRef(false)
+  useEffect(() => {
+    if (!pool || dealt.current) return
+    dealt.current = true
+    if (!readIdeasHidden()) { setIdeas(dealIdeas([], Math.random, pool)); setRound(value => value + 1) }
+  }, [pool])
+
+  // Waiting for the list, or an administrator removed every idea.
+  if (!pool || pool.length === 0) return null
+  // The first hand is dealt just after the list arrives; no empty heading meanwhile.
+  if (!hidden && ideas.length === 0) return null
 
   if (hidden) {
     return <div className="home-ideas-collapsed">
@@ -52,7 +82,7 @@ export function HomeIdeas({ disabled, onSend, onPrepare }: {
     <div className="home-section-heading">
       <h3>Ideas to try <span>New each visit</span></h3>
       <div className="home-ideas-controls">
-        <button type="button" className="home-text-action" onClick={deal} aria-label="Show different ideas"><Shuffle size={14} aria-hidden="true" /> Shuffle</button>
+        <button type="button" className="home-text-action" onClick={() => deal(pool)} aria-label="Show different ideas"><Shuffle size={14} aria-hidden="true" /> Shuffle</button>
         <button type="button" className="home-text-action" onClick={hide} aria-label="Hide ideas. You can show them again from the same place.">Hide</button>
       </div>
     </div>

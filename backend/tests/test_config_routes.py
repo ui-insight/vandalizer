@@ -478,3 +478,98 @@ class TestFeatureFlags:
             resp = await client.get("/api/config/features", cookies=cookies, headers=headers)
         assert resp.status_code == 200
         assert resp.json()["web_search_enabled"] is enabled
+
+
+class TestHomeIdeasRoutes:
+    """The admin-edited "Ideas to try" list for the chat home."""
+
+    IDEA = {"id": "nsf-budget", "category": "Documents", "title": "Check an NSF budget", "teaser": "", "prompt": "Check the budget I attach."}
+
+    def _config(self, home_ideas=None):
+        cfg = SimpleNamespace(home_ideas=home_ideas, updated_at=None, updated_by=None)
+        cfg.save = AsyncMock()
+        return cfg
+
+    async def _call(self, client, method, cfg, *, admin: bool, body=None):
+        user = _make_user("someone")
+        user.is_admin = admin
+        cookies, headers = _auth("someone")
+        with (
+            patch("app.dependencies.decode_token", return_value={"sub": "someone", "type": "access"}),
+            patch("app.dependencies.User") as MockUser,
+            patch("app.routers.config.SystemConfig") as MockSC,
+        ):
+            MockUser.find_one = AsyncMock(return_value=user)
+            MockSC.get_config = AsyncMock(return_value=cfg)
+            if method == "get":
+                return await client.get("/api/config/home-ideas", cookies=cookies, headers=headers)
+            return await client.put("/api/config/home-ideas", json=body, cookies=cookies, headers=headers)
+
+    @pytest.mark.asyncio
+    async def test_reports_null_until_an_admin_edits_the_list(self, client):
+        resp = await self._call(client, "get", self._config(None), admin=False)
+        assert resp.status_code == 200
+        assert resp.json() == {"ideas": None}
+
+    @pytest.mark.asyncio
+    async def test_any_signed_in_user_reads_the_edited_list(self, client):
+        resp = await self._call(client, "get", self._config([self.IDEA, {"id": "broken"}]), admin=False)
+        assert resp.status_code == 200
+        # The row that no longer validates is left out; the rest still load.
+        assert resp.json() == {"ideas": [self.IDEA]}
+
+    @pytest.mark.asyncio
+    async def test_requires_sign_in(self, client):
+        resp = await client.get("/api/config/home-ideas")
+        assert resp.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_only_admins_save(self, client):
+        cfg = self._config(None)
+        resp = await self._call(client, "put", cfg, admin=False, body={"ideas": [self.IDEA]})
+        assert resp.status_code == 403
+        cfg.save.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_admin_saves_trimmed_ideas_and_an_empty_list(self, client):
+        cfg = self._config(None)
+        padded = {**self.IDEA, "title": "  Check an NSF budget  ", "prompt": "Check the budget I attach.\n"}
+        resp = await self._call(client, "put", cfg, admin=True, body={"ideas": [padded]})
+        assert resp.status_code == 200
+        assert resp.json() == {"ideas": [self.IDEA]}
+        assert cfg.home_ideas == [self.IDEA]
+        assert cfg.updated_by == "someone"
+        cfg.save.assert_awaited_once()
+
+        resp = await self._call(client, "put", cfg, admin=True, body={"ideas": []})
+        assert resp.json() == {"ideas": []}
+        assert cfg.home_ideas == []
+
+    @pytest.mark.asyncio
+    async def test_saving_null_restores_the_built_in_list(self, client):
+        cfg = self._config([self.IDEA])
+        resp = await self._call(client, "put", cfg, admin=True, body={"ideas": None})
+        assert resp.status_code == 200
+        assert resp.json() == {"ideas": None}
+        assert cfg.home_ideas is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("change", [
+        {"title": "   "},
+        {"prompt": ""},
+        {"title": "x" * 61},
+        {"category": "Gossip"},
+        {"id": "has spaces"},
+    ])
+    async def test_refuses_an_incomplete_or_malformed_idea(self, client, change):
+        cfg = self._config(None)
+        resp = await self._call(client, "put", cfg, admin=True, body={"ideas": [{**self.IDEA, **change}]})
+        assert resp.status_code == 422
+        cfg.save.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_refuses_two_ideas_with_one_id(self, client):
+        cfg = self._config(None)
+        resp = await self._call(client, "put", cfg, admin=True, body={"ideas": [self.IDEA, self.IDEA]})
+        assert resp.status_code == 422
+        cfg.save.assert_not_awaited()

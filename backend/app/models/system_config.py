@@ -373,6 +373,11 @@ class SystemConfig(Document):
     # Support contacts — list of {"user_id": ..., "email": ..., "name": ...}
     support_contacts: list[dict] = []
 
+    # "Ideas to try" on the chat home: {"id", "category", "title", "teaser",
+    # "prompt"} each. None means the list was never edited, so the client deals
+    # from its built-in ideas; an empty list means an admin removed them all.
+    home_ideas: Optional[list[dict]] = None
+
     # Exact hostnames that server-side HTTP (workflow API Call / Fetch steps,
     # automation callbacks, credential token endpoints) may reach even though
     # they resolve to a private address. Merged with the operator's
