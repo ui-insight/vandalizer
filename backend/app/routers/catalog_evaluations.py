@@ -162,6 +162,76 @@ async def open_request(
         raise HTTPException(status_code=409, detail=str(exc))
 
 
+class DebriefRequest(BaseModel):
+    item_kind: Literal["workflow", "search_set", "skill", "knowledge_base"]
+    item_ref: str = Field(min_length=1, max_length=64)
+    document_uuids: list[str] = Field(default_factory=list, max_length=svc.MAX_DOCUMENTS)
+    what_it_produced: str = Field(default="", max_length=6000)
+
+
+@router.post("/debrief", response_model=None)
+@limiter.limit("10/minute")
+async def open_debrief(
+    request: Request,
+    body: DebriefRequest,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Start or resume the signed-in person's debrief of a sample they used in their own chat."""
+    return await svc.open_debrief(
+        user, settings, item_kind=body.item_kind, item_ref=body.item_ref,
+        document_uuids=body.document_uuids, prior_run_note=body.what_it_produced,
+    )
+
+
+class CreditRequest(BaseModel):
+    show_name: bool
+
+
+@router.get("/mine/{evaluation_uuid}/credit", response_model=None)
+async def get_credit(evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """The evaluator's choice to be named, as it stands now."""
+    return await svc.get_credit(evaluation_uuid, user)
+
+
+@router.delete("/evaluations/{evaluation_uuid}/credit", response_model=None)
+async def remove_credit(evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """An admin or examiner takes an evaluator's name off the item."""
+    return await svc.remove_credit(evaluation_uuid, user)
+
+
+@router.put("/mine/{evaluation_uuid}/credit", response_model=None)
+async def set_credit(evaluation_uuid: str, body: CreditRequest, user: User = Depends(get_current_user)) -> dict:
+    """The evaluator's own choice to be named on the item they reported on."""
+    return await svc.set_credit(evaluation_uuid, user, body.show_name)
+
+
+@router.get("/summary", response_model=None)
+async def item_summaries(user: User = Depends(get_current_user)) -> list[dict]:
+    """Per item: reports, verdicts, changes asked for and followed up, copies kept."""
+    return await svc.item_summaries(user)
+
+
+@router.get("/evaluations/{evaluation_uuid}/transcript", response_model=None)
+@limiter.limit("30/minute")
+async def evaluation_transcript(request: Request, evaluation_uuid: str, user: User = Depends(get_current_user)) -> dict:
+    """A debrief's conversation, read-only. Each open is recorded in the audit log."""
+    return await svc.transcript(evaluation_uuid, user)
+
+
+class ChangeFollowupRequest(BaseModel):
+    status: Literal["open", "done", "declined"]
+    note: str = Field(default="", max_length=500)
+
+
+@router.put("/evaluations/{evaluation_uuid}/changes/{index}", response_model=None)
+async def set_change_followup(
+    evaluation_uuid: str, index: int, body: ChangeFollowupRequest, user: User = Depends(get_current_user),
+) -> dict:
+    """What the catalog team did about one change a report asked for."""
+    return await svc.set_change_followup(evaluation_uuid, user, index, body.status, body.note)
+
+
 class ReplyRequest(BaseModel):
     text: str = Field(min_length=1, max_length=svc.REPLY_MAX)
 

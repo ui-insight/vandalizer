@@ -155,6 +155,10 @@ async def select_skill(
     }
     if selected and selected.when_to_use:
         preview["when_to_use"] = selected.when_to_use
+    if selected and skill_uuid:
+        from app.services.chat_tools import _with_provenance
+
+        preview = await _with_provenance(preview, "skill", skill_uuid, context)
     if needs_review:
         # Approving accepts a Skill someone else wrote, so the card shows its
         # instructions open rather than behind "Inspect".

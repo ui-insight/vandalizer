@@ -173,6 +173,17 @@ class McpToolset(AbstractToolset[AgenticChatDeps]):
         """The tools chat has in full right now."""
         return frozenset(self._definitions) | (frozenset() if self.direct or not self._sources else {mcp_registry.OPEN_TOOL})
 
+    def card_source(self, tool_name: str, args: dict[str, Any]) -> str | None:
+        """The source a call concerns, for the chat card: the one a tool
+        belongs to, or the one ``open_source`` is asked to open. None for
+        a tool that is not from here."""
+        if tool_name == mcp_registry.OPEN_TOOL:
+            name = self._resolve(args.get("source"))
+            return self._remotes[name].label if name else None
+        # A closed source's tool is still its source's: calling it reopens the source.
+        owner = self._owner.get(tool_name) or self._closed.get(tool_name)
+        return self._remotes[owner].label if owner else None
+
     @property
     def closed_tool_names(self) -> frozenset[str]:
         """Tools of sources closed to make room; calling one reopens its source."""

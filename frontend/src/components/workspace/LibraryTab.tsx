@@ -834,7 +834,7 @@ export function LibraryTab() {
           {([
             { key: 'mine' as const, label: 'Mine' },
             { key: 'team' as const, label: 'Team' },
-            { key: 'explore' as const, label: 'Explore' },
+            { key: 'explore' as const, label: 'Sample library' },
           ]).map(({ key, label }) => {
             const active = scope === key
             return (
@@ -1483,7 +1483,7 @@ export function LibraryTab() {
                       onClick={() => setScope('explore')}
                       style={{ border: 0, padding: 0, background: 'none', color: '#303030', fontSize: 'var(--workspace-font-control)', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }}
                     >
-                      Browse the catalog →
+                      Browse the sample library →
                     </button>
                   </div>
                 )}

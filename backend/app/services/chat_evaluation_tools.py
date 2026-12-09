@@ -17,6 +17,7 @@ from pydantic_ai import RunContext
 from typing import Any, Optional
 
 from app.models.catalog_evaluation import CatalogEvaluation, EvaluationReportUpdate
+from app.models.document import SmartDocument
 from app.services import catalog_evaluation_service as evaluations
 from app.services.chat_deps import AgenticChatDeps
 
@@ -122,6 +123,11 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
         "approval_label": "Submit feedback",
         "preview": evaluations.summary_text(evaluation, context_info["item_name"]),
         "evaluation_report": evaluation.report.model_dump(mode="json"),
+        # The card's "Show my name on this item" box: their choice, saved by
+        # the box itself, never by chat.
+        "evaluation_uuid": evaluation.uuid,
+        "credit_opt_in": evaluation.credit_opt_in,
+        "credit_as": await evaluations.credit_label_for(context.deps.user),
     }
     pending = await _confirm_gate(context, tool_name="submit_catalog_evaluation", key=key,
                                   confirmed=confirmed, preview=preview)
@@ -131,11 +137,85 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
         await evaluations.submit(evaluation)
     except HTTPException as exc:
         return {"error": str(exc.detail)}
+    from app.services.catalog_evaluation_prompt import after_report
+
+    offer = after_report(evaluation.report.verdict, context_info.get("item_kind"))
     return {"status": "submitted",
             "message": "Feedback submitted to the catalog team.",
             "assistant_instruction": (
                 "Close in two or three short lines: thank them; say who reads it (the catalog team that "
-                "maintains this item, plus the person who invited them), that it is used to decide what "
-                "to fix, and that the team may write back to them here; offer that they can try other catalog "
-                "items from Explore. Do not summarize it again."
+                "maintains this item" + ("" if context_info.get("self_started") else ", plus the person who invited them")
+                + "), that it is used to decide what "
+                "to fix, and that the team may write back to them here. Do not summarize it again. "
+                + (f"Then, as your last line: {offer}" if offer else
+                   "Offer that they can try other items from the Sample library.")
             )}
+
+
+_DEBRIEF_KINDS = {"workflow": "workflow", "extraction": "search_set", "search_set": "search_set",
+                  "skill": "skill", "knowledge_base": "knowledge_base"}
+
+
+async def offer_sample_debrief(
+    context: RunContext[AgenticChatDeps], item_kind: str, item_ref: str, what_it_produced: str = "",
+    document_uuids: Optional[list[str]] = None,
+) -> dict:
+    """Offer the person a short debrief on a sample-library item they just used in this chat.
+
+    Call once, after you have shown the result of an item shared with everyone
+    (a workflow, extraction, Skill or knowledge base marked verified, or whose
+    provenance said it is in the sample library) and the person has reacted
+    to it or asked what next. It shows a card that says what a debrief is and
+    that the catalog team can read it; the debrief opens as its own
+    conversation only if they click. Do not ask the debrief's questions here.
+
+    Args:
+        context: The call context.
+        item_kind: "workflow", "extraction", "skill" or "knowledge_base".
+        item_ref: The workflow's id, or the extraction's, Skill's or knowledge base's uuid.
+        what_it_produced: What the item produced in this chat, in plain words
+            and at most a few paragraphs: what it filled in or wrote, what came
+            back empty, any error. Facts from the result only; no judgment of it.
+        document_uuids: The person's documents the item was used on.
+    """
+    conversation = context.deps.conversation
+    if conversation is None or conversation.user_id != context.deps.user_id:
+        return {"error": "Open your own conversation first."}
+    kind = _DEBRIEF_KINDS.get((item_kind or "").strip().lower())
+    if kind is None:
+        return {"error": "item_kind must be workflow, extraction, skill or knowledge_base."}
+    try:
+        item = await evaluations.sample_item(kind, item_ref, context.deps.user)
+    except HTTPException:
+        # Nothing went wrong for the person: there is simply no card to show.
+        return {"status": "not_offered",
+                "assistant_instruction": "Only items shared with everyone can be debriefed, and this is not one. "
+                                         "Do not mention a debrief for it."}
+    status = await evaluations.debrief_status(context.deps.user, item["item_kind"], item["item_ref"])
+    if status == "submitted":
+        return {"status": "already_submitted",
+                "assistant_instruction": "They already told the catalog team about this item. Do not offer again or mention it."}
+    # Only their own documents, by title: the card lists what would go along.
+    wanted = list(dict.fromkeys(document_uuids or []))[:evaluations.MAX_DOCUMENTS]
+    owned = {
+        d.uuid: d.title for d in (
+            await SmartDocument.find({"uuid": {"$in": wanted}, "user_id": context.deps.user_id}).to_list() if wanted else []
+        ) if not d.soft_deleted
+    }
+    documents = [{"uuid": u, "title": owned[u] or "Untitled"} for u in wanted if u in owned]
+    return {
+        "status": "offered",
+        "debrief_offer": {
+            "item_kind": item["item_kind"], "item_ref": item["item_ref"], "item_name": item["item_name"],
+            "resume": status == "in_progress",
+            "document_uuids": [d["uuid"] for d in documents],
+            "documents": documents,
+            "what_it_produced": (what_it_produced or "").strip()[:6000],
+        },
+        "assistant_instruction": (
+            "A card now offers the debrief, with its own button, and says who can read it. Nothing has started. "
+            "Say in one line that they can tell the catalog team how it went if they have about ten minutes, "
+            "and carry on with whatever else they asked. Do not name a button, do not ask the debrief's "
+            "questions here, and do not offer again in this conversation."
+        ),
+    }

@@ -10,7 +10,7 @@ This guide walks through everything the chat can do for you. If you've used Chat
 
 Vandalizer's agentic chat is built on the same conversational interface you already know, with three things generic AI chat can't give you:
 
-1. **Validated answers.** Extractions and workflows that have validation runs carry a quality score, accuracy %, and the number of test cases behind it — and anything unvalidated is labeled **Unscored** rather than dressed up. The agent can't see the number, so it can't talk it up; the badge comes straight from your stored validation runs.
+1. **Validated answers.** Extractions and workflows that have validation runs carry a quality score, accuracy %, and the number of test cases behind it — and anything unvalidated is labeled **Not evaluated** rather than dressed up. The agent can't see the number, so it can't talk it up; the badge comes straight from your stored validation runs.
 2. **Cited sources.** Knowledge-base answers show the exact passages used. Click any passage to jump to the source document.
 3. **Confirmation on writes.** Creating knowledge bases, running workflows, building automations, or promoting results into validated templates always previews first, then waits for your approval.
 
@@ -22,7 +22,7 @@ You can still ask the chat free-form questions. The difference shows up when the
 
 ## Choosing what chat can use
 
-Open **Assistant settings** from **Settings** beside the sliders icon in the chat composer or from the account menu.
+Open **Assistant settings** from **Settings** in the chat composer's **More** (…) menu or from the account menu.
 
 Under **What chat can use for you**, switches show your saved choices. Turning one off removes that feature from your chats from your next message. If a feature is blocked by an administrator or has not been set up, the row explains why. You can still change your saved choice for when it becomes available. Chat still asks before it creates, changes or shares anything. **Always on: files, Skills, plans, help and certification** expands to show the features without switches. The certification exercises also need **Extractions and compliance checks** and **Workflows** on.
 
@@ -48,7 +48,7 @@ A Skill can carry an optional **When to use** line, such as "reviewing a new awa
 
 One Skill can be selected for a conversation at a time. The conversation keeps the selected instruction version across follow-up messages and reopening. Editing the Library item does not change an existing chat's version; run it again to use the edits. New chats start without a selected Skill unless a project supplies a default; otherwise core Skills remain available when a request matches. If access is removed or the item is deleted, run another Skill or ask the Assistant to stop using it before continuing.
 
-Skills guide the Assistant's use of its existing tools. They do not grant access to additional documents, approve actions, or install executable scripts. Ask chat to find Skills, inspect one, and use it. Chat previews the exact instructions and shows an **Apply Skill selection** approval card before selecting, replacing, or removing the active Skill. Confirmed selection guides the rest of the response and later turns; reading a Skill alone never activates it. Create and edit Skills in the Library. Bundled resources and scripts are not supported.
+Skills guide the Assistant's use of its existing tools. They do not grant access to additional documents, approve actions, or install executable scripts. Ask chat to find Skills, inspect one, and use it. Chat previews the exact instructions and shows an approval card (**Use Skill** or **Remove Skill**) before selecting, replacing, or removing the active Skill. Confirmed selection guides the rest of the response and later turns; reading a Skill alone never activates it. Create and edit Skills in the Library. Bundled resources and scripts are not supported.
 
 Choose a **Skill** for a reusable review method, checklist, or writing standard that guides flexible chat work. Choose an **extraction template** for consistent typed fields and validation against expected answers. Choose a **workflow** for a repeatable sequence with defined step inputs and outputs; an automation can trigger it. A Skill can guide chat's use of an extraction or workflow without becoming either one.
 
@@ -56,7 +56,7 @@ In project details, **Skills → Pin a Skill** keeps reusable instructions close
 
 ## Copying and exporting chats
 
-Each completed message has **Copy** and **Export** controls. The composer also offers these controls for the full conversation. Choose **HTML page**, **Word (.docx)**, or **Excel (.xlsx)**; PDF, CSV, and Text remain available. Conversation exports are available once the response finishes or is stopped.
+Each completed message has **Copy** and **Export** controls. The composer's **More** (…) menu offers these controls for the full conversation. Choose **HTML transcript**, **Word (.docx)**, or **Excel (.xlsx)**; PDF, CSV, and Text remain available. Conversation exports are available once the response finishes or is stopped.
 
 HTML is a standalone downloadable transcript. Word preserves headings, lists, tables, code, and readable link destinations. Excel includes the full transcript on a Conversation sheet and each Markdown table on its own numbered sheet. Plain numeric table values become numbers; identifiers with leading zeros and formula-like text remain text. Long transcript entries are split into numbered parts. Very long table cells return a clear error so you can choose HTML or Word instead.
 
@@ -66,9 +66,9 @@ The rating buttons have been removed. Use the existing **Support** control for h
 
 ## Pages
 
-Choose **Export → Save transcript as page**, or ask the Assistant to create an HTML report. The Assistant previews the page and asks for approval before saving it privately. Ask for changes to create a new revision. Open the saved card to inspect, edit, download, or share it; find saved pages through **Files → Pages** or **Library → Open saved pages**. Search, sort, and paginate to return to older pages. Project details include their own Pages section, and owners see links back to a recorded originating chat or workflow run. Adding a page to a project preserves its existing access restrictions.
+Choose **Export → Save transcript as page**, or ask the Assistant to create an HTML report. The Assistant previews the page and asks for approval before saving it privately. Ask for changes to create a new revision. Open the saved card to inspect, edit, download, or share it; find saved pages through **Files → Pages**. Search, sort, and paginate to return to older pages. Project details include their own Pages section, and owners see links back to a recorded originating chat or workflow run. Adding a page to a project preserves its existing access restrictions.
 
-Private links require sign-in and your permission. You can grant one team read access, or explicitly publish the selected revision for anyone with its public link. New edits do not change the published revision until you publish again. **Remove public link** disables the public URL. Downloads and already loaded copies cannot be recalled.
+Private links require sign-in and your permission. You can grant one team read access, or explicitly publish the selected revision for anyone with its public link. New edits do not change the published revision until you publish again. **Remove public link** disables the main public URL; a separate version link has its own **Remove version N link**. Downloads and already loaded copies cannot be recalled.
 
 Workflows also offer **Save as page** on completed results and an output setting that creates a private page after each run. Pages support static HTML/CSS and embedded raster images; scripts, forms, and remote assets are blocked. See [Pages](./HTML_ARTIFACTS.md) for limits and sharing details.
 
@@ -109,7 +109,7 @@ Your institution's own policy always outranks a search result — the agent is i
 
 | Ask… | The agent will… |
 |---|---|
-| *"Extract PI name, budget, and deadline from this proposal."* | Run the right extraction template and return a table with CSV/TSV export |
+| *"Extract PI name, budget, and deadline from this proposal."* | Run the right extraction template and return a table with CSV download |
 | *"Build an extraction template from this RFP."* | Read the document, propose fields, and create the template on your confirm |
 | *"Run the NIH Compliance extraction on these 5 proposals."* | Execute extraction across a batch, returning a combined table with quality sidebar |
 | *"Does this proposal follow our budget rules?"* | Run the template's cross-field rules and report each pass/fail with a reason |
@@ -130,7 +130,7 @@ A workflow built in chat starts **unverified**. It's ready to run, but fine-tune
 
 ### Working in projects
 
-To reuse files already in Vandalizer, choose **Add → From my files** in chat, search, select files, and click **Attach**. This adds them to the conversation without moving or re-uploading them.
+To reuse files already in Vandalizer, click **+** → **Add from my files** in chat, search, select files, and click **Attach**. This adds them to the conversation without moving or re-uploading them.
 
 In a project's **Files** tab, choose **Add → From my files** to move existing files into the displayed folder. Review the selected files and destination, then click **Move files here**. The originals leave their current folders and become accessible to project members; no copies are uploaded. You need permission to move the source files and add to the destination. Moves across personal/team ownership boundaries are not supported.
 
@@ -181,7 +181,7 @@ Autovalidate **never changes anything until you apply it**, it tells you honestl
 | *"What is a knowledge base?"* / *"Why not just use ChatGPT?"* | Explain the product itself |
 | *"Start the certification course."* | Start or resume your selected certification course; learn in chat and use the Certification panel for its saved evidence, learner decisions and assessment actions |
 
-Certification progress is shared with the Certification panel in the top nav, so work done in either place counts in both.
+Certification progress is shared with the Certification panel (account menu → **Certification**), so work done in either place counts in both.
 
 ---
 
@@ -191,7 +191,7 @@ Every tool call the agent makes is shown in real time:
 
 - **Spinner + tool label** while the tool runs ("Searching documents for 'budget'", "Running extraction on 5 files"…).
 - **Result summary** when it completes ("Found 12 matches", "Extracted 20 fields · 94% accuracy").
-- **Rich content block** below the summary when appropriate — an extraction table with CSV/TSV export, a KB passage list with clickable sources, a workflow step tracker, a verification launcher, or a certification card.
+- **Rich content block** below the summary when appropriate — an extraction table with CSV download, a KB passage list with clickable sources, a workflow step tracker, a verification launcher, or a certification card.
 - **Quality badge** inline when the result comes from a validated template.
 
 For work that takes several steps, the agent keeps a **live checklist pinned above the conversation** so you can see what's done and what's left.
@@ -208,12 +208,11 @@ When a result carries a `QualityBadge`, it summarizes how much you should trust 
 
 Shortcut version:
 
-- **Excellent** (green, 90+) — Validated with many test cases and high recent accuracy. Safe to act on.
-- **Good** (blue, 75–89) — Reliable; review before acting on high-stakes decisions.
-- **Fair** (yellow, 50–74) — Use with care; consider adding test cases to raise the tier.
-- **Poor** (red, <50) — Needs attention before you rely on it.
+- **Excellent** (90+) and **Good** (75–89) — the badge reads **Strong on tested examples** (green). Review before acting on high-stakes decisions.
+- **Fair** (50–74) — the badge reads **Mixed results** (amber). Use with care; consider adding test cases to raise the tier.
+- **Poor** (<50) — the badge reads **Needs improvement** (orange). Needs attention before you rely on it.
 
-Hover the badge to see accuracy, consistency, test-case count, last validation date, and any active alerts.
+Click the badge to see accuracy, consistency, test-case count, last validation date, and any active alerts.
 
 ---
 

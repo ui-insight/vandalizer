@@ -1078,7 +1078,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (search.project && activeProjectUuid !== search.project) return
     const identity = `${search.project ?? ''}:${search.conversation ?? ''}:${search.skill ?? ''}:${search.editPage ?? ''}`
-    if ((!search.conversation && !search.skill && !search.editPage) || handledResourceLink.current === identity) return
+    if (!search.conversation && !search.skill && !search.editPage) {
+      // The link was handled and cleared: the same one may be opened again.
+      handledResourceLink.current = ''
+      return
+    }
+    if (handledResourceLink.current === identity) return
     handledResourceLink.current = identity
     if (search.conversation) {
       setLoadConversationId(search.conversation)

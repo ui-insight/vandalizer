@@ -37,6 +37,8 @@ WRITE_TOOLS = {
     "submit_certification_assessment", "save_certification_position",
     # Catalog evaluation: saves the report, files it.
     "save_evaluation_progress", "submit_catalog_evaluation",
+    # A copy in a library, its owner's mark, and an edit to a Skill.
+    "save_copy_to_library", "mark_copy_as_working", "update_skill",
 }
 
 # Page reads already use the conservative sequential default and are excluded
@@ -45,6 +47,8 @@ SEQUENTIAL_READ_TOOLS = {"get_html_artifact", "find_pages", "compare_page_versio
 # Browser tools only read, but drive one tab, so they must run in order.
 # Reads the evaluation the saves above change, so it stays in order with them.
 SEQUENTIAL_READ_TOOLS |= {"get_catalog_evaluation"}
+# Shows a card; writes nothing. Kept in order so its card follows the result it is about.
+SEQUENTIAL_READ_TOOLS |= {"offer_sample_debrief"}
 SEQUENTIAL_READ_TOOLS |= {"browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_finish", "record_value"}
 
 

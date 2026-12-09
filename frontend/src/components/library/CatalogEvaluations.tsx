@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
-import { ClipboardCheck, Copy, FileText, House, Mail, X } from 'lucide-react'
+import { ClipboardCheck, Copy, FileText, House, Mail, MessagesSquare, X } from 'lucide-react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { usePanelEffect } from '../shared/usePanelEffect'
 import { useAdminQuery } from '../admin/shared/useAdminQuery'
@@ -8,11 +8,12 @@ import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../shared/useConfirm'
 import { queryClient } from '../../lib/queryClient'
 import {
-  HOME_EVALUATION_REQUESTS_KEY, createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, replyToEvaluator, resendEvaluationInvite,
+  HOME_EVALUATION_REQUESTS_KEY, createEvaluationInvite, createEvaluationRequest, getEvaluationSettings, listEvaluationInvites, removeEvaluationCredit, replyToEvaluator, resendEvaluationInvite,
   revokeEvaluationInvite, saveEvaluationSettings,
   type CatalogEvaluation, type EvaluationDocumentMode, type EvaluationInvite, type EvaluationInviteStatus,
 } from '../../api/catalogEvaluations'
 import { EvaluationReportBody, VERDICT_LABELS } from './EvaluationReportBody'
+import { ChangeFollowups, EvaluationTranscriptPanel, ItemSummaryTable } from './EvaluationAudit'
 import type { VerifiedCatalogItem } from '../../types/library'
 
 /** How an invite and its results refer to a catalog row. */
@@ -217,6 +218,35 @@ function EvaluationReplies({ evaluation, onChanged }: { evaluation: CatalogEvalu
   )
 }
 
+/** The name an evaluator chose to show on the item, and the catalog team's way to take it off. */
+function EvaluationCreditLine({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
+  const [removed, setRemoved] = useState(evaluation.credit_removed === true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (removed) return <p className="text-xs text-gray-600">Their name was taken off this item by the catalog team.</p>
+  if (!evaluation.credit_opt_in || !evaluation.credit_label) return null
+  const remove = async () => {
+    setBusy(true); setError(null)
+    try {
+      await removeEvaluationCredit(evaluation.uuid)
+      setRemoved(true); onChanged?.()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'That name wasn’t removed. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <p className="text-xs text-gray-600">
+      They chose to be named on this item as “{evaluation.credit_label}”. Everyone about to use the item sees it.{' '}
+      <button type="button" disabled={busy} onClick={() => { void remove() }} className="font-medium text-red-700 underline disabled:opacity-60">
+        {busy ? 'Removing…' : 'Remove name'}
+      </button>
+      {error && <span role="alert" className="ml-1 text-red-700">{error}</span>}
+    </p>
+  )
+}
+
 export function EvaluationReportView({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
   return (
     <div className="space-y-3">
@@ -225,7 +255,17 @@ export function EvaluationReportView({ evaluation, onChanged }: { evaluation: Ca
           The item didn't run for them: {evaluation.item_problem}
         </p>
       )}
-      <EvaluationReportBody report={evaluation.report} />
+      {evaluation.prior_run_note && (
+        <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700">
+          <p className="font-medium">What chat said the item produced in their own chat</p>
+          <p className="whitespace-pre-wrap wrap-anywhere">{evaluation.prior_run_note}</p>
+          <p className="text-slate-500">Chat's account, written before the debrief. It is not a record of the run.</p>
+        </div>
+      )}
+      <EvaluationReportBody report={evaluation.report}
+        changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} /> : undefined} />
+      <EvaluationTranscriptPanel evaluation={evaluation} />
+      <EvaluationCreditLine evaluation={evaluation} onChanged={onChanged} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
         <p className="text-xs text-gray-500">Not submitted yet. Next step: {evaluation.progress_note}</p>
       )}
@@ -279,7 +319,9 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
     <ul className="divide-y divide-gray-100">
       {invites.map(invite => {
         const usable = invite.status !== 'expired' && invite.status !== 'revoked'
-        const isRequest = invite.audience === 'everyone'
+        // A Home request and an item's debriefs are both one row with many evaluators.
+        const isDebrief = invite.audience === 'debrief'
+        const isRequest = invite.audience === 'everyone' || isDebrief
         const status = <span className={`rounded border px-1.5 py-0.5 text-xs ${STATUS_STYLES[invite.status]}`}>{STATUS_LABELS[invite.status]}</span>
         const created = new Date(invite.created_at).toLocaleDateString()
         return (
@@ -289,19 +331,19 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex w-full min-w-0 items-start gap-3 sm:w-auto sm:flex-1">
                     <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-slate-600">
-                      <House className="h-4 w-4" aria-hidden="true" />
+                      {isDebrief ? <MessagesSquare className="h-4 w-4" aria-hidden="true" /> : <House className="h-4 w-4" aria-hidden="true" />}
                     </div>
                     <div className="min-w-0 wrap-anywhere">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="text-sm font-semibold text-gray-900">{showItem ? invite.item_name : 'Evaluation request'}</span>
-                        <span className="text-xs font-medium text-slate-600">{STATUS_LABELS[invite.status]}</span>
+                        <span className="text-sm font-semibold text-gray-900">{showItem ? invite.item_name : isDebrief ? 'Debriefs from people’s own chats' : 'Evaluation request'}</span>
+                        <span className="text-xs font-medium text-slate-600">{isDebrief ? (showItem ? 'Debriefs from people’s own chats' : '') : STATUS_LABELS[invite.status]}</span>
                       </div>
                       <p className="mt-1 text-xs text-slate-600">
-                        {invite.evaluations.length === 1 ? '1 person' : `${invite.evaluations.length} people`} tried it · {created}
+                        {invite.evaluations.length === 1 ? '1 person' : `${invite.evaluations.length} people`} {isDebrief ? 'used it and chose to report back · first' : 'tried it ·'} {created}
                       </p>
                     </div>
                   </div>
-                  {usable && (
+                  {usable && !isDebrief && (
                     <button type="button" disabled={busy !== null} onClick={() => act(invite, 'revoke')}
                       className="ml-12 shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 enabled:hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600 disabled:opacity-50 sm:ml-0">
                       Take off Home
@@ -326,7 +368,7 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
                 <p className="mt-1 text-xs text-amber-700">This item is limited to certain organizations; someone outside them can&apos;t open the evaluation.</p>
               )}
               {invite.evaluations.length > 0 && (
-                <ul aria-label={isRequest ? 'Evaluators for the Home request' : undefined}
+                <ul aria-label={isDebrief ? 'People who debriefed this item' : isRequest ? 'Evaluators for the Home request' : undefined}
                   className={isRequest ? 'mt-3 divide-y divide-slate-200 rounded-md border border-slate-200 bg-white' : undefined}>
                   {invite.evaluations.map(evaluation => (
                     <li key={evaluation.uuid} className={isRequest ? 'p-3' : 'mt-2 rounded border border-gray-200 p-3'}>
@@ -460,16 +502,30 @@ function DataStatement() {
 export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: string } = {}) {
   const { data, error, loading, load } = useAdminQuery(listEvaluationInvites)
   const [filter, setFilter] = useState<'all' | 'submitted' | 'in_progress' | 'waiting'>('all')
-  const invites = (data ?? []).filter(invite =>
+  const [view, setView] = useState<'reports' | 'items'>('reports')
+  const [item, setItem] = useState<{ ref: string; name: string } | null>(null)
+  const invites = (data ?? []).filter(invite => !item || invite.item_ref === item.ref).filter(invite =>
     filter === 'all' ? true
       : filter === 'waiting' ? invite.status === 'sent' || invite.status === 'created'
-        : invite.status === filter)
+        // A debrief row stays "open" however many reports it holds, so it is
+        // matched by what its reports are.
+        : invite.status === filter || invite.evaluations.some(evaluation => evaluation.status === filter))
   return (
     <div>
       <p className="mb-3 text-sm text-gray-600">
         Invite people to evaluate an item from the Catalog tab (the clipboard button on each item). Their reports appear here.
       </p>
       <DataStatement />
+      <div className="mb-3 flex gap-1 border-b border-gray-200" role="tablist" aria-label="Evaluations view">
+        {([['reports', 'Reports'], ['items', 'By item']] as const).map(([value, label]) => (
+          <button key={value} type="button" role="tab" aria-selected={view === value} onClick={() => setView(value)}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${view === value ? 'border-gray-900 font-medium text-gray-900' : 'border-transparent text-gray-500'}`}>{label}</button>
+        ))}
+      </div>
+      {view === 'items' ? <ItemSummaryTable onPick={(ref, name) => { setItem({ ref, name }); setFilter('all'); setView('reports') }} /> : <>
+      {item && (
+        <p className="mb-2 text-sm">Showing <strong>{item.name}</strong> <button type="button" className="ml-1 underline" onClick={() => setItem(null)}>Show all</button></p>
+      )}
       <div className="mb-3 flex flex-wrap gap-2">
         {([['all', 'All'], ['submitted', 'Submitted'], ['in_progress', 'In progress'], ['waiting', 'Not started']] as const).map(([value, label]) => (
           <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}
@@ -481,6 +537,7 @@ export function CatalogEvaluationsTab({ focusEvaluation }: { focusEvaluation?: s
       {error ? <p role="alert" className="text-sm text-red-800">{error} <button onClick={load} className="underline">Retry</button></p>
         : loading && !data ? <p role="status" className="py-8 text-center text-sm text-gray-500">Loading...</p>
           : <EvaluationInviteList invites={invites} onChanged={load} showItem focusEvaluation={focusEvaluation} />}
+      </>}
     </div>
   )
 }

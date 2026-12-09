@@ -44,18 +44,23 @@ ALWAYS_ON: tuple[Capability, ...] = (
     ),
     Capability(
         "skills", "Skills",
-        "Finds your Library Skills, applies the one you choose, and uses your core Skills when a task matches.",
-        ("list_skills", "get_skill", "select_skill", "use_core_skill"),
+        "Finds your Library Skills, applies the one you choose, uses your core Skills when a task matches, "
+        "and can edit a Skill you own.",
+        ("list_skills", "get_skill", "select_skill", "use_core_skill", "update_skill"),
     ),
     Capability(
         "guidance", "Plans, help and certification",
         "Keeps a checklist for multi-step requests, answers how-to questions about the app, and runs the "
-        "certification course and catalog evaluations. The course's exercises also need “Extractions and compliance checks” and “Workflows” turned on.",
+        "certification course and catalog evaluations, and can save your own copy of a shared item. The course's exercises also need “Extractions and compliance checks” and “Workflows” turned on.",
         ("update_plan", "get_app_help", "get_certification_progress", "get_certification_module",
          "get_certification_lesson", "save_certification_position", "provision_certification_lab",
          "check_certification_module", "complete_certification_module", "submit_certification_assessment",
          # Only offered in a chat opened from a catalog evaluation invite.
-         "get_catalog_evaluation", "save_evaluation_progress", "submit_catalog_evaluation"),
+         "get_catalog_evaluation", "save_evaluation_progress", "submit_catalog_evaluation",
+         # Offered in every other chat: a debrief on a sample just used there.
+         "offer_sample_debrief",
+         # Making a shared item your own: a copy in a library, and its owner's word that it works.
+         "save_copy_to_library", "mark_copy_as_working"),
     ),
 )
 
@@ -186,6 +191,11 @@ async def gate(context: RunContext[Any], tool_def: ToolDefinition) -> ToolDefini
         return None
     # Evaluation tools exist only in a chat opened from an evaluation invite.
     if tool_def.name in _EVALUATION_TOOLS and not getattr(
+        getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None,
+    ):
+        return None
+    # A debrief is offered from a person's own chat, never from inside an evaluation.
+    if tool_def.name == "offer_sample_debrief" and getattr(
         getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None,
     ):
         return None

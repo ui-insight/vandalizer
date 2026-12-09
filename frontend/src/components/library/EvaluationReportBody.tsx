@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { EvaluationReport, ReportSection } from '../../api/catalogEvaluations'
 
 /** One evaluation report, as the catalog team sees it and as the evaluator approves it. */
@@ -31,7 +32,11 @@ function Section({ label, section, audience }: { label: string; section: ReportS
   )
 }
 
-export function EvaluationReportBody({ report, audience = 'team' }: { report: Partial<EvaluationReport>; audience?: Audience }) {
+export function EvaluationReportBody({ report, audience = 'team', changesSlot }: {
+  report: Partial<EvaluationReport>; audience?: Audience
+  /** Shown in place of the plain list of suggested changes (the catalog team's follow-up on each). */
+  changesSlot?: ReactNode
+}) {
   const corrections = report.corrections ?? []
   const changes = report.suggested_changes ?? []
   const questions = report.open_questions ?? []
@@ -51,12 +56,12 @@ export function EvaluationReportBody({ report, audience = 'team' }: { report: Pa
           </table>
         </div>
       )}
-      {changes.length > 0 && (
+      {changes.length > 0 && (changesSlot ?? (
         <div>
           <p className="text-xs font-semibold text-gray-700">Suggested changes</p>
           <ul className="mt-1 space-y-0.5 text-sm">{changes.map((c, i) => <li key={i}><span className="mr-1.5 rounded bg-gray-100 px-1 text-xs uppercase text-gray-600">{c.tag}</span>{c.text}</li>)}</ul>
         </div>
-      )}
+      ))}
       {questions.length > 0 && (
         <div>
           <p className="text-xs font-semibold text-gray-700">Open questions</p>

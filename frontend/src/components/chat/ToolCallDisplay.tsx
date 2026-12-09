@@ -2,7 +2,7 @@ import './tool-calls.css'
 import { BrowserRun } from './BrowserRun'
 import { browserSite } from './BrowserActivity'
 import { groupBrowserSegments, isBrowserTool } from './browserToolGroups'
-import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource } from './toolActivity'
+import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource, sourceName, sourceLabel, OPEN_SOURCE } from './toolActivity'
 import { qualityPresentation } from '../../lib/qualityLabels'
 import { completedSkillSelection } from '../../lib/skillSelection'
 import { SkillInstructions } from '../assistant/SkillInstructions'
@@ -19,6 +19,8 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, ClipboardCopy, Download, ExternalLink, FileText, Loader2, Search, BookOpen, Globe, ScanText, Hammer, Workflow } from 'lucide-react'
 import { runModelLabel } from '../../lib/runModel'
 import { QualityBadge } from './QualityBadge'
+import { ProvenancePill, readProvenance } from './ProvenancePill'
+import { CreditChoice, DebriefOffer, readDebriefOffer } from './SampleDebrief'
 import { renderMarkdown } from './markdown'
 import { describeStepResults, stepResultsText } from './workflowStepResults'
 import { ExpandableValue, formatExtractedValue } from './extractionValue'
@@ -397,6 +399,18 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
     case 'fetch_url': {
       const title = obj.title ? `"${String(obj.title).slice(0, 50)}"` : 'page'
       return { text: [`Read ${title}`, obj.truncated === true ? 'Partly read' : ''].filter(Boolean).join(' - '), qualityHint: '' }
+    }
+
+    case 'open_source': {
+      const tools = Array.isArray(obj.tools) ? obj.tools.length : 0
+      const closed = Array.isArray(obj.closed) ? obj.closed.filter(c => typeof c === 'string') : []
+      return {
+        text: [
+          `${tools} tool${tools !== 1 ? 's' : ''} ready. Nothing was sent to the source by opening it.`,
+          closed.length ? `Closed to make room: ${closed.join(', ')}.` : '',
+        ].filter(Boolean).join(' '),
+        qualityHint: '',
+      }
     }
 
     case 'web_search': {
@@ -1426,16 +1440,26 @@ export function ToolStatusLine({
   const name = result?.tool_name || call?.tool_name || 'unknown'
   // A tool from an MCP server has no entry of its own: name the source it reached.
   const external = TOOL_META[name] ? null : externalSource(result?.content)
-  const meta = external ? { ...getMeta(name), label: `${external} · ${getMeta(name).label}` } : getMeta(name)
-  const ToolIcon = name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
+  // Named by the source from the start of the call: the server sends it with
+  // the call, and a result (or an older saved chat) carries it too.
+  const opened = name === OPEN_SOURCE && result?.content && typeof result.content === 'object' ? (result.content as Record<string, unknown>).opened : null
+  const source = name === OPEN_SOURCE
+    ? (typeof opened === 'string' && opened ? opened : call?.external_source ?? null)
+    : TOOL_META[name] ? null : sourceName(call, result?.content)
+  let meta = getMeta(name)
+  const ToolIcon = source ? (name === OPEN_SOURCE ? BookOpen : Globe) : name.includes('knowledge_base') ? BookOpen : name === 'web_search' || name === 'fetch_url' ? Globe : name === 'get_document_text' ? FileText : CATEGORY_ICON[meta.category]
   const args = call?.args || {}
   const obj = (listErrorEntry(result?.content) ?? result?.content) as Record<string, unknown> | undefined
   const certificationIssue = result ? certificationPayloadIssue(name, result.content) : null
   const canceled = obj?.status === 'canceled' || obj?.status === 'cancelled'
   const isError = Boolean(certificationIssue) || (!canceled && (Boolean(obj?.error) || obj?.status === 'failed' || obj?.status === 'error'))
   const unconfirmed = !isActive && !!call && !result
+  // The title says the source was read only when it was: not for a call that failed, was canceled or never answered.
+  if (source) meta = { ...meta, label: sourceLabel(name, source, isError || canceled || unconfirmed ? 'failed' : 'done') }
 
   const needsConfirmation = !isActive && obj?.needs_confirmation === true
+  const provenance = needsConfirmation ? readProvenance(obj?.provenance) : null
+  const debriefOffer = name === 'offer_sample_debrief' && !isActive ? readDebriefOffer(obj?.debrief_offer) : null
   const selectedSkill = name === 'select_skill' ? completedSkillSelection(result?.content) : undefined
   // An editor showing a workflow chat just changed reloads its steps.
   const editedWorkflowId = name === 'update_workflow' && !needsConfirmation && !isError && typeof obj?.workflow_id === 'string' ? obj.workflow_id : null
@@ -1492,11 +1516,15 @@ export function ToolStatusLine({
     ? (name === 'create_workflow' || name === 'update_workflow') && typeof obj.workflow_id === 'string' ? { label: 'Open workflow', open: () => openWorkflow(obj.workflow_id as string) }
       : name === 'create_extraction_from_document' && typeof obj.extraction_set_uuid === 'string' ? { label: 'Open extraction', open: () => openExtraction(obj.extraction_set_uuid as string) }
       : name === 'create_automation' && typeof obj.id === 'string' ? { label: 'Open automation', open: () => openAutomation(obj.id as string) }
+      // The copy just saved, so the next click is on it and not the original.
+      : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'workflow' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openWorkflow(obj.item_ref as string) }
+      : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'search_set' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openExtraction(obj.item_ref as string) }
       : null
     : null
 
 
-  const sourceTarget = call ? toolTarget(call, names) : ''
+  // A chat saved before the server sent the source with the call still names the tool beside it.
+  const sourceTarget = call ? toolTarget(source && !call.external_source ? { ...call, external_source: source } : call, names) : ''
   const activeHint = isActive && !sourceTarget ? getActiveHint(name, args) : ''
   const { text: summaryText } = certificationIssue ? { text: certificationIssue } : result
     ? summarizeResult(name, result.content, result.quality ?? null)
@@ -1583,6 +1611,7 @@ export function ToolStatusLine({
       </div>
       {!(needsConfirmation && name === 'propose_obligations') && (!isActive || activeHint) && (summaryText || unconfirmed) && <p className="agent-tool-summary">{unconfirmed ? 'No result was received for this call.' : summaryText}</p>}
       {result && name === 'use_core_skill' && !isError && <CoreSkillDetails value={obj?.skill} />}
+      {debriefOffer && <DebriefOffer offer={debriefOffer} />}
       {result && !isActive && !isError && !needsConfirmation && !canceled && result.quality && (
         <div className="agent-tool-evaluation"><QualityBadge quality={result.quality} showGrade /></div>
       )}
@@ -1636,6 +1665,8 @@ export function ToolStatusLine({
       {name === 'create_automation' && !isActive && !isError && (!needsConfirmation || approvalHistory) && <AutomationSettings settings={obj?.automation_settings} />}
       {needsConfirmation && approvalHistory && <section className="agent-approval" aria-label="Earlier action decision">
         <strong>{approvalHistory.label}</strong><p>{approvalHistory.detail}</p>
+        {/* Still theirs to change once the report is filed: the name can be taken back here. */}
+        {name === 'submit_catalog_evaluation' && typeof obj?.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}
         {name === 'propose_obligations' && !!obj?.obligation_review && typeof obj.obligation_review === 'object' && <ObligationReview review={obj.obligation_review as Record<string, unknown>} />}
       </section>}
       {needsConfirmation && !approvalHistory && upNext && (
@@ -1649,7 +1680,13 @@ export function ToolStatusLine({
         <section className="agent-approval" aria-label="Review proposed action">
           <strong>{decision === 'approved' ? 'Approval requested' : decision === 'canceled' ? (step?.heading ? 'Skip requested' : 'Cancellation requested')
             : step?.heading ? `${step.heading}: ${actionLabel}` : 'Your approval is needed'}</strong>
-          {name === 'select_skill' && typeof obj?.when_to_use === 'string' && obj.when_to_use && <p className="break-words text-sm"><strong>When to use:</strong> {obj.when_to_use}</p>}
+          {provenance && <ProvenancePill provenance={provenance} />}
+          {(name === 'select_skill' || name === 'update_skill') && typeof obj?.when_to_use === 'string' && obj.when_to_use && <p className="break-words text-sm"><strong>When to use:</strong> {obj.when_to_use}</p>}
+          {/* An edit replaces the saved text, so the card shows all of it, open. */}
+          {name === 'update_skill' && typeof obj?.skill_instructions === 'string' && (
+            <div><p className="text-sm"><strong>New instructions</strong> (these replace the saved text):</p>
+              <pre tabIndex={0} aria-label="New Skill instructions" className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-sm">{obj.skill_instructions}</pre></div>
+          )}
           {name === 'select_skill' && typeof obj?.skill_instructions === 'string' && (obj?.needs_review === true
             // Approving accepts a Skill someone else wrote: its instructions are shown, not hidden behind a click.
             ? <div><p className="text-sm"><strong>Instructions to accept</strong> (someone else wrote this Skill; approving accepts these instructions for your chats):</p>
@@ -1664,7 +1701,8 @@ export function ToolStatusLine({
             // summary that differed from the saved report filed text the
             // evaluator had corrected (live QA).
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
-            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" /></div>
+            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
+              {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
             : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

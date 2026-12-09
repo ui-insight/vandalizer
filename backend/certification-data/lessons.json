@@ -315,7 +315,8 @@
     "objectives": [
       "Prepare and inspect the assigned sample NSF proposal",
       "Build the original three-field base; distinguish five- and eight-field enrichment",
-      "Run the workflow and check the actual extracted values against the source"
+      "Run the workflow and check the actual extracted values against the source",
+      "Ask chat for a result, add files, build a knowledge base and adapt a shared example"
     ],
     "tips": [
       "Use the assigned sample identity, even if another file has the same name",
@@ -465,6 +466,118 @@
         }
       },
       {
+        "id": "foundations.ask-chat-for-what-you-need",
+        "revision": 1,
+        "title": "Ask chat for what you need",
+        "objective": "After this lesson, you'll be able to write a request that names the source, the result and the limits, then steer chat with follow-ups.",
+        "content": "You do not need to know tool names. Describe the result you want and chat chooses how to get there. A request works best when it has four parts.\n\n**Source:** which documents to use. Select files with their checkboxes, or in chat click **+**, choose **Add from my files**, select the files and click **Attach**. Name the file in your request when two have similar titles.\n\n**Result:** what you want back and in what form. \"Summarize this award notice in five bullets\" and \"Put the PI, sponsor, total budget and end date in a table\" are easier to check than \"tell me about this\".\n\n**Limits:** what chat should leave alone. Say \"propose it first, do not create anything yet\" when you want to review a plan, or \"use only the attached file\" when other sources would confuse the answer.\n\n**Evidence:** ask for the supporting passage beside each important value, and ask chat to say \"not found\" when the source is silent.\n\n**Walkthrough: one request, start to finish**\n\n1. Attach a document you are authorized to use, such as a proposal, and ask: \"Using only this file, list the PI, sponsor and total requested budget, with the sentence each one came from. Say not found where the file is silent.\"\n2. Read the reply against the document. If the budget is the first-year figure, say so in a follow-up: \"That is year one. I need the total for the whole project period.\" You do not need to start over.\n3. Ask for a different form when you need one: \"Put that in a table\" or \"Draft a two-sentence note to the PI about the missing end date.\"\n4. When chat is about to create, change or run something, it usually shows an approval card that describes the action. Read the card. Use its button to approve, or ask for a change. An action without a card may start as soon as you ask, so request a proposal first when you want to review.\n5. Keep what is worth keeping: \"Save that summary to my Grants folder\" writes a real document to your files after you approve. Each reply also has **Copy** and **Export** controls.\n\nFor longer work, chat shows a checklist of its steps in the conversation. You can keep typing while it works; your messages wait their turn.\n\n**Choosing what chat can use:** open the **…** (More) menu in the chat box and choose **Settings**. The Assistant settings page has switches for web search, knowledge bases, workflows, Pages and projects. A switch that is off removes that ability from your own chats, and chat says so instead of working around it.\n\n**When you are stuck,** ask chat itself: \"What can you do with this file?\" or \"How do I share a folder with my team?\"\n\n**Practice:** Rewrite \"look at this proposal\" as a request with a source, a result, a limit and an evidence instruction. Then write the follow-up you would send if one value came back wrong.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "Chat returns the first-year budget when you needed the project total. What does this lesson suggest?",
+          "options": [
+            {
+              "text": "Send a follow-up that says which figure you need.",
+              "correct": true,
+              "explanation": "The lesson says to correct the result in a follow-up; you do not need to start over."
+            },
+            {
+              "text": "Start a new conversation and attach the file again.",
+              "correct": false,
+              "explanation": "The lesson says a follow-up in the same conversation is enough."
+            },
+            {
+              "text": "Accept the figure, since it appears in the document.",
+              "correct": false,
+              "explanation": "A real number from the document can still answer the wrong question; the lesson has you read the reply against the source."
+            }
+          ]
+        }
+      },
+      {
+        "id": "foundations.files-and-folders",
+        "revision": 1,
+        "title": "Files and folders: get your documents in",
+        "objective": "After this lesson, you'll be able to upload documents, organize them in personal and team folders, and choose exactly which files a task uses.",
+        "content": "Everything else in Vandalizer starts from a file. Use course samples or documents you are authorized to use while you learn.\n\n**Upload**\n\n1. Click **Files** in the left sidebar.\n2. Click **Add → Upload Files**, or drag files onto the file list.\n3. PDF, Word, Excel, CSV, plain text and Markdown files are supported. Vandalizer reads the text, including scanned PDF pages, and prepares the file for search. A large or scanned file takes longer. Wait until it has finished processing before you rely on answers about it.\n\n**Organize**\n\nA personal folder is visible only to you. A team folder is shared with your current team: create one with **Add → New Team Folder**. It carries a **Team** badge. Decide who should see a document before you choose where it goes.\n\n**Choose files for a task**\n\n- In **Files**, tick the checkboxes beside the documents you want, then switch to **Chat**. The selected files appear as the context for your question.\n- In chat, click **+**, choose **Add from my files**, search, select and click **Attach**. This reuses the stored file. Nothing is moved or uploaded again.\n- You can also ask: \"What documents do I have about NSF proposals?\" Chat searches your workspace and lists what it finds.\n\nA file being in your workspace does not mean it was used. Check which files are attached before you read an answer, and open the document when two titles look alike.\n\n**Keep new work as a file:** ask chat to \"save this to my Grants folder\". After you approve, the saved document behaves like any upload: it appears in **Files**, can be downloaded, and can be used by a later extraction or knowledge base.\n\n**Web addresses are different.** Paste a public link and chat can read that page. Pages behind a sign-in and linked PDF downloads are not fetched; upload those files instead.\n\n**Practice:** You have two files named \"Budget Justification\". Describe how you would confirm which one a chat answer used, and where you would store the final version so your team can find it.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "You choose Add from my files in chat and attach an existing document. What happens to that document?",
+          "options": [
+            {
+              "text": "It is uploaded a second time as a new copy.",
+              "correct": false,
+              "explanation": "The lesson says nothing is uploaded again."
+            },
+            {
+              "text": "It is reused where it is stored; nothing is moved or uploaded again.",
+              "correct": true,
+              "explanation": "The lesson says attaching from your files reuses the stored file."
+            },
+            {
+              "text": "It moves into a team folder so others can see it.",
+              "correct": false,
+              "explanation": "Attaching a file to chat does not move it or change who can see it."
+            }
+          ]
+        }
+      },
+      {
+        "id": "foundations.build-a-knowledge-base",
+        "revision": 1,
+        "title": "Knowledge bases: cited answers from a reference set",
+        "objective": "After this lesson, you'll be able to build a knowledge base from documents or web pages, ask it questions and check the passages it cites.",
+        "content": "A knowledge base is a set of reference documents or web pages prepared so chat can find the relevant passages and cite them. It suits material you consult again and again, such as a policy manual, sponsor guidelines or an office handbook.\n\n**Build one**\n\n1. Click **Knowledge** in the left sidebar, then **New**. Give it a name that says what it covers and for which year.\n2. Choose **Add Documents** to pick from your files, or **Add URLs** to add public web pages.\n3. Wait for its status to change from *Building* to *Available*. A few short documents take seconds; a large manual takes minutes.\n4. Click **Chat** on the knowledge base and ask a question. The answer shows the passages it used, with a link back to each source.\n\nYou can also ask chat: \"Create a knowledge base called OSP Policy 2026 from these handbook PDFs.\" Chat shows what it will create and waits for your approval.\n\n**Read the citations, not only the answer.** Chat retrieves a limited number of passages that look relevant. It has not read the whole collection for each question. Open the cited passage and confirm it says what the answer claims, for the right year and the right sponsor. If the answer is \"not found\", the passage may exist under different wording, so rephrase before you conclude that the policy is silent.\n\n**Keep it current.** A knowledge base answers from what it holds. When a policy is replaced, add the new version and remove the old one, or answers will keep citing the earlier text. Deleting a whole knowledge base is done from its card in **Knowledge**; chat cannot delete one.\n\n**Knowledge base or project?** Use a knowledge base for one fairly fixed reference collection. Use a project when documents for one grant or effort keep arriving; the next module shows how.\n\nThe **Explore** tab in **Knowledge** lists knowledge bases others have shared. Check what a shared one covers and when it was last updated before you rely on it.\n\n**Practice:** Choose a reference document your office consults weekly. Write the name you would give its knowledge base, one question you would ask, and what you would check in the cited passage before using the answer.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "A knowledge base answer cites a passage. What does this lesson ask you to do before using the answer?",
+          "options": [
+            {
+              "text": "Nothing more; a citation shows the answer is correct.",
+              "correct": false,
+              "explanation": "The lesson says to open the cited passage and confirm it supports the claim."
+            },
+            {
+              "text": "Rebuild the knowledge base so the answer is fresh.",
+              "correct": false,
+              "explanation": "Rebuilding does not check whether the passage supports the answer."
+            },
+            {
+              "text": "Open the cited passage and confirm it says what the answer claims.",
+              "correct": true,
+              "explanation": "The lesson says to read the citation, including the year and sponsor it applies to."
+            }
+          ]
+        }
+      },
+      {
+        "id": "foundations.start-from-a-shared-example",
+        "revision": 1,
+        "title": "Start from a shared example",
+        "objective": "After this lesson, you'll be able to find a shared tool in Explore, judge its evidence, and adapt your own copy instead of building from nothing.",
+        "content": "This module's lab has you build an extraction yourself so you can see every part. In everyday work a faster route often exists: someone has already shared something close to what you need.\n\n**Find a starting point**\n\n1. Open **Library** and choose the **Explore** tab. It lists shared workflows, extractions, Skills, formatters and knowledge bases.\n2. Browse the **Featured** collections and the other collections, or search for the document type you work with. Items that ship with Vandalizer as examples are labeled **Starter example**.\n3. Open an item and read what it expects as input and what it produces.\n\n**Judge the evidence**\n\nEach item shows its validation evidence: where the rating came from, the recorded score, how many test cases it was measured on and when it was last validated. \"Author-provided rating\" means nobody measured it here. \"Not evaluated\" means there is no measurement at all. A starter example is a pattern to learn from, not a tested tool for your documents.\n\n**Make it yours**\n\n1. Choose **Save to Library**. (A shared knowledge base offers **Open in Chat** instead.) This saves a reference that follows the original, so you can run it but its owner controls its content.\n2. To change it, make your own copy with **Duplicate** or **Add to my library**. A copy is independent: your edits do not affect the original, and later improvements to the original do not reach your copy.\n3. Rename the copy for your purpose. Remove the fields you do not need, add the ones you do, and rewrite each field's description in your office's terms.\n4. Run the copy on one document you know well and compare every value with the source, as the lab asks you to do.\n\nThe original's rating describes the original. Once you change fields, check your copy's results yourself. Later modules show how to add test cases so your copy earns its own score.\n\nYou can ask chat for the same thing: \"Find a shared extraction for subaward agreements\" or \"Build a template like this one, but add the cost-share amount.\" Review the approval card and the saved fields as usual.\n\n**Practice:** Pick a document type from your work. Describe the shared item you would look for, two things you would check in its validation evidence, and one field you would expect to change in your copy.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "You want to change the fields of a shared extraction you found in Explore. What does this lesson tell you to do?",
+          "options": [
+            {
+              "text": "Edit the saved reference, since saving it made it yours.",
+              "correct": false,
+              "explanation": "The lesson says a saved reference follows the original and its owner controls its content."
+            },
+            {
+              "text": "Make your own copy, change that, then check its results against a source.",
+              "correct": true,
+              "explanation": "The lesson says a copy is independent and its results need your own check."
+            },
+            {
+              "text": "Use it unchanged, because its rating already covers your documents.",
+              "correct": false,
+              "explanation": "The lesson says the original's rating describes the original, not your documents or your changes."
+            }
+          ]
+        }
+      },
+      {
         "id": "foundations.glossary-review",
         "revision": 2,
         "title": "Glossary & Review",
@@ -501,7 +614,8 @@
     "objectives": [
       "Recognize repeatable processes in your research administration work",
       "Identify which parts of a process are AI-suitable vs. human-judgment",
-      "Apply the process decomposition framework to a real task from your work"
+      "Apply the process decomposition framework to a real task from your work",
+      "Set up a project, an automation and a shareable Page for a process you have mapped"
     ],
     "tips": [
       "Consider repetition, source quality, exceptions and review cost together",
@@ -675,6 +789,90 @@
               "text": "It is fine once the assistant has drafted follow-up questions.",
               "correct": false,
               "explanation": "The lesson says the assistant may draft questions but the map gives it no permission to send them."
+            }
+          ]
+        }
+      },
+      {
+        "id": "process_mapping.set-up-a-project",
+        "revision": 1,
+        "title": "Set up a project for ongoing work",
+        "objective": "After this lesson, you'll be able to create a project, add files and tools to it, and tell when its sources are ready for chat.",
+        "content": "The first lesson described what a project is. This one sets one up. Use a project when one grant, submission or audit will keep producing documents and questions over weeks or months.\n\n**Walkthrough: a project for one award**\n\n1. Ask chat: \"Start a project for the Alpine Ecology award.\" Chat shows what it will create and waits for your approval. The project gets its own folder, its own knowledge, a place for pinned tools and its own chat.\n2. Add files. In the project's **Files** tab choose **Add → From my files**, select the documents, review the destination and click the move button, for example **Move 3 files here**. The files move; no copy is made, and project members can now open them. Creating a project does not move any files by itself.\n3. Wait for indexing. Each file added to a project is prepared for project chat in the background. Check the **Project sources** badge. \"No documents indexed yet\" means project chat cannot retrieve anything yet. \"Knowledge available\" comes with a count of indexed documents; wait until that count matches the files you added.\n4. Ask across the set: \"What do these documents say about cost share?\" Check the passages the answer cites, and notice which files it did not draw on.\n5. Pin the tools you use on this award: \"Pin the compliance extraction to this project.\" A pin is a shortcut. Nothing is moved or copied.\n6. Run a pinned tool on the project's files: \"Run the intake workflow on everything in this project.\" Read the approval card to see which files it will use.\n7. Keep its status honest as the work moves: draft, active, submitted, awarded, closeout, archived. \"Mark this project submitted\" changes it after you approve.\n\n**Sharing:** a project can be shared with your team or through an invite link. Members can open the files you move in, so check a document's sensitivity before you add it.\n\n**Project or knowledge base?** A knowledge base suits one fairly fixed reference collection. A project suits work where files keep arriving and you also want the tools, chat history and results in one place.\n\nA project organizes the work. It does not check any answer for you. A project name on the screen is not proof that a particular passage was read.\n\n**Practice:** Name one piece of ongoing work that deserves a project. List the first three files you would move in, one tool you would pin, and who should be a member.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "You move three files into a project and immediately ask a question across all of them. What should you check first?",
+          "options": [
+            {
+              "text": "That the Project sources badge counts as many indexed documents as the files you moved in.",
+              "correct": true,
+              "explanation": "The lesson says files are prepared in the background and to wait until the indexed count matches the files you added."
+            },
+            {
+              "text": "Nothing; files in a project are ready the moment they arrive.",
+              "correct": false,
+              "explanation": "The lesson says indexing happens in the background and may not be finished."
+            },
+            {
+              "text": "That a copy of each file still exists in its old folder.",
+              "correct": false,
+              "explanation": "The lesson says the files move and no copy is made."
+            }
+          ]
+        }
+      },
+      {
+        "id": "process_mapping.set-up-an-automation",
+        "revision": 1,
+        "title": "Turn a tested method into an automation",
+        "objective": "After this lesson, you'll be able to set up an automation for a saved workflow or extraction, review it before it runs, and watch its results.",
+        "content": "An automation runs a saved workflow or extraction for you when something happens. Set one up only after you have run the method by hand and checked its output against a source.\n\n**What can start a run**\n\n- **Folder watch:** a new file arrives in a folder you choose.\n- **Schedule:** a set time, such as every Monday at 9 am.\n- **API endpoint:** another system sends a request.\n- **Microsoft 365 intake:** mail or files arrive in a mailbox or OneDrive location that an administrator has connected. Not every Vandalizer site has it.\n\n**Walkthrough: proposals arriving in an Intake folder**\n\n1. Confirm the method. You have a saved extraction or workflow, and one manual run on a sample proposal gave values that matched the source.\n2. Ask chat: \"Run that workflow on every PDF added to my Intake folder and save the results to my Intake Results folder.\" You can also name file types to include, filenames to skip, the format of the results, and who should be emailed and when.\n3. Read the approval card. It shows the folder watched, the workflow or extraction to run, the file filters, the results destination and any recipients. Correct anything that is wider than you intended.\n4. Approve. The automation is created **Paused**, so nothing runs yet.\n5. Open **Automations** in the left sidebar, find it, review the same settings once more and switch it on.\n6. Test it with one sample file. Drop the file into the watched folder, then check the run in the activity list on the right: its status, each step and the result. Compare the values with the source as you would for a manual run.\n7. Look at the run history from time to time. Switch the automation off when the process changes or the folder is no longer used.\n\nYou can build the same thing without chat: **Automations → New**, choose **Folder Watch**, **Schedule** or **API Endpoint**, choose the workflow or extraction to run, then choose **Save paused** or **Create & enable**.\n\n**Things to decide before you switch it on**\n\n- Who can put files in the watched folder? Every file that arrives will be processed.\n- Where do results go, and who can see that place?\n- What happens when a file is unreadable or a run fails, and who will notice?\n- Does any step send something outside your office? Delivery needs its own authorization.\n\nAn automation repeats a method. It does not review the results. Decide who checks them and how often.\n\n**Practice:** For a process you have mapped, write the trigger, the saved method it starts, where results go, and the one check a person still performs on each result.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "You approve an automation that chat proposed. What state is it in, and what comes next?",
+          "options": [
+            {
+              "text": "It is running, so files already in the folder have been processed.",
+              "correct": false,
+              "explanation": "The lesson says a chat-created automation starts Paused and nothing runs yet."
+            },
+            {
+              "text": "It is Paused; review its settings in Automations, switch it on and test with one sample file.",
+              "correct": true,
+              "explanation": "The lesson says to review the settings, switch it on and check one test run against the source."
+            },
+            {
+              "text": "It is Paused and can be switched on only by an administrator.",
+              "correct": false,
+              "explanation": "The lesson has you switch it on yourself from Automations after reviewing it."
+            }
+          ]
+        }
+      },
+      {
+        "id": "process_mapping.share-a-result-as-a-page",
+        "revision": 1,
+        "title": "Share a result as a Page",
+        "objective": "After this lesson, you'll be able to save a result as a Page, revise it, and choose who can read it.",
+        "content": "A Page is a saved, formatted report you can open, print and share by link. Use one when a result needs to reach someone who will not open your chat or your workflow, such as a summary for a PI or a status report for your director.\n\n**Three ways to make one**\n\n- Ask chat: \"Create a page that summarizes this award's key dates and budget by year.\" Chat shows a preview and waits for your approval before it saves the Page.\n- In chat, choose **Export → Save transcript as page** to keep a reply or a whole conversation.\n- On a completed workflow run, choose **Save as page**. A workflow's output settings can also create a Page after every run.\n\n**Revise it.** Ask chat for changes, such as \"move the budget table above the timeline\". Each change is saved as a new version, and earlier versions stay available.\n\n**Find it again.** Open **Files → Pages**. A project also lists the Pages created in it.\n\n**Choose who can read it**\n\nA new Page is private to you. As its owner you can:\n\n- share it with one of your teams, so members who are signed in can read it; or\n- publish a chosen version, which creates a public link that anyone holding it can open without signing in.\n\nPublishing is something you do yourself in the Page's **Share** dialog. Chat and workflows cannot publish for you. Later edits stay unpublished until you publish again, so readers keep seeing the version you chose. **Remove public link** turns the main link off. If you published a version as a separate link, remove each of those links too. Copies that someone has already downloaded or printed cannot be recalled.\n\n**Before you share**\n\n1. Check each figure and date on the Page against its source. A tidy layout does not make a value correct.\n2. Read the Page as its audience will. Sharing a Page does not give readers access to your source documents, but any text quoted on the Page goes wherever the Page goes.\n3. Decide whether a public link is appropriate at all. A team share is enough for most internal reports.\n\n**Limits:** a Page is a fixed document. It can have a linked table of contents and sections that expand, but not live filters, forms or scripts. Use **Print / Save as PDF** when someone needs a file.\n\n**Practice:** Choose one result from your mapped process that someone else needs to see. State who the reader is, whether you would use a team share or a public link, and two values you would check against the source before sharing.",
+        "variant": "walkthrough",
+        "knowledge_check": {
+          "question": "You publish version 2 of a Page, then edit it to make version 3. What do people with the public link see?",
+          "options": [
+            {
+              "text": "Version 3, as soon as it is saved.",
+              "correct": false,
+              "explanation": "The lesson says later edits stay unpublished until you publish again."
+            },
+            {
+              "text": "Nothing; editing a Page turns its public link off.",
+              "correct": false,
+              "explanation": "The link stays on until you choose Remove public link."
+            },
+            {
+              "text": "Version 2, until you publish again.",
+              "correct": true,
+              "explanation": "The lesson says readers keep seeing the version you chose to publish."
             }
           ]
         }

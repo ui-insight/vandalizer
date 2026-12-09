@@ -165,7 +165,7 @@ export function CatalogTab() {
                 Also retire {counts.retiring} dropped item(s)
               </label>
               <p className="mt-1 pl-6 text-xs text-gray-500">
-                Soft-archive: removed from Explore, underlying records kept (reversible). Uncheck to upgrade without removing them.
+                Soft-archive: removed from the Sample library, underlying records kept (reversible). Uncheck to upgrade without removing them.
               </p>
               <ul className="mt-2 space-y-1 pl-6 text-sm text-gray-600">
                 {preview.retiring.map((it) => (

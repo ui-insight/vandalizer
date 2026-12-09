@@ -395,7 +395,7 @@ describe('LibraryTab empty state', () => {
     render(<LibraryTab />)
     expect(screen.getByText('Your library is ready for its first tool')).toBeTruthy()
     expect(screen.queryByText('No items match these filters')).toBeNull()
-    fireEvent.click(screen.getByText('Browse the catalog →'))
+    fireEvent.click(screen.getByText('Browse the sample library →'))
     expect(await screen.findByText('Catalog browser')).toBeTruthy()
   })
 
@@ -404,14 +404,14 @@ describe('LibraryTab empty state', () => {
     render(<LibraryTab />)
     fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'zzz' } })
     expect(screen.getByText('No items match these filters')).toBeTruthy()
-    expect(screen.queryByText('Browse the catalog →')).toBeNull()
+    expect(screen.queryByText('Browse the sample library →')).toBeNull()
   })
 
   it('does not show the nudge when a kind filter hides existing items', () => {
     render(<LibraryTab />)
     fireEvent.click(screen.getByRole('button', { name: /^Workflows/ }))
     expect(screen.getByText('No items match these filters')).toBeTruthy()
-    expect(screen.queryByText('Browse the catalog →')).toBeNull()
+    expect(screen.queryByText('Browse the sample library →')).toBeNull()
   })
 })
 

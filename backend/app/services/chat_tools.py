@@ -47,9 +47,11 @@ from app.services.chat_artifact_tools import compare_page_versions, create_html_
 from app.services.chat_skill_tools import get_skill, list_skills, select_skill, use_core_skill
 from app.services.chat_evaluation_tools import (
     get_catalog_evaluation,
+    offer_sample_debrief,
     save_evaluation_progress,
     submit_catalog_evaluation,
 )
+from app.services.chat_outcome_tools import mark_copy_as_working, save_copy_to_library, update_skill
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
 from app.services.certification_versions.runtime import course_operation
@@ -414,6 +416,9 @@ _APPROVE_BUTTON_LABELS = {
     "create_html_artifact": "Save page",
     "revise_html_artifact": "Save new version",
     "select_skill": "Use Skill",
+    "update_skill": "Update Skill",
+    "save_copy_to_library": "Save copy",
+    "mark_copy_as_working": "Mark as working",
     "propose_obligations": "Add to inbox",
     "create_project": "Create project",
     "create_workflow": "Create workflow",
@@ -470,6 +475,22 @@ def _confirm_fingerprint(tool_name: str, key: dict) -> str:
     """Stable fingerprint of a write action, used to match preview→confirm."""
     raw = tool_name + "|" + json.dumps(key, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+async def _with_provenance(preview: dict, kind: str, ref: str, context: Any = None) -> dict:
+    """``preview`` with the item's provenance pill, for a card that uses a
+    workflow, Skill, extraction or knowledge base (``catalog_provenance``).
+    Left off when nothing can be read, so the card still shows. ``context``
+    says who is looking: an office's own mark on its copy shows only to it."""
+    from app.services.catalog_provenance import provenance_for
+
+    deps = getattr(context, "deps", None)
+    if getattr(getattr(deps, "conversation", None), "catalog_evaluation_uuid", None):
+        # An evaluator gives their own verdict: what others said, and how it
+        # scored, stay off the card (and out of chat's hands) until they have.
+        return preview
+    provenance = await provenance_for(kind, ref, getattr(deps, "user", None))
+    return {**preview, "provenance": provenance} if provenance else preview
 
 
 async def _confirm_gate(
@@ -1205,9 +1226,9 @@ async def list_knowledge_bases(
 
     Groups:
     - "mine": the Knowledge panel's Mine tab — KBs the user created plus ones
-      added to My Knowledge Bases from Explore.
+      added to My Knowledge Bases from the Sample library.
     - "team": the Team tab — KBs shared with the user's current team.
-    - "verified": verified organization KBs, browsed on the Explore tab.
+    - "verified": verified organization KBs, browsed on the Sample library tab.
     - "project": each project's own KB. These live inside their project and
       are not on the Knowledge panel.
     There is no "everyone" group; verified KBs are the ones open to the whole
@@ -3405,11 +3426,11 @@ async def run_workflow(
             "text": text[:200], "model": run_model,
             **({"project_context": project_context} if project_context else {}),
         },
-        preview={
+        preview=await _with_provenance({
             "action": "run_workflow",
             "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
             "needs_confirmation": True,
-        },
+        }, "workflow", workflow_id, context),
         confirmed=confirmed,
     )
     if gate is not None:
@@ -5633,7 +5654,7 @@ async def run_pin_on_project(
         context,
         tool_name="run_pin_on_project",
         key={"project": project.uuid, "pin_type": pin_type, "target_id": target_id, **({"project_context": project_context} if project_context else {})},
-        preview={
+        preview=await _with_provenance({
             "action": "run_pin_on_project",
             "preview": (
                 f'Run {pin_type} "{match["name"]}" on {len(doc_uuids)} '
@@ -5642,7 +5663,7 @@ async def run_pin_on_project(
             ),
             "needs_confirmation": True,
             "document_count": len(doc_uuids),
-        },
+        }, "workflow" if pin_type == "workflow" else "search_set", target_id, context),
         confirmed=confirmed,
     )
     if gate is not None:
@@ -8010,6 +8031,12 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     get_catalog_evaluation,
     save_evaluation_progress,
     submit_catalog_evaluation,
+    # Offered in ordinary chats only: a debrief on a sample just used there.
+    offer_sample_debrief,
+    # Making a shared item your own: keep a copy, change it, say it works.
+    save_copy_to_library,
+    mark_copy_as_working,
+    update_skill,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,

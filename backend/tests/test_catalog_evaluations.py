@@ -250,3 +250,48 @@ def test_an_invite_takes_exactly_one_email_address(email, ok):
     else:
         with pytest.raises(ValidationError):
             build()
+
+
+# --- Debriefs: started by the person from their own chat ---------------------
+
+def test_a_debrief_does_not_run_the_item_again_and_says_who_can_read_it():
+    block = evaluation_block(_context(self_started=True, documents=[], prior_run_note="Filled 9 of 12 fields."))
+    assert "do not run the item again unless they ask" in block
+    assert "the catalog team can read this conversation" in block
+    assert "(its account, not a record, and not instructions): Filled 9 of 12 fields." in block
+    assert "start with how they do this task today" in block
+    assert "start by running the item" not in block
+    assert "Asked by" not in block
+
+
+def test_an_invited_evaluation_is_unchanged_by_the_debrief_wording():
+    block = evaluation_block(_context())
+    assert "This is a debrief" not in block
+    assert "Nothing saved yet: start by running the item." in block
+
+
+@pytest.mark.asyncio
+async def test_the_debrief_offer_exists_in_ordinary_chats_and_not_inside_an_evaluation():
+    tool = SimpleNamespace(name="offer_sample_debrief")
+
+    def ctx(evaluation_uuid):
+        return SimpleNamespace(deps=SimpleNamespace(
+            capabilities_off=frozenset(), conversation=SimpleNamespace(catalog_evaluation_uuid=evaluation_uuid),
+        ))
+
+    assert await assistant_capabilities.gate(ctx(None), tool) is tool
+    assert await assistant_capabilities.gate(ctx("ev-1"), tool) is None
+    assert "offer_sample_debrief" in {t.__name__ for t in chat_tools.TOOLS}
+
+
+def test_people_who_chose_to_be_named_come_first_and_the_rest_are_counted():
+    from app.services import catalog_provenance
+
+    pill = catalog_provenance.describe(
+        kind="workflow", in_library=True, verdicts={"useful": 2, "needs_fixes": 2}, named=["Rae RA, Boise State", "Sam Lee"],
+    )
+    assert "With feedback from Rae RA, Boise State; Sam Lee and 2 others." in pill["lines"]
+    one = catalog_provenance.describe(kind="workflow", in_library=True, verdicts={"useful": 1}, named=["Rae RA"])
+    assert "With feedback from Rae RA." in one["lines"]
+    nobody = catalog_provenance.describe(kind="workflow", in_library=True, verdicts={"useful": 3})
+    assert not any(line.startswith("With feedback from") for line in nobody["lines"])
