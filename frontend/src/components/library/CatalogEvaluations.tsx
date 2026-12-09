@@ -263,7 +263,7 @@ export function EvaluationReportView({ evaluation, onChanged }: { evaluation: Ca
         </div>
       )}
       <EvaluationReportBody report={evaluation.report}
-        changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} onChanged={onChanged} /> : undefined} />
+        changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} /> : undefined} />
       <EvaluationTranscriptPanel evaluation={evaluation} />
       <EvaluationCreditLine evaluation={evaluation} onChanged={onChanged} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (

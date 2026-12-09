@@ -159,7 +159,7 @@ celery.conf.beat_schedule = {
     # Catalog evaluations and debriefs left unfinished get one reminder email.
     "catalog-evaluation-reminders": {
         "task": "tasks.catalog.remind_unfinished_evaluations",
-        "schedule": crontab(hour=15, minute=30),  # daily, mid-morning US time
+        "schedule": crontab(hour=8, minute=30),  # daily at 8:30am, in celery_timezone like the rest
     },
     # Knowledge bases with automatic web-source refresh: queue the sources
     # whose last check is older than their KB's interval. Hourly, so a

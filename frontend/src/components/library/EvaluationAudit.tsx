@@ -11,7 +11,7 @@ import {
 
 const FOLLOWUP_LABELS: Record<ChangeFollowupStatus, string> = { open: 'Open', done: 'Done', declined: 'Not doing' }
 
-function ChangeRow({ evaluation, index, onChanged }: { evaluation: CatalogEvaluation; index: number; onChanged?: () => void }) {
+function ChangeRow({ evaluation, index }: { evaluation: CatalogEvaluation; index: number }) {
   const change = evaluation.report.suggested_changes[index]
   const [saved, setSaved] = useState(() => (evaluation.followups ?? []).find(f => f.index === index) ?? null)
   const [status, setStatus] = useState<ChangeFollowupStatus>(saved?.status ?? 'open')
@@ -25,7 +25,9 @@ function ChangeRow({ evaluation, index, onChanged }: { evaluation: CatalogEvalua
     try {
       const next = await setChangeFollowup(evaluation.uuid, index, status, status === 'open' ? '' : note.trim())
       const mine = (next.followups ?? []).find(f => f.index === index) ?? null
-      setSaved(mine); setNote(mine?.note ?? ''); onChanged?.()
+      // The row shows what was saved. The list is not reloaded: that would
+      // close this report and drop edits on its other changes.
+      setSaved(mine); setNote(mine?.note ?? '')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That wasn’t saved. Try again.')
     } finally { setBusy(false) }
@@ -55,13 +57,13 @@ function ChangeRow({ evaluation, index, onChanged }: { evaluation: CatalogEvalua
 }
 
 /** Each change a filed report asked for, with what the catalog team did about it. */
-export function ChangeFollowups({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
+export function ChangeFollowups({ evaluation }: { evaluation: CatalogEvaluation }) {
   return (
     <div>
       <p className="text-xs font-semibold text-gray-700">Suggested changes</p>
       <ul aria-label="Suggested changes and what was done about them" className="mt-1 space-y-1.5">
         {evaluation.report.suggested_changes.map((change, index) => (
-          <ChangeRow key={`${index}:${change.text}`} evaluation={evaluation} index={index} onChanged={onChanged} />
+          <ChangeRow key={`${index}:${change.text}`} evaluation={evaluation} index={index} />
         ))}
       </ul>
     </div>

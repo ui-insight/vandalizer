@@ -618,13 +618,16 @@ async def _own_evaluation(evaluation_uuid: str, user: User) -> CatalogEvaluation
 
 
 _CREDIT_FIELDS = ("credit_opt_in", "credit_label", "credit_removed")
+# Written by the catalog team and the reminder task, each alone, while the
+# person's chat may hold an older copy of the record.
+_TEAM_FIELDS = ("followups", "replies", "reminded_at")
 
 
 async def _save(evaluation: CatalogEvaluation) -> None:
     """Save an evaluation loaded earlier, without its credit fields: those
     are written only by the person's own tick and an examiner's removal, and
     a whole-record save here would put back the value this copy was read with."""
-    await evaluation.set(evaluation.model_dump(exclude={"id", "revision_id", *_CREDIT_FIELDS}))
+    await evaluation.set(evaluation.model_dump(exclude={"id", "revision_id", *_CREDIT_FIELDS, *_TEAM_FIELDS}))
 
 
 async def _same_person_and_item(invite: Optional[CatalogEvaluationInvite], user_id: str) -> dict[str, Any]:
@@ -1050,7 +1053,8 @@ async def _tell_examiners(evaluation: CatalogEvaluation, invite: CatalogEvaluati
 def _live_followups(evaluation: CatalogEvaluation) -> list[ChangeFollowup]:
     """Follow-ups that still match the change they were decided on."""
     changes = evaluation.report.suggested_changes
-    return [f for f in evaluation.followups if f.index < len(changes) and changes[f.index].text == f.change_text]
+    live = [f for f in evaluation.followups if f.index < len(changes) and changes[f.index].text == f.change_text]
+    return sorted(live, key=lambda f: f.index)
 
 
 async def set_change_followup(
@@ -1069,15 +1073,18 @@ async def set_change_followup(
     changes = evaluation.report.suggested_changes
     if index < 0 or index >= len(changes):
         raise HTTPException(status_code=404, detail="That change is not in this report.")
-    kept = [f for f in _live_followups(evaluation) if f.index != index]
+    # One change's entry at a time, in the database: two people (or two rows
+    # saved at once) following up different changes must both be kept.
+    collection = CatalogEvaluation.get_motor_collection()
+    await collection.update_one({"uuid": evaluation.uuid}, {"$pull": {"followups": {"index": index}}})
     if status != "open":
-        kept.append(ChangeFollowup(
-            index=index, change_text=changes[index].text, status="done" if status == "done" else "declined", note=(note or "").strip()[:500],
+        followup = ChangeFollowup(
+            index=index, change_text=changes[index].text, status="done" if status == "done" else "declined",
+            note=(note or "").strip()[:500],
             by_user_id=user.user_id, by_name=user.name or user.email or "The catalog team",
-        ))
-    kept.sort(key=lambda f: f.index)
-    # This field alone, for the reason replies are saved alone.
-    await evaluation.set({"followups": kept})
+        )
+        await collection.update_one({"uuid": evaluation.uuid}, {"$push": {"followups": followup.model_dump()}})
+    evaluation = await CatalogEvaluation.find_one({"uuid": evaluation_uuid}) or evaluation
     invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
     await audit_service.log_event(
         action="catalog_evaluation.change_followup", actor_user_id=user.user_id, resource_type="catalog_evaluation",
@@ -1088,6 +1095,39 @@ async def set_change_followup(
 
 
 TRANSCRIPT_MAX_MESSAGES = 400
+
+
+def _transcript_entries(message: Any) -> list[dict[str, Any]]:
+    """One saved message as transcript lines: what was said and the names of
+    the steps run. Something the person typed while chat was working is
+    saved inside chat's message (a ``queued_user`` segment); it is given as
+    their own line, where it came."""
+    at = getattr(message, "created_at", None)
+    role = message.role.value
+
+    def entry(who: str, text: str, steps: list[str]) -> list[dict[str, Any]]:
+        text = (text or "").strip()
+        steps = [s for s in steps if s]
+        return [{"role": who, "text": text, "steps": steps, "at": at}] if text or steps else []
+
+    segments = [s for s in (message.segments or []) if isinstance(s, dict)]
+    if role != "assistant" or not any(s.get("kind") == "queued_user" for s in segments):
+        steps = [str(call.get("tool_name") or "") for call in (message.tool_calls or []) if isinstance(call, dict)]
+        return entry(role, message.message or "", steps)
+    out: list[dict[str, Any]] = []
+    texts: list[str] = []
+    steps = []
+    for segment in segments:
+        kind = segment.get("kind")
+        if kind == "queued_user":
+            out += entry("assistant", "\n\n".join(texts), steps)
+            texts, steps = [], []
+            out += entry("user", str(segment.get("content") or ""), [])
+        elif kind == "text":
+            texts.append(str(segment.get("content") or ""))
+        elif kind == "tool_call" and isinstance(segment.get("call"), dict):
+            steps.append(str(segment["call"].get("tool_name") or ""))
+    return out + entry("assistant", "\n\n".join(texts), steps)
 
 
 async def transcript(evaluation_uuid: str, user: User) -> dict[str, Any]:
@@ -1117,25 +1157,29 @@ async def transcript(evaluation_uuid: str, user: User) -> dict[str, Any]:
     invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
     ids = list(conversation.messages)[:TRANSCRIPT_MAX_MESSAGES]
     by_id = {m.id: m for m in await ChatMessage.find(In(ChatMessage.id, ids)).to_list()} if ids else {}
-    messages = []
+    messages: list[dict[str, Any]] = []
     for message_id in ids:
         message = by_id.get(message_id)
-        if message is None or message.role.value not in ("user", "assistant"):
-            continue
-        steps = [str(call.get("tool_name") or "") for call in (message.tool_calls or []) if isinstance(call, dict)]
-        text = (message.message or "").strip()
-        if not text and not steps:
-            continue
-        messages.append({
-            "role": message.role.value, "text": text, "steps": [s for s in steps if s],
-            "at": getattr(message, "created_at", None),
-        })
-    await audit_service.log_event(
-        action="catalog_evaluation.transcript_opened", actor_user_id=user.user_id, resource_type="catalog_evaluation",
-        resource_id=evaluation.uuid, resource_name=invite.item_name if invite else None,
-        detail={"conversation_uuid": evaluation.conversation_uuid, "evaluator_user_id": evaluation.user_id,
-                "messages": len(messages)},
-    )
+        if message is not None and message.role.value in ("user", "assistant"):
+            messages.extend(_transcript_entries(message))
+    # Recorded before anything is handed over: a conversation is never read
+    # without a record of who read it.
+    from app.models.audit_log import AuditLog
+
+    try:
+        await AuditLog(
+            uuid=str(uuid_mod.uuid4()), timestamp=_now(), actor_user_id=user.user_id, actor_type="user",
+            action="catalog_evaluation.transcript_opened", resource_type="catalog_evaluation",
+            resource_id=evaluation.uuid, resource_name=invite.item_name if invite else None,
+            detail={"conversation_uuid": evaluation.conversation_uuid, "evaluator_user_id": evaluation.user_id,
+                    "messages": len(messages)},
+        ).insert()
+    except Exception:
+        logger.exception("Could not record the opening of evaluation %s's conversation", evaluation.uuid)
+        raise HTTPException(
+            status_code=503,
+            detail="The conversation wasn't opened, because opening it couldn't be recorded. Try again in a moment.",
+        )
     return {
         "evaluation_uuid": evaluation.uuid,
         "item_name": invite.item_name if invite else "",
@@ -1194,7 +1238,15 @@ async def item_summaries(user: User) -> list[dict[str, Any]]:
 
     # Copies people kept of a sample. Whose they are is theirs: the catalog
     # team sees the team, never the person.
-    outcomes = await SampleOutcome.find({"sample_ref": {"$ne": None}}).sort("-created_at").limit(2000).to_list()
+    from app.services import sample_outcome_service
+
+    # Only copies that still exist, and a mark only while it stands: the same
+    # facts the pill shows.
+    kept = await sample_outcome_service.kept_copies(
+        await SampleOutcome.find({"sample_ref": {"$ne": None}}).sort("-created_at").limit(500).to_list()
+    )
+    outcomes = [row for row, _ in kept]
+    standing = {row.uuid for row, works in kept if works}
     team_ids = {o.team_id for o in outcomes if o.team_id and PydanticObjectId.is_valid(o.team_id)}
     teams = {
         str(t.id): t.name
@@ -1203,20 +1255,32 @@ async def item_summaries(user: User) -> list[dict[str, Any]]:
     for outcome in outcomes:
         key = (str(outcome.sample_kind), str(outcome.sample_ref))
         if key not in rows:
-            rows[key] = blank(key[0], key[1], outcome.source_name if outcome.source_ref == outcome.sample_ref else "")
+            rows[key] = blank(key[0], key[1], "")
         row = rows[key]
+        if not row["item_name"] and outcome.source_ref == outcome.sample_ref:
+            row["item_name"] = outcome.source_name  # a copy made straight from the sample knows its name
+        works = outcome.uuid in standing
         row["copies_kept"] += 1
-        row["copies_working"] += 1 if outcome.works else 0
+        row["copies_working"] += 1 if works else 0
         if len(row["copies"]) < 25:
             row["copies"].append({
                 "name": outcome.item_name, "scope": outcome.scope,
                 "team_name": teams.get(outcome.team_id or "", "") if outcome.scope == "team" else "",
-                "works": outcome.works, "marked_at": outcome.marked_at, "created_at": outcome.created_at,
+                "works": works, "marked_at": outcome.marked_at if works else None, "created_at": outcome.created_at,
                 "from_evaluation": bool(outcome.evaluation_uuid),
             })
     out = [row for row in rows.values() if row["submitted"] or row["in_progress"] or row["copies_kept"]]
     for row in out:
-        row["item_name"] = row["item_name"] or "A sample"
+        if not row["item_name"]:
+            # Only copies of copies were kept: ask the sample itself.
+            sample = await sample_outcome_service._by_ref(row["item_kind"], row["item_ref"])
+            meta = await VerifiedItemMetadata.find_one({
+                "item_kind": "search_set" if row["item_kind"] == "skill" else row["item_kind"], "item_id": str(sample.id),
+            }) if sample is not None else None
+            row["item_name"] = (
+                (meta.display_name if meta else None) or sample_outcome_service.name_of(sample)
+                if sample is not None else "A sample that was removed"
+            )
     # Where the work is: unanswered changes and poor verdicts first.
     out.sort(key=lambda r: (
         -r["changes"]["open"], -(r["verdicts"]["needs_fixes"] + r["verdicts"]["not_useful"]), -r["submitted"], r["item_name"],
@@ -1227,38 +1291,65 @@ async def item_summaries(user: User) -> list[dict[str, Any]]:
 REMIND_AFTER = datetime.timedelta(days=3)
 
 
+REMIND_WITHIN = datetime.timedelta(days=14)
+
+
+def _as_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
+    """A chat timestamp is saved without a zone, in the server's local time."""
+    if value is None:
+        return None
+    return value.astimezone(datetime.timezone.utc)
+
+
 async def remind_unfinished(settings: Settings, now: Optional[datetime.datetime] = None) -> int:
-    """Email each person once whose evaluation or debrief has sat unfinished for three days. Returns how many."""
+    """Email each person once whose evaluation or debrief has sat unfinished for three days. Returns how many.
+
+    Only one left between three days and two weeks ago: nobody is written to
+    about something they dropped months back. Not sent to someone who turned
+    nudge emails off, or who has been in the conversation since.
+    """
     from app.services.email_service import catalog_evaluation_reminder_email, send_email
 
     now = now or _now()
     stale = await CatalogEvaluation.find({
-        "status": "in_progress", "reminded_at": None, "updated_at": {"$lte": now - REMIND_AFTER},
+        "status": "in_progress", "reminded_at": None,
+        "updated_at": {"$lte": now - REMIND_AFTER, "$gte": now - REMIND_WITHIN},
     }).limit(200).to_list()
+    collection = CatalogEvaluation.get_motor_collection()
     sent = 0
     for evaluation in stale:
         invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid})
         conversation = await ChatConversation.find_one({"uuid": evaluation.conversation_uuid})
-        # Nothing to resume, or nobody to write to: marked so it is not looked at daily.
-        skip = (
-            invite is None or _turned_off(invite) or not evaluation.evaluator_email
-            or conversation is None or not conversation.messages
+        last_turn = _as_utc(conversation.updated_at) if conversation is not None else None
+        if last_turn is not None and last_turn > now - REMIND_AFTER:
+            continue  # they were here since; look again another day
+        person = await User.find_one({"user_id": evaluation.user_id})
+        wants = bool(person and (person.email_preferences or {}).get("nudges", True))
+        # Claimed before sending: one attempt, never two reminders, whatever
+        # fails afterwards. This field alone: they may be mid-turn.
+        claimed = await collection.update_one(
+            {"uuid": evaluation.uuid, "reminded_at": None}, {"$set": {"reminded_at": now}},
         )
-        if not skip and invite is not None:
-            link = f"{settings.frontend_url.rstrip('/')}/?mode=chat&conversation={evaluation.conversation_uuid}"
-            subject, html = catalog_evaluation_reminder_email(
-                evaluator_name=evaluation.evaluator_name, item_name=invite.item_name,
-                next_step=evaluation.progress_note, resume_url=link,
-            )
-            try:
-                if await send_email(evaluation.evaluator_email, subject, html, settings=settings,
-                                    email_type="catalog_evaluation_reminder"):
-                    sent += 1
-            except Exception:
-                logger.exception("Reminder for evaluation %s failed", evaluation.uuid)
-        # One attempt, never a stream of retries to someone's inbox. This
-        # field alone: the person may be mid-turn in the conversation.
-        await evaluation.set({"reminded_at": now})
+        if not claimed.modified_count:
+            continue
+        # Nothing to resume, nobody to write to, or they asked not to be nudged.
+        if (
+            invite is None or _turned_off(invite) or not evaluation.evaluator_email or not wants
+            or conversation is None or not conversation.messages
+        ):
+            continue
+        base = settings.frontend_url.rstrip("/")
+        subject, html = catalog_evaluation_reminder_email(
+            evaluator_name=evaluation.evaluator_name, item_name=invite.item_name,
+            next_step=evaluation.progress_note, resume_url=f"{base}/?mode=chat&conversation={evaluation.conversation_uuid}",
+            frontend_url=base,
+        )
+        try:
+            if await send_email(evaluation.evaluator_email, subject, html, settings=settings,
+                                email_type="catalog_evaluation_reminder"):
+                sent += 1
+        except Exception:
+            logger.exception("Reminder for evaluation %s failed", evaluation.uuid)
     return sent
 
 

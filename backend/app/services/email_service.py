@@ -875,7 +875,9 @@ def catalog_evaluation_submitted_email(
     return subject, html
 
 
-def catalog_evaluation_reminder_email(evaluator_name: str, item_name: str, next_step: str, resume_url: str) -> tuple[str, str]:
+def catalog_evaluation_reminder_email(
+    evaluator_name: str, item_name: str, next_step: str, resume_url: str, frontend_url: str = "",
+) -> tuple[str, str]:
     """Returns (subject, html_body): a one-time nudge to finish an evaluation or debrief."""
     import html as html_lib
 
@@ -894,6 +896,7 @@ def catalog_evaluation_reminder_email(evaluator_name: str, item_name: str, next_
       <p style="margin-top:24px"><a class="btn" href="{html_lib.escape(resume_url, quote=True)}">Finish your feedback</a></p>
       <p style="font-size:12px;color:#9ca3af;">This is the only reminder we'll send.</p>
       <div class="footer">Vandalizer</div>
+      {_prefs_footer(frontend_url) if frontend_url else ""}
     </div></div></body></html>"""
     return subject, html
 

@@ -425,6 +425,23 @@ async def _still_kept(rows: list[SampleOutcome]) -> list[SampleOutcome]:
     return kept
 
 
+async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bool]]:
+    """Each copy that still exists, with whether its mark still stands: said
+    to work, and not edited since. A deleted copy's row is removed."""
+    out = []
+    for row in rows:
+        obj = await _by_ref(row.item_kind, row.item_ref)
+        if obj is None:
+            try:
+                await row.delete()
+            except Exception:
+                logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
+            continue
+        works = row.works and (not row.marked_version or await version_of(row.item_kind, obj) == row.marked_version)
+        out.append((row, bool(works)))
+    return out
+
+
 async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -> dict[str, Any]:
     """What the provenance pill says about copies: where this one came from,
     whether its owner marked it as working, and how many kept a sample.

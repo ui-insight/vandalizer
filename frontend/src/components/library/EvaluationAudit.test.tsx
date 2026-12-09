@@ -80,7 +80,8 @@ it('records what was done about a suggested change, with who and when', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.followup).toHaveBeenCalledWith('ev-1', 0, 'done', 'Now reads page 2.'))
   expect(await list.findByText(/Ex Aminer,/)).toBeInTheDocument()
-  expect(onChanged).toHaveBeenCalled()
+  // The list is not reloaded: that would close the report and drop edits on its other changes.
+  expect(onChanged).not.toHaveBeenCalled()
 })
 
 it('shows a saved follow-up and keeps the plain list for a report not yet filed', () => {
