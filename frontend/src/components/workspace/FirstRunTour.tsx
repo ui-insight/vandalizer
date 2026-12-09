@@ -13,7 +13,7 @@ const STEPS = [
   },
   {
     title: 'Review what will run',
-    body: 'Check the selected sources and proposed changes before approving an action. The Library holds reusable tools; Explore shows shared items, their inputs and outputs, and available validation evidence.',
+    body: 'Check the selected sources and proposed changes before approving an action. The Library holds reusable tools; its Sample library shows starting points shared with everyone, with their inputs, outputs and what is known about how well they work.',
   },
   {
     title: 'Learn at your own pace',

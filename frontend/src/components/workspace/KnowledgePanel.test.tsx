@@ -598,7 +598,7 @@ describe('KnowledgePanel tab counts', () => {
     render(<KnowledgePanel />)
     expect(screen.getByRole('tab', { name: 'Mine 12' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Team 3' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Explore 40' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Sample library 40' })).toBeInTheDocument()
   })
 
   it('leaves a count off while it is loading', () => {

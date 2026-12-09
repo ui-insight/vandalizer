@@ -182,7 +182,7 @@ describe('ItemPickerModal catalog tab', () => {
       return { items, total: items.length } as never
     })
     render(<ItemPickerModal kind={kind} onSelect={vi.fn()} onClose={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Explore/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Sample library/ }))
     await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: catalogKind, limit: 50 })))
     for (const name of shown) expect(await screen.findByText(name)).toBeInTheDocument()
   })
@@ -191,6 +191,6 @@ describe('ItemPickerModal catalog tab', () => {
     listItems.mockReset().mockResolvedValue([])
     render(<ItemPickerModal kind="formatter" onSelect={vi.fn()} onClose={vi.fn()} />)
     await screen.findByRole('dialog')
-    expect(screen.queryByRole('button', { name: /Explore/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Sample library/ })).not.toBeInTheDocument()
   })
 })

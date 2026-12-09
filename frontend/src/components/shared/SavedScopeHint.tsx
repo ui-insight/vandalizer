@@ -4,7 +4,7 @@ export function SavedScopeHint({ scope, kind, dark = false }: { scope: string; k
     ? `${label} you own or have saved.`
     : scope === 'team'
       ? `${label} owned by or shared with your team.`
-      : 'Shared with everyone. Save an item to Mine.'
+      : 'Samples shared with everyone. Try one, then save your own copy to Mine.'
   const reuse = kind === 'tools' && scope !== 'explore' ? ' Saved references follow the original; Duplicate and Add to my library create separate copies.' : ''
   return <p className="saved-scope-hint" data-dark={dark}>{text}{reuse}</p>
 }

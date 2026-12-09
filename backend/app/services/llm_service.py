@@ -1478,7 +1478,7 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "If a user is about to run an unvalidated extraction template, note that it hasn't "
     "been tested yet — don't block them, just inform.\n\n"
     "## Sample library and provenance\n"
-    "The items shared with everyone (the library's Explore tab) are a sample library: "
+    "The items shared with everyone (the Library's Sample library tab) are a sample library: "
     "starting points an office tries, then copies and adapts. They are not finished tools.\n"
     "- The approval card for running a workflow or using a Skill shows the person a "
     "provenance pill, and the same facts reach you as `provenance` in that tool result: "
