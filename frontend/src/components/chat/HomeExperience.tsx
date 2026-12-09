@@ -409,7 +409,7 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   )
 }
 
-export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttachFiles, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
+export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
   onOpenActivity: (activityId: string) => void
   status: OnboardingStatus | null
   suggestionPills: string[] // Older callers may still provide these; unscoped run prompts are not rendered.
@@ -446,12 +446,10 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onAttach
         <h3>Work in progress</h3><ul>{unfinished.map(activityRow)}</ul>
       </section>}
       <div className="home-start-actions">
-        <div className="home-primary-actions">
-          {!embedded && !hasWork && <ActionPillButton label="Start a conversation" icon={MessageSquare} disabled={disabled} onClick={onFocusComposer} />}
-          <UploadPillButton label="Upload a document" disabled={disabled} onAttachFiles={onAttachFiles} />
-          {onOpenProjects && <button type="button" className="home-text-action" onClick={onOpenProjects}>Open projects</button>}
-        </div>
-        {onPrepareTask && <HomeIdeas disabled={disabled} onUse={onPrepareTask} />}
+        {!embedded && !hasWork && <div className="home-primary-actions">
+          <ActionPillButton label="Start a conversation" icon={MessageSquare} disabled={disabled} onClick={onFocusComposer} />
+        </div>}
+        {onPrepareTask && <HomeIdeas disabled={disabled} onSend={onSendMessage} onPrepare={onPrepareTask} />}
       </div>
       {onOpenProjects && <HomePinnedProjects disabled={disabled} />}
       {recent.length > 0 && <section className="home-activity" aria-label="Recent work">

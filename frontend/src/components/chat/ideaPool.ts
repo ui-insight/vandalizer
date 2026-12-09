@@ -1,7 +1,7 @@
 /**
- * The pool of ideas the chat home deals from. Each one is an editable request
- * that lands in the composer; nothing runs until the person sends it. Text in
- * (parentheses) is a blank for them to fill in.
+ * The pool of ideas the chat home deals from. Choosing one sends it, unless
+ * it has a blank for the person to fill in, written as text in (parentheses):
+ * that one lands in the composer to finish and send.
  */
 
 export type IdeaCategory =
@@ -15,6 +15,9 @@ export interface HomeIdea {
   teaser: string
   prompt: string
 }
+
+/** True when the request has a (blank) the person must fill in before sending. */
+export const ideaHasBlank = (idea: HomeIdea) => /\([^)]+\)/.test(idea.prompt)
 
 export const HOME_IDEAS: HomeIdea[] = [
   // Documents

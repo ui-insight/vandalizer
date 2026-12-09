@@ -446,7 +446,8 @@ export function RAInbox({ projectUuid }: { projectUuid?: string | null } = {}) {
         <Inbox size={14} aria-hidden style={{ color: '#6b7280' }} />
         <span style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Due and needed ({openCount})</span>
         <span aria-hidden>·</span>
-        <button ref={showButton} type="button" aria-expanded={false} style={{ ...BUTTON, border: 'none', padding: 0, color: '#2563eb', textDecoration: 'underline' }}
+        <button ref={showButton} type="button" aria-expanded={false} className="home-text-action"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--workspace-space-4)', padding: 0, fontSize: 'inherit' }}
           onClick={() => setInboxCollapsed(false)}>
           <ChevronRight size={12} aria-hidden /> Show inbox
         </button>
