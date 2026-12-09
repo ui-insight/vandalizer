@@ -19,6 +19,7 @@ import datetime
 import hashlib
 import json
 import logging
+import re
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -198,7 +199,39 @@ def view(row: ExternalEvaluation, *, current_fingerprint: Optional[str], hosts: 
         "links": [{"label": link.label, "url": link.url} for link in record.links] if confirmed else [],
         "current": current,
         "confirmed": confirmed,
+        "model": record.model,
     }
+
+
+def _model_key(name: str) -> list[str]:
+    """A model's name as people write it, reduced for comparison: the part
+    after a provider prefix, split into its words ("moonshotai/kimi-k3" and
+    "Kimi K3" are the same model). Version numbers keep their dots, and a
+    longer name is a different model: "gpt-5" is not "gpt-5.5" or "gpt-5-mini"."""
+    return [part for part in re.split(r"[^a-z0-9.]+", name.rsplit("/", 1)[-1].casefold()) if part.strip(".")]
+
+
+def same_model(evaluated: str, running: str) -> bool:
+    a, b = _model_key(evaluated), _model_key(running)
+    return bool(a) and a == b
+
+
+def with_run_model(views: list[dict[str, Any]], run_model: Optional[str]) -> list[dict[str, Any]]:
+    """The views for a card about to run the workflow on ``run_model``: an
+    evaluation of this version made with a different model says so, right
+    under its first line. The fingerprint does not cover the model, so this
+    is the one place the two are put side by side. Both names are stated
+    as written; nothing is said when either is unknown or they match."""
+    if not run_model:
+        return views
+    out = []
+    for shown in views:
+        evaluated = shown.get("model") or ""
+        if shown.get("current") and evaluated and not same_model(evaluated, run_model):
+            note = f"Their result is for {evaluated}. This run will use {run_model}, which they did not evaluate."
+            shown = {**shown, "lines": [shown["lines"][0], note, *shown["lines"][1:]], "model_differs": True}
+        out.append(shown)
+    return out
 
 
 async def for_workflow(workflow_id: str) -> list[dict[str, Any]]:

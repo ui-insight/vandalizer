@@ -20,6 +20,7 @@ The card that asks to run a workflow in chat carries a provenance pill. When an 
 - It never changes a quality score, tier, alert or gate. A workflow this site measured and found weak still says so; the outside evaluation is listed beneath.
 - The pill's headline reads **Evaluated elsewhere** only when nothing at all is known here (a sample nobody has reported on, or an untested copy).
 - Chat mentions it when asked how a workflow was evaluated or whether to trust it, and gives the cautions and links. It does not bring it up otherwise.
+- **When the run will use a different model.** The fingerprint does not cover the model. On the card that asks to run the workflow from chat, an evaluation made with another model adds: "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate." Names are compared as people write them, ignoring case, punctuation and a provider prefix (`moonshotai/kimi-k3` is `Kimi K3`); a longer name such as `…-instruct` or `…-mini` counts as a different model. Nothing is added when the record names no model, or when the card does not know the run's model (a project's pinned workflow).
 
 ## Which workflow an evaluation is about: the fingerprint
 
@@ -147,5 +148,4 @@ The downloadable Claude Code skill (Admin → API keys) includes this loop.
 ## What this does not do
 
 - It does not verify the evaluation. A posted record is as trustworthy as the admin who issued the key and the evaluator they name.
-- It does not compare the evaluation's model with the model a person is about to run. The record states the model so they can.
 - It covers workflows only. Extractions, Skills and knowledge bases have no fingerprint yet.

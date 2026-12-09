@@ -100,6 +100,14 @@ async def test_a_posted_evaluation_shows_on_every_copy_until_it_is_edited(mongo_
         "AI4RA evaluated outside this site on Dec 4, 2026: 15 documents × 5 runs, with moonshotai/kimi-k3."
     )
 
+    # A run card that is about to use another model says so; the same model does not.
+    other = await provenance_for("workflow", str(workflow.id), run_model="Qwen3.8-27B")
+    assert other["evaluations"][0]["model_differs"]
+    assert other["evaluations"][0]["lines"][1] == (
+        "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate."
+    )
+    assert "model_differs" not in (await provenance_for("workflow", str(workflow.id), run_model="Kimi K3"))["evaluations"][0]
+
     # Posting it again with a corrected caveat replaces it.
     same, created = await svc.post(_record(fingerprint, caveats=["Answer keys now RA-reviewed"]), user_id="admin")
     assert not created and same.uuid == row.uuid and await ExternalEvaluation.count() == 1

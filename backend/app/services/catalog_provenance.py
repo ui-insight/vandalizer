@@ -426,14 +426,17 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
     return None
 
 
-async def _external(kind: str, obj: Any) -> list[dict[str, Any]]:
-    """Evaluations made outside this site. Workflows only, so far."""
+async def _external(kind: str, obj: Any, run_model: Optional[str] = None) -> list[dict[str, Any]]:
+    """Evaluations made outside this site. Workflows only, so far.
+    ``run_model`` is the model the card is about to run the workflow on."""
     if kind != "workflow":
         return []
     try:
         from app.services import external_evaluation_service
 
-        return await external_evaluation_service.for_workflow(str(obj.id))
+        return external_evaluation_service.with_run_model(
+            await external_evaluation_service.for_workflow(str(obj.id)), run_model,
+        )
     except Exception:
         logger.warning("Could not read outside evaluations of workflow %s", getattr(obj, "id", ""), exc_info=True)
         return []
@@ -522,7 +525,9 @@ async def _visible_source(copies: dict[str, Any], viewer: Any) -> Optional[dict[
     return {**based_on, "name": ""}
 
 
-async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[dict[str, Any]]:
+async def provenance_for(
+    kind: str, ref: str, viewer: Any = None, *, run_model: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
     """The provenance pill for an item a chat tool is about to use, or None.
 
     ``kind`` and ``ref`` are what the chat tools take: a workflow's id, or a
@@ -533,6 +538,9 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
     ``viewer`` is the person the card is shown to. A copy's "works for our
     office" mark is that office's own word, shown only to it; without a
     viewer it is left off.
+
+    ``run_model`` is the model a run card is about to use, when it is known:
+    an outside evaluation made with another model then says so.
     """
     if kind not in KINDS or not ref:
         return None
@@ -563,7 +571,7 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
             kept_by=copies["kept_by"],
             marked_elsewhere=copies["marked_elsewhere"],
             examiner_reviewed=await _examiner_reviewed(kind, obj),
-            external=await _external(kind, obj),
+            external=await _external(kind, obj, run_model),
         )
     except Exception:
         logger.exception("Could not read provenance for %s %s", kind, ref)

@@ -229,3 +229,34 @@ def test_the_published_schema_is_the_record_the_code_accepts():
     assert json.loads(published.read_text(encoding="utf-8")) == svc.published_schema()
     # No score to compare across evaluators who measure differently.
     assert not {"score", "grade", "accuracy"} & set(svc.published_schema()["properties"])
+
+
+# ── the model a run is about to use ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("evaluated,running,same", [
+    ("moonshotai/kimi-k3", "Kimi K3", True),
+    ("Qwen3.8-27B", "qwen3.8-27b", True),
+    ("Qwen3.8-27B", "mindrouter/qwen3.8-27b", True),
+    ("Qwen3.8-27B", "qwen3.8-27b-instruct", False),
+    ("gpt-5", "gpt-5-mini", False),
+    ("moonshotai/kimi-k3", "Qwen3.8-27B", False),
+    ("gpt-5", "gpt-5.5", False),
+    ("", "Kimi K3", False),
+])
+def test_model_names_are_compared_as_people_write_them(evaluated, running, same):
+    assert svc.same_model(evaluated, running) is same
+
+
+def test_a_run_on_a_model_they_did_not_evaluate_says_so_under_the_first_line():
+    shown = svc.view(_row(), current_fingerprint=FP)
+    [noted] = svc.with_run_model([shown], "Qwen3.8-27B")
+    assert noted["model_differs"] and noted["lines"][0] == shown["lines"][0]
+    assert noted["lines"][1] == "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate."
+    assert noted["lines"][2:] == shown["lines"][1:]
+    # The same model, no model known for the run, none named by the evaluator,
+    # or an evaluation of an earlier version: nothing is added.
+    earlier = svc.view(_row(), current_fingerprint="vf1:" + "1" * 64)
+    unnamed = svc.view(_row(model=""), current_fingerprint=FP)
+    for views, model in (([shown], "Kimi K3"), ([shown], None), ([shown], ""), ([earlier], "Qwen3.8-27B"), ([unnamed], "Qwen3.8-27B")):
+        assert svc.with_run_model(views, model) == views
