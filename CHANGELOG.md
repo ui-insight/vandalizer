@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Upgrade audited frontend and Python dependencies, including the compatible MSAL/cryptography and FastAPI/Starlette stacks. Replace unmaintained PyPDF2 with pypdf and verify saved PDF form values. Chroma's development port now binds to localhost. Three Chroma advisories still have no published fix; see `docs/v5-release-readiness.md` for residual risk and release gates.
 
 ### Added
+- **The pill also shows when chat runs an extraction or searches a knowledge base.** Those two steps need no approval, so they had no card to carry it. What is known about the template or the knowledge base (formally evaluated, changed since it was tested, tried by other offices, a copy that works for your office) now appears with the result.
 - **The catalog team sees what became of each sample.** Shared items → Evaluations now shows, beyond each report:
   - **The debrief conversation, read-only.** A report from a debrief has "Read the conversation". It shows what was said and which steps chat ran, not what a step returned (that can carry the person's document). It is offered only for conversations whose owner was told beforehand that the catalog team can read them, which today means debriefs, and every open is written to the audit log with who opened it.
   - **What was done about each suggested change.** Each change a filed report asked for can be marked Done or Not doing, with a note; it shows who decided and when, and the change is recorded in the audit log.

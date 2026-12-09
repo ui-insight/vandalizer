@@ -1141,6 +1141,12 @@ async def search_knowledge_base(
         for entry in enriched:
             entry["citation_note"] = guidance
 
+    # What is known about the knowledge base, for the pill. On the first
+    # passage, not as an entry of its own, for the reason the notes are.
+    known = (await _with_provenance({}, "knowledge_base", uuid, context)).get("provenance")
+    if known and enriched:
+        enriched[0]["knowledge_base_provenance"] = known
+
     return enriched
 
 
@@ -2847,7 +2853,9 @@ async def _execute_extraction(
     else:
         response["quality"] = _unscored_quality()
 
-    return response
+    # What is known about the template itself, beside what it just produced:
+    # the same pill an approval card carries.
+    return await _with_provenance(response, "search_set", ss.uuid, context)
 
 
 async def check_compliance(
