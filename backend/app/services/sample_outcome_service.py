@@ -452,7 +452,7 @@ async def kept_copies(rows: list[SampleOutcome]) -> list[tuple[SampleOutcome, bo
             except Exception:
                 logger.warning("Could not remove the record of a deleted copy %s", row.uuid)
             continue
-        works = row.works and (not row.marked_version or await version_of(row.item_kind, obj) == row.marked_version)
+        works = row.works and not _edited_since_marked(row, await version_of(row.item_kind, obj))
         out.append((row, bool(works)))
     return out
 
