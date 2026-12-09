@@ -90,7 +90,7 @@ async def test_a_personal_copy_of_a_sample_workflow_names_the_sample_but_is_not_
 
     assert (await provenance_for("workflow", str(sample.id)))["status"] == "evaluated"
     pill = await provenance_for("workflow", str(copy.id))
-    assert pill["status"] == "unreviewed" and pill["in_sample_library"] is False
+    assert pill["status"] == "working_copy" and pill["in_sample_library"] is False
     assert pill["lines"][0] == 'A copy of the sample "Award setup".'
 
 

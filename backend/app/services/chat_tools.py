@@ -51,6 +51,7 @@ from app.services.chat_evaluation_tools import (
     save_evaluation_progress,
     submit_catalog_evaluation,
 )
+from app.services.chat_outcome_tools import mark_copy_as_working, save_copy_to_library, update_skill
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
 from app.services.certification_versions.runtime import course_operation
@@ -415,6 +416,9 @@ _APPROVE_BUTTON_LABELS = {
     "create_html_artifact": "Save page",
     "revise_html_artifact": "Save new version",
     "select_skill": "Use Skill",
+    "update_skill": "Update Skill",
+    "save_copy_to_library": "Save copy",
+    "mark_copy_as_working": "Mark as working",
     "propose_obligations": "Add to inbox",
     "create_project": "Create project",
     "create_workflow": "Create workflow",
@@ -473,13 +477,14 @@ def _confirm_fingerprint(tool_name: str, key: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
-async def _with_provenance(preview: dict, kind: str, ref: str) -> dict:
+async def _with_provenance(preview: dict, kind: str, ref: str, context: Any = None) -> dict:
     """``preview`` with the item's provenance pill, for a card that uses a
     workflow, Skill, extraction or knowledge base (``catalog_provenance``).
-    Left off when nothing can be read, so the card still shows."""
+    Left off when nothing can be read, so the card still shows. ``context``
+    says who is looking: an office's own mark on its copy shows only to it."""
     from app.services.catalog_provenance import provenance_for
 
-    provenance = await provenance_for(kind, ref)
+    provenance = await provenance_for(kind, ref, getattr(getattr(context, "deps", None), "user", None))
     return {**preview, "provenance": provenance} if provenance else preview
 
 
@@ -3420,7 +3425,7 @@ async def run_workflow(
             "action": "run_workflow",
             "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
             "needs_confirmation": True,
-        }, "workflow", workflow_id),
+        }, "workflow", workflow_id, context),
         confirmed=confirmed,
     )
     if gate is not None:
@@ -5653,7 +5658,7 @@ async def run_pin_on_project(
             ),
             "needs_confirmation": True,
             "document_count": len(doc_uuids),
-        }, "workflow" if pin_type == "workflow" else "search_set", target_id),
+        }, "workflow" if pin_type == "workflow" else "search_set", target_id, context),
         confirmed=confirmed,
     )
     if gate is not None:
@@ -8023,6 +8028,10 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     submit_catalog_evaluation,
     # Offered in ordinary chats only: a debrief on a sample just used there.
     offer_sample_debrief,
+    # Making a shared item your own: keep a copy, change it, say it works.
+    save_copy_to_library,
+    mark_copy_as_working,
+    update_skill,
     # Phase 12 — The person's own browser, through the Vandalizer extension.
     # Sequential (not in PARALLEL_SAFE_TOOLS): they drive one tab in order.
     *BROWSER_TOOLS,

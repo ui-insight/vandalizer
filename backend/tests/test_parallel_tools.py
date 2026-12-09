@@ -37,6 +37,8 @@ WRITE_TOOLS = {
     "submit_certification_assessment", "save_certification_position",
     # Catalog evaluation: saves the report, files it.
     "save_evaluation_progress", "submit_catalog_evaluation",
+    # A copy in a library, its owner's mark, and an edit to a Skill.
+    "save_copy_to_library", "mark_copy_as_working", "update_skill",
 }
 
 # Page reads already use the conservative sequential default and are excluded

@@ -44,7 +44,9 @@ HEADLINES = {
     "evaluated": "Formally evaluated",
     "mixed": "Evaluated · mixed results",
     "weak": "Evaluated · low results",
+    "works": "Works for our office",
     "tried": "Tried by others",
+    "working_copy": "Working copy",
     "sample": "Sample · not yet evaluated",
     "unreviewed": "Not yet evaluated",
 }
@@ -90,15 +92,35 @@ def _result(meta: Optional[VerifiedItemMetadata]) -> str:
     return "mixed" if tier == "fair" else "weak"
 
 
-def _status(*, in_library: bool, formal: str, tried: int, regression: bool) -> str:
+def _status(
+    *, in_library: bool, formal: str, tried: int, regression: bool, works: bool = False, copy: bool = False,
+) -> str:
     """``formal`` is the status a formal evaluation gives, or empty without one."""
     if regression:
         return "under_review"
     if formal:
         return formal
+    if works:
+        return "works"
     if tried:
         return "tried"
-    return "sample" if in_library else "unreviewed"
+    if in_library:
+        return "sample"
+    return "working_copy" if copy else "unreviewed"
+
+
+def _kept(count: int) -> str:
+    who = "One person or team" if count == 1 else f"{count} people or teams"
+    return f"{who} saved their own copy and said it works for them."
+
+
+def _marked(mark: dict[str, Any]) -> str:
+    """Who said a copy works, to the office that said it."""
+    when = _date(mark.get("at"))
+    whom = "your office" if mark.get("scope") == "team" else "you"
+    who = "You" if mark.get("own") else (mark.get("by") or "A teammate")
+    line = f"{who} marked this copy as working for {whom}"
+    return f"{line} on {when}." if when else f"{line}."
 
 
 def describe(
@@ -111,6 +133,9 @@ def describe(
     based_on: Optional[dict[str, Any]] = None,
     named: Optional[list[str]] = None,
     examiner_reviewed: bool = False,
+    mark: Optional[dict[str, Any]] = None,
+    kept_by: int = 0,
+    marked_elsewhere: bool = False,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
     noun = _NOUN.get(kind, "item")
@@ -120,7 +145,13 @@ def describe(
     baseline = bool(meta and meta.official_baseline_pinned_at)
     regression = bool(meta and meta.regression_pending_review)
     formal = _result(meta) if measured else "evaluated" if baseline else ""
-    status = _status(in_library=in_library, formal=formal, tried=tried, regression=regression)
+    copy = bool(based_on and based_on.get("name"))
+    # Marked as working, then edited: the mark was about the earlier text.
+    stale_mark = bool(mark and mark.get("changed"))
+    status = _status(
+        in_library=in_library, formal=formal, tried=tried or kept_by, regression=regression,
+        works=bool(mark) and not stale_mark, copy=copy,
+    )
 
     lines: list[str] = []
     if regression:
@@ -164,23 +195,42 @@ def describe(
     if meta is not None and (meta.credit_name or meta.credit_org):
         credit = ", ".join(part for part in (meta.credit_name, meta.credit_org) if part)
         lines.append(f"Written by {credit}.")
+    if kept_by:
+        lines.append(_kept(kept_by))
     if based_on and based_on.get("name"):
         source = "A copy of the sample" if based_on.get("in_sample_library") else "A copy of"
         lines.append(f'{source} "{based_on["name"]}".')
+    if mark:
+        # An office's own word about its own copy, said as that.
+        lines.append(_marked(mark))
+        if stale_mark:
+            lines.append("It has been changed since then, so that was about the earlier version.")
+        elif not formal:
+            lines.append("That is their judgment from using it. It has not been tested on examples.")
+    if status == "working_copy":
+        # Another office's mark is theirs: not shown, and not denied either.
+        lines.append(
+            "It has not been tested on examples." if marked_elsewhere or stale_mark
+            else "Nobody has marked this copy as working yet, and it has not been tested on examples."
+        )
     if status == "sample":
         lines.append(f"Nobody has reported on this {noun} yet. You would be among the first to try it.")
     if status == "unreviewed":
         lines.append(f"This {noun} has not been tested on examples or tried by other offices.")
         lines.append("The sample library has starting points that have been.")
 
+    headline = HEADLINES[status]
+    if status == "works" and mark and mark.get("scope") != "team":
+        headline = "Works for me"
     return {
         "status": status,
-        "headline": HEADLINES[status],
+        "headline": headline,
         "lines": lines,
         "in_sample_library": in_library,
         "credit": credit or None,
         "test_cases": meta.test_case_count if measured and meta is not None else None,
         "tried_by": tried,
+        "kept_by": kept_by,
     }
 
 
@@ -265,13 +315,17 @@ async def _based_on(kind: str, obj: Any) -> Optional[dict[str, Any]]:
     return {"name": name, "in_sample_library": bool(getattr(source, "verified", False))}
 
 
-async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
+async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[dict[str, Any]]:
     """The provenance pill for an item a chat tool is about to use, or None.
 
     ``kind`` and ``ref`` are what the chat tools take: a workflow's id, or a
     search set's, Skill's or knowledge base's uuid. The caller has already
     checked the person may use the item. A failure here returns None: the
     card must still show without its pill.
+
+    ``viewer`` is the person the card is shown to. A copy's "works for our
+    office" mark is that office's own word, shown only to it; without a
+    viewer it is left off.
     """
     if kind not in KINDS or not ref:
         return None
@@ -281,15 +335,21 @@ async def provenance_for(kind: str, ref: str) -> Optional[dict[str, Any]]:
             return None
         if kind in ("search_set", "skill"):
             kind = "skill" if getattr(obj, "set_type", None) == "prompt" else "search_set"
+        from app.services.sample_outcome_service import pill_facts
+
         verdicts, changes, named = await _evaluations(kind, ref, getattr(obj, "user_id", None))
+        copies = await pill_facts(kind, ref, viewer, obj)
         return describe(
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),
             meta=await _metadata(kind, obj),
             verdicts=verdicts,
             changes_requested=changes,
-            based_on=await _based_on(kind, obj),
+            based_on=copies["based_on"] or await _based_on(kind, obj),
             named=named,
+            mark=copies["mark"],
+            kept_by=copies["kept_by"],
+            marked_elsewhere=copies["marked_elsewhere"],
             examiner_reviewed=await _examiner_reviewed(kind, obj),
         )
     except Exception:
