@@ -617,6 +617,9 @@ def execute_workflow_passive(self: Task, trigger_event_id: str) -> dict:
         steps_data, _ = build_steps_data(
             db, workflow, str(workflow["_id"]), trigger_step_data,
         )
+        from app.services.workflow_service import record_run_definition
+
+        record_run_definition(db, result_id, workflow)
 
         # Resolve model. The canvas says a workflow's default model "runs every
         # step on this model" without qualifying it to interactive runs, so an

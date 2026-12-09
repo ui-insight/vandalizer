@@ -377,7 +377,18 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
             run = await _measuring_run("search_set", obj.uuid)
             if run is None:
                 return None
-            stale, _ = await _extraction_set_staleness(obj, run)
+            stale, reasons = await _extraction_set_staleness(obj, run)
+            if stale and len(reasons) == 1 and "settings changed" in reasons[0] and run.model and run.config_hash:
+                # A run made with a chosen model has that model written over
+                # its settings. That is how it was tested, not an edit: it is
+                # unchanged if the set's settings, with the same model
+                # written over them, are what the run recorded.
+                from app.services.extraction_validation_service import _force_model_config
+                from app.services.quality_service import compute_config_hash
+                from app.services.search_set_service import effective_extraction_config
+
+                forced = _force_model_config(effective_extraction_config(obj) or None, run.model)
+                stale = compute_config_hash(forced) != run.config_hash
             return True if stale else (False if run.config_hash else None)
         if kind == "workflow":
             from app.services import workflow_service

@@ -22,7 +22,6 @@ from app.models.user import User
 from app.models.user_config import UserModelConfig
 from app.models.workflow import Workflow, WorkflowResult
 from app.schemas.config import (
-    ActiveAlertItem,
     HomeDocument,
     ModelInfo,
     OnboardingStatusResponse,
@@ -40,7 +39,6 @@ from app.services.config_service import (
 from app.services import workflow_service
 from app.services.version_service import get_current_version
 
-from app.services.home_alerts import ReviewAlertRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -552,7 +550,6 @@ async def get_onboarding_status(user: User = Depends(get_current_user)) -> Onboa
     # are different namespaces; keep the kind in every filter.
     from app.models.quality_alert import QualityAlert
     from app.models.validation_run import ValidationRun
-    from app.services.home_alerts import alert_item
 
     quality_map: dict[str, float] = {}
     ss_uuids = [ss.uuid for ss in search_sets]
@@ -619,8 +616,6 @@ async def get_onboarding_status(user: User = Depends(get_current_user)) -> Onboa
         for ev in recent_activities[:3]
     ]
 
-    alert_items = [alert_item(alert) for alert in quality_alerts]
-
     # Unprocessed doc count: simple heuristic — all docs are unprocessed if
     # user has never run an extraction
     unprocessed = doc_count if (doc_count > 0 and extraction_run_count == 0) else 0
@@ -668,7 +663,6 @@ async def get_onboarding_status(user: User = Depends(get_current_user)) -> Onboa
         top_workflow_name=workflows[0].name if workflows else None,
         recent_documents=[HomeDocument(uuid=d.uuid, title=d.title or "Untitled document") for d in recent_documents],
         recent_activity=recent_activity_items,
-        active_alerts=alert_items,
         maturity_stage=maturity_stage,
         unprocessed_doc_count=unprocessed,
         daily_guidance=daily_guidance,
@@ -773,30 +767,3 @@ async def get_automation_stats(user: User = Depends(get_current_user)) -> dict[s
             )[:20]
         ],
     }
-
-
-@router.get("/home-alerts/{uuid}/evidence", response_model=None)
-async def home_alert_evidence(uuid: str, user: User = Depends(get_current_user)) -> dict[str, object]:
-    from app.services.home_alerts import owned_alert
-    from app.services.quality_service import get_quality_history
-    alert = await owned_alert(uuid, user)
-    # Legacy notices have no run ID. Display history as history, never claim
-    # a later run or merely matching score is the evaluation behind a notice.
-    history = await get_quality_history(alert.item_kind, alert.item_id, limit=5)
-    return {"runs": history, "linked_run": False}
-
-
-@router.patch("/home-alerts/{uuid}", response_model=ActiveAlertItem)
-async def review_home_alert(
-    uuid: str,
-    body: "ReviewAlertRequest",
-    user: User = Depends(get_current_user),
-) -> ActiveAlertItem:
-    from app.services.home_alerts import owned_alert, alert_item
-    alert = await owned_alert(uuid, user)
-    alert.review_state = body.state if body.state != "acknowledged" else "in_review"
-    alert.acknowledged = body.state == "acknowledged"
-    alert.acknowledged_by = user.user_id if alert.acknowledged else None
-    alert.acknowledged_at = datetime.datetime.now(datetime.timezone.utc) if alert.acknowledged else None
-    await alert.save()
-    return alert_item(alert)

@@ -442,3 +442,17 @@ async def test_a_large_extraction_can_still_be_trimmed_and_an_oddly_spaced_field
     assert card.get("needs_confirmation") is True
     assert "at most" in (await tools.update_extraction_fields(_ctx(conversation, rae, 1), "ext-big", add=[{"name": "One more"}]))["error"]
 
+
+async def test_a_mark_with_no_content_version_can_be_made_again(mongo_client):
+    from app.models.sample_outcome import SampleOutcome
+    from app.models.search_set import SearchSet
+    from app.models.user import User
+    from app.services import sample_outcome_service as outcomes
+
+    user = User(user_id="u-old", email="old@x.test", name="Old Mark")
+    await user.insert()
+    await SearchSet(title="Old copy", uuid="old-copy", space="x", status="active", set_type="extraction", user_id="u-old").insert()
+    await SampleOutcome(uuid="o-old", item_kind="search_set", item_ref="old-copy", item_name="Old copy", user_id="u-old",
+                        works=True, marked_version="3fa9c0de").insert()
+    plan = await outcomes.plan_mark(user, "search_set", "old-copy")
+    assert plan["already"] is False and plan["version"].startswith("h:")

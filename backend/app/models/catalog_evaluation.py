@@ -193,6 +193,10 @@ class CatalogEvaluation(Document):
     # The evaluator's copies of the invite's documents. Kept here because the
     # chat's own document selection changes with every turn.
     provided_document_uuids: list[str] = Field(default_factory=list)
+    # Which invite document each copy was made from (copy uuid -> source
+    # uuid), so a restart knows which copies are missing. Empty on records
+    # from before this was kept.
+    provided_document_sources: dict[str, str] = Field(default_factory=dict)
     # Documents of their own they attached in the evaluation chat.
     uploaded_document_uuids: list[str] = Field(default_factory=list)
     status: Literal["in_progress", "submitted"] = "in_progress"

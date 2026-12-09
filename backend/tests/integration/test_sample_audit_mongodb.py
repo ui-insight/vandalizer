@@ -449,3 +449,71 @@ async def test_a_reminder_is_not_sent_to_someone_who_finished_meanwhile_and_goes
     monkeypatch.setattr(email_service, "send_email", fake_send)
     assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and len(sent) == 1
     assert sent[0] in ("ra@other.test", "sam.new@x.test") and "sam@x.test" not in sent
+
+
+async def test_the_reminder_obeys_the_controls_on_scheduled_nudges(mongo_client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import email_service
+
+    sent = []
+
+    async def fake_send(to, subject, html, **kwargs):
+        sent.append(to)
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", fake_send)
+    rae, sam, sample = await _setup()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for user in (rae, sam):
+        evaluation = await _debrief(user, sample, submit=False)
+        await _say(evaluation.conversation_uuid, "user", "It missed the PI name.")
+        await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}).set(
+            {"updated_at": datetime.datetime.now() - datetime.timedelta(days=5)})
+    await CatalogEvaluation.find().update_many({"$set": {"updated_at": now - datetime.timedelta(days=4)}})
+
+    # Promotional email is off for the site: nothing goes, nothing is used up.
+    off = SimpleNamespace(frontend_url=SETTINGS.frontend_url, promotional_emails_enabled=False)
+    assert await svc.remind_unfinished(off, now=now) == 0 and sent == []
+    # Sam already had a marketing email today: his waits. The item cannot run
+    # for Rae's... it can, so she is written to, and the day's cap sees it.
+    await User.find_one({"user_id": "sam"}).set({"last_marketing_email_at": now - datetime.timedelta(hours=1)})
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and sent == ["ra@other.test"]
+    assert (await User.find_one({"user_id": "ra"})).last_marketing_email_at is not None
+    saved = {e.user_id: e.reminded_at for e in await CatalogEvaluation.find().to_list()}
+    assert saved["sam"] is None
+
+    # The item is broken: no reminder, and the one reminder is not spent.
+    async def broken(kind, ref):
+        return "It has no fields."
+
+    monkeypatch.setattr(svc, "item_problem", broken)
+    later = now + datetime.timedelta(days=1)
+    assert await svc.remind_unfinished(SETTINGS, now=later) == 0
+    assert (await CatalogEvaluation.find_one({"user_id": "sam"})).reminded_at is None
+    monkeypatch.undo()
+    monkeypatch.setattr(email_service, "send_email", fake_send)
+    assert await svc.remind_unfinished(SETTINGS, now=later) == 1 and sent[-1] == "sam@x.test"
+
+
+async def test_the_reminder_run_takes_the_oldest_first_and_stops_after_its_share(mongo_client, monkeypatch):
+    from app.services import email_service
+
+    sent = []
+
+    async def fake_send(to, subject, html, **kwargs):
+        sent.append(to)
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", fake_send)
+    monkeypatch.setattr(svc, "_REMIND_SENDS", 1)
+    rae, sam, sample = await _setup()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for user, days in ((rae, 4), (sam, 9)):
+        evaluation = await _debrief(user, sample, submit=False)
+        await _say(evaluation.conversation_uuid, "user", "It missed the PI name.")
+        await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}).set(
+            {"updated_at": datetime.datetime.now() - datetime.timedelta(days=days)})
+        await CatalogEvaluation.find_one({"uuid": evaluation.uuid}).set({"updated_at": now - datetime.timedelta(days=days)})
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and sent == ["sam@x.test"]
+    assert await svc.remind_unfinished(SETTINGS, now=now) == 1 and sent == ["sam@x.test", "ra@other.test"]

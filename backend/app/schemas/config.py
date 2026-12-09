@@ -1,6 +1,5 @@
 """Request/response models for config endpoints."""
 
-import datetime
 from typing import Optional
 
 from pydantic import BaseModel
@@ -72,20 +71,6 @@ class RecentActivityItem(BaseModel):
     project_title: Optional[str] = None
 
 
-class ActiveAlertItem(BaseModel):
-    message: str
-    severity: str  # info | warning | critical
-    item_name: str
-    uuid: Optional[str] = None
-    item_kind: Optional[str] = None
-    item_id: Optional[str] = None
-    alert_type: Optional[str] = None
-    previous_score: Optional[float] = None
-    current_score: Optional[float] = None
-    created_at: Optional[datetime.datetime] = None
-    review_state: str = "new"
-
-
 class HomeDocument(BaseModel):
     uuid: str
     title: str
@@ -114,7 +99,6 @@ class OnboardingStatusResponse(BaseModel):
     top_workflow_name: Optional[str] = None
     recent_documents: list[HomeDocument] = []
     recent_activity: list[RecentActivityItem] = []
-    active_alerts: list[ActiveAlertItem] = []
     maturity_stage: str = "newcomer"
     unprocessed_doc_count: int = 0
     daily_guidance: Optional[str] = None
