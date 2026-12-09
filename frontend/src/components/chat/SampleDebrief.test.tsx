@@ -73,6 +73,8 @@ it('offers to continue one already started, and does not restart a chat that has
   fireEvent.click(screen.getByRole('button', { name: 'Continue the debrief' }))
   await waitFor(() => expect(navigate).toHaveBeenCalled())
   expect(takeEvaluationKickoff('c-debrief')).toBeNull()
+  // If that debrief's conversation was deleted, a new one starts: it gets the summary and files too.
+  expect(openSampleDebrief.mock.calls[0][0]).toMatchObject({ document_uuids: ['d1'], what_it_produced: 'Filled 9 of 12 fields.' })
 })
 
 it('says so when the debrief does not open and lets them try again', async () => {

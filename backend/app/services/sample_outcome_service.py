@@ -28,6 +28,7 @@ from app.models.sample_outcome import SampleOutcome
 from app.models.team import Team
 from app.models.user import User
 from app.services import access_control, audit_service
+from app.services.item_versions import comparable
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ async def plan_mark(user: User, kind: str, ref: str) -> dict[str, Any]:
         "team_id": str(team.id) if team else None, "team_name": team.name if team else "",
         "version": version,
         # Marked, and not edited since.
-        "already": bool(outcome and outcome.works and (outcome.marked_version or version) == version),
+        "already": bool(outcome and outcome.works and not _edited_since_marked(outcome, version)),
     }
 
 
@@ -393,6 +394,13 @@ def _summary(outcome: SampleOutcome, team_name: str) -> dict[str, Any]:
         "destination": "team" if outcome.scope == "team" else "mine", "team_name": team_name,
         "works": outcome.works, "copied_from": outcome.source_name or None,
     }
+
+
+def _edited_since_marked(outcome: SampleOutcome, version: Optional[str]) -> bool:
+    """Whether the copy changed after it was said to work. Only when both
+    versions are content versions: a value recorded another way, or one
+    that could not be read, says nothing either way."""
+    return comparable(outcome.marked_version) and comparable(version) and outcome.marked_version != version
 
 
 async def _by_ref(kind: str, ref: str) -> Any:
@@ -475,9 +483,9 @@ async def pill_facts(kind: str, ref: str, viewer: Any = None, obj: Any = None) -
         in_team = outcome.scope == "team" and bool(viewer_team) and viewer_team == outcome.team_id
         if outcome.works and (in_team or (outcome.scope == "personal" and viewer_id == outcome.user_id)):
             changed = False
-            if outcome.marked_version:
+            if comparable(outcome.marked_version):
                 obj = obj if obj is not None else await _by_ref(kind, ref)
-                changed = obj is not None and await version_of(kind, obj) != outcome.marked_version
+                changed = obj is not None and _edited_since_marked(outcome, await version_of(kind, obj))
             mark = {"scope": outcome.scope, "by": outcome.marked_by_name, "at": outcome.marked_at, "own": own,
                     "changed": changed}
     kept = await _still_kept(

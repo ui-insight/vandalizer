@@ -664,3 +664,22 @@ async def test_home_request_limit_excludes_completed_and_ineligible_requests(mon
     ):
         [row] = await svc.requests_for_home(evaluator)
     assert row["uuid"] == eligible.uuid
+
+
+async def test_reopening_a_link_after_deleting_its_conversation_keeps_the_copies_already_in_their_files(mongo_client):
+    import datetime
+
+    admin, evaluator, _, ss = await _setup()
+    invite = await _invite(admin, ss)
+    first = await _open(invite, evaluator)
+    [copy] = first["documents"]
+    await ChatConversation.find_one({"uuid": first["conversation_uuid"]}).delete()
+    await CatalogEvaluation.find_one({"uuid": first["evaluation_uuid"]}).set(
+        {"updated_at": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)}
+    )
+    again = await _open(invite, evaluator)
+    # A new evaluation, with the copy they already had: not deleted, and no second one made.
+    assert again["evaluation_uuid"] != first["evaluation_uuid"]
+    assert [d["uuid"] for d in again["documents"]] == [copy["uuid"]]
+    assert await SmartDocument.find_one({"uuid": copy["uuid"]}) is not None
+    assert await SmartDocument.find({"user_id": evaluator.user_id}).count() == 1
