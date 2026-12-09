@@ -273,5 +273,5 @@ def test_pure_lesson_reordering_retains_ids_and_does_not_require_rewriting_lesso
         next(module for module in manifest['modules'] if module['id'] == module_id)['lesson_ids'].reverse()
     result = publication_impact(original, candidate.reload(reorder))
     assert result['lessons']['changed'] == result['lessons']['changed_without_new_revision'] == []
-    assert len(result['lessons']['unchanged']) == 74
+    assert len(result['lessons']['unchanged']) == 81
     assert module_id in result['modules']['changed']

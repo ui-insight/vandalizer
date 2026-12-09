@@ -35,7 +35,7 @@ def test_full_preview_uses_every_new_lesson_and_assessment_without_touching_appl
     assert public['progression_policy']['state'] == 'design_draft'
     assert report['progression_policy_id'] == 'required-outcomes-flexible-order.1'
     assert 'progression-policy.json' in package.manifest.artifacts
-    assert (report['modules'], report['lessons'], report['required_outcomes']) == (11, 74, 33)
+    assert (report['modules'], report['lessons'], report['required_outcomes']) == (11, 81, 33)
     assert report['release_verified_outcomes'] == 0
     for key in ('grading_available', 'enrollment_available', 'application_registry_changed', 'credit_policy_finalized', 'progression_policy_finalized'):
         assert report[key] is False

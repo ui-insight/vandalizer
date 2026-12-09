@@ -30,7 +30,7 @@ async def test_all_authored_chat_teaching_and_module_payloads():
                 lesson = await tools.get_certification_lesson(_make_context(), mid, position)
                 assert 'error' not in lesson, (mid, position, lesson)
                 payloads.append({'tool_name': 'get_certification_lesson', 'content': lesson})
-    assert len(payloads) == 86
+    assert len(payloads) == 93
     destination = os.environ.get('CERTIFICATION_CHAT_FIXTURE')
     if destination:
         Path(destination).write_text(json.dumps(payloads, indent=2, ensure_ascii=False) + '\n')

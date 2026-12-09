@@ -51,7 +51,7 @@ class CertificationProgram:
 PROGRAMS: dict[CertificationProgramId, CertificationProgram] = {
     'essentials': CertificationProgram(
         'essentials', 'Vandalizer Essentials',
-        'Check AI answers against sources, run your first extraction, and identify a repeatable task in your office.',
+        'Check AI answers against sources, run your first extraction, and learn everyday chat, files, knowledge bases, projects, automations and Pages.',
         ('ai_literacy', 'foundations', 'process_mapping'),
     ),
     'architect': CertificationProgram(
