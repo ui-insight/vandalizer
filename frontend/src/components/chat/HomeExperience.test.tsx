@@ -264,7 +264,8 @@ describe('ReturningHome', () => {
     render(<ReturningHome orgName="Vandalizer" brandIcon={null} onAttachFiles={vi.fn()} onFocusComposer={vi.fn()} onSendMessage={vi.fn()} onOpenActivity={vi.fn()}
       status={baseStatus} suggestionPills={[]} />)
     expect(screen.queryByRole('button', { name: 'Start a conversation' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Upload a document' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upload a document' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open projects' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Nothing runs until you send it/)).not.toBeInTheDocument()
   })
 

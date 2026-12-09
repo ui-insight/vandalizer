@@ -109,6 +109,9 @@ export function ChatInput({
     setMessage(next)
     draftChangeRef.current?.(next)
     textareaRef.current?.focus()
+    // The request may have been chosen far up the page: bring the composer
+    // into view so it is clear where it went.
+    textareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
   }, [draftInsertion])
 
   // Auto-grow the textarea to fit its content, capped by max-height (CSS).

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomeIdeas } from './HomeIdeas'
-import { HOME_IDEAS, IDEAS_PER_VISIT, dealIdeas, pickIdeas } from './ideaPool'
+import { HOME_IDEAS, IDEAS_PER_VISIT, dealIdeas, ideaHasBlank, pickIdeas } from './ideaPool'
 
 beforeEach(() => localStorage.clear())
 
@@ -56,20 +56,40 @@ describe('the idea pool', () => {
 })
 
 describe('HomeIdeas', () => {
-  it('puts the chosen idea in the composer without sending anything', () => {
-    const onUse = vi.fn()
-    render(<HomeIdeas onUse={onUse} />)
-    const [title] = shownTitles()
-    fireEvent.click(screen.getByRole('button', { name: title! }))
-    expect(onUse).toHaveBeenCalledExactlyOnceWith(HOME_IDEAS.find(idea => idea.title === title)!.prompt)
+  it('sends a complete idea at once, and puts one with a blank in the composer', () => {
+    // Shuffle until both kinds have been chosen.
+    const seen = { sent: false, prepared: false }
+    const onSend = vi.fn()
+    const onPrepare = vi.fn()
+    render(<HomeIdeas onSend={onSend} onPrepare={onPrepare} />)
+    for (let round = 0; round < 40 && !(seen.sent && seen.prepared); round++) {
+      for (const title of shownTitles()) {
+        const idea = HOME_IDEAS.find(item => item.title === title)!
+        const [expected, other] = ideaHasBlank(idea) ? [onPrepare, onSend] : [onSend, onPrepare]
+        expected.mockClear(); other.mockClear()
+        fireEvent.click(screen.getByRole('button', { name: title! }))
+        expect(expected).toHaveBeenCalledExactlyOnceWith(idea.prompt)
+        expect(other).not.toHaveBeenCalled()
+        seen[ideaHasBlank(idea) ? 'prepared' : 'sent'] = true
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Show different ideas' }))
+    }
+    expect(seen).toEqual({ sent: true, prepared: true })
+  })
+
+  it('treats only requests with a (blank) as needing the composer', () => {
+    const blanks = HOME_IDEAS.filter(ideaHasBlank)
+    expect(blanks.length).toBeGreaterThan(0)
+    expect(blanks.length).toBeLessThan(HOME_IDEAS.length / 2)
+    for (const idea of blanks) expect(idea.prompt).toMatch(/\((your topic|paste the link|sponsor|describe the job)\)/)
   })
 
   it('shows different ideas on the next visit and on shuffle', () => {
-    const first = render(<HomeIdeas onUse={vi.fn()} />)
+    const first = render(<HomeIdeas onSend={vi.fn()} onPrepare={vi.fn()} />)
     const visitOne = shownTitles()
     expect(visitOne).toHaveLength(IDEAS_PER_VISIT)
     first.unmount()
-    render(<HomeIdeas onUse={vi.fn()} />)
+    render(<HomeIdeas onSend={vi.fn()} onPrepare={vi.fn()} />)
     const visitTwo = shownTitles()
     expect(visitTwo.some(title => visitOne.includes(title))).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Show different ideas' }))
@@ -79,18 +99,18 @@ describe('HomeIdeas', () => {
   })
 
   it('stays hidden across visits until it is shown again', () => {
-    const first = render(<HomeIdeas onUse={vi.fn()} />)
+    const first = render(<HomeIdeas onSend={vi.fn()} onPrepare={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /^Hide ideas/ }))
     expect(screen.queryByRole('region', { name: 'Ideas to try' })).not.toBeInTheDocument()
     first.unmount()
-    render(<HomeIdeas onUse={vi.fn()} />)
+    render(<HomeIdeas onSend={vi.fn()} onPrepare={vi.fn()} />)
     expect(screen.queryByRole('region', { name: 'Ideas to try' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show ideas to try' }))
     expect(shownTitles()).toHaveLength(IDEAS_PER_VISIT)
   })
 
   it('disables the ideas while chat actions are unavailable', () => {
-    render(<HomeIdeas disabled onUse={vi.fn()} />)
+    render(<HomeIdeas disabled onSend={vi.fn()} onPrepare={vi.fn()} />)
     for (const title of shownTitles()) expect(screen.getByRole('button', { name: title! })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Show different ideas' })).toBeEnabled()
   })
