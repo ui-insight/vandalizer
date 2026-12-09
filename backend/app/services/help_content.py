@@ -236,7 +236,7 @@ HELP_TOPICS: list[dict] = [
             "that tells Vandalizer what to pull from a document.\n\n"
             "**Two ways to create one:**\n"
             "- **Manually**: **Library** tab → **New** → **New Extraction** → add fields\n"
-            "- **Auto-generate**: in the extraction editor, choose **From Document** "
+            "- **Auto-generate**: select a document, then in the extraction editor choose **From Document** "
             "(in chat, ask *\"build a template from this\"*). The AI proposes "
             "the right fields based on what's in the document.\n\n"
             "**Run it**: ask the chat *\"extract X, Y, Z from this proposal\"* "
@@ -436,7 +436,7 @@ HELP_TOPICS: list[dict] = [
             "- **Owner** — full control, including deleting the team\n"
             "- **Admin** — manage members and team settings\n"
             "- **Member** — use shared spaces and resources\n\n"
-            "Switch the active team in the same top-right dropdown — the "
+            "Switch the active team in the same account menu — the "
             "interface re-scopes to that team's documents and workflows."
         ),
     },
