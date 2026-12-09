@@ -411,8 +411,16 @@ async def _open_invite(
     # Being named is one choice per person and item, so a second report on
     # the same item starts with the choice already made (or already removed).
     earlier = await CatalogEvaluation.find(await _same_person_and_item(invite, user.user_id)).sort("-updated_at").to_list()
+    reused: list[str] = []
     if abandoned is not None:
-        # Read above for its name choice; now it and its document copies go.
+        # Read above for its name choice; now its record goes. The copies it
+        # made are used again, so there is not a second set.
+        kept = await SmartDocument.find(
+            {"uuid": {"$in": list(abandoned.provided_document_uuids)}, "user_id": user.user_id}
+        ).to_list() if abandoned.provided_document_uuids else []
+        reused = [d.uuid for d in kept if not d.soft_deleted]
+        if reused:
+            sources = []
         await _discard_abandoned(abandoned, settings)
     evaluation = CatalogEvaluation(
         credit_opt_in=bool(earlier and earlier[0].credit_opt_in) and not any(e.credit_removed for e in earlier),
@@ -443,13 +451,15 @@ async def _open_invite(
             raise
         return await _resumed(existing, invite)
 
-    copies: list[str] = []
+    copies: list[str] = list(reused)
+    made: list[str] = []
     try:
         from app.services.file_service import copy_document_into
 
         for source in sources:
             copy = await copy_document_into(source, settings, user=user, team_id=None, folder="0", title=source.title)
             copies.append(copy["uuid"])
+            made.append(copy["uuid"])
 
         conversation = ChatConversation(
             uuid=evaluation.conversation_uuid,
@@ -483,8 +493,9 @@ async def _open_invite(
         if activity.id is not None:
             await activity_service.activity_finish(activity.id, status=ActivityStatus.COMPLETED)
     except Exception:
-        # Leave nothing half-made: the next click starts again cleanly.
-        await _undo_open(evaluation, copies, settings)
+        # Leave nothing half-made: the next click starts again cleanly. Only
+        # what this attempt copied; earlier copies are the person's files.
+        await _undo_open(evaluation, made, settings)
         raise
 
     evaluation.provided_document_uuids = copies
@@ -658,9 +669,10 @@ async def _item_version_now(invite: CatalogEvaluationInvite) -> Optional[str]:
 
 
 async def _discard_abandoned(evaluation: CatalogEvaluation, settings: Settings) -> None:
-    """Remove an abandoned evaluation and the document copies made for it,
-    so starting again does not leave a second set in the person's files."""
-    await _undo_open(evaluation, list(evaluation.provided_document_uuids), settings)
+    """Remove an abandoned evaluation's record. Its document copies stay:
+    they have been in the person's files since, and may be renamed, revised
+    or used elsewhere. Starting again uses them (see ``_open_invite``)."""
+    await _undo_open(evaluation, [], settings)
     # _undo_open logs and carries on; the record must be gone before another
     # is made for the same person and invite.
     leftover = await CatalogEvaluation.find_one({"uuid": evaluation.uuid})

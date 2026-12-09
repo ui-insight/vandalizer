@@ -46,7 +46,9 @@ async def content_version(kind: str, obj: Any) -> Optional[str]:
         if kind == "knowledge_base":
             from app.models.knowledge import KnowledgeBaseSource
 
-            sources = await KnowledgeBaseSource.find({"knowledge_base_uuid": obj.uuid}).to_list()
+            # Only sources that are in: one still being fetched, or a page
+            # the crawler will drop, is not yet part of what it answers from.
+            sources = await KnowledgeBaseSource.find({"knowledge_base_uuid": obj.uuid, "status": "ready"}).to_list()
             return _digest(sorted(str(s.document_uuid or s.url or s.uuid) for s in sources))
     except Exception:
         logger.warning("Could not read the content version of %s %s", kind, getattr(obj, "id", ""))

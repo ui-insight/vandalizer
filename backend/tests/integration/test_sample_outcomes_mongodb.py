@@ -335,3 +335,14 @@ async def test_a_copy_is_refused_when_its_capability_is_off(mongo_client):
     assert "turned off" in refused["error"]
     ctx.deps.capabilities_off = frozenset({"skills"})
     assert (await tools.save_copy_to_library(ctx, "workflow", str(sample.id))).get("needs_confirmation") is True
+
+
+async def test_a_mark_recorded_before_content_versions_is_not_read_as_changed(mongo_client):
+    from app.models.sample_outcome import SampleOutcome
+    from app.services.sample_outcome_service import _edited_since_marked
+
+    old = SampleOutcome(uuid="o", item_kind="skill", item_ref="x", item_name="x", user_id="u", works=True, marked_version="3fa9c0de")
+    assert _edited_since_marked(old, "h:3fa9c0de") is False
+    assert _edited_since_marked(old, None) is False
+    old.marked_version = "h:aaa"
+    assert _edited_since_marked(old, "h:bbb") is True and _edited_since_marked(old, "h:aaa") is False

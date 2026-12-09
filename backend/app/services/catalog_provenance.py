@@ -157,7 +157,7 @@ def describe(
     mark: Optional[dict[str, Any]] = None,
     kept_by: int = 0,
     marked_elsewhere: bool = False,
-    stale_result: bool = False,
+    stale_result: Optional[bool] = None,
     earlier_version: int = 0,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
@@ -169,7 +169,9 @@ def describe(
     regression = bool(meta and meta.regression_pending_review)
     # A score describes the version that was tested. A pinned baseline with
     # no score says what it is checked against, not how it did.
-    stale_result = stale_result or _edited_since_run(meta)
+    # Known from what the run recorded; otherwise from the edit that cleared
+    # its date (which a rename does too, so it is the fallback only).
+    stale_result = _edited_since_run(meta) if stale_result is None else stale_result
     formal = ("outdated" if stale_result else _result(meta)) if measured else ""
     result = _result(meta) if measured else ""
     poor = not kept_by and verdicts.get("not_useful", 0) > verdicts.get("useful", 0) + verdicts.get("needs_fixes", 0)
@@ -354,32 +356,65 @@ async def _current_version(kind: str, obj: Any, viewer: Any) -> Optional[str]:
     return await content_version(kind, obj)
 
 
-async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> bool:
-    """Whether the item changed after the run that scored it, by the checks
-    get_quality_info already reports. Unknown counts as not stale."""
-    try:
-        if kind == "search_set":
-            from app.services.chat_tools import _extraction_set_staleness
-            from app.services.quality_service import _get_latest_run
+async def _measuring_run(item_kind: str, item_id: str) -> Any:
+    """The newest run that measured the item. Applying an optimizer result
+    records a run too, but it tested nothing."""
+    from app.models.validation_run import SMOKE_TEST_SOURCE, ValidationRun
 
-            stale, _ = await _extraction_set_staleness(obj, await _get_latest_run("search_set", obj.uuid))
-            return bool(stale)
+    return await ValidationRun.find(
+        {"item_kind": item_kind, "item_id": item_id, "source": {"$nin": ["optimizer_apply", SMOKE_TEST_SOURCE]}},
+    ).sort("-created_at").first_or_none()
+
+
+async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
+    """Whether the item changed after the run that scored it: True or False
+    when the run recorded what it tested, None when that is not known.
+    Reads only: showing a card never writes to the item."""
+    try:
+        if isinstance(obj, SearchSet):
+            from app.services.chat_tools import _extraction_set_staleness
+
+            run = await _measuring_run("search_set", obj.uuid)
+            if run is None:
+                return None
+            stale, _ = await _extraction_set_staleness(obj, run)
+            return True if stale else (False if run.config_hash else None)
         if kind == "workflow":
             from app.services import workflow_service
-            from app.services.quality_service import _get_latest_run
 
-            run = await _get_latest_run("workflow", str(obj.id))
+            run = await _measuring_run("workflow", str(obj.id))
+            data = await workflow_service.get_workflow(str(obj.id))
             if run is not None and run.definition_hash:
                 # Against the definition the run scored.
-                current = workflow_service.compute_workflow_definition_hash(await workflow_service.get_workflow(str(obj.id)))
-                return current != run.definition_hash
+                return bool(workflow_service.compute_workflow_definition_hash(data) != run.definition_hash)
             # A run from before runs recorded their definition: the plan's
             # staleness is the nearest thing known.
-            if viewer is not None:
-                return bool((await workflow_service.get_validation_plan(str(obj.id), viewer)).get("plan_stale"))
+            stale, _, _ = workflow_service._plan_staleness(obj.validation_plan, obj.validation_plan_definition_hash, data)
+            return True if stale else None
+        if kind == "knowledge_base":
+            from app.services.item_versions import comparable, content_version
+
+            run = await _measuring_run("knowledge_base", obj.uuid)
+            current = await content_version("knowledge_base", obj)
+            if run is not None and comparable(run.definition_hash) and comparable(current):
+                return bool(current != run.definition_hash)
     except Exception:
         logger.warning("Could not check whether %s %s changed since it was tested", kind, getattr(obj, "id", ""))
-    return False
+    return None
+
+
+async def _open_to(kind: str, source: Any, viewer: Any) -> bool:
+    """Whether a sample is open to this viewer: one limited to certain
+    organizations is not a name to give to someone outside them."""
+    meta = await _metadata(kind, source)
+    limited = list((meta.organization_ids if meta else None) or [])
+    if not limited:
+        return True
+    if viewer is None:
+        return False
+    from app.services import access_control, organization_service
+
+    return bool(access_control._org_scope_allows(limited, await organization_service.get_user_org_ancestry(viewer)))
 
 
 async def _examiner_reviewed(kind: str, obj: Any) -> bool:
@@ -409,7 +444,10 @@ async def _based_on(kind: str, obj: Any, viewer: Any = None) -> Optional[dict[st
         name = getattr(source, "title", None)
     if source is None or not name:
         return None
-    if not getattr(source, "verified", False):
+    if getattr(source, "verified", False):
+        if not await _open_to(kind, source, viewer):
+            return {"name": "", "in_sample_library": False}
+    else:
         from app.services import access_control
 
         if viewer is None:
@@ -429,11 +467,16 @@ async def _visible_source(copies: dict[str, Any], viewer: Any) -> Optional[dict[
     """A chat-made copy's source, named only to someone who can open it (a
     sample is open to everyone). Otherwise it is a copy of an unnamed item."""
     based_on: Optional[dict[str, Any]] = copies.get("based_on")
-    if not based_on or based_on.get("in_sample_library") or not copies.get("source"):
+    if not based_on or not copies.get("source"):
         return based_on
     from app.services import sample_outcome_service
 
     source_kind, source_ref = copies["source"]
+    if based_on.get("in_sample_library"):
+        sample = await sample_outcome_service._by_ref(source_kind, source_ref)
+        if sample is None or await _open_to(source_kind, sample, viewer):
+            return based_on
+        return {"name": "", "in_sample_library": False}
     try:
         if viewer is not None:
             await sample_outcome_service.load(source_kind, source_ref, viewer)
@@ -474,7 +517,7 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
             kind=kind,
             in_library=bool(getattr(obj, "verified", False)),
             meta=meta,
-            stale_result=_measured(meta) and await _result_is_stale(kind, obj, viewer),
+            stale_result=await _result_is_stale(kind, obj, viewer) if _measured(meta) else False,
             earlier_version=earlier,
             verdicts=verdicts,
             changes_requested=changes,

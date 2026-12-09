@@ -2375,7 +2375,10 @@ async def run_kb_validation(
     from app.models.validation_run import SMOKE_TEST_SOURCE
     from app.services.quality_service import compute_quality_tier, persist_validation_run
 
+    from app.services.item_versions import content_version
+
     vr = await persist_validation_run(
+        definition_hash=await content_version("knowledge_base", kb),
         item_kind="knowledge_base",
         item_id=kb_uuid,
         item_name=kb.title,
