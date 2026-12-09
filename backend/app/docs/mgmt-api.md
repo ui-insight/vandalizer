@@ -50,12 +50,15 @@ A key authorizes only what its scopes list includes. The wildcard `*` grants eve
 | `users:read` | `GET /users`, `GET /users/{id}` |
 | `teams:read` | `GET /teams` |
 | `workflows:read` | `GET /workflows`, `GET /workflows/runs` |
+| `workflows:export` | `GET /workflows/{id}/export` (the whole definition, prompts included, with its fingerprint) |
 | `documents:read` | `GET /documents` (metadata only, no content) |
 | `activity:read` | `GET /activity` |
 | `audit:read` | `GET /audit` |
 | `config:read` | `GET /config` (secrets redacted) |
 | `validation:read` | `GET /validation/runs`, `/validation/test-cases`, `/validation/extractions/{ss}/plan`, `/validation/workflows/{wf}/plan` |
 | `validation:write` | `POST/PUT/DELETE` on test cases; `PUT` on cross-field rules and workflow validation plans |
+| `evaluations:read` | `GET /evaluations`, `POST /evaluations/fingerprint` |
+| `evaluations:write` | `POST /evaluations`, `DELETE /evaluations/{uuid}`: notes about evaluations made outside this install, shown on the workflow's provenance pill (never a score) |
 | `validation:run` | `POST /validation/run` (spends LLM tokens) |
 | `workflows:run` | `POST /workflows/{id}/run` (spends LLM tokens, kicks off Celery work) |
 | `extractions:run` | `POST /extractions/run` (spends LLM tokens) |
@@ -106,6 +109,34 @@ curl "$BASE/api/mgmt/v1/validation/extractions/$SS/plan" -H "X-API-Key: $K"
 
 # Workflow validation plan + inputs:
 curl "$BASE/api/mgmt/v1/validation/workflows/$WORKFLOW_ID/plan" -H "X-API-Key: $K"
+```
+
+### Evaluations made elsewhere
+
+An office can evaluate a workflow outside Vandalizer and attach a note saying so, with its cautions and links. The note is about the workflow's `fingerprint`, which is the same on every install that has the same workflow. Full guide: `docs/external-evaluations.md` in the repository.
+
+```bash
+# The whole workflow as an import file, with its fingerprint and this install's definition_hash:
+curl "$BASE/api/mgmt/v1/workflows/$WORKFLOW_ID/export" -H "X-API-Key: $K"
+
+# Each run reports the model that ran and the definition_hash it started from:
+curl "$BASE/api/mgmt/v1/workflows/runs?workflow_id=$WORKFLOW_ID" -H "X-API-Key: $K"
+
+# The fingerprint of an export file, without importing it:
+curl -X POST "$BASE/api/mgmt/v1/evaluations/fingerprint" -H "X-API-Key: $K" \
+  -H "Content-Type: application/json" --data @workflow.vandalizer.json
+
+# Attach an evaluation (409 fingerprint_mismatch if the workflow was edited since):
+curl -X POST "$BASE/api/mgmt/v1/evaluations" -H "X-API-Key: $K" -H "Content-Type: application/json" -d '{
+  "workflow_id": "'"$WORKFLOW_ID"'", "fingerprint": "'"$FINGERPRINT"'",
+  "issuer": "Sponsored Programs, Example University", "evaluated_on": "2026-12-04",
+  "model": "example-model", "sample": "20 documents × 5 runs",
+  "caveats": ["Answer keys have not been reviewed by an RA"],
+  "links": [{"label": "Results", "url": "https://evidence.example.edu/rfa"}]
+}'
+
+curl "$BASE/api/mgmt/v1/evaluations?fingerprint=$FINGERPRINT" -H "X-API-Key: $K"
+curl -X DELETE "$BASE/api/mgmt/v1/evaluations/$UUID"          -H "X-API-Key: $K"
 ```
 
 ### Validation — write

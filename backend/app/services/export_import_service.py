@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 import uuid as uuid_mod
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,8 @@ from app.models.library import LibraryItemKind
 from app.models.search_set import SearchSet, SearchSetItem
 from app.models.workflow import Workflow, WorkflowStep, WorkflowStepTask
 from app.services import name_conflicts, search_set_service, verification_service, workflow_service
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
 
@@ -361,7 +364,9 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     return data
 
 
-async def export_workflow(workflow_id: str, user_email: str, user: "User | None" = None) -> dict:
+async def export_workflow(
+    workflow_id: str, user_email: str, user: "User | None" = None, *, with_evaluations: bool = True,
+) -> dict:
     wf_data = await workflow_service.get_workflow(workflow_id)
     if not wf_data:
         raise ValueError("Workflow not found")
@@ -418,7 +423,38 @@ async def export_workflow(workflow_id: str, user_email: str, user: "User | None"
     }
     if portability_warnings:
         item["portability_warnings"] = portability_warnings
+    # The same value on every install with this exact workflow, so an
+    # evaluation made elsewhere can say which workflow it is about.
+    from app.services import workflow_fingerprint
+
+    item["fingerprint"] = workflow_fingerprint.fingerprint(item)
+    if with_evaluations:
+        try:
+            from app.services import external_evaluation_service
+
+            evaluations = await external_evaluation_service.to_export(workflow_id, item["fingerprint"])
+            if evaluations:
+                item["evaluations"] = evaluations
+        except Exception:
+            logger.warning("Could not read the evaluations to export with workflow %s", workflow_id, exc_info=True)
     return _envelope("workflow", user_email, [item])
+
+
+async def _keep_file_evaluations(item: dict, workflow_id: str, user_id: str) -> None:
+    """Keep the evaluations a workflow file carries, for the workflow it was
+    imported as. Never raises: they are notes about the workflow, and the
+    import has already succeeded."""
+    if not item.get("evaluations"):
+        return
+    try:
+        from app.services import external_evaluation_service, workflow_fingerprint
+
+        records = external_evaluation_service.parse_records(
+            item["evaluations"], fingerprint=workflow_fingerprint.fingerprint(item),
+        )
+        await external_evaluation_service.store_imported(records, workflow_id, user_id)
+    except Exception:
+        logger.warning("Could not keep the evaluations in the file imported as workflow %s", workflow_id, exc_info=True)
 
 
 _IMPORT_CLEARED_NOTE = (
@@ -798,6 +834,7 @@ async def import_workflow(
     )
     await new_wf.insert()
     await _bookmark(_persisted_id(new_wf), LibraryItemKind.WORKFLOW, user_id)
+    await _keep_file_evaluations(item, str(_persisted_id(new_wf)), user_id)
 
     imported = await workflow_service.get_workflow(str(_persisted_id(new_wf)))
     if imported is None:
@@ -873,6 +910,7 @@ async def import_into_workflow(
                 if task:
                     await task.delete()
             await step.delete()
+    await _keep_file_evaluations(item, str(_persisted_id(target)), user_id)
 
     imported = await workflow_service.get_workflow(str(_persisted_id(target)))
     if imported is None:

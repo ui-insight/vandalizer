@@ -1572,6 +1572,19 @@ async def get_quality_info(
             plan_info = await workflow_service.get_validation_plan(item_uuid, context.deps.user)
             plan_stale = plan_info.get("plan_stale", False)
             result["validation_plan_stale"] = plan_stale
+            # Evaluations made outside this site, for a workflow the person
+            # may open (the lookup above raised otherwise). Not in an
+            # evaluation chat, where the evaluator's own verdict comes first.
+            if not getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None):
+                from app.services import external_evaluation_service
+
+                outside = await external_evaluation_service.for_workflow(item_uuid)
+                if outside:
+                    result["evaluations_made_elsewhere"] = outside
+                    result["note_evaluations_made_elsewhere"] = (
+                        "These are other people's results on their own documents, not a test made here. "
+                        "Report them with every caution they list and their links; never as a score or as validation."
+                    )
             if plan_stale:
                 result["validation_plan_stale_reasons"] = plan_info.get("stale_reasons", [])
                 result["note_plan_stale"] = (

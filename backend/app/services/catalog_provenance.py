@@ -47,6 +47,7 @@ HEADLINES = {
     "weak": "Evaluated · low results",
     "outdated": "Changed since it was tested",
     "works": "Works for our office",
+    "evaluated_elsewhere": "Evaluated elsewhere",
     "tried": "Tried by others",
     "not_useful": "Tried · not found useful",
     "working_copy": "Working copy",
@@ -159,6 +160,7 @@ def describe(
     marked_elsewhere: bool = False,
     stale_result: Optional[bool] = None,
     earlier_version: int = 0,
+    external: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """The pill's content from the facts. Pure, so the wording is testable."""
     noun = _NOUN.get(kind, "item")
@@ -182,6 +184,13 @@ def describe(
         in_library=in_library, formal=formal, tried=tried or kept_by, regression=regression,
         works=bool(mark) and not stale_mark, copy=copy, poor=poor,
     )
+    # An evaluation made outside this site (``external_evaluation_service``),
+    # about this version and from a source the admins stand behind. It names
+    # an item nothing here has measured or tried; it never replaces what was.
+    external = list(external or [])
+    elsewhere = next((e for e in external if e.get("current") and e.get("confirmed")), None)
+    if elsewhere and status in ("sample", "unreviewed", "working_copy"):
+        status = "evaluated_elsewhere"
 
     lines: list[str] = []
     if regression:
@@ -275,6 +284,9 @@ def describe(
         "test_cases": meta.test_case_count if measured and meta is not None else None,
         "tried_by": tried,
         "kept_by": kept_by,
+        # Shown under the lines above, each with its own links.
+        "evaluations": external,
+        "evaluated_by": elsewhere["issuer"] if elsewhere else None,
     }
 
 
@@ -414,6 +426,19 @@ async def _result_is_stale(kind: str, obj: Any, viewer: Any) -> Optional[bool]:
     return None
 
 
+async def _external(kind: str, obj: Any) -> list[dict[str, Any]]:
+    """Evaluations made outside this site. Workflows only, so far."""
+    if kind != "workflow":
+        return []
+    try:
+        from app.services import external_evaluation_service
+
+        return await external_evaluation_service.for_workflow(str(obj.id))
+    except Exception:
+        logger.warning("Could not read outside evaluations of workflow %s", getattr(obj, "id", ""), exc_info=True)
+        return []
+
+
 async def _open_to(kind: str, source: Any, viewer: Any) -> bool:
     """Whether a sample is open to this viewer: one limited to certain
     organizations is not a name to give to someone outside them."""
@@ -538,6 +563,7 @@ async def provenance_for(kind: str, ref: str, viewer: Any = None) -> Optional[di
             kept_by=copies["kept_by"],
             marked_elsewhere=copies["marked_elsewhere"],
             examiner_reviewed=await _examiner_reviewed(kind, obj),
+            external=await _external(kind, obj),
         )
     except Exception:
         logger.exception("Could not read provenance for %s %s", kind, ref)

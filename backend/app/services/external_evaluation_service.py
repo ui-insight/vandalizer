@@ -1,0 +1,254 @@
+"""Evaluations made outside this install, and what the pill says about them.
+
+Two ways in, neither required:
+
+* **The management API** (``/api/mgmt/v1/evaluations``), with a key an admin
+  issued. Such a record applies to every workflow here with its fingerprint.
+* **A workflow file** that carries an ``evaluations`` list. Anyone can write
+  anything in a file, so such a record applies only to the workflow the file
+  was imported as, is worded as the file's claim, and shows its links only
+  when they point at a site the admins listed.
+
+Nothing here is a score. The provenance pill shows these beside what this
+install measured itself and never in place of it.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import logging
+from typing import Any, Optional
+from urllib.parse import urlsplit
+
+from pydantic import ValidationError
+from pymongo.errors import DuplicateKeyError
+
+from app.models.external_evaluation import EvaluationRecord, ExternalEvaluation
+from app.services import workflow_fingerprint
+
+logger = logging.getLogger(__name__)
+
+# A file with more than this many is not describing one workflow's evaluations.
+MAX_PER_FILE = 10
+# Shown on one pill. Newest first; the rest are a count.
+MAX_SHOWN = 3
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def identity(record: EvaluationRecord, *, exact: bool = False) -> str:
+    """What makes two posts the same evaluation: the workflow, who evaluated
+    it and where the results are. Posting it again with a corrected caveat
+    replaces the first. ``exact`` (records from files) is the whole content:
+    one person's file never rewrites what another person's file said."""
+    if exact:
+        key: Any = record.model_dump(mode="json")
+    else:
+        key = [record.fingerprint, record.issuer.casefold(), record.links[0].url if record.links else record.summary.casefold()]
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:40]
+
+
+def parse_records(raw: Any, *, fingerprint: Optional[str] = None) -> list[EvaluationRecord]:
+    """The valid records in a file's ``evaluations`` list. A malformed one is
+    skipped: a bad note about a workflow never stops the workflow importing.
+
+    ``fingerprint`` fills in a record that names none (a file's records are
+    about the file's own workflow)."""
+    if not isinstance(raw, list):
+        return []
+    records: list[EvaluationRecord] = []
+    for entry in raw[:MAX_PER_FILE]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            records.append(EvaluationRecord.model_validate({"fingerprint": fingerprint, **entry} if fingerprint else entry))
+        except ValidationError:
+            logger.info("Skipped an evaluation record that is not in the expected form")
+    return records
+
+
+async def workflow_fingerprint_of(workflow_id: str) -> Optional[str]:
+    """The fingerprint of a workflow here, from its export form."""
+    from app.services import export_import_service
+
+    try:
+        exported = await export_import_service.export_workflow(workflow_id, "", with_evaluations=False)
+    except ValueError:
+        return None
+    return workflow_fingerprint.fingerprint(exported["items"][0])
+
+
+async def store_imported(records: list[EvaluationRecord], workflow_id: str, user_id: str) -> int:
+    """Keep a file's records for the workflow it was imported as."""
+    kept = 0
+    for record in records:
+        key = identity(record, exact=True)
+        existing = await ExternalEvaluation.find_one({"identity": key, "source": "import"})
+        if existing is not None:
+            await existing.update({"$addToSet": {"item_ids": workflow_id}})
+        else:
+            try:
+                await ExternalEvaluation(
+                    record=record, fingerprint=record.fingerprint, identity=key, item_ids=[workflow_id],
+                    source="import", added_by_user_id=user_id,
+                ).insert()
+            except DuplicateKeyError:
+                # The same file imported twice at once: one record, both workflows.
+                await ExternalEvaluation.find_one({"identity": key, "source": "import"}).update(
+                    {"$addToSet": {"item_ids": workflow_id}},
+                )
+        kept += 1
+    return kept
+
+
+async def post(
+    record: EvaluationRecord, *, workflow_id: Optional[str] = None, user_id: str = "", key_name: str = "",
+) -> tuple[ExternalEvaluation, bool]:
+    """Save a record posted through the management API. Returns it and
+    whether it is new (False: it replaced the same evaluation posted before)."""
+    key = identity(record)
+    existing = await ExternalEvaluation.find_one({"identity": key, "source": "api"})
+    if existing is not None:
+        existing.record = record
+        existing.updated_at = _now()
+        existing.added_by_user_id = user_id
+        existing.added_by_key = key_name
+        if workflow_id and workflow_id not in existing.item_ids:
+            existing.item_ids.append(workflow_id)
+        await existing.save()
+        return existing, False
+    created = ExternalEvaluation(
+        record=record, fingerprint=record.fingerprint, identity=key, item_ids=[workflow_id] if workflow_id else [],
+        source="api", added_by_user_id=user_id, added_by_key=key_name,
+    )
+    try:
+        await created.insert()
+    except DuplicateKeyError:
+        # Posted twice at once: the other call saved it first, so this one replaces it.
+        return await post(record, workflow_id=workflow_id, user_id=user_id, key_name=key_name)
+    return created, True
+
+
+async def _settings() -> tuple[bool, tuple[str, ...]]:
+    """(switched off, the sites whose links a file's record may show)."""
+    from app.models.system_config import SystemConfig
+
+    config = await SystemConfig.get_config()
+    return (
+        bool(getattr(config, "external_evaluations_off", False)),
+        tuple(getattr(config, "evaluation_link_hosts", None) or ()),
+    )
+
+
+def _listed(url: str, hosts: tuple[str, ...]) -> bool:
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return bool(host) and any(host == entry or host.endswith("." + entry) for entry in hosts)
+
+
+def _date(value: Optional[datetime.date]) -> str:
+    return f"{value.strftime('%b')} {value.day}, {value.year}" if value else ""
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def view(row: ExternalEvaluation, *, current_fingerprint: Optional[str], hosts: tuple[str, ...] = ()) -> dict[str, Any]:
+    """One evaluation as the pill shows it. Pure: the wording is built here,
+    once, so the card, chat and the tests agree."""
+    record = row.record
+    current = bool(current_fingerprint) and record.fingerprint == current_fingerprint
+    # A file's record is its author's claim until its links are somewhere the
+    # admins recognise. One posted with an admin's key is the admins' own.
+    confirmed = row.source == "api" or (bool(record.links) and all(_listed(link.url, hosts) for link in record.links))
+
+    what = f"version {record.version} " if record.version else ""
+    when = f" on {_date(record.evaluated_on)}" if record.evaluated_on else ""
+    detail = ", ".join(part for part in (record.sample, f"with {record.model}" if record.model else "") if part)
+    lead = (
+        f"{record.issuer} evaluated {what}outside this site{when}" if confirmed
+        else f"Its file says {record.issuer} evaluated {what.strip() or 'it'}{when}"
+    )
+    lines = [_sentence(f"{lead}: {detail}" if detail else lead)]
+    if record.method:
+        lines.append(_sentence(f"How it was scored: {record.method}"))
+    if record.summary:
+        lines.append(_sentence(f"What they report: {record.summary}"))
+    for caveat in record.caveats:
+        lines.append(_sentence(f"They caution: {caveat}"))
+    for requirement in record.requirements:
+        lines.append(_sentence(f"To run as evaluated: {requirement}"))
+    if not current:
+        lines.append("This workflow has been changed since, so that evaluation is about an earlier version.")
+    if confirmed:
+        lines.append("That is their result on their own documents. It was not measured here.")
+    else:
+        lines.append(
+            "Nobody here has confirmed that, and its links are not shown because they are not on a site your administrators listed."
+            if record.links else "Nobody here has confirmed that."
+        )
+    return {
+        "uuid": row.uuid,
+        "issuer": record.issuer,
+        "lines": lines,
+        "links": [{"label": link.label, "url": link.url} for link in record.links] if confirmed else [],
+        "current": current,
+        "confirmed": confirmed,
+    }
+
+
+async def for_workflow(workflow_id: str) -> list[dict[str, Any]]:
+    """The evaluations to show for a workflow here, newest first. Costs one
+    small query for a workflow nobody has attached anything to on an install
+    with no posted records."""
+    off, hosts = await _settings()
+    if off:
+        return []
+    if await ExternalEvaluation.find_one({"$or": [{"source": "api"}, {"item_ids": workflow_id}]}) is None:
+        return []
+    current = await workflow_fingerprint_of(workflow_id)
+    rows = await ExternalEvaluation.find({"$or": [
+        {"source": "api", "fingerprint": current},
+        {"item_ids": workflow_id},
+    ]}).sort("-updated_at").to_list()
+    views = [view(row, current_fingerprint=current, hosts=hosts) for row in rows]
+    # About this version first, the admins' own before a file's claim.
+    views.sort(key=lambda v: (not v["current"], not v["confirmed"]))
+    return views[:MAX_SHOWN]
+
+
+def for_export(rows: list[ExternalEvaluation]) -> list[dict[str, Any]]:
+    """Records as an export file carries them."""
+    return [row.record.model_dump(mode="json", exclude_defaults=True) | {"fingerprint": row.fingerprint} for row in rows]
+
+
+async def to_export(workflow_id: str, fingerprint: str) -> list[dict[str, Any]]:
+    """The records that travel with a workflow's export: those about exactly
+    this version. One about an earlier version stays behind."""
+    rows = await ExternalEvaluation.find({"fingerprint": fingerprint, "$or": [
+        {"source": "api"}, {"item_ids": workflow_id},
+    ]}).sort("-updated_at").limit(MAX_PER_FILE).to_list()
+    return for_export(rows)
+
+
+def published_schema() -> dict[str, Any]:
+    """The record's JSON Schema as docs/schemas/external-evaluation.schema.json
+    publishes it, for people writing records outside this codebase."""
+    schema = EvaluationRecord.model_json_schema()
+    schema["properties"]["fingerprint"]["pattern"] = "^vf1:[0-9a-f]{64}$"
+    schema["$defs"]["EvaluationLink"]["properties"]["url"]["pattern"] = "^https://"
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/ui-insight/vandalizer/blob/main/docs/schemas/external-evaluation.schema.json",
+        "title": "Vandalizer external evaluation record",
+        "description": (
+            "A note that a workflow was evaluated outside a Vandalizer install. See docs/external-evaluations.md. "
+            "Generated from EvaluationRecord in backend/app/models/external_evaluation.py; "
+            "backend/tests/test_external_evaluations.py fails when the two differ."
+        ),
+        **{key: value for key, value in schema.items() if key not in ("title", "description")},
+    }

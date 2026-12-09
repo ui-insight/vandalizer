@@ -1,0 +1,151 @@
+# Evaluations made outside Vandalizer
+
+Vandalizer measures its own workflows: validation runs, test cases, the reports people file after trying a sample. An office can also evaluate a workflow somewhere else, with its own documents, its own answer keys and its own scoring, usually driven by a coding agent through the [Management API](mgmt-api.md). This page is how that work shows up for the people using the workflow, without Vandalizer needing to understand or agree with how it was scored.
+
+Nothing here is required. A site that never posts an evaluation sees no change.
+
+## What people see
+
+The card that asks to run a workflow in chat carries a provenance pill. When an outside evaluation is on record, opening the pill shows a separate block under what this site knows itself:
+
+> **Evaluated elsewhere**
+> AI4RA evaluated version v3.1.0 outside this site on Dec 4, 2026: 20 RFAs × 5 runs, with Qwen3.8-27B.
+> How it was scored: CLEF judge against RA-checked answers.
+> They caution: The judge has not been checked against human ratings.
+> That is their result on their own documents. It was not measured here.
+> [Results ↗] [Analysis ↗]
+
+- It is the evaluator's own words and their own links. There is no score field, so there is nothing to compare across evaluators who measure differently.
+- Cautions are shown with the same weight as everything else.
+- It never changes a quality score, tier, alert or gate. A workflow this site measured and found weak still says so; the outside evaluation is listed beneath.
+- The pill's headline reads **Evaluated elsewhere** only when nothing at all is known here (a sample nobody has reported on, or an untested copy).
+- Chat mentions it when asked how a workflow was evaluated or whether to trust it, and gives the cautions and links. It does not bring it up otherwise.
+
+## Which workflow an evaluation is about: the fingerprint
+
+An evaluation is about one exact workflow. Workflow ids differ on every install, so each export file carries a `fingerprint`:
+
+```json
+{ "vandalizer_export": true, "export_type": "workflow",
+  "items": [{ "name": "…", "steps": [ … ], "fingerprint": "vf1:913dd48f…" }] }
+```
+
+The fingerprint is the same for the file that was evaluated, the copy imported at another university, and a copy of that copy. It changes when a step is edited.
+
+| Covered | Not covered |
+|---|---|
+| Each step's name and whether it is an output | The workflow's name and description |
+| Each task's settings: prompts, format templates | Which knowledge bases and documents a step reads (different objects on every install) |
+| An extraction's fields, their descriptions and options, and its settings | The model (chosen at run time; say it in the record) |
+| | Where results are delivered |
+
+So an evaluation shows on every copy of the workflow it was made on, and stops applying when someone edits a copy. On the workflow it was posted for, an edit turns it into "changed since, so that evaluation is about an earlier version".
+
+To get a fingerprint:
+
+```bash
+# Of a workflow on a Vandalizer site
+curl -s "$BASE/api/mgmt/v1/workflows/$WF/export" -H "X-API-Key: $K" | jq -r '.items[0].fingerprint'
+
+# Of an export file, without importing it
+curl -s -X POST "$BASE/api/mgmt/v1/evaluations/fingerprint" -H "X-API-Key: $K" \
+  -H "Content-Type: application/json" --data @workflow.vandalizer.json
+
+# Offline, from a checkout of this repository
+cd backend && uv run python -m app.services.workflow_fingerprint ../workflow.vandalizer.json
+```
+
+## The record
+
+Schema: [`schemas/external-evaluation.schema.json`](schemas/external-evaluation.schema.json). Only `issuer` and the fingerprint are required.
+
+| Field | Meaning |
+|---|---|
+| `fingerprint` | The workflow that was evaluated. |
+| `issuer` | Who evaluated it: "AI4RA, University of Idaho". |
+| `summary` | Their conclusion in their own words, at most 400 characters. |
+| `evaluated_on` | Date, `YYYY-MM-DD`. |
+| `model` | The model the workflow ran with. |
+| `sample` | How much it was run on, as they describe it: "20 RFAs × 5 runs". |
+| `method` | How it was scored: "CLEF judge against RA-checked answers". |
+| `version` | Their own label for what they tested: "v3.1.0". |
+| `caveats` | Up to 6 short cautions. Say what has not been checked. |
+| `requirements` | Up to 6 things it needs to run as evaluated: "A model with more than 8,192 tokens of context". |
+| `links` | Up to 5 `{label, url}` pairs. `https` only. |
+
+All text is shown as plain text on one line. There is deliberately no numeric score.
+
+## Two ways to attach one
+
+### 1. Post it with a Management API key
+
+Needs the `evaluations:write` scope. Keys are issued by admins, so a posted record is treated as the site's own: it applies to every workflow on the site with that fingerprint, and its links are shown.
+
+```bash
+curl -s -X POST "$BASE/api/mgmt/v1/evaluations" -H "X-API-Key: $K" -H "Content-Type: application/json" -d '{
+  "workflow_id": "'"$WF"'",
+  "fingerprint": "vf1:913dd48f…",
+  "issuer": "AI4RA, University of Idaho",
+  "version": "v3.1.0",
+  "evaluated_on": "2026-12-04",
+  "model": "Qwen3.8-27B",
+  "sample": "20 RFAs × 5 runs",
+  "method": "CLEF judge against RA-checked answers",
+  "caveats": ["The judge has not been checked against human ratings"],
+  "requirements": ["A model with more than 8,192 tokens of context"],
+  "links": [{"label": "Results", "url": "https://evidence.example.edu/rfa/clef-summary"}]
+}'
+```
+
+- Give `fingerprint`, `workflow_id`, or both. With both, the site checks that the workflow still has that fingerprint and answers `409 fingerprint_mismatch` if it was edited after the evaluation. Send both whenever the evaluation was made from an export: it is the check that stops a result being attached to different text.
+- Posting the same evaluation again (same fingerprint, issuer and first link) replaces it, so a corrected caveat is one more call.
+- `GET /evaluations?fingerprint=…` lists them; `DELETE /evaluations/{uuid}` removes one.
+
+### 2. Carry it in the workflow file
+
+Add an `evaluations` list to the item in the export file. Each entry is a record; `fingerprint` may be left out and is taken from the file's own workflow.
+
+```json
+{ "items": [{ "name": "…", "steps": [ … ],
+  "evaluations": [{ "issuer": "AI4RA", "evaluated_on": "2026-12-04", "sample": "15 documents × 5 runs",
+                    "links": [{"label": "Results", "url": "https://evidence.example.edu/prior-approval"}] }] }] }
+```
+
+Anyone can write anything in a file, so a file's record is treated as a claim:
+
+- It applies only to the workflow the file was imported as, not to other workflows with the same fingerprint.
+- It is worded "Its file says …" and never changes the pill's headline.
+- Its links are shown only when every one of them points at a site listed in the admin setting `evaluation_link_hosts` (subdomains included). Once they are, it reads as a confirmed evaluation.
+
+An exported workflow carries the records about exactly its current version, so a file passed between universities keeps its evaluations.
+
+A malformed record is skipped. It never stops a workflow importing.
+
+## Admin settings
+
+Both are on the system configuration (`PUT /api/admin/config`):
+
+| Setting | Default | Effect |
+|---|---|---|
+| `evaluation_link_hosts` | `[]` | Domains whose links a workflow file's records may show. |
+| `external_evaluations_off` | `false` | `true` hides every outside evaluation everywhere. |
+
+There is no form for these in the admin pages yet.
+
+## Evaluating a workflow from a coding agent
+
+The loop, each step one Management API call (scopes in brackets):
+
+1. **Export** the workflow and note its `fingerprint` and `definition_hash` [`workflows:export`].
+2. **Run** it on each document, as many times as the design needs [`workflows:run`]. Each run in `GET /workflows/runs?workflow_id=…` reports the `model` that ran and the `definition_hash` it started from: check both against step 1 so every scored run used the definition you exported and the model you intended.
+3. **Score** the outputs however the office chooses. Vandalizer takes no part in this.
+4. **Publish** the results wherever the office publishes: a static site, a repository, a shared drive with an https link.
+5. **Post** the record with the fingerprint from step 1 and the `workflow_id` [`evaluations:write`].
+
+The downloadable Claude Code skill (Admin → API keys) includes this loop.
+
+## What this does not do
+
+- It does not verify the evaluation. A posted record is as trustworthy as the admin who issued the key and the evaluator they name.
+- It does not compare the evaluation's model with the model a person is about to run. The record states the model so they can.
+- It covers workflows only. Extractions, Skills and knowledge bases have no fingerprint yet.

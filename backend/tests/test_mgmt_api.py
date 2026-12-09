@@ -341,6 +341,9 @@ class TestMgmtScopeSet:
             "validation:run",
             "workflows:run",
             "extractions:run",
+            "workflows:export",
+            "evaluations:read",
+            "evaluations:write",
         ):
             assert scope in MGMT_SCOPES
 
