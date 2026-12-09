@@ -356,7 +356,7 @@ HELP_TOPICS: list[dict] = [
             "**To upload:**\n"
             "1. Click **Files** in the left sidebar\n"
             "2. Click **Upload** (or drag-and-drop onto the file list)\n"
-            "3. Supported: **PDF, DOCX, XLSX, HTML, images** — auto-OCR'd, "
+            "3. Supported: **PDF, Word, Excel, CSV, text and Markdown** — auto-OCR'd, "
             "text-extracted, and vector-indexed in seconds\n\n"
             "**Folders:**\n"
             "- **Personal folder** — only you see it\n"
