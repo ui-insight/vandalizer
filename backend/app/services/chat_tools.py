@@ -138,44 +138,62 @@ def _unscored_quality() -> dict:
     }
 
 
-# How many of a person's templates or workflows a listing ranks by quality
-# before it keeps the top MAX_RESULTS: enough that scored items are not lost
-# behind newer untested ones, bounded so a listing stays one cheap query.
+# How many of a person's templates or workflows a quality-filtered listing
+# reads before keeping MAX_RESULTS: enough that a scored item is not lost
+# behind newer untested ones, bounded so the listing stays a cheap query.
 _QUALITY_SCAN_LIMIT = 500
+_QUALITY_FILTERS = ("scored", "untested")
 
 
-async def _accessible_ids(collection: Any, filters: dict, id_field: str, sort_field: str) -> list[str]:
-    """IDs of the items ``filters`` matches, newest first, without loading them."""
-    cursor = collection.find(filters, {id_field: 1}).sort(sort_field, -1).limit(_QUALITY_SCAN_LIMIT)
-    return [str(doc[id_field]) for doc in await cursor.to_list(length=None) if doc.get(id_field)]
+async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fields: list[str], limit: int) -> list[dict]:
+    """The ``fields`` of the items ``filters`` matches, newest first, without loading them."""
+    cursor = collection.find(filters, {f: 1 for f in fields}).sort(sort_field, -1).limit(limit)
+    return list(await cursor.to_list(length=None))
 
 
-async def _listing_qualities(item_kind: str, item_ids: list[str]) -> dict[str, dict]:
+async def _listing_qualities(
+    item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
+) -> dict[str, dict]:
     """Quality fields for rows of list_extraction_sets / list_workflows.
 
     The same answer the item's quality card gives: a measured catalog score
-    first, then the newest validation run (smoke tests skipped), with the
-    configured tier cut-offs. An untested item says so: a row that only
-    omitted the score left the model unable to tell "never validated" from
-    "not reported", so asked which templates and workflows had scores, it
-    called get_quality_info once per item and ran out of tool calls.
+    first, then the newest scored validation run (smoke tests skipped), with
+    the configured tier cut-offs. ``catalog_ids`` maps a search set's uuid to
+    its ObjectId, which keys its catalog row while its runs land on a
+    uuid-keyed one; the two are merged as Explore merges them.
+
+    An untested item says so: a row that only omitted the score left the
+    model unable to tell "never validated" from "not reported", so asked which
+    templates and workflows had scores, it called get_quality_info once per
+    item and ran out of tool calls.
     """
     from app.models.system_config import SystemConfig
     from app.models.verification import VerifiedItemMetadata
     from app.services.quality_service import NOT_SMOKE_TEST, compute_quality_tier
+    from app.services.verification_service import with_measured_quality
 
     if not item_ids:
         return {}
+    catalog_ids = catalog_ids or {}
+    lookup = list(dict.fromkeys([*item_ids, *(catalog_ids.get(i) for i in item_ids if catalog_ids.get(i))]))
+    rows: dict[str, VerifiedItemMetadata] = {}
+    for m in await VerifiedItemMetadata.find({"item_kind": item_kind, "item_id": {"$in": lookup}}).to_list():
+        rows.setdefault(m.item_id, m)
     metas: dict[str, VerifiedItemMetadata] = {}
-    for m in await VerifiedItemMetadata.find(
-        {"item_kind": item_kind, "item_id": {"$in": item_ids}},
-    ).to_list():
-        metas.setdefault(m.item_id, m)
+    for item_id in item_ids:
+        catalog_row = rows.get(catalog_ids[item_id]) if item_id in catalog_ids else None
+        meta = with_measured_quality(catalog_row, rows.get(item_id)) if catalog_row else rows.get(item_id)
+        if meta is not None:
+            metas[item_id] = meta
     unmeasured = [i for i in item_ids if not (i in metas and metas[i].quality_score is not None)]
     runs: dict[str, dict] = {}
     if unmeasured:
         pipeline: list[dict] = [
-            {"$match": {"$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": {"$in": unmeasured}}]}},
+            {"$match": {"$and": [
+                NOT_SMOKE_TEST,
+                # A run that recorded no score does not undo an earlier one.
+                {"item_kind": item_kind, "item_id": {"$in": unmeasured}, "score": {"$ne": None}},
+            ]}},
             # The (item_kind, item_id, created_at desc) index serves this sort.
             {"$sort": {"item_kind": 1, "item_id": 1, "created_at": -1}},
             {"$group": {"_id": "$item_id", "score": {"$first": "$score"}, "created_at": {"$first": "$created_at"}}},
@@ -195,7 +213,7 @@ async def _listing_qualities(item_kind: str, item_ids: list[str]) -> dict[str, d
             # A measured score below the fair cut-off has no tier name.
             row = {"quality_score": meta.quality_score, "quality_tier": meta.quality_tier or "poor",
                    "last_validated": _day(meta.last_validated_at)}
-        elif run is not None and run.get("score") is not None:
+        elif run is not None:
             row = {"quality_score": run["score"],
                    "quality_tier": compute_quality_tier(run["score"], quality_config) or "poor",
                    "last_validated": _day(run.get("created_at"))}
@@ -208,15 +226,24 @@ async def _listing_qualities(item_kind: str, item_ids: list[str]) -> dict[str, d
     return out
 
 
-def _quality_first(item_ids: list[str], qualities: dict[str, dict]) -> list[str]:
-    """The MAX_RESULTS items a listing shows: scored ones first, best score
-    leading, then the newest untested. Newest-first alone hid every scored
-    template behind twenty newer untested ones."""
-    scored = sorted(
-        (i for i in item_ids if qualities.get(i, {}).get("quality_score") is not None),
-        key=lambda i: -qualities[i]["quality_score"],
-    )
-    untested = [i for i in item_ids if qualities.get(i, {}).get("quality_score") is None]
+def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str | None) -> list[str]:
+    """Which items a listing shows, in order.
+
+    By default the newest MAX_RESULTS (``item_ids`` holds only those), scored
+    ones first: ranking every accessible item by score instead let scored
+    catalog templates crowd a person's own new one out of the list. With a
+    quality filter, only scored items (best first) or only untested ones
+    (newest first), read from the wider scan.
+    """
+    def score(i: str) -> float | None:
+        return qualities.get(i, {}).get("quality_score")
+
+    scored = sorted((i for i in item_ids if score(i) is not None), key=lambda i: -(score(i) or 0.0))
+    untested = [i for i in item_ids if score(i) is None]
+    if quality == "scored":
+        return scored[:MAX_RESULTS]
+    if quality == "untested":
+        return untested[:MAX_RESULTS]
     return (scored + untested)[:MAX_RESULTS]
 
 
@@ -1426,24 +1453,28 @@ async def list_knowledge_bases(
 async def list_extraction_sets(
     context: RunContext[AgenticChatDeps],
     search: Optional[str] = None,
+    quality: Optional[str] = None,
 ) -> list[ExtractionSetListing]:
     """List extraction templates available to the user, with each one's quality.
 
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). To say which templates are scored and which are untested, answer
-    from this list: do not call get_quality_info for each one. At most 20 are
-    listed: every scored template first (best score leading), then the newest
-    untested ones. With 20 listed there may be more untested templates; say
-    the answer covers the 20 listed.
+    a test). By default the 20 newest are listed, scored ones first.
+
+    To say which templates are scored and which are untested, call this with
+    quality="scored" and with quality="untested": do not call get_quality_info
+    for each one. A list of 20 may not be all of them; say so.
 
     Args:
         context: The call context.
         search: Optional text to filter extraction templates by title.
+        quality: Optional: "scored" for validated templates only (best score
+            first), "untested" for never-validated ones only (newest first).
     """
     team_id = context.deps.team_id
     user_id = context.deps.user_id
+    quality = quality if quality in _QUALITY_FILTERS else None
 
     filters: dict = {
         "set_type": {"$in": ["extraction", None]},
@@ -1457,34 +1488,39 @@ async def list_extraction_sets(
     if search:
         filters["title"] = {"$regex": re.escape(search), "$options": "i"}
 
-    # Quality decides which templates are shown and in what order, so the
-    # most trusted surface first (QUALITY_SIGNALS_EXPLAINED.md). Tier/score in
-    # a listing is deliberately model-visible — like get_quality_info, it
-    # helps the agent recommend trusted templates; the anti-inflation strip
-    # only applies to per-result badges.
-    ids = await _accessible_ids(SearchSet.get_motor_collection(), filters, "uuid", "created_at")
-    qualities = await _listing_qualities("search_set", ids)
-    chosen = _quality_first(ids, qualities)
-    by_uuid = {ss.uuid: ss for ss in await SearchSet.find({"uuid": {"$in": chosen}}).to_list()} if chosen else {}
+    # Tier/score in a listing is deliberately model-visible — like
+    # get_quality_info, it helps the agent recommend trusted templates; the
+    # anti-inflation strip only applies to per-result badges.
+    docs = await _scan_accessible(
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", "_id"],
+        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+    )
+    ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
+    qualities = await _listing_qualities(
+        "search_set", ids, {str(d["uuid"]): str(d["_id"]) for d in docs if d.get("uuid")},
+    )
+    chosen = _select_listed(ids, qualities, quality)
+    found = await SearchSet.find({**filters, "uuid": {"$in": chosen}}).to_list() if chosen else []
+    by_uuid = {ss.uuid: ss for ss in found}
 
     results: list[ExtractionSetListing] = []
     for uuid in chosen:
         ss = by_uuid.get(uuid)
         if ss is None:
             continue
-        quality = qualities[uuid]
+        row = qualities[uuid]
         entry: ExtractionSetListing = {
             "uuid": ss.uuid,
             "title": ss.title,
             "verified": ss.verified or False,
             "field_count": len(ss.item_order) if ss.item_order else 0,
             "domain": ss.domain,
-            "quality_score": quality["quality_score"],
-            "quality_tier": quality["quality_tier"],
-            "last_validated": quality["last_validated"],
+            "quality_score": row["quality_score"],
+            "quality_tier": row["quality_tier"],
+            "last_validated": row["last_validated"],
         }
-        if "author_rating" in quality:
-            entry["author_rating"] = quality["author_rating"]
+        if "author_rating" in row:
+            entry["author_rating"] = row["author_rating"]
         results.append(entry)
     return results
 
@@ -1492,24 +1528,30 @@ async def list_extraction_sets(
 async def list_workflows(
     context: RunContext[AgenticChatDeps],
     search: Optional[str] = None,
+    quality: Optional[str] = None,
 ) -> list[dict]:
     """List workflows available to the user, with each one's quality.
 
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). To say which workflows are scored and which are untested, answer
-    from this list: do not call get_quality_info for each one. At most 20 are
-    listed: every scored workflow first (best score leading), then the most
-    recently updated untested ones. With 20 listed there may be more untested
-    workflows; say the answer covers the 20 listed.
+    a test). By default the 20 most recently updated are listed, scored ones
+    first.
+
+    To say which workflows are scored and which are untested, call this with
+    quality="scored" and with quality="untested": do not call get_quality_info
+    for each one. A list of 20 may not be all of them; say so.
 
     Args:
         context: The call context.
         search: Optional text to filter workflows by name.
+        quality: Optional: "scored" for validated workflows only (best score
+            first), "untested" for never-validated ones only (most recently
+            updated first).
     """
     team_id = context.deps.team_id
     user_id = context.deps.user_id
+    quality = quality if quality in _QUALITY_FILTERS else None
 
     filters: dict = {
         "$or": [
@@ -1522,10 +1564,17 @@ async def list_workflows(
     if search:
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
-    ids = await _accessible_ids(Workflow.get_motor_collection(), filters, "_id", "updated_at")
+    docs = await _scan_accessible(
+        Workflow.get_motor_collection(), filters, "updated_at", ["_id"],
+        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+    )
+    ids = [str(d["_id"]) for d in docs]
     qualities = await _listing_qualities("workflow", ids)
-    chosen = _quality_first(ids, qualities)
-    found = await Workflow.find({"_id": {"$in": [PydanticObjectId(i) for i in chosen]}}).to_list() if chosen else []
+    chosen = _select_listed(ids, qualities, quality)
+    found = (
+        await Workflow.find({**filters, "_id": {"$in": [PydanticObjectId(i) for i in chosen]}}).to_list()
+        if chosen else []
+    )
     by_id = {str(w.id): w for w in found}
     return [
         {
@@ -1541,27 +1590,28 @@ async def list_workflows(
     ]
 
 
-async def _quality_item_title(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> str | None:
+async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> tuple[str | None, str | None]:
     """The name of the template, workflow or KB get_quality_info was asked
-    about, only if the person may open it: an ID from another team must not
-    reveal its name. A failed lookup leaves the quality answer unnamed rather
-    than failing it."""
+    about, and a search set's ObjectId (which keys its catalog row), only if
+    the person may open it: an ID from another team must not reveal its
+    name. A failed lookup leaves the quality answer unnamed rather than
+    failing it."""
     from app.services import access_control
 
     user = context.deps.user
     try:
         if item_kind == "search_set":
             ss = await access_control.get_authorized_search_set(item_uuid, user)
-            return ss.title if ss else None
+            return (ss.title, str(ss.id)) if ss else (None, None)
         if item_kind == "workflow":
             wf = await access_control.get_authorized_workflow(item_uuid, user)
-            return wf.name if wf else None
+            return (wf.name, None) if wf else (None, None)
         if item_kind == "knowledge_base":
             kb = await access_control.get_authorized_knowledge_base(item_uuid, user)
-            return kb.title if kb else None
+            return (kb.title, None) if kb else (None, None)
     except Exception as e:  # noqa: BLE001
-        logger.warning("Quality item title lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-    return None
+        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+    return None, None
 
 
 async def get_quality_info(
@@ -1576,11 +1626,13 @@ async def get_quality_info(
         item_kind: The type of item — one of 'search_set', 'workflow', or 'knowledge_base'.
         item_uuid: The UUID or ID of the item.
     """
-    # Latest validation run
-    latest_run = await ValidationRun.find(
-        ValidationRun.item_kind == item_kind,
-        ValidationRun.item_id == item_uuid,
-    ).sort("-created_at").first_or_none()
+    from app.services.quality_service import NOT_SMOKE_TEST
+
+    # Latest validation run with a score, smoke tests skipped: the run the
+    # listings and the quality card report.
+    latest_run = await ValidationRun.find({
+        "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+    }).sort("-created_at").first_or_none()
 
     # Active (unacknowledged) quality alerts
     alerts = await QualityAlert.find(
@@ -1595,7 +1647,7 @@ async def get_quality_info(
     }
     # The card and the copied conversation name the item: nineteen identical
     # "No validation runs found for this item." cards could not be told apart.
-    title = await _quality_item_title(context, item_kind, item_uuid)
+    title, catalog_id = await _quality_item(context, item_kind, item_uuid)
     if title:
         result["item_title"] = title
 
@@ -1650,6 +1702,26 @@ async def get_quality_info(
         result["score"] = None
         result["last_validated_at"] = None
         result["note"] = "No validation runs found for this item."
+
+    # The score the listings gave for this item: a measured catalog score
+    # outranks the latest run, as on the quality card, so one conversation
+    # never reports two scores for the same template.
+    if item_kind in ("search_set", "workflow"):
+        try:
+            listed = (await _listing_qualities(
+                item_kind, [item_uuid], {item_uuid: catalog_id} if catalog_id else None,
+            ))[item_uuid]
+            if listed["quality_score"] is not None:
+                if listed["quality_score"] != result.get("score"):
+                    result["score_source"] = "catalog measurement"
+                result["score"] = listed["quality_score"]
+                result["quality_tier"] = listed["quality_tier"]
+                result["last_validated_at"] = result.get("last_validated_at") or listed["last_validated"]
+                result.pop("note", None)
+            elif listed.get("author_rating"):
+                result["author_rating"] = listed["author_rating"]
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Catalog quality lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
     alert_list = [
         {
@@ -1755,8 +1827,8 @@ async def get_quality_info(
     # Emit quality sidecar — streaming layer strips this and sends to frontend
     if latest_run and latest_run.score is not None:
         result["quality"] = {
-            "score": latest_run.score,
-            "tier": _score_to_tier(latest_run.score),
+            "score": result["score"],
+            "tier": result.get("quality_tier") or _score_to_tier(result["score"]),
             "grade": latest_run.grade,
             "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
             "num_test_cases": latest_run.num_test_cases,

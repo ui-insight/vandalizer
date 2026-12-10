@@ -17,7 +17,7 @@ from app.models.search_set import SearchSet
 from app.models.validation_run import SMOKE_TEST_SOURCE, ValidationRun
 from app.models.verification import VerifiedItemMetadata
 from app.models.workflow import Workflow
-from app.services.chat_tools import _listing_qualities, list_extraction_sets, list_workflows
+from app.services.chat_tools import _listing_qualities, get_quality_info, list_extraction_sets, list_workflows
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("INTEGRATION_MONGODB"), reason="Set INTEGRATION_MONGODB=1 to run MongoDB integration tests"),
@@ -31,6 +31,7 @@ def _context(user_id="u1", team_id="t1"):
     ctx = MagicMock()
     ctx.deps.user_id = user_id
     ctx.deps.team_id = team_id
+    ctx.deps.conversation = None
     return ctx
 
 
@@ -52,17 +53,32 @@ async def test_quality_follows_the_quality_card(mongo_client):
     await VerifiedItemMetadata(item_kind="search_set", item_id="ss-claim", quality_tier="excellent").insert()
     # Only smoke tests: untested.
     await _run("search_set", "ss-smoke", 99, 2, source=SMOKE_TEST_SOURCE)
+    # A newer run that recorded no score does not undo an earlier score.
+    await _run("search_set", "ss-null", 81, 1)
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "ss-null", "run_type": "extraction", "user_id": "u1",
+         "score": None, "created_at": T0 + datetime.timedelta(days=5)})
+    # A catalog template's row is keyed by its ObjectId, its runs by uuid.
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-cat", quality_score=93.0, quality_tier="excellent",
+                               last_validated_at=T0).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-claimed", quality_tier="good").insert()
 
-    q = await _listing_qualities("search_set", ["ss-run", "ss-meta", "ss-claim", "ss-smoke", "ss-none"])
+    q = await _listing_qualities(
+        "search_set", ["ss-run", "ss-meta", "ss-claim", "ss-smoke", "ss-none", "ss-null", "ss-cat", "ss-claimed"],
+        {"ss-cat": "obj-cat", "ss-claimed": "obj-claimed"},
+    )
 
     assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08"}
     assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01"}
     assert q["ss-claim"] == {"quality_score": None, "quality_tier": "untested", "last_validated": None, "author_rating": "excellent"}
     assert q["ss-smoke"]["quality_tier"] == "untested"
     assert q["ss-none"]["quality_tier"] == "untested"
+    assert q["ss-null"]["quality_score"] == 81
+    assert q["ss-cat"]["quality_score"] == 93.0
+    assert q["ss-claimed"] == {"quality_score": None, "quality_tier": "untested", "last_validated": None, "author_rating": "good"}
 
 
-async def test_scored_templates_are_listed_ahead_of_newer_untested_ones(mongo_client):
+async def test_quality_filters_reach_past_the_newest_twenty(mongo_client):
     for i in range(25):
         await SearchSet(title=f"New {i}", uuid=f"new-{i}", set_type="extraction", status="active", user_id="u1",
                         created_at=T0 + datetime.timedelta(days=10 + i)).insert()
@@ -71,14 +87,36 @@ async def test_scored_templates_are_listed_ahead_of_newer_untested_ones(mongo_cl
     await _run("search_set", "old", 92, 0)
     await _run("search_set", "theirs", 95, 0)
 
-    result = await list_extraction_sets(_context())
+    default = await list_extraction_sets(_context())
+    scored = await list_extraction_sets(_context(), quality="scored")
+    untested = await list_extraction_sets(_context(), quality="untested")
 
-    assert len(result) == 20
-    assert result[0]["uuid"] == "old"
-    assert result[0]["quality_score"] == 92
-    assert result[1]["uuid"] == "new-24"  # then the newest untested
-    assert all(r["quality_tier"] == "untested" for r in result[1:])
-    assert "theirs" not in [r["uuid"] for r in result]
+    # The default list is still the newest twenty, own new templates included.
+    assert len(default) == 20
+    assert default[0]["uuid"] == "new-24"
+    assert "old" not in [r["uuid"] for r in default]
+    assert [r["uuid"] for r in scored] == ["old"]
+    assert scored[0]["quality_score"] == 92
+    assert len(untested) == 20
+    assert all(r["quality_tier"] == "untested" for r in untested)
+    assert "theirs" not in [r["uuid"] for r in default + scored + untested]
+
+
+async def test_quality_info_reports_the_listed_score(mongo_client):
+    """A newer smoke-test run once made get_quality_info say 10 for a template
+    the listing called 92."""
+    ss = await SearchSet(title="NSF Award Extraction", uuid="nsf", set_type="extraction", status="active",
+                         user_id="u1", created_at=T0).insert()
+    await _run("search_set", "nsf", 92, 3)
+    await _run("search_set", "nsf", 10, 4, source=SMOKE_TEST_SOURCE)
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    listed = await list_extraction_sets(ctx, quality="scored")
+    info = await get_quality_info(ctx, "search_set", ss.uuid)
+
+    assert listed[0]["quality_score"] == 92
+    assert info["score"] == 92
 
 
 async def test_workflows_carry_their_quality(mongo_client):
