@@ -560,7 +560,7 @@ class TestGetQualityInfo:
         assert result["score"] is None
 
     @pytest.mark.asyncio
-    async def test_does_not_name_an_item_the_user_cannot_open(self):
+    async def test_reveals_nothing_about_an_item_the_user_cannot_open(self):
         from app.services.chat_tools import get_quality_info
 
         ctx = _make_context()
@@ -573,8 +573,12 @@ class TestGetQualityInfo:
             MockWF.get = AsyncMock(return_value=MagicMock(name="Other team's workflow"))
             result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
 
+        # Neither its name nor its quality.
         assert "item_title" not in result
+        assert "error" in result
+        assert "score" not in result and "active_alerts" not in result
         assert authz.await_args.args[0] == "6650f0000000000000000000"
+        MockVR.find.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

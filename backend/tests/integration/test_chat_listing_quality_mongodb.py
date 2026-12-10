@@ -68,8 +68,8 @@ async def test_quality_follows_the_quality_card(mongo_client):
         {"ss-cat": "obj-cat", "ss-claimed": "obj-claimed"},
     )
 
-    assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08"}
-    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01"}
+    assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08", "num_test_cases": 0}
+    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01", "num_test_cases": 0}
     assert q["ss-claim"] == {"quality_score": None, "quality_tier": "untested", "last_validated": None, "author_rating": "excellent"}
     assert q["ss-smoke"]["quality_tier"] == "untested"
     assert q["ss-none"]["quality_tier"] == "untested"
@@ -132,3 +132,53 @@ async def test_workflows_carry_their_quality(mongo_client):
     assert result[0]["quality_tier"] == "poor"
     assert result[1]["id"] == str(untested.id)
     assert result[1]["quality_tier"] == "untested"
+
+
+async def test_flags_a_score_the_card_would_not_trust(mongo_client):
+    await VerifiedItemMetadata(item_kind="workflow", item_id="wf-review", quality_score=94.0, quality_tier="excellent",
+                               last_validated_at=T0, regression_pending_review=True).insert()
+    # An edit since validation clears the date and keeps the score.
+    await VerifiedItemMetadata(item_kind="workflow", item_id="wf-edited", quality_score=90.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=2).insert()
+
+    q = await _listing_qualities("workflow", ["wf-review", "wf-edited"])
+
+    assert q["wf-review"]["needs_review"] is True
+    assert "outdated" not in q["wf-review"]
+    assert q["wf-edited"]["outdated"] is True
+
+
+async def test_quality_info_keeps_the_record_and_the_run_apart(mongo_client):
+    """A saved record of 88 was reported beside a 40-point run's test cases and date."""
+    ss = await SearchSet(title="Award Notice", uuid="award", set_type="extraction", status="active",
+                         user_id="u1", created_at=T0).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="award", quality_score=88.0, quality_tier="good",
+                               last_validated_at=T0, test_case_count=6).insert()
+    await ValidationRun(item_kind="search_set", item_id="award", run_type="extraction", score=40, accuracy=0.4,
+                        num_test_cases=2, user_id="u1", created_at=T0 + datetime.timedelta(days=3)).insert()
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    info = await get_quality_info(ctx, "search_set", ss.uuid)
+
+    assert info["score"] == 88.0
+    assert info["num_test_cases"] == 6
+    assert info["last_validated_at"] == "2026-09-01"
+    assert "accuracy" not in info
+    assert info["latest_run"]["score"] == 40
+    assert info["latest_run"]["num_test_cases"] == 2
+    assert info["quality"]["num_test_cases"] == 6
+    assert "catalog" not in info["score_source"]
+
+
+async def test_quality_info_refuses_another_teams_template(mongo_client):
+    ss = await SearchSet(title="Their template", uuid="theirs", set_type="extraction", status="active",
+                         user_id="u2", team_id="t2", created_at=T0).insert()
+    await _run("search_set", "theirs", 95, 0)
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    info = await get_quality_info(ctx, "search_set", ss.uuid)
+
+    assert "error" in info
+    assert "score" not in info and "item_title" not in info

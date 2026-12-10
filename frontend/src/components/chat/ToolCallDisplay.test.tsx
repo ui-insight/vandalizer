@@ -418,6 +418,14 @@ describe('quality checks and listings', () => {
     expect(toolResultToText('list_workflows', [{ error: 'Lookup failed' }])).toContain('Lookup failed')
   })
 
+  it('copies what the card says about trusting a score', () => {
+    expect(toolResultToText('get_quality_info', { ...scored, validation_stale: true, active_alerts: [{ type: 'regression' }] }))
+      .toBe('Quality · NSF Award Extraction: 92/100, 3 test cases, validated 2026-09-08 (changed since validated; 1 active alert)')
+    expect(toolResultToText('list_extraction_sets', [{ uuid: 'a', title: 'NOA Summary', quality_score: 94, quality_tier: 'excellent', last_validated: null, num_test_cases: 6, needs_review: true, outdated: true }]))
+      .toBe('NOA Summary · 94/100, 6 test cases (needs review; changed since validated)')
+    expect(toolResultToText('get_quality_info', { ...untested, author_rating: 'excellent' })).toBe('Quality · Budget Analyzer: not evaluated (author rating: excellent)')
+  })
+
   it('says whose rating an untested catalog item carries', () => {
     expect(toolResultToText('list_workflows', [{ id: 'wf1', name: 'NOA Summary', quality_score: null, quality_tier: 'untested', author_rating: 'excellent' }]))
       .toBe('NOA Summary · not evaluated (author rating: excellent)')

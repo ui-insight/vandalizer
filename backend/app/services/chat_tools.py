@@ -6,7 +6,7 @@ receives ``RunContext[AgenticChatDeps]`` for user-scoped authorization.
 Tools are exported as the ``TOOLS`` list for bulk registration.
 """
 from collections.abc import Awaitable, Callable
-from typing import cast, Concatenate, NotRequired, ParamSpec, Protocol, TypedDict
+from typing import cast, Concatenate, NamedTuple, NotRequired, ParamSpec, Protocol, TypedDict
 from beanie import PydanticObjectId
 from app.models.approval import ApprovalRequest
 from app.models.project import Project
@@ -84,6 +84,9 @@ class ExtractionSetListing(TypedDict):
     quality_score: float | None
     quality_tier: str
     last_validated: str | None
+    num_test_cases: NotRequired[int | None]
+    needs_review: NotRequired[bool]
+    outdated: NotRequired[bool]
     author_rating: NotRequired[str]
 
 
@@ -196,7 +199,12 @@ async def _listing_qualities(
             ]}},
             # The (item_kind, item_id, created_at desc) index serves this sort.
             {"$sort": {"item_kind": 1, "item_id": 1, "created_at": -1}},
-            {"$group": {"_id": "$item_id", "score": {"$first": "$score"}, "created_at": {"$first": "$created_at"}}},
+            {"$group": {
+                "_id": "$item_id",
+                "score": {"$first": "$score"},
+                "created_at": {"$first": "$created_at"},
+                "num_test_cases": {"$first": "$num_test_cases"},
+            }},
         ]
         for row in await ValidationRun.get_motor_collection().aggregate(pipeline).to_list(length=None):
             runs[row["_id"]] = row
@@ -212,11 +220,18 @@ async def _listing_qualities(
         if meta is not None and meta.quality_score is not None:
             # A measured score below the fair cut-off has no tier name.
             row = {"quality_score": meta.quality_score, "quality_tier": meta.quality_tier or "poor",
-                   "last_validated": _day(meta.last_validated_at)}
+                   "last_validated": _day(meta.last_validated_at), "num_test_cases": meta.test_case_count}
+            # As the quality card and Explore flag them: a score drop awaiting
+            # review, or an edit since validation (which clears the date and
+            # keeps the score).
+            if meta.regression_pending_review:
+                row["needs_review"] = True
+            if meta.last_validated_at is None and meta.validation_run_count > 0:
+                row["outdated"] = True
         elif run is not None:
             row = {"quality_score": run["score"],
                    "quality_tier": compute_quality_tier(run["score"], quality_config) or "poor",
-                   "last_validated": _day(run.get("created_at"))}
+                   "last_validated": _day(run.get("created_at")), "num_test_cases": run.get("num_test_cases")}
         else:
             row = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
             if meta is not None and meta.quality_tier:
@@ -1460,7 +1475,9 @@ async def list_extraction_sets(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). By default the 20 newest are listed, scored ones first.
+    a test). needs_review or outdated mean the score should not be trusted as
+    it stands: say so rather than recommending the template. By default the
+    20 newest are listed, scored ones first.
 
     To say which templates are scored and which are untested, call this with
     quality="scored" and with quality="untested": do not call get_quality_info
@@ -1519,8 +1536,9 @@ async def list_extraction_sets(
             "quality_tier": row["quality_tier"],
             "last_validated": row["last_validated"],
         }
-        if "author_rating" in row:
-            entry["author_rating"] = row["author_rating"]
+        for key in ("num_test_cases", "needs_review", "outdated", "author_rating"):
+            if key in row:
+                entry[key] = row[key]
         results.append(entry)
     return results
 
@@ -1535,8 +1553,9 @@ async def list_workflows(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). By default the 20 most recently updated are listed, scored ones
-    first.
+    a test). needs_review or outdated mean the score should not be trusted as
+    it stands: say so rather than recommending the workflow. By default the
+    20 most recently updated are listed, scored ones first.
 
     To say which workflows are scored and which are untested, call this with
     quality="scored" and with quality="untested": do not call get_quality_info
@@ -1590,28 +1609,35 @@ async def list_workflows(
     ]
 
 
-async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> tuple[str | None, str | None]:
-    """The name of the template, workflow or KB get_quality_info was asked
-    about, and a search set's ObjectId (which keys its catalog row), only if
-    the person may open it: an ID from another team must not reveal its
-    name. A failed lookup leaves the quality answer unnamed rather than
-    failing it."""
+class _QualityItem(NamedTuple):
+    title: str | None
+    catalog_id: str | None
+    # False when the person may not open the item (or it does not exist);
+    # None when that could not be checked.
+    allowed: bool | None
+
+
+async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> _QualityItem:
+    """The template, workflow or KB get_quality_info was asked about, if the
+    person may open it: its name, and a search set's ObjectId (which keys its
+    catalog row). An ID from another team reveals neither its name nor its
+    quality. A failed lookup leaves the answer unnamed rather than failing it."""
     from app.services import access_control
 
     user = context.deps.user
     try:
         if item_kind == "search_set":
             ss = await access_control.get_authorized_search_set(item_uuid, user)
-            return (ss.title, str(ss.id)) if ss else (None, None)
+            return _QualityItem(ss.title, str(ss.id), True) if ss else _QualityItem(None, None, False)
         if item_kind == "workflow":
             wf = await access_control.get_authorized_workflow(item_uuid, user)
-            return (wf.name, None) if wf else (None, None)
+            return _QualityItem(wf.name, None, True) if wf else _QualityItem(None, None, False)
         if item_kind == "knowledge_base":
             kb = await access_control.get_authorized_knowledge_base(item_uuid, user)
-            return (kb.title, None) if kb else (None, None)
+            return _QualityItem(kb.title, None, True) if kb else _QualityItem(None, None, False)
     except Exception as e:  # noqa: BLE001
         logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-    return None, None
+    return _QualityItem(None, None, None)
 
 
 async def get_quality_info(
@@ -1627,6 +1653,16 @@ async def get_quality_info(
         item_uuid: The UUID or ID of the item.
     """
     from app.services.quality_service import NOT_SMOKE_TEST
+
+    # The card and the copied conversation name the item: nineteen identical
+    # "No validation runs found for this item." cards could not be told apart.
+    item = await _quality_item(context, item_kind, item_uuid)
+    if item.allowed is False:
+        return {
+            "item_kind": item_kind,
+            "item_uuid": item_uuid,
+            "error": "That item was not found, or you don't have access to it.",
+        }
 
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
@@ -1645,11 +1681,8 @@ async def get_quality_info(
         "item_kind": item_kind,
         "item_uuid": item_uuid,
     }
-    # The card and the copied conversation name the item: nineteen identical
-    # "No validation runs found for this item." cards could not be told apart.
-    title, catalog_id = await _quality_item(context, item_kind, item_uuid)
-    if title:
-        result["item_title"] = title
+    if item.title:
+        result["item_title"] = item.title
 
     if latest_run:
         result["score"] = latest_run.score
@@ -1703,25 +1736,40 @@ async def get_quality_info(
         result["last_validated_at"] = None
         result["note"] = "No validation runs found for this item."
 
-    # The score the listings gave for this item: a measured catalog score
-    # outranks the latest run, as on the quality card, so one conversation
-    # never reports two scores for the same template.
+    # The score the listings and the quality card give: a saved quality
+    # record outranks the latest run. When the two differ, the run's own
+    # figures move under "latest_run" so a record's score is never reported
+    # beside another run's accuracy, test cases and date.
     if item_kind in ("search_set", "workflow"):
         try:
             listed = (await _listing_qualities(
-                item_kind, [item_uuid], {item_uuid: catalog_id} if catalog_id else None,
+                item_kind, [item_uuid], {item_uuid: item.catalog_id} if item.catalog_id else None,
             ))[item_uuid]
-            if listed["quality_score"] is not None:
-                if listed["quality_score"] != result.get("score"):
-                    result["score_source"] = "catalog measurement"
+            if listed["quality_score"] is not None and listed["quality_score"] != result.get("score"):
+                if latest_run:
+                    result["latest_run"] = {
+                        "score": latest_run.score,
+                        "accuracy": latest_run.accuracy,
+                        "consistency": latest_run.consistency,
+                        "grade": latest_run.grade,
+                        "num_test_cases": latest_run.num_test_cases,
+                        "model": latest_run.model,
+                        "validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
+                    }
+                for key in ("accuracy", "consistency", "grade", "num_test_cases", "num_runs", "model", "score_breakdown"):
+                    result.pop(key, None)
                 result["score"] = listed["quality_score"]
-                result["quality_tier"] = listed["quality_tier"]
-                result["last_validated_at"] = result.get("last_validated_at") or listed["last_validated"]
+                result["num_test_cases"] = listed.get("num_test_cases")
+                result["last_validated_at"] = listed["last_validated"]
+                result["score_source"] = "the item's saved quality record, as its quality card shows"
                 result.pop("note", None)
-            elif listed.get("author_rating"):
-                result["author_rating"] = listed["author_rating"]
+            if listed["quality_score"] is not None:
+                result["quality_tier"] = listed["quality_tier"]
+            for flag in ("needs_review", "outdated", "author_rating"):
+                if listed.get(flag):
+                    result[flag] = listed[flag]
         except Exception as e:  # noqa: BLE001
-            logger.warning("Catalog quality lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+            logger.warning("Saved quality lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
     alert_list = [
         {
@@ -1825,14 +1873,14 @@ async def get_quality_info(
             logger.warning("Plan staleness lookup failed for workflow %s: %s", item_uuid, e)
 
     # Emit quality sidecar — streaming layer strips this and sends to frontend
-    if latest_run and latest_run.score is not None:
+    if result.get("score") is not None:
         result["quality"] = {
             "score": result["score"],
             "tier": result.get("quality_tier") or _score_to_tier(result["score"]),
-            "grade": latest_run.grade,
-            "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
-            "num_test_cases": latest_run.num_test_cases,
-            "num_runs": latest_run.num_runs,
+            "grade": result.get("grade"),
+            "last_validated_at": result.get("last_validated_at"),
+            "num_test_cases": result.get("num_test_cases"),
+            "num_runs": result.get("num_runs"),
             "active_alerts": alert_list,
             "optimization": optimization_summary,
             "plan_stale": plan_stale,

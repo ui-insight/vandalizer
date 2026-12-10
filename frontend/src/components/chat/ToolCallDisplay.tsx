@@ -640,18 +640,35 @@ function validatedOn(value: unknown): string {
   return typeof value === 'string' && value ? `, validated ${value.slice(0, 10)}` : ''
 }
 
-/** " · 92/100, validated 2026-09-08", " · not evaluated", or "" for a row without quality fields. */
+/** What a quality record says about trusting its score: copied with it, as the card shows it. */
+function qualityCaveats(obj: Record<string, unknown>): string {
+  const notes: string[] = []
+  if (obj.needs_review) notes.push('needs review')
+  if (obj.outdated || obj.validation_stale) notes.push('changed since validated')
+  if (obj.validation_plan_stale) notes.push('validation plan outdated')
+  const alerts = Array.isArray(obj.active_alerts) ? obj.active_alerts.length : 0
+  if (alerts) notes.push(`${alerts} active alert${alerts === 1 ? '' : 's'}`)
+  return notes.length ? ` (${notes.join('; ')})` : ''
+}
+
+function testCases(value: unknown): string {
+  return typeof value === 'number' && value > 0 ? `, ${value} test case${value === 1 ? '' : 's'}` : ''
+}
+
+/** " · 92/100, 3 test cases, validated 2026-09-08", " · not evaluated", or "" for a row without quality fields. */
 function listedQualityText(item: Record<string, unknown>): string {
-  if (typeof item.quality_score === 'number') return ` · ${Math.round(item.quality_score)}/100${validatedOn(item.last_validated)}`
+  if (typeof item.quality_score === 'number') return ` · ${Math.round(item.quality_score)}/100${testCases(item.num_test_cases)}${validatedOn(item.last_validated)}${qualityCaveats(item)}`
   if (item.quality_tier !== 'untested') return ''
   return typeof item.author_rating === 'string' ? ` · not evaluated (author rating: ${item.author_rating})` : ' · not evaluated'
 }
 
 function qualityCheckText(obj: Record<string, unknown>): string {
   const name = typeof obj.item_title === 'string' && obj.item_title ? obj.item_title : `${String(obj.item_kind || 'Item')} ${String(obj.item_uuid || '')}`.trim()
-  if (typeof obj.score !== 'number') return `Quality · ${name}: not evaluated`
-  const cases = typeof obj.num_test_cases === 'number' ? `, ${obj.num_test_cases} test case${obj.num_test_cases === 1 ? '' : 's'}` : ''
-  return `Quality · ${name}: ${Math.round(obj.score)}/100${cases}${validatedOn(obj.last_validated_at)}`
+  if (typeof obj.score !== 'number') {
+    const rating = typeof obj.author_rating === 'string' ? ` (author rating: ${obj.author_rating})` : ''
+    return `Quality · ${name}: not evaluated${rating}`
+  }
+  return `Quality · ${name}: ${Math.round(obj.score)}/100${testCases(obj.num_test_cases)}${validatedOn(obj.last_validated_at)}${qualityCaveats(obj)}`
 }
 
 export function toolResultToText(toolName: string, content: unknown): string {
