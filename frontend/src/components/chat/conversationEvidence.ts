@@ -42,6 +42,9 @@ export function conversationEvidence(message: ChatMessage, names: Record<string,
     for (const doc of message.source_documents) lines.push(doc.truncated ? `${doc.truncated} additional documents were not recorded.` : doc.title || (doc.uuid ? `Document ID: ${doc.uuid}` : 'Document'))
   }
   if (message.interruption) lines.push(message.interruption === 'stopped' ? 'Response stopped; this is partial output. Server work may continue.' : 'Connection interrupted; this is partial output. Server work may continue.')
+  // The banner's notice, which a live message holds nowhere else: a turn that
+  // ran out of tool calls copied as a bare run of tool results.
+  if (message.ended_with_error) lines.push(`Response ended early: ${message.ended_with_error}`)
   if (message.unsupported_figures?.length) lines.push(`Unconfirmed figures: ${message.unsupported_figures.join(', ')}. Check these against the source.`)
   if (message.calculated_figures?.length) lines.push(`Calculated figures: ${message.calculated_figures.map(c => c.formula).join('; ')}. Worked out from the sources; verify the inputs.`)
   if (message.unsupported_citations?.length) lines.push(`Unsupported citations: ${message.unsupported_citations.join(', ')}. The retrieved text does not support the claim; check the originals.`)

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ToolCallDisplay, ToolStatusLine, WorkflowProgress, supersededCallIds, toolResultToText } from './ToolCallDisplay'
+import { ToolCallDisplay, ToolStatusLine, WorkflowProgress, supersededCallIds, toolResultExportText, toolResultToText } from './ToolCallDisplay'
 import { getWorkflowStatus } from '../../api/workflows'
 import type { WorkflowStatus } from '../../types/workflow'
 
@@ -382,3 +382,32 @@ describe('a site waiting for approval in the browser', () => {
   })
 })
 
+
+// Asked which templates were scored, chat ran 19 quality checks: each card read
+// "No validation runs found for this item." and Copy pasted each as raw JSON.
+describe('quality checks and listings', () => {
+  const untested = { item_kind: 'search_set', item_uuid: 'ss-1', item_title: 'Budget Analyzer', score: null, last_validated_at: null, note: 'No validation runs found for this item.', active_alerts: [] }
+  const scored = { item_kind: 'search_set', item_uuid: 'ss-2', item_title: 'NSF Award Extraction', score: 92, accuracy: 0.96, num_test_cases: 3, last_validated_at: '2026-09-08T18:34:31.693000', active_alerts: [] }
+
+  it('names the item on each quality card', () => {
+    expect(toolResultExportText('get_quality_info', untested)).toContain('Budget Analyzer · Not evaluated')
+    expect(toolResultExportText('get_quality_info', scored)).toContain('NSF Award Extraction · ')
+    // A result from before titles were recorded keeps its note.
+    expect(toolResultExportText('get_quality_info', { ...untested, item_title: undefined })).toContain('No validation runs found for this item.')
+  })
+
+  it('copies a quality check as one readable line, not JSON', () => {
+    expect(toolResultToText('get_quality_info', untested)).toBe('Quality · Budget Analyzer: not evaluated')
+    expect(toolResultToText('get_quality_info', scored)).toBe('Quality · NSF Award Extraction: 92/100, 3 test cases, validated 2026-09-08')
+    expect(toolResultToText('get_quality_info', { ...untested, item_title: undefined })).toBe('Quality · search_set ss-1: not evaluated')
+  })
+
+  it('copies each listed template and workflow with its quality', () => {
+    expect(toolResultToText('list_extraction_sets', [
+      { uuid: 'ss-2', title: 'NSF Award Extraction', quality_score: 92, quality_tier: 'excellent', last_validated: '2026-09-08' },
+      { uuid: 'ss-1', title: 'Budget Analyzer', quality_score: null, quality_tier: 'untested', last_validated: null },
+    ])).toBe('NSF Award Extraction · 92/100, validated 2026-09-08\nBudget Analyzer · not evaluated')
+    // Rows saved before listings carried quality print as names only.
+    expect(toolResultToText('list_workflows', [{ id: 'wf1', name: 'Award Intake' }])).toBe('Award Intake')
+  })
+})

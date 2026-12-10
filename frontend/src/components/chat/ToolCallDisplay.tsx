@@ -348,9 +348,14 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       return { text: obj.message ? String(obj.message) : 'Created', qualityHint: '' }
     }
 
-    case 'get_quality_info':
-      if (obj.score != null) return { text: qualityPresentation({ score: obj.score as number, tier: typeof obj.tier === 'string' ? obj.tier : undefined }).label, qualityHint }
+    case 'get_quality_info': {
+      // Named, so a run of checks can be told apart (it read "No validation
+      // runs found for this item." nineteen times over).
+      const title = typeof obj.item_title === 'string' && obj.item_title ? `${obj.item_title} · ` : ''
+      if (obj.score != null) return { text: title + qualityPresentation({ score: obj.score as number, tier: typeof obj.tier === 'string' ? obj.tier : undefined }).label, qualityHint }
+      if (title) return { text: `${title}Not evaluated`, qualityHint: '' }
       return { text: obj.note ? String(obj.note) : 'No validation data', qualityHint: '' }
+    }
 
     case 'create_knowledge_base':
     case 'add_documents_to_kb':
@@ -631,6 +636,23 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 /** Serialize a tool result's content to a human-readable clipboard string. */
+function validatedOn(value: unknown): string {
+  return typeof value === 'string' && value ? `, validated ${value.slice(0, 10)}` : ''
+}
+
+/** " · 92/100, validated 2026-09-08", " · not evaluated", or "" for a row without quality fields. */
+function listedQualityText(item: Record<string, unknown>): string {
+  if (typeof item.quality_score === 'number') return ` · ${Math.round(item.quality_score)}/100${validatedOn(item.last_validated)}`
+  return item.quality_tier === 'untested' ? ' · not evaluated' : ''
+}
+
+function qualityCheckText(obj: Record<string, unknown>): string {
+  const name = typeof obj.item_title === 'string' && obj.item_title ? obj.item_title : `${String(obj.item_kind || 'Item')} ${String(obj.item_uuid || '')}`.trim()
+  if (typeof obj.score !== 'number') return `Quality · ${name}: not evaluated`
+  const cases = typeof obj.num_test_cases === 'number' ? `, ${obj.num_test_cases} test case${obj.num_test_cases === 1 ? '' : 's'}` : ''
+  return `Quality · ${name}: ${Math.round(obj.score)}/100${cases}${validatedOn(obj.last_validated_at)}`
+}
+
 export function toolResultToText(toolName: string, content: unknown): string {
   if (content == null) return ''
   const obj = content as Record<string, unknown>
@@ -658,6 +680,16 @@ export function toolResultToText(toolName: string, content: unknown): string {
     return KB_GROUPS.filter(([key]) => counts[key] > 0).map(([key, label]) =>
       [`${label[0].toUpperCase() + label.slice(1)} (${counts[key]})`, ...entries.filter(e => e.group === key).map(e => String(e.title || e.uuid))].join('\n'),
     ).join('\n\n')
+  }
+
+  // One line per quality check, never its raw JSON.
+  if (toolName === 'get_quality_info') return qualityCheckText(obj)
+
+  // Templates and workflows: each one's quality, as the list gave it.
+  if ((toolName === 'list_extraction_sets' || toolName === 'list_workflows') && Array.isArray(content)) {
+    return (content as Array<Record<string, unknown>>)
+      .map(item => `${String(item.title || item.name || item.uuid || item.id || 'Untitled')}${listedQualityText(item)}`)
+      .join('\n')
   }
 
   // Lists: pull title/name
