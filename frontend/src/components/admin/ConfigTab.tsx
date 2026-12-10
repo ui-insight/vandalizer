@@ -1,6 +1,7 @@
 import { TableRegion } from './shared/TableRegion'
 import { useConfirm } from '../shared/useConfirm'
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useContext, useEffect, useState, useCallback, useRef, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ShieldCheck, Users, Settings,
   Cpu, Lock, Globe, Plus, Trash2,
@@ -22,8 +23,10 @@ import { ModelEditor } from './config/ModelEditor'
 import type { ModelEditorHandle } from './config/ModelEditor'
 import { ThemePanel } from './config/ThemePanel'
 import { McpServersPanel } from './config/McpServersPanel'
+import { HomeIdeasPanel } from './config/HomeIdeasPanel'
+import { useAdminViewState } from './shared/AdminViewState'
 import { ConfigDraftProvider, ConfigDraftStatus } from './config/ConfigDraftProvider'
-import { useConfigDraft } from './config/configDrafts'
+import { ConfigDraftContext, useConfigDraft } from './config/configDrafts'
 import { sectionStyle, sectionHeaderStyle, sectionBodyStyle, labelStyle, inputStyle, checkStyle, hintStyle } from './config/styles'
 
 // Starting point for the Docling-Serve options blob — the options sites most
@@ -143,6 +146,40 @@ function revealConfigField(id: string, focus = false) {
   else target?.scrollIntoView?.({ block: 'start' })
 }
 
+// One settings area is on screen at a time; the rest stay mounted (hidden) so
+// their drafts, validation and jump targets keep working. `drafts` are the
+// names those areas report to ConfigDraftProvider while they hold unsaved edits.
+type SectionId = 'models' | 'playground' | 'extraction' | 'quality' | 'auth' | 'ocr' | 'mcp' | 'compliance' | 'retention' | 'branding' | 'ideas' | 'contacts'
+const SECTION_GROUPS: { label: string; sections: { id: SectionId; label: string; drafts?: string[] }[] }[] = [
+  { label: 'AI', sections: [
+    { id: 'models', label: 'Models', drafts: ['Model editor'] },
+    { id: 'playground', label: 'Prompt playground' },
+    { id: 'extraction', label: 'Extraction' },
+    { id: 'quality', label: 'Quality gates' },
+  ] },
+  { label: 'Connections', sections: [
+    { id: 'auth', label: 'Authentication', drafts: ['Authentication methods', 'New identity provider', 'Identity provider changes'] },
+    { id: 'ocr', label: 'OCR and search' },
+    { id: 'mcp', label: 'MCP servers', drafts: ['MCP servers'] },
+  ] },
+  { label: 'Policy', sections: [
+    { id: 'compliance', label: 'Compliance checks', drafts: ['Compliance'] },
+    { id: 'retention', label: 'Retention', drafts: ['Retention'] },
+  ] },
+  { label: 'Organization', sections: [
+    { id: 'branding', label: 'Branding', drafts: ['Branding'] },
+    { id: 'ideas', label: 'Ideas to try', drafts: ['Ideas to try'] },
+    { id: 'contacts', label: 'Support contacts', drafts: ['New support contact'] },
+  ] },
+]
+const SECTION_IDS = SECTION_GROUPS.flatMap(group => group.sections.map(item => item.id))
+/** The areas "Save Processing Settings" writes together. */
+const PROCESSING_SECTIONS: SectionId[] = ['ocr', 'extraction', 'quality']
+
+function ConfigSection({ id, active, children }: { id: SectionId; active: SectionId; children: ReactNode }) {
+  return <div data-config-section={id} hidden={active !== id} style={{ minWidth: 0 }}>{children}</div>
+}
+
 export function ConfigTab() {
   return <ConfigDraftProvider><ConfigEditor /></ConfigDraftProvider>
 }
@@ -158,6 +195,28 @@ function ConfigEditor() {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldError, setFieldError] = useState<{ id: string; message: string } | null>(null)
+  // Remembered while Admin stays open, so returning to Config shows the same
+  // area its restored scroll position belongs to.
+  const [section, setSection] = useAdminViewState<SectionId>('config-section', 'models')
+  // Shows the area that holds `id` (an area, or any field inside one), then
+  // scrolls to it or focuses it.
+  const reveal = useCallback((id: string, focus = false) => {
+    // An area's own id names it even while its panel is still loading.
+    const owner = SECTION_IDS.find(item => id === `cfg-${item}`)
+      ?? document.getElementById(id)?.closest<HTMLElement>('[data-config-section]')?.dataset.configSection as SectionId | undefined
+    if (owner) flushSync(() => setSection(owner))
+    revealConfigField(id, focus)
+  }, [setSection])
+  const handledHash = useRef<string | null>(null)
+  // The sticky bar grows when it lists unsaved areas; the section list and
+  // jump targets sit below whatever height it has.
+  const measureBar = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => bar.parentElement?.style.setProperty('--config-bar-height', `${bar.offsetHeight}px`))
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
+  const unsavedNames = useContext(ConfigDraftContext)?.names ?? []
 
   // Extraction config
   const [extractionMode, setExtractionMode] = useState('one_pass')
@@ -304,6 +363,22 @@ function ConfigEditor() {
     fairThreshold, ocrEndpoint, allowedHosts, browserDomains, ocrApiKey, webSearchProvider,
     webSearchEndpoint, webSearchApiKey, ocrProvider, ocrOptionsText, ocrAsync, ocrTimeout,
   }, !!cfg)
+  // The same fields split by area, only to mark which areas hold the edits.
+  const ocrDraft = useConfigDraft('ocr', {
+    ocrEndpoint, allowedHosts, browserDomains, ocrApiKey, webSearchProvider,
+    webSearchEndpoint, webSearchApiKey, ocrProvider, ocrOptionsText, ocrAsync, ocrTimeout,
+  }, !!cfg, true)
+  const qualityDraft = useConfigDraft('quality', {
+    requireValidation, minAccuracy, minConsistency, minWorkflowGrade, excellentThreshold, goodThreshold, fairThreshold,
+  }, !!cfg, true)
+  const extractionDraft = useConfigDraft('extraction', {
+    extractionMode, chunkingEnabled, maxKeysPerChunk, repetitionEnabled, onePassThinking,
+    onePassStructured, onePassModel, twoPassP1Thinking, twoPassP1Structured, twoPassP1Model,
+    twoPassP2Thinking, twoPassP2Structured, twoPassP2Model, useImages,
+  }, !!cfg, true)
+  const sectionUnsaved = (item: { id: SectionId; drafts?: string[] }) =>
+    (item.id === 'ocr' && ocrDraft.dirty) || (item.id === 'quality' && qualityDraft.dirty) || (item.id === 'extraction' && extractionDraft.dirty)
+    || !!item.drafts?.some(name => unsavedNames.includes(name))
   const complianceDraft = useConfigDraft('Compliance', {
     complianceEnabled, complianceCheckOnUpload, complianceRules, complianceChunkSize, complianceChunkOverlap,
   }, !!cfg)
@@ -403,11 +478,19 @@ function ConfigEditor() {
 
   useEffect(() => {
     if (loading) return
-    const reveal = () => { const id = window.location.hash.slice(1); if (id.startsWith('cfg-')) requestAnimationFrame(() => revealConfigField(id)) }
-    reveal()
-    window.addEventListener('hashchange', reveal)
-    return () => window.removeEventListener('hashchange', reveal)
-  }, [loading])
+    // Read the hash when the frame runs, so a section chosen meanwhile wins.
+    // A section link has already shown its area by the time its hash change
+    // arrives; acting on it again would undo anything done in between.
+    const fromHash = () => requestAnimationFrame(() => {
+      const id = window.location.hash.slice(1)
+      if (!id.startsWith('cfg-') || id === handledHash.current) return
+      handledHash.current = id
+      reveal(id)
+    })
+    fromHash()
+    window.addEventListener('hashchange', fromHash)
+    return () => window.removeEventListener('hashchange', fromHash)
+  }, [loading, reveal])
 
   const numericFieldProps = (id: string) => ({
     id, required: true,
@@ -423,13 +506,13 @@ function ConfigEditor() {
     for (const input of inputs) {
       if (!input.checkValidity() || (input.value !== '' && !Number.isInteger(input.valueAsNumber))) {
         setFieldError({ id: input.id, message: `${input.getAttribute('aria-label') || 'Value'} must be a whole number of at least ${input.min || 0}.` })
-        revealConfigField(input.id, true)
+        reveal(input.id, true)
         return false
       }
     }
     if (section === 'compliance' && complianceChunkOverlap >= complianceChunkSize) {
       setFieldError({ id: 'compliance-overlap', message: 'Compliance chunk overlap must be smaller than chunk size.' })
-      revealConfigField('compliance-overlap', true)
+      reveal('compliance-overlap', true)
       return false
     }
     setFieldError(null)
@@ -463,7 +546,7 @@ function ConfigEditor() {
     if (invalid) {
       setSaved(false)
       setError(invalid.message)
-      revealConfigField(invalid.id, true)
+      reveal(invalid.id, true)
       return
     }
     // Parse before touching the saving state so a malformed options blob fails
@@ -480,6 +563,7 @@ function ConfigEditor() {
         const message = e instanceof Error ? e.message : 'Invalid JSON'
         setOcrOptionsError(message)
         setError(`OCR options: ${message}`)
+        reveal('ocr-options', true)
         return
       }
     }
@@ -532,6 +616,7 @@ function ConfigEditor() {
         ...(webSearchApiKeyDirty ? { web_search_api_key: webSearchApiKey } : {}),
       })
       processingDraft.markSaved()
+      ocrDraft.markSaved(); qualityDraft.markSaved(); extractionDraft.markSaved()
       setSaved(revision === configRevision.current)
       setTimeout(() => setSaved(false), 3000)
       void refreshReadiness()
@@ -655,10 +740,11 @@ function ConfigEditor() {
     )
   }
 
+  const processingSection = PROCESSING_SECTIONS.includes(section)
   return (
     <div onChangeCapture={() => { configRevision.current++; setSaved(false) }} style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0, overflowWrap: 'anywhere' }}>
       {/* This action saves only the processing sections; other panels own their writes. */}
-      <div style={{
+      <div ref={measureBar} style={{
         position: 'sticky', top: 0, zIndex: 20,
         display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between',
         background: '#fff', borderBottom: '1px solid #e5e7eb',
@@ -670,7 +756,7 @@ function ConfigEditor() {
         </span>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           {saved && <span role="status" aria-live="polite" style={{ fontSize: 13, color: '#15803d' }}>Processing settings saved.</span>}
-          <button
+          {processingSection && <button
             onClick={handleSaveConfig}
             disabled={saving}
             style={{
@@ -680,19 +766,11 @@ function ConfigEditor() {
             }}
           >
             {saving ? 'Saving...' : 'Save Processing Settings'}
-          </button>
+          </button>}
         </div>
         <ConfigDraftStatus />
       </div>
 
-      <p style={{ fontSize: 13, color: '#4b5563', margin: 0 }}>
-        Save Processing Settings applies to OCR, web search, extraction, and quality gates.
-        Models, authentication, MCP servers, branding, contacts, compliance, and retention save in their own sections.
-      </p>
-
-      <nav aria-label="Configuration sections" className="config-section-links">
-        {Object.entries({ models: 'Models', playground: 'Prompt playground', auth: 'Authentication', ocr: 'OCR and search', mcp: 'MCP servers', branding: 'Branding', extraction: 'Extraction', quality: 'Quality gates', contacts: 'Support contacts', compliance: 'Compliance', retention: 'Retention' }).map(([id, label]) => <a key={id} href={`#cfg-${id}`}>{label}</a>)}
-      </nav>
       {error && (
         <div role="alert" style={{ padding: '10px 16px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 'var(--ui-radius, 12px)', color: '#991b1b', fontSize: 13 }}>
           {error}
@@ -705,8 +783,7 @@ function ConfigEditor() {
         <SetupChecklist
           report={readiness}
           onJump={(target) => {
-            const id = `cfg-${target}`
-            document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            reveal(`cfg-${target}`)
             // First-run: if the admin is being sent to connect their first model,
             // drop them straight into the guided wizard instead of leaving them to
             // find the "Add Model" button. The panel itself decides whether to —
@@ -719,6 +796,22 @@ function ConfigEditor() {
         />
       )}
 
+      <div className="config-layout">
+      <nav aria-label="Configuration sections" className="config-section-nav">
+        {SECTION_GROUPS.map(group => <div key={group.label} role="group" aria-label={group.label}>
+          <p>{group.label}</p>
+          {group.sections.map(item => <a key={item.id} href={`#cfg-${item.id}`} aria-current={section === item.id ? 'page' : undefined} onClick={() => { handledHash.current = `cfg-${item.id}`; reveal(`cfg-${item.id}`) }}>
+            <span>{item.label}{sectionUnsaved(item) && <span className="sr-only">, unsaved changes</span>}</span>
+            {sectionUnsaved(item) && <span className="config-unsaved-dot" title="Unsaved changes" aria-hidden="true" />}
+          </a>)}
+        </div>)}
+      </nav>
+      <div className="config-section-body">
+      {processingSection && <p style={{ fontSize: 13, color: '#4b5563', margin: 0 }}>
+        Save Processing Settings saves OCR and search, Extraction and Quality gates together.
+      </p>}
+
+      <ConfigSection id="models" active={section}>
       <ModelEditor
         ref={modelEditorRef}
         models={cfg.available_models}
@@ -731,6 +824,8 @@ function ConfigEditor() {
         onError={setError}
       />
 
+      </ConfigSection>
+      <ConfigSection id="playground" active={section}>
       {/* Prompt Playground */}
       <details id="cfg-playground" style={sectionStyle}>
         <summary className="config-advanced-summary" style={{ ...sectionHeaderStyle, cursor: 'pointer' }}>
@@ -861,6 +956,8 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </details>
 
+      </ConfigSection>
+      <ConfigSection id="auth" active={section}>
       <AuthPanel
         providers={cfg.oauth_providers}
         initialAuthMethods={cfg.auth_methods || ['password']}
@@ -869,6 +966,8 @@ ${playgroundResult.request.user_prompt}`}
         onError={setError}
       />
 
+      </ConfigSection>
+      <ConfigSection id="ocr" active={section}>
       {/* Endpoints */}
       <div id="cfg-ocr" style={sectionStyle}>
         <div style={sectionHeaderStyle}>
@@ -1110,13 +1209,22 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
+      <ConfigSection id="mcp" active={section}>
       <McpServersPanel />
 
+      </ConfigSection>
+      <ConfigSection id="branding" active={section}>
       <ThemePanel
         initialColor={cfg.highlight_color || '#eab308'}
         initialRadius={parseInt(cfg.ui_radius) || 12}
       />
 
+      </ConfigSection>
+      <ConfigSection id="ideas" active={section}>
+      <HomeIdeasPanel />
+      </ConfigSection>
+      <ConfigSection id="extraction" active={section}>
       {/* Extraction Configuration */}
       <div id="cfg-extraction" style={sectionStyle}>
         <div style={sectionHeaderStyle}>
@@ -1261,6 +1369,8 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
+      <ConfigSection id="quality" active={section}>
       {/* Quality & Verification Gates */}
       <div id="cfg-quality" style={sectionStyle}>
         <div style={sectionHeaderStyle}>
@@ -1324,6 +1434,8 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
+      <ConfigSection id="contacts" active={section}>
       {/* Support Contacts */}
       <div id="cfg-contacts" style={sectionStyle}>
         <div style={sectionHeaderStyle}>
@@ -1426,6 +1538,8 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
+      <ConfigSection id="compliance" active={section}>
       {/* Compliance Activation */}
       <div id="cfg-compliance" style={sectionStyle}>
         {policyError('compliance-')}
@@ -1528,6 +1642,8 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
+      <ConfigSection id="retention" active={section}>
       {/* Retention Policy */}
       <div id="cfg-retention" style={sectionStyle}>
         {policyError('retention-')}
@@ -1722,8 +1838,9 @@ ${playgroundResult.request.user_prompt}`}
         </div>
       </div>
 
+      </ConfigSection>
       {/* Save config button */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+      {processingSection && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
         <button
           onClick={handleSaveConfig}
           disabled={saving}
@@ -1736,6 +1853,8 @@ ${playgroundResult.request.user_prompt}`}
           {saving ? 'Saving...' : 'Save Processing Settings'}
         </button>
         {saved && <span role="status" aria-live="polite" style={{ fontSize: 13, color: '#15803d' }}>Processing settings saved.</span>}
+      </div>}
+      </div>
       </div>
     </div>
   )

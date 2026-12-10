@@ -34,6 +34,29 @@ export function getThemeConfig() {
   return apiFetch<ThemeConfig>('/api/config/theme')
 }
 
+// "Ideas to try" on the chat home
+
+export interface HomeIdeaData {
+  id: string
+  category: string
+  title: string
+  teaser: string
+  prompt: string
+}
+
+/** `ideas` is null while the built-in list is in use. */
+export function getHomeIdeas() {
+  return apiFetch<{ ideas: HomeIdeaData[] | null }>('/api/config/home-ideas')
+}
+
+/** Saves the whole list. Admin only; null restores the built-in list. */
+export function updateHomeIdeas(ideas: HomeIdeaData[] | null) {
+  return apiFetch<{ ideas: HomeIdeaData[] | null }>('/api/config/home-ideas', {
+    method: 'PUT',
+    body: JSON.stringify({ ideas }),
+  })
+}
+
 // Version / deployment
 
 export interface VersionInfo {

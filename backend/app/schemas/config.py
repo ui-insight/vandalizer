@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class ModelInfo(BaseModel):
@@ -56,6 +56,48 @@ class UpdateThemeConfigRequest(BaseModel):
     logo_data_url: Optional[str] = None
     icon_data_url: Optional[str] = None
     icon_hide_in_nav: Optional[bool] = None
+
+
+HOME_IDEA_CATEGORIES = (
+    "Documents", "Extract", "Workflows", "Knowledge", "Research",
+    "Projects", "Pages", "Automate", "Quality", "Learn",
+)
+MAX_HOME_IDEAS = 200
+
+
+class HomeIdea(BaseModel):
+    """One "Ideas to try" card on the chat home."""
+
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    category: str = "Documents"
+    title: str = Field(min_length=1, max_length=60)
+    teaser: str = Field(default="", max_length=80)
+    prompt: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("title", "teaser", "prompt", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("category")
+    @classmethod
+    def _known_category(cls, value: str) -> str:
+        if value not in HOME_IDEA_CATEGORIES:
+            raise ValueError(f"category must be one of: {', '.join(HOME_IDEA_CATEGORIES)}")
+        return value
+
+
+class HomeIdeasPayload(BaseModel):
+    """`ideas` is None while the built-in list is in use; sending None restores it."""
+
+    ideas: Optional[list[HomeIdea]] = Field(default=None, max_length=MAX_HOME_IDEAS)
+
+    @field_validator("ideas")
+    @classmethod
+    def _unique_ids(cls, value: Optional[list[HomeIdea]]) -> Optional[list[HomeIdea]]:
+        if value is not None and len({idea.id for idea in value}) != len(value):
+            raise ValueError("each idea needs its own id")
+        return value
 
 
 class RecentActivityItem(BaseModel):

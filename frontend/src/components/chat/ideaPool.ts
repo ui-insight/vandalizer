@@ -1,12 +1,12 @@
 /**
- * The pool of ideas the chat home deals from. Choosing one sends it, unless
+ * The built-in pool of ideas the chat home deals from, until an administrator
+ * edits the list in Admin → Config → Ideas to try. Choosing one sends it, unless
  * it has a blank for the person to fill in, written as text in (parentheses):
  * that one lands in the composer to finish and send.
  */
 
-export type IdeaCategory =
-  | 'Documents' | 'Extract' | 'Workflows' | 'Knowledge' | 'Research'
-  | 'Projects' | 'Pages' | 'Automate' | 'Quality' | 'Learn'
+export const IDEA_CATEGORIES = ['Documents', 'Extract', 'Workflows', 'Knowledge', 'Research', 'Projects', 'Pages', 'Automate', 'Quality', 'Learn'] as const
+export type IdeaCategory = (typeof IDEA_CATEGORIES)[number]
 
 export interface HomeIdea {
   id: string
@@ -130,10 +130,12 @@ function shuffled<T>(items: T[], random: () => number): T[] {
  * categories where it can. Once every idea has been shown the pool starts
  * over. `exclude` keeps a shuffle from re-dealing the hand on screen.
  */
-export function pickIdeas(seen: string[], random: () => number = Math.random, exclude: string[] = [], count = IDEAS_PER_VISIT): HomeIdea[] {
+export function pickIdeas(seen: string[], random: () => number = Math.random, exclude: string[] = [], count = IDEAS_PER_VISIT, all: HomeIdea[] = HOME_IDEAS): HomeIdea[] {
   const skip = new Set([...seen, ...exclude])
-  let pool = HOME_IDEAS.filter(idea => !skip.has(idea.id))
-  if (pool.length < count) pool = HOME_IDEAS.filter(idea => !exclude.includes(idea.id))
+  let pool = all.filter(idea => !skip.has(idea.id))
+  if (pool.length < count) pool = all.filter(idea => !exclude.includes(idea.id))
+  // A list too short to deal a different hand shows what it has.
+  if (pool.length < count) pool = all
   const deck = shuffled(pool, random)
   const hand: HomeIdea[] = []
   for (const idea of deck) {
@@ -148,12 +150,26 @@ export function pickIdeas(seen: string[], random: () => number = Math.random, ex
 }
 
 /** Deals the next hand and remembers it, so later visits show other ideas. */
-export function dealIdeas(exclude: string[] = [], random: () => number = Math.random): HomeIdea[] {
+export function dealIdeas(exclude: string[] = [], random: () => number = Math.random, all: HomeIdea[] = HOME_IDEAS): HomeIdea[] {
   const seen = readSeen()
-  const hand = pickIdeas(seen, random, exclude)
-  const unseenBefore = HOME_IDEAS.length - new Set(seen).size
+  const hand = pickIdeas(seen, random, exclude, IDEAS_PER_VISIT, all)
+  const unseenBefore = all.filter(idea => !seen.includes(idea.id)).length
   // A hand drawn after the pool ran out starts a new round.
   const next = unseenBefore < hand.length ? hand.map(idea => idea.id) : [...seen, ...hand.map(idea => idea.id)]
   try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)) } catch { /* repeats are acceptable */ }
   return hand
 }
+
+/** What the server holds, made safe to deal: an unknown category falls back. */
+export function toHomeIdeas(items: { id: string; category: string; title: string; teaser: string; prompt: string }[]): HomeIdea[] {
+  return items.map(item => ({
+    ...item,
+    category: (IDEA_CATEGORIES as readonly string[]).includes(item.category) ? item.category as IdeaCategory : 'Documents',
+  }))
+}
+
+// The list in use, kept for the session so returning to the home deals at
+// once. Undefined until the first answer arrives (and after a test resets it).
+let sessionPool: HomeIdea[] | undefined
+export const recalledIdeaPool = () => sessionPool
+export function rememberIdeaPool(pool: HomeIdea[] | undefined) { sessionPool = pool }
