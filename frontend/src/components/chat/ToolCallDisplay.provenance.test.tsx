@@ -81,6 +81,47 @@ it('shows the whole new text on the card that asks to change a Skill', () => {
   expect(screen.getByRole('button', { name: 'Update Skill' })).toBeInTheDocument()
 })
 
+it('shows an evaluation made elsewhere under what is known here, with its cautions and links', () => {
+  card({
+    status: 'evaluated_elsewhere', headline: 'Evaluated elsewhere', evaluated_by: 'AI4RA', lines: ['It is in the sample library.'],
+    evaluations: [{
+      uuid: 'e1', issuer: 'AI4RA', current: true, confirmed: true,
+      lines: ['AI4RA evaluated outside this site on Dec 4, 2026: 15 documents × 5 runs, with moonshotai/kimi-k3.', 'They caution: The answer keys have not had RA review.'],
+      links: [{ label: 'Results', url: 'https://evidence.ai4ra.uidaho.edu/prior-approval' }],
+    }],
+  })
+  expect(screen.getByText('by AI4RA')).toBeInTheDocument()
+  const outside = screen.getByRole('region', { name: 'Evaluation made elsewhere by AI4RA' })
+  expect(within(outside).getByText(/They caution: The answer keys have not had RA review/)).toBeInTheDocument()
+  const link = within(outside).getByRole('link', { name: /Results/ })
+  expect(link).toHaveAttribute('href', 'https://evidence.ai4ra.uidaho.edu/prior-approval')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  // What was known here stays in its own list.
+  expect(within(outside).queryByText('It is in the sample library.')).toBeNull()
+})
+
+it('never links anywhere but an https address, and marks an evaluation of an earlier version', () => {
+  card({
+    status: 'unreviewed', headline: 'Not yet evaluated', lines: [],
+    evaluations: [
+      { issuer: 'Someone', current: false, confirmed: true, lines: ['Someone evaluated outside this site.'], links: [
+        { label: 'Script', url: 'javascript:alert(1)' }, { label: 'Plain', url: 'http://example.edu/x' }, { label: 'Sly', url: 'https://evil.example\\.example.edu/x' }, { label: 'Fine', url: 'https://example.edu/x' },
+      ] },
+      { issuer: 'Tuned', current: false, overridden: true, confirmed: true, lines: ['An optimizer result is applied to this workflow here.'], links: [] },
+      { issuer: 'No lines', lines: [], links: [] },
+      'not an evaluation',
+    ],
+  })
+  expect(screen.getByText('Evaluated elsewhere · earlier version')).toBeInTheDocument()
+  expect(screen.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['https://example.edu/x'])
+  expect(screen.getAllByRole('region', { name: /^Evaluation made elsewhere/ })).toHaveLength(2)
+  // Not edited: an optimizer result is applied here. Not headed "earlier version".
+  expect(screen.getByText('Evaluated elsewhere · without the optimizer result applied here')).toBeInTheDocument()
+  // Not the headline: only a current, confirmed evaluation is named on the pill itself.
+  expect(screen.getByText('Not yet evaluated')).toBeInTheDocument()
+})
+
 const KNOWN = { status: 'evaluated', headline: 'Formally evaluated', test_cases: 12, lines: ['Tested on 12 examples, last on Dec 2, 2026.'] }
 
 it('shows what is known about an extraction template with the result of running it', () => {

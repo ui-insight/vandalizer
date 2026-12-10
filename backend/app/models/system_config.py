@@ -389,6 +389,15 @@ class SystemConfig(Document):
     # app.services.browser_policy and again in the extension.
     browser_allowed_domains: list[str] = []
 
+    # Evaluations made outside this install (external_evaluation_service).
+    # A workflow file can carry notes about how it was evaluated elsewhere;
+    # their links are shown only when they point at one of these domains
+    # (subdomains included). Records posted with a management API key are
+    # the admins' own and do not need a domain listed.
+    evaluation_link_hosts: list[str] = []
+    # Switches the whole feature off: nothing about outside evaluations is shown.
+    external_evaluations_off: bool = False
+
     # Chat capabilities an admin switched off for the whole deployment (ids
     # from app.services.assistant_capabilities). A person can switch more off
     # for themselves on the Assistant page, never back on past this.

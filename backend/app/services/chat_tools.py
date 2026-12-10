@@ -483,7 +483,10 @@ def _confirm_fingerprint(tool_name: str, key: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
-async def _with_provenance(preview: dict, kind: str, ref: str, context: Any = None) -> dict:
+async def _with_provenance(
+    preview: dict, kind: str, ref: str, context: Any = None, *, run_model: Optional[str] = None,
+    run_model_forced: bool = False,
+) -> dict:
     """``preview`` with the item's provenance pill, for a card that uses a
     workflow, Skill, extraction or knowledge base (``catalog_provenance``).
     Left off when nothing can be read, so the card still shows. ``context``
@@ -495,7 +498,11 @@ async def _with_provenance(preview: dict, kind: str, ref: str, context: Any = No
         # An evaluator gives their own verdict: what others said, and how it
         # scored, stay off the card (and out of chat's hands) until they have.
         return preview
-    provenance = await provenance_for(kind, ref, getattr(deps, "user", None))
+    viewer = getattr(deps, "user", None)
+    provenance = await (
+        provenance_for(kind, ref, viewer, run_model=run_model, run_model_forced=run_model_forced)
+        if run_model else provenance_for(kind, ref, viewer)
+    )
     return {**preview, "provenance": provenance} if provenance else preview
 
 
@@ -1584,6 +1591,24 @@ async def get_quality_info(
             plan_info = await workflow_service.get_validation_plan(item_uuid, context.deps.user)
             plan_stale = plan_info.get("plan_stale", False)
             result["validation_plan_stale"] = plan_stale
+            # Evaluations made outside this site, for a workflow the person
+            # may open (the lookup above raised otherwise). Not in an
+            # evaluation chat, where the evaluator's own verdict comes first.
+            if not getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None):
+                from app.services import external_evaluation_service
+
+                # Never at the cost of what this site measured itself.
+                try:
+                    outside = await external_evaluation_service.for_workflow(item_uuid)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Outside evaluations could not be read for workflow %s: %s", item_uuid, e)
+                    outside = []
+                if outside:
+                    result["evaluations_made_elsewhere"] = outside
+                    result["note_evaluations_made_elsewhere"] = (
+                        "These are other people's results on their own documents, not a test made here. "
+                        "Report them with every caution they list and their links; never as a score or as validation."
+                    )
             if plan_stale:
                 result["validation_plan_stale_reasons"] = plan_info.get("stale_reasons", [])
                 result["note_plan_stale"] = (
@@ -3450,7 +3475,7 @@ async def run_workflow(
             "action": "run_workflow",
             "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
             "needs_confirmation": True,
-        }, "workflow", workflow_id, context),
+        }, "workflow", workflow_id, context, run_model=run_model, run_model_forced=model_source == "named"),
         confirmed=confirmed,
     )
     if gate is not None:

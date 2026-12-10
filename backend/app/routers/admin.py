@@ -330,6 +330,8 @@ class ConfigUpdateRequest(BaseModel):
     support_contacts: Optional[list[dict]] = None
     outbound_url_allowed_hosts: Optional[list[str]] = None
     browser_allowed_domains: Optional[list[str]] = None
+    evaluation_link_hosts: Optional[list[str]] = None
+    external_evaluations_off: Optional[bool] = None
 
     _validate_compliance = field_validator("compliance_config")(validate_compliance_patch)
     _validate_retention = field_validator("retention_config")(validate_retention_config)
@@ -1646,6 +1648,8 @@ async def get_config(
         # editable list so an admin can see the whole effective policy.
         "outbound_url_env_allowed_hosts": sorted(url_validation.env_allowed_hosts()),
         "browser_allowed_domains": list(getattr(cfg, "browser_allowed_domains", None) or []),
+        "evaluation_link_hosts": list(getattr(cfg, "evaluation_link_hosts", None) or []),
+        "external_evaluations_off": bool(getattr(cfg, "external_evaluations_off", False)),
     }
 
 
@@ -1747,6 +1751,19 @@ async def update_config(
         if domains != list(getattr(cfg, "browser_allowed_domains", None) or []):
             browser_audit = {"before": list(getattr(cfg, "browser_allowed_domains", None) or []), "after": domains}
         cfg.browser_allowed_domains = domains
+    evaluations_audit: dict | None = None
+    if body.evaluation_link_hosts is not None:
+        from app.services import browser_policy
+
+        try:
+            link_hosts = browser_policy.normalize_domains(body.evaluation_link_hosts)
+        except url_validation.InvalidAllowedHost as e:
+            raise HTTPException(status_code=400, detail=f"Evaluation sites: {e}")
+        if link_hosts != list(getattr(cfg, "evaluation_link_hosts", None) or []):
+            evaluations_audit = {"before": list(getattr(cfg, "evaluation_link_hosts", None) or []), "after": link_hosts}
+        cfg.evaluation_link_hosts = link_hosts
+    if body.external_evaluations_off is not None:
+        cfg.external_evaluations_off = body.external_evaluations_off
 
     cfg.updated_at = datetime.datetime.now(datetime.timezone.utc)
     cfg.updated_by = user.user_id
@@ -1762,6 +1779,15 @@ async def update_config(
             "Changed the private-address hosts outbound requests may reach: "
             f"{', '.join(hosts_audit['after']) or '(none)'}",
             hosts_audit,
+        )
+    if evaluations_audit is not None:
+        # Its own entry: these are the sites whose links people are shown as
+        # somewhere to read how a workflow was evaluated.
+        await _audit(
+            user, "update_evaluation_link_hosts",
+            "Changed the sites whose evaluation links are shown: "
+            f"{', '.join(evaluations_audit['after']) or '(none)'}",
+            evaluations_audit,
         )
     if browser_audit is not None:
         await _audit(

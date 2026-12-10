@@ -54,6 +54,7 @@ from app.models.quality_alert import QualityAlert
 from app.models.verification_session import VerificationSession
 from app.models.catalog_evaluation import CatalogEvaluation, CatalogEvaluationInvite
 from app.models.sample_outcome import SampleOutcome
+from app.models.external_evaluation import ExternalEvaluation
 from app.models.regression_suite_run import RegressionSuiteRun
 from app.models.demo import DemoApplication, PostExperienceResponse
 from app.models.passive import WorkflowTriggerEvent, ExtractionTriggerEvent, GraphSubscription, M365AuditEntry
@@ -144,6 +145,7 @@ ALL_MODELS: list[type[Document]] = [
     CatalogEvaluationInvite,
     CatalogEvaluation,
     SampleOutcome,
+    ExternalEvaluation,
     RegressionSuiteRun,
     DemoApplication,
     PostExperienceResponse,

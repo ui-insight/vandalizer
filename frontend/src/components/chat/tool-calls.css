@@ -48,7 +48,7 @@
 .provenance-pill[data-status=evaluated] { --pill-tint:#eef8f2; --pill-ink:#27664a; --pill-edge:#bfe0cd; }
 .provenance-pill[data-status=works] { --pill-tint:#eaf7f6; --pill-ink:#1f6460; --pill-edge:#b9dedb; }
 .provenance-pill[data-status=working_copy] { --pill-tint:#f3f4f6; --pill-ink:#4b5563; --pill-edge:#d5d9df; }
-.provenance-pill[data-status=tried] { --pill-tint:#eef5ff; --pill-ink:#245a9c; --pill-edge:#c4d9f5; }
+.provenance-pill[data-status=tried], .provenance-pill[data-status=evaluated_elsewhere] { --pill-tint:#eef5ff; --pill-ink:#245a9c; --pill-edge:#c4d9f5; }
 .provenance-pill[data-status=sample] { --pill-tint:#f4f0ff; --pill-ink:#6748a3; --pill-edge:#d9cdf5; }
 .provenance-pill[data-status=mixed], .provenance-pill[data-status=outdated], .provenance-pill[data-status=not_useful], .provenance-pill[data-status=unreviewed] { --pill-tint:#fff8e7; --pill-ink:#80590b; --pill-edge:#f0dca6; }
 .provenance-pill[data-status=weak], .provenance-pill[data-status=under_review] { --pill-tint:#fff1f2; --pill-ink:#a32d3d; --pill-edge:#f3c4cb; }
@@ -60,6 +60,13 @@
 .provenance-pill-headline { font-weight:600; }
 .provenance-pill-brief { padding-left:8px; border-left:1px solid var(--pill-edge); color:#52607a; overflow-wrap:anywhere; }
 .provenance-pill > ul { list-style:none; margin:8px 0 0; padding:10px 12px; border:1px solid var(--pill-edge); border-radius:10px; background:#fff; color:#3b4658; }
+/* An evaluation made outside this site: below what was measured here, never mixed into it. */
+.provenance-outside { margin:6px 0 0; padding:10px 12px; border:1px dashed var(--pill-edge); border-radius:10px; background:#fbfcfe; color:#3b4658; }
+.provenance-outside > h4 { margin:0 0 4px; font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:#52607a; }
+.provenance-outside > ul { list-style:none; margin:0; padding:0; }
+.provenance-outside-links { display:flex; flex-wrap:wrap; gap:4px 14px; margin:6px 0 0; }
+.provenance-outside-links a { display:inline-flex; align-items:center; gap:4px; color:#245a9c; font-weight:600; text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; }
+.provenance-outside-links a:focus-visible { outline:2px solid #245a9c; outline-offset:2px; }
 .provenance-pill > ul li + li { margin-top:4px; }
 @media (prefers-reduced-motion:reduce) { .provenance-pill > summary { transition:none; } }
 

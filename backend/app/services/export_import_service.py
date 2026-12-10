@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 import uuid as uuid_mod
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,8 @@ from app.models.library import LibraryItemKind
 from app.models.search_set import SearchSet, SearchSetItem
 from app.models.workflow import Workflow, WorkflowStep, WorkflowStepTask
 from app.services import name_conflicts, search_set_service, verification_service, workflow_service
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
 
@@ -259,7 +262,9 @@ def _unbound_note(titles: list[str], *, what: str) -> str:
     )
 
 
-async def _resolve_task_references(task_data: dict, task_name: str, user: "User | None" = None) -> dict:
+async def _resolve_task_references(
+    task_data: dict, task_name: str, user: "User | None" = None, *, internal: bool = False,
+) -> dict:
     """Resolve external object references in a task and embed their data inline.
 
     This makes the export self-contained so it can be imported on a different
@@ -268,8 +273,38 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     *user* is who is exporting. A knowledge base's or document's title goes
     into the file only if they can open it themselves: being able to view a
     workflow doesn't entitle someone to the names of everything it points at.
+    The same goes for the text of a linked Library prompt or formatter.
+    ``internal`` is for a read that hands nobody the file (the fingerprint):
+    it takes the linked text whoever is asking.
     """
     data = dict(task_data)
+
+    # --- Prompt / Formatter steps linked to a saved Library item: write the
+    # item's current text into the step. A run takes its text from the item
+    # (workflow_tasks._resolve_saved_prompt_formatter), and the inline copy
+    # can be older, so without this the file would carry text the workflow
+    # does not run, and its fingerprint would not change when the item does.
+    # Only for an exporter who can open the item: otherwise the step keeps
+    # the inline copy it already shows them.
+    link_field, body_field = (
+        ("saved_prompt_uuid", "prompt") if task_name == "Prompt"
+        else ("saved_formatter_uuid", "format_template") if task_name in ("Formatter", "Format")
+        else (None, None)
+    )
+    if link_field and body_field and isinstance(data.get(link_field), str) and data[link_field]:
+        if internal:
+            linked = await SearchSet.find_one(SearchSet.uuid == data[link_field])
+        elif user is not None:
+            from app.services import access_control
+
+            linked = await access_control.get_authorized_search_set(data[link_field], user, allow_admin=True)
+        else:
+            linked = None
+        if linked:
+            first = await SearchSetItem.find_one(SearchSetItem.searchset == data[link_field])
+            body = (first.searchphrase if first else None) or (linked.extraction_config or {}).get("content")
+            if body:
+                data[body_field] = body
 
     # --- Extraction tasks: embed the search set definition ---
     if task_name == "Extraction" and data.get("search_set_uuid"):
@@ -361,7 +396,10 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     return data
 
 
-async def export_workflow(workflow_id: str, user_email: str, user: "User | None" = None) -> dict:
+async def export_workflow(
+    workflow_id: str, user_email: str, user: "User | None" = None, *, with_evaluations: bool = True,
+    internal: bool = False,
+) -> dict:
     wf_data = await workflow_service.get_workflow(workflow_id)
     if not wf_data:
         raise ValueError("Workflow not found")
@@ -374,7 +412,7 @@ async def export_workflow(workflow_id: str, user_email: str, user: "User | None"
     for step in wf_data.get("steps", []):
         tasks = []
         for t in step.get("tasks", []):
-            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user)
+            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user, internal=internal)
             tasks.append({"name": t["name"], "data": resolved_data})
 
             # Collect portability warnings for the user
@@ -418,7 +456,38 @@ async def export_workflow(workflow_id: str, user_email: str, user: "User | None"
     }
     if portability_warnings:
         item["portability_warnings"] = portability_warnings
+    # The same value on every install with this exact workflow, so an
+    # evaluation made elsewhere can say which workflow it is about.
+    from app.services import workflow_fingerprint
+
+    item["fingerprint"] = workflow_fingerprint.fingerprint(item)
+    if with_evaluations:
+        try:
+            from app.services import external_evaluation_service
+
+            evaluations = await external_evaluation_service.to_export(workflow_id, item["fingerprint"])
+            if evaluations:
+                item["evaluations"] = evaluations
+        except Exception:
+            logger.warning("Could not read the evaluations to export with workflow %s", workflow_id, exc_info=True)
     return _envelope("workflow", user_email, [item])
+
+
+async def _keep_file_evaluations(item: dict, workflow_id: str, user_id: str) -> None:
+    """Keep the evaluations a workflow file carries, for the workflow it was
+    imported as. Never raises: they are notes about the workflow, and the
+    import has already succeeded."""
+    if not item.get("evaluations"):
+        return
+    try:
+        from app.services import external_evaluation_service, workflow_fingerprint
+
+        records = external_evaluation_service.parse_records(
+            item["evaluations"], fingerprint=workflow_fingerprint.fingerprint(item),
+        )
+        await external_evaluation_service.store_imported(records, workflow_id, user_id)
+    except Exception:
+        logger.warning("Could not keep the evaluations in the file imported as workflow %s", workflow_id, exc_info=True)
 
 
 _IMPORT_CLEARED_NOTE = (
@@ -680,13 +749,18 @@ async def _reconstruct_task_references(
             for embedded in embedded_list:
                 if not isinstance(embedded, dict):
                     continue
+                queries = [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()]
                 uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
-                if uuid and not any(e["kb_uuid"] == uuid for e in bound_entries):
-                    bound_entries.append({
-                        "kb_uuid": uuid,
-                        "queries": [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()],
-                    })
-                elif not uuid:
+                same = next((e for e in bound_entries if e["kb_uuid"] == uuid), None) if uuid else None
+                if same is not None:
+                    # Two of the file's bases are one base here: it is
+                    # searched with the queries of both, as a run merges a
+                    # base listed twice (``grounding_targets``). Dropping
+                    # the second's would also change the fingerprint.
+                    same["queries"] += [q for q in queries if q not in same["queries"]]
+                elif uuid:
+                    bound_entries.append({"kb_uuid": uuid, "queries": queries})
+                else:
                     unbound.append(embedded.get("title") or "Unknown")
             grounding["knowledge_bases"] = bound_entries
             # The shared list was folded into each entry at export time.
@@ -798,6 +872,7 @@ async def import_workflow(
     )
     await new_wf.insert()
     await _bookmark(_persisted_id(new_wf), LibraryItemKind.WORKFLOW, user_id)
+    await _keep_file_evaluations(item, str(_persisted_id(new_wf)), user_id)
 
     imported = await workflow_service.get_workflow(str(_persisted_id(new_wf)))
     if imported is None:
@@ -873,6 +948,7 @@ async def import_into_workflow(
                 if task:
                     await task.delete()
             await step.delete()
+    await _keep_file_evaluations(item, str(_persisted_id(target)), user_id)
 
     imported = await workflow_service.get_workflow(str(_persisted_id(target)))
     if imported is None:

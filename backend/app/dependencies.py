@@ -23,6 +23,11 @@ MGMT_SCOPES: frozenset[str] = frozenset({
     "audit:read",
     "config:read",
     "validation:read",
+    # A workflow's whole definition (prompts included) and its fingerprint.
+    "workflows:export",
+    "evaluations:read",
+    # Notes about evaluations made outside this install (never scores).
+    "evaluations:write",
     # Write scopes (validation setup only — no user/config mutation surface)
     "validation:write",
     # Action scopes — spend tokens / kick off work

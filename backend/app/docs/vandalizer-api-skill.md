@@ -1,6 +1,6 @@
 ---
 name: vandalizer-api
-description: Talk to the Vandalizer Management API — `/api/mgmt/v1`. Use when the user says "/vandalizer-api", asks to query the management API, pastes a `vk_live_…` key, asks to check Vandalizer dev/prod stats, validation runs, workflows, audit log, or wants to run a workflow/validation/extraction via the management surface.
+description: Talk to the Vandalizer Management API — `/api/mgmt/v1`. Use when the user says "/vandalizer-api", asks to query the management API, pastes a `vk_live_…` key, asks to check Vandalizer dev/prod stats, validation runs, workflows, audit log, wants to run a workflow/validation/extraction via the management surface, or wants to evaluate a workflow outside Vandalizer and attach the results to it.
 user-invocable: true
 allowed-tools:
   - Read
@@ -112,6 +112,9 @@ Every call writes an `AuditLog` row with `actor_type=api_key`,
 | `users:read` | `GET /users`, `GET /users/{id}` |
 | `teams:read` | `GET /teams` |
 | `workflows:read` | `GET /workflows`, `GET /workflows/runs` |
+| `workflows:export` | `GET /workflows/{id}/export` (whole definition + fingerprint) |
+| `evaluations:read` | `GET /evaluations`, `POST /evaluations/fingerprint` |
+| `evaluations:write` | `POST /evaluations`, `DELETE /evaluations/{uuid}` |
 | `documents:read` | `GET /documents` (metadata only) |
 | `activity:read` | `GET /activity` |
 | `audit:read` | `GET /audit` |
@@ -140,7 +143,8 @@ Read:
 - `GET /api/mgmt/v1/stats`
 - `GET /api/mgmt/v1/users` · `GET /api/mgmt/v1/users/{user_id}`
 - `GET /api/mgmt/v1/teams`
-- `GET /api/mgmt/v1/workflows` · `GET /api/mgmt/v1/workflows/runs`
+- `GET /api/mgmt/v1/workflows` · `GET /api/mgmt/v1/workflows/runs` · `GET /api/mgmt/v1/workflows/{id}/export`
+- `GET /api/mgmt/v1/evaluations`
 - `GET /api/mgmt/v1/documents`
 - `GET /api/mgmt/v1/activity`
 - `GET /api/mgmt/v1/audit`
@@ -157,9 +161,80 @@ Write / run:
 - `POST /api/mgmt/v1/validation/run`
 - `POST /api/mgmt/v1/workflows/{id}/run`
 - `POST /api/mgmt/v1/extractions/run`
+- `POST /api/mgmt/v1/evaluations/fingerprint` · `POST /api/mgmt/v1/evaluations` · `DELETE /api/mgmt/v1/evaluations/{uuid}`
 
 Full schemas at `$VK_BASE/api/openapi.json` (filter to `tag: mgmt`) or
 `$VK_BASE/api/docs` in non-prod.
+
+---
+
+## Evaluating a workflow outside Vandalizer and attaching the result
+
+Use when the user wants a formal evaluation of a workflow on their own
+documents, scored their own way, with the result linked from the workflow in
+Vandalizer. Vandalizer stores a short note and the links; it does not score
+anything and the note never changes a quality score.
+
+1. **Export** — `GET /workflows/{id}/export`. Save the file. Note
+   `.items[0].fingerprint` (`vf1:…`, the same on every install with this
+   exact workflow) and `.definition_hash` (what runs on this install record).
+   If `.overrides_applied` is true, stop and tell the user: an optimizer
+   result is applied, so runs here are not runs of the exported file.
+2. **Run** — `POST /workflows/{id}/run` per document, with `model` set and
+   `"force_model": true` (otherwise a step that names its own model keeps
+   it), as many repeats as the design calls for. Confirm the plan and the
+   token spend with the user first. Afterwards read
+   `GET /workflows/runs?workflow_id={id}` and keep only runs whose
+   `definition_hash` equals step 1's and whose `models_used` is exactly the
+   intended model (`model` is only what the run was started with). If a
+   hash differs, the workflow was edited mid-evaluation: stop and say so.
+   Then export again and compare `.items[0].fingerprint` with step 1's:
+   `definition_hash` does not cover the text of a Library prompt or
+   formatter a step links to, and the fingerprint does. If it changed, a
+   linked item was edited during the runs: stop and say so.
+   `409 extraction_model_pinned` means an extraction step runs on the
+   model the site's extraction settings pin, whatever the run names: run
+   without `force_model` and name both models in the record's `model`.
+3. **Score** — with whatever the user's office uses (answer keys, a judge
+   model, a rubric). Keep the per-document results.
+4. **Publish** — the user decides where (a static site, a repository). The
+   record needs `https` links to it. Never invent a link.
+5. **Attach** — show the user the exact record, then
+   `POST /evaluations` with both `workflow_id` and `fingerprint`:
+
+   ```json
+   {
+     "workflow_id": "…", "fingerprint": "vf1:…",
+     "issuer": "Sponsored Programs, Example University",
+     "version": "v3.1.0", "evaluated_on": "2026-12-04",
+     "model": "the model the runs used",
+     "sample": "20 documents × 5 runs",
+     "method": "how it was scored, in a few words",
+     "summary": "the conclusion, in the evaluator's words (optional)",
+     "caveats": ["what has not been checked"],
+     "requirements": ["what it needs to run as evaluated"],
+     "links": [{"label": "Results", "url": "https://…"}]
+   }
+   ```
+
+   `409 fingerprint_mismatch` means the workflow changed after step 1: the
+   result is about different text. Do not retry without the fingerprint.
+   `409 overrides_applied` means an optimizer result is applied to it.
+   Posting again replaces a record only when fingerprint, issuer, first
+   link, model, version and date all match; otherwise it adds another.
+
+Rules for the record:
+
+- **State every limitation as a caveat**: answer keys nobody reviewed, a
+  judge not checked against people, a small or synthetic sample. People see
+  the caveats beside the result.
+- **No numbers the published results do not show.** There is no score
+  field on purpose; put the conclusion in `summary` only if the user wants
+  one, in their words.
+- **Name the model.** The fingerprint does not cover it.
+- For a workflow file that will be shared with other universities, the same
+  record can go in the file itself as `items[0].evaluations` (without
+  `workflow_id`); other sites show it as the file's claim.
 
 ---
 
@@ -170,7 +245,7 @@ Full schemas at `$VK_BASE/api/openapi.json` (filter to `tag: mgmt`) or
   hitting `/validation/run`, `/workflows/{id}/run`, or `/extractions/run`.
   These mint Celery tasks and burn LLM tokens.
 - **Confirm before any write.** Same rule for `POST/PUT/DELETE` on test cases,
-  cross-field rules, or workflow plans.
+  cross-field rules, workflow plans, or evaluations.
 - **Never paste the full key into the conversation transcript.** When
   confirming or debugging, mask everything after the `vk_live_` prefix.
 - **Mask redacted secrets in `/config`.** The endpoint already returns

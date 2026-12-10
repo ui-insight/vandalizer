@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ui-insight/vandalizer/blob/main/docs/schemas/external-evaluation.schema.json",
+  "title": "Vandalizer external evaluation record",
+  "description": "A note that a workflow was evaluated outside a Vandalizer install. See docs/external-evaluations.md. Generated from EvaluationRecord in backend/app/models/external_evaluation.py; backend/tests/test_external_evaluations.py fails when the two differ.",
+  "$defs": {
+    "EvaluationLink": {
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string",
+          "pattern": "^https://"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ],
+      "title": "EvaluationLink",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "fingerprint": {
+      "maxLength": 80,
+      "title": "Fingerprint",
+      "type": "string",
+      "pattern": "^vf1:[0-9a-f]{64}$"
+    },
+    "issuer": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Issuer",
+      "type": "string"
+    },
+    "summary": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Summary",
+      "type": "string"
+    },
+    "evaluated_on": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Evaluated On"
+    },
+    "model": {
+      "default": "",
+      "maxLength": 120,
+      "title": "Model",
+      "type": "string"
+    },
+    "sample": {
+      "default": "",
+      "maxLength": 160,
+      "title": "Sample",
+      "type": "string"
+    },
+    "method": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Method",
+      "type": "string"
+    },
+    "version": {
+      "default": "",
+      "maxLength": 60,
+      "title": "Version",
+      "type": "string"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Caveats",
+      "type": "array"
+    },
+    "requirements": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "Requirements",
+      "type": "array"
+    },
+    "links": {
+      "items": {
+        "$ref": "#/$defs/EvaluationLink"
+      },
+      "maxItems": 5,
+      "title": "Links",
+      "type": "array"
+    }
+  },
+  "required": [
+    "fingerprint",
+    "issuer"
+  ],
+  "type": "object"
+}

@@ -1,6 +1,6 @@
 """Management API (/api/mgmt/v1).
 
-Read-only surface for service consumers (dashboards, agentic tooling)
+Surface for service consumers (dashboards, agentic tooling)
 authenticated via scoped ApiKey records. Each endpoint declares the
 scope it requires via require_mgmt_scope; calls are recorded in the
 audit log with actor_type='api_key'.
@@ -11,13 +11,14 @@ from typing import Optional, SupportsInt, SupportsIndex
 
 from bson.decimal128 import Decimal128
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.dependencies import require_mgmt_scope
 from app.models.activity import ActivityEvent
 from app.models.api_key import ApiKey
 from app.models.audit_log import AuditLog
 from app.models.document import SmartDocument
+from app.models.external_evaluation import ExternalEvaluation
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.search_set import SearchSet
 from app.models.system_config import SystemConfig
@@ -131,6 +132,15 @@ class WorkflowRunItem(BaseModel):
     trigger_type: Optional[str] = None
     is_passive: bool
     document_title: Optional[str] = None
+    # ``models_used`` is what ran. ``model`` is only the default the run was
+    # started with: a step that names its own model does not use it unless
+    # the run was started with ``force_model``. ``definition_hash`` is the
+    # workflow's definition when the run began (compare with the one from
+    # GET /workflows/{id}/export to confirm a run used what you exported).
+    model: Optional[str] = None
+    model_forced: bool = False
+    models_used: list[str] = []
+    definition_hash: Optional[str] = None
 
 
 class WorkflowRunListResponse(BaseModel):
@@ -460,11 +470,182 @@ async def list_workflow_runs(
                 trigger_type=r.trigger_type,
                 is_passive=r.is_passive,
                 document_title=r.document_title,
+                model=r.model,
+                model_forced=bool(r.model_forced),
+                models_used=list(r.models_used or []),
+                definition_hash=r.authored_definition_hash,
             )
             for r in results
         ],
         page=PageMeta(skip=skip, limit=limit, total=total),
     )
+
+
+@router.get("/workflows/{workflow_id}/export", response_model=None)
+async def export_workflow(
+    workflow_id: str,
+    api_key: ApiKey = Depends(require_mgmt_scope("workflows:export")),
+) -> dict[str, object]:
+    """A workflow as an import file: every step's prompts and settings, its
+    ``fingerprint`` (the same on any install with this exact workflow) and
+    this install's ``definition_hash`` (what each run records)."""
+    from app.services import export_import_service, workflow_service
+    from app.services.access_control import get_authorized_workflow
+
+    user = await _user_for_key(api_key)
+    if not await get_authorized_workflow(workflow_id, user):
+        raise HTTPException(status_code=404, detail="Workflow not found")
+    try:
+        data = await export_import_service.export_workflow(workflow_id, user.email or user.user_id, user)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    data["definition_hash"] = workflow_service.compute_workflow_definition_hash(
+        await workflow_service.get_workflow(workflow_id),
+    )
+    # True when runs here use an optimizer result this file does not carry:
+    # an evaluation of those runs would not be an evaluation of this file.
+    from app.services import external_evaluation_service
+
+    data["overrides_applied"] = await external_evaluation_service.overrides_applied(workflow_id)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# /evaluations: notes about evaluations made outside this install
+# ---------------------------------------------------------------------------
+
+class EvaluationBody(BaseModel):
+    """An ``EvaluationRecord`` plus where to attach it. Give ``fingerprint``
+    (from an export file) or ``workflow_id`` (a workflow here, whose current
+    fingerprint is used), or both to have them checked against each other."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: Optional[str] = None
+    fingerprint: Optional[str] = None
+    issuer: str
+    summary: str = ""
+    evaluated_on: Optional[datetime.date] = None
+    model: str = ""
+    sample: str = ""
+    method: str = ""
+    version: str = ""
+    caveats: list[str] = []
+    requirements: list[str] = []
+    links: list[dict] = []
+
+
+def _evaluation_item(row: ExternalEvaluation) -> dict[str, object]:
+    return {
+        "uuid": row.uuid,
+        "item_kind": row.item_kind,
+        "source": row.source,
+        "workflow_ids": list(row.item_ids),
+        "added_by_key": row.added_by_key,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        **row.record.model_dump(mode="json"),
+    }
+
+
+@router.post("/evaluations/fingerprint", response_model=None)
+async def fingerprint_export_file(
+    body: dict,
+    _: ApiKey = Depends(require_mgmt_scope("evaluations:read")),
+) -> dict[str, object]:
+    """The fingerprint of a workflow export file, without importing it."""
+    from app.services import workflow_fingerprint
+
+    try:
+        return {"fingerprint": workflow_fingerprint.of_export_file(body)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/evaluations", response_model=None)
+async def list_evaluations(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    fingerprint: Optional[str] = None,
+    workflow_id: Optional[str] = None,
+    _: ApiKey = Depends(require_mgmt_scope("evaluations:read")),
+) -> dict[str, object]:
+    filters: dict = {}
+    if fingerprint:
+        filters["fingerprint"] = fingerprint
+    if workflow_id:
+        filters["item_ids"] = workflow_id
+    query = ExternalEvaluation.find(filters)
+    total = await query.count()
+    limit = _clamp_limit(limit)
+    rows = await query.sort("-updated_at").skip(skip).limit(limit).to_list()
+    return {"items": [_evaluation_item(row) for row in rows], "page": {"skip": skip, "limit": limit, "total": total}}
+
+
+@router.post("/evaluations", response_model=None)
+async def post_evaluation(
+    body: EvaluationBody,
+    api_key: ApiKey = Depends(require_mgmt_scope("evaluations:write")),
+) -> dict[str, object]:
+    """Record that a workflow was evaluated outside this install. It shows on
+    the workflow's provenance pill as that evaluator's own result, with its
+    cautions and links. It is never a score and changes no quality tier.
+    Posting the same evaluation again (same workflow, issuer and first link)
+    replaces it."""
+    from pydantic import ValidationError
+
+    from app.services import external_evaluation_service as svc
+    from app.services.access_control import get_authorized_workflow
+
+    user = await _user_for_key(api_key)
+    fingerprint = body.fingerprint
+    if body.workflow_id:
+        if not await get_authorized_workflow(body.workflow_id, user):
+            raise HTTPException(status_code=404, detail="Workflow not found")
+        current = await svc.workflow_fingerprint_of(body.workflow_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Workflow not found")
+        if fingerprint and fingerprint != current:
+            # The usual cause: the workflow was edited after it was evaluated.
+            raise HTTPException(status_code=409, detail={
+                "error": "fingerprint_mismatch",
+                "message": "That workflow is not the one that was evaluated: its fingerprint here differs.",
+                "workflow_fingerprint": current,
+            })
+        if await svc.overrides_applied(body.workflow_id):
+            raise HTTPException(status_code=409, detail={
+                "error": "overrides_applied",
+                "message": (
+                    "An optimizer result is applied to that workflow, so its runs here send something its "
+                    "export does not carry. Revert it and evaluate again, or post with the fingerprint alone "
+                    "if the evaluation was made from the file on another install."
+                ),
+            })
+        fingerprint = current
+    if not fingerprint:
+        raise HTTPException(status_code=400, detail="Give a fingerprint or a workflow_id")
+    try:
+        record = svc.EvaluationRecord.model_validate(
+            {**body.model_dump(exclude={"workflow_id", "fingerprint"}), "fingerprint": fingerprint},
+        )
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=[
+            {"field": ".".join(str(part) for part in err["loc"]), "message": err["msg"]} for err in e.errors()
+        ])
+    row, created = await svc.post(record, workflow_id=body.workflow_id, user_id=user.user_id, key_name=api_key.name)
+    return {"created": created, **_evaluation_item(row)}
+
+
+@router.delete("/evaluations/{uuid}", response_model=None)
+async def delete_evaluation(
+    uuid: str,
+    _: ApiKey = Depends(require_mgmt_scope("evaluations:write")),
+) -> dict[str, object]:
+    row = await ExternalEvaluation.find_one({"uuid": uuid})
+    if not row:
+        raise HTTPException(status_code=404, detail="Evaluation not found")
+    await row.delete()
+    return {"deleted": True, "uuid": uuid}
 
 
 # ---------------------------------------------------------------------------
@@ -1081,6 +1262,9 @@ class RunWorkflowBody(BaseModel):
     document_uuids: list[str]
     model: Optional[str] = None
     batch_mode: bool = False
+    # Run every step on ``model``, including steps that name their own.
+    # Without it ``model`` is only the default for steps that name none.
+    force_model: bool = False
 
 
 class RunExtractionBody(BaseModel):
@@ -1137,7 +1321,27 @@ async def run_workflow_endpoint(
     wf = await get_authorized_workflow(workflow_id, user)
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
+    # Before anything is recorded as started.
+    if body.force_model and not body.model:
+        raise HTTPException(status_code=400, detail="force_model needs a model")
+    if body.force_model and body.batch_mode and len(body.document_uuids) > 1:
+        raise HTTPException(status_code=400, detail="force_model is not available in batch mode; start one run per document")
 
+    if body.force_model and body.model:
+        from app.services import external_evaluation_service
+
+        pinned = await external_evaluation_service.forced_model_gap(workflow_id, body.model)
+        if pinned:
+            # The run would list the named model as used while the
+            # extraction ran on another: refuse rather than misreport.
+            raise HTTPException(status_code=409, detail={
+                "error": "extraction_model_pinned",
+                "message": (
+                    f"This workflow's extraction step runs on {pinned}, which the extraction settings pin, "
+                    "whatever model a run names. Run it without force_model and report that model for the extraction."
+                ),
+                "pinned_models": pinned.split(", "),
+            })
     num_steps = max(0, len(wf.steps) - 1) if wf.steps else 0
     activity = await activity_service.activity_start(
         type=ActivityType.WORKFLOW_RUN,
@@ -1169,6 +1373,7 @@ async def run_workflow_endpoint(
             body.model,
             activity_id=str(activity.id),
             user=user,
+            force_model=body.force_model,
         )
         activity.workflow_session_id = session_id
         await activity.save()
