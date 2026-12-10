@@ -158,6 +158,10 @@ def test_the_models_the_extraction_settings_pin():
     # One pass: the per-pass models are not used.
     assert pins({"model": "", "mode": "one_pass", "two_pass": {"pass_2": {"model": "gpt-4o"}}}) == []
     assert pins({}) == []
+    # One pass with its own model: that model runs, whatever the run names.
+    assert pins({"model": "", "mode": "one_pass", "one_pass": {"model": "model-a"}}) == ["model-a"]
+    assert pins({"model": "m", "mode": "one_pass", "one_pass": {"model": "model-a"}}) == ["m", "model-a"]
+    assert pins({"mode": "two_pass", "one_pass": {"model": "model-a"}}) == []
 
 
 def test_an_export_file_names_its_workflow_or_is_refused():
@@ -279,9 +283,12 @@ def test_an_outside_evaluation_names_an_item_nothing_here_has_measured():
     pill = provenance.describe(kind="workflow", in_library=True, external=[current])
     assert pill["status"] == "evaluated_elsewhere" and pill["headline"] == "Evaluated elsewhere"
     assert pill["evaluated_by"] == "AI4RA" and pill["evaluations"] == [current]
-    # The "nobody has reported on this" lines are about an item with nothing known.
-    assert pill["lines"] == ["It is in the sample library."]
-    assert provenance.describe(kind="workflow", in_library=False, external=[current])["status"] == "evaluated_elsewhere"
+    # The invitation to be first is left out; that nothing was measured here is still said.
+    assert pill["lines"] == ["It is in the sample library.", "It has not been tested on examples on this site."]
+    for facts in ({"in_library": False}, {"in_library": False, "based_on": {"name": "Original"}}):
+        other = provenance.describe(kind="workflow", external=[current], **facts)
+        assert other["status"] == "evaluated_elsewhere"
+        assert other["lines"][-1] == "It has not been tested on examples on this site."
 
 
 def test_an_outside_evaluation_never_replaces_what_was_measured_or_said_here():

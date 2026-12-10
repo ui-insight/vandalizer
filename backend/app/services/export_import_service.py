@@ -734,13 +734,18 @@ async def _reconstruct_task_references(
             for embedded in embedded_list:
                 if not isinstance(embedded, dict):
                     continue
+                queries = [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()]
                 uuid = await _rebind_knowledge_base(embedded, user_id, team_id)
-                if uuid and not any(e["kb_uuid"] == uuid for e in bound_entries):
-                    bound_entries.append({
-                        "kb_uuid": uuid,
-                        "queries": [q for q in (embedded.get("queries") or []) if isinstance(q, str) and q.strip()],
-                    })
-                elif not uuid:
+                same = next((e for e in bound_entries if e["kb_uuid"] == uuid), None) if uuid else None
+                if same is not None:
+                    # Two of the file's bases are one base here: it is
+                    # searched with the queries of both, as a run merges a
+                    # base listed twice (``grounding_targets``). Dropping
+                    # the second's would also change the fingerprint.
+                    same["queries"] += [q for q in queries if q not in same["queries"]]
+                elif uuid:
+                    bound_entries.append({"kb_uuid": uuid, "queries": queries})
+                else:
                     unbound.append(embedded.get("title") or "Unknown")
             grounding["knowledge_bases"] = bound_entries
             # The shared list was folded into each entry at export time.

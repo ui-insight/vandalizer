@@ -361,6 +361,37 @@ async def test_a_step_linked_to_a_saved_prompt_is_fingerprinted_by_the_text_it_r
     assert await svc.workflow_fingerprint_of(str(linked.id)) != before
 
 
+async def test_two_of_a_files_knowledge_bases_that_are_one_base_here_keep_the_fingerprint(mongo_client):
+    from app.models.knowledge import KnowledgeBase
+
+    owner = User(user_id="ra", email="ra@x.test", name="Rae RA")
+    await owner.insert()
+    for uuid, title in (("kb-a", "Uniform Guidance"), ("kb-b", "Uniform Guidance (2024)")):
+        await KnowledgeBase(uuid=uuid, title=title, user_id="ra", resource_config={"seed_id": "uniform-guidance"}).insert()
+    workflow = await _workflow()
+    step = await WorkflowStep.get(workflow.steps[0])
+    task = await WorkflowStepTask.get(step.tasks[1])
+    task.data = {**task.data, "kb_grounding": {"enabled": True, "knowledge_bases": [
+        {"kb_uuid": "kb-a", "queries": ["cost principles"]}, {"kb_uuid": "kb-b", "queries": ["audit", "cost principles"]},
+    ]}}
+    await task.save()
+    exported = await eis.export_workflow(str(workflow.id), "ra@x.test", owner)
+    embedded = exported["items"][0]["steps"][0]["tasks"][1]["data"]["kb_grounding"]["_embedded_knowledge_bases"]
+    assert [e["seed_id"] for e in embedded] == ["uniform-guidance", "uniform-guidance"]
+
+    # Both carry the same catalog seed, so both bind to the first base here.
+    imported = await eis.import_workflow(exported, "ra")
+    copy = await Workflow.get(imported["id"])
+    kept = (await WorkflowStepTask.get((await WorkflowStep.get(copy.steps[0])).tasks[1])).data["kb_grounding"]
+    assert kept["knowledge_bases"] == [{"kb_uuid": "kb-a", "queries": ["cost principles", "audit"]}]
+    assert await svc.workflow_fingerprint_of(imported["id"]) == exported["items"][0]["fingerprint"]
+
+    # A base with no match here: its queries go with it, and the copy is a different workflow.
+    await KnowledgeBase.find_all().delete()
+    unbound = await eis.import_workflow(exported, "ra")
+    assert await svc.workflow_fingerprint_of(unbound["id"]) != exported["items"][0]["fingerprint"]
+
+
 async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_on_it(mongo_client):
     await User(user_id="ra", email="ra@x.test", name="Rae RA").insert()
     workflow = await _workflow()
@@ -378,6 +409,10 @@ async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_o
     template.extraction_config = {**template.extraction_config, "model": "kimi-k3"}
     await template.save()
     assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pass-two"
+    # One pass with a model of its own: the extraction runs on that one.
+    config.extraction_config = {"model": "", "mode": "one_pass", "one_pass": {"model": "model-a"}}
+    await config.save()
+    assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "model-a"
     config.extraction_config = {"model": "pinned-model"}
     await config.save()
     assert await svc.forced_model_gap(str((await _prompt_only()).id), "kimi-k3") is None

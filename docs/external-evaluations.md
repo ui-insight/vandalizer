@@ -18,7 +18,7 @@ The card that asks to run a workflow in chat carries a provenance pill. When an 
 - It is the evaluator's own words and their own links. There is no score field, so there is nothing to compare across evaluators who measure differently.
 - Cautions are shown with the same weight as everything else.
 - It never changes a quality score, tier, alert or gate. A workflow this site measured and found weak still says so; the outside evaluation is listed beneath.
-- The pill's headline reads **Evaluated elsewhere** only when nothing at all is known here (a sample nobody has reported on, or an untested copy).
+- The pill's headline reads **Evaluated elsewhere** only when nothing at all is known here (a sample nobody has reported on, or an untested copy). The pill then also says "It has not been tested on examples on this site."
 - Chat mentions it when asked how a workflow was evaluated or whether to trust it, and gives the cautions and links. It does not bring it up otherwise.
 - **When the run will use a different model.** The fingerprint does not cover the model. On the card that asks to run the workflow from chat, an evaluation made with another model adds: "Their result is for moonshotai/kimi-k3. This run will use Qwen3.8-27B, which they did not evaluate." Names are compared as people write them, ignoring case, punctuation and a provider prefix (`moonshotai/kimi-k3` is `Kimi K3`); a longer name such as `…-instruct` or `…-mini` counts as a different model. The line is added only when the run's model is what every step will run on. Nothing is added when the same workflow also has an evaluation made with the run's model (that one is listed first), when a step names its own model (unless the person named a model for the run, which overrides it), when the workflow has an extraction step (it runs on the model the extraction settings pin), when the record names no model, or when the card does not know the run's model (a project's pinned workflow).
 
@@ -45,7 +45,7 @@ So an evaluation shows on every copy of the workflow it was made on, and stops a
 
 A Prompt or Formatter step linked to a saved Library item is fingerprinted by that item's current text, which the export writes into the step. Editing the saved item changes the fingerprint of every workflow linked to it.
 
-A grounded step whose knowledge base is not found on import loses that base's search queries, so that copy has a different fingerprint: it is not grounded the way the evaluated workflow was.
+A grounded step whose knowledge base is not found on import loses that base's search queries, so that copy has a different fingerprint: it is not grounded the way the evaluated workflow was. Two of the file's knowledge bases that match one base here keep both sets of queries on that base, and the fingerprint stays the same.
 
 **Optimizer results.** When an optimizer result is applied to a workflow (a rewritten prompt, another model), its runs send something the export file does not carry. One applied to an extraction template is not counted: a workflow's extraction step does not use it. The fingerprint is of the authored steps, so on such a workflow an evaluation is shown with "An optimizer result is applied to this workflow here… Their evaluation did not include it" and does not count as being about the current version. `GET /workflows/{id}/export` reports `overrides_applied`, and posting an evaluation with that `workflow_id` is refused (`409 overrides_applied`) until the result is reverted.
 

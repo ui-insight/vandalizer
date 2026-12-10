@@ -122,12 +122,16 @@ def _own_models(item: Optional[dict[str, Any]]) -> tuple[bool, bool]:
 
 def _pinned_extraction_models(config: dict[str, Any]) -> list[str]:
     """The models the system extraction settings pin: the one for every
-    extraction, and one per pass when extraction runs in two passes. These
-    win over the model a run names (``ExtractionEngine``)."""
+    extraction, and the one for each pass of the mode extraction runs in
+    (two passes, or one). These win over the model a run names
+    (``ExtractionEngine``)."""
     pinned = [config.get("model")]
-    if config.get("mode", "two_pass") == "two_pass":
+    mode = config.get("mode", "two_pass")
+    if mode == "two_pass":
         two_pass = config.get("two_pass") or {}
         pinned += [(two_pass.get(name) or {}).get("model") for name in ("pass_1", "pass_2")]
+    elif mode == "one_pass":
+        pinned.append((config.get("one_pass") or {}).get("model"))
     return [name.strip() for name in pinned if isinstance(name, str) and name.strip()]
 
 

@@ -260,6 +260,10 @@ def describe(
             lines.append("It has been changed since then, so that was about the earlier version.")
         elif not formal:
             lines.append("That is their judgment from using it. It has not been tested on examples.")
+    if status == "evaluated_elsewhere":
+        # The headline is about someone else's result. Still said: nothing
+        # was measured on this site. The invitation to be first is left out.
+        lines.append("It has not been tested on examples on this site.")
     if status == "working_copy":
         # Another office's mark is theirs: not shown, and not denied either.
         lines.append(
