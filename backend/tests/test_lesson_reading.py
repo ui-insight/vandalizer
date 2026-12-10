@@ -99,7 +99,8 @@ async def test_the_lesson_tool_reports_what_is_unread_and_opening_does_not_read_
     ctx = MagicMock()
     ctx.deps = SimpleNamespace(user_id="user1", user=MagicMock(user_id="user1"), team_id=None)
     marked = AsyncMock(return_value=[real[0]["id"], real[1]["id"]])
-    with patch.object(svc, "mark_lessons_read", marked):
+    with patch.object(svc, "mark_lessons_read", marked), \
+         patch.object(svc, "lesson_gate", AsyncMock(return_value={"next_lesson": 2, "lesson_count": len(real), "unread_lessons": [2]})):
         result = await get_certification_lesson(ctx, "foundations", 2)
     # Lesson 2 has a knowledge check: opening it records nothing new.
     marked.assert_awaited_once_with("user1", "foundations", [])

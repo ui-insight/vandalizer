@@ -7507,7 +7507,9 @@ async def get_certification_lesson(
     not say or hint which option is correct; if they're stuck, point to the
     part of the lesson that covers it. Don't call a lesson read, or send the
     next one, until unread_lessons shows it passed. The check itself awards no
-    module credit.
+    module credit. When check_required is false and the lesson has a
+    lesson_check, the check is practice: the learner can open any lesson
+    without it, so never say it must be answered or that it unlocks anything.
     Apply editorial_notices when explaining outdated historical statements;
     those corrections preserve assessment requirements and earned credit.
     The result's unread_lessons lists lessons the learner has not opened yet,
@@ -7567,7 +7569,10 @@ async def get_certification_lesson(
         "content": lesson["content"],
         # Without the answer key: the learner answers in the card.
         "lesson_check": cert_svc.lesson_check_for_learner(lesson),
-        "check_required": cert_svc.lesson_check(lesson) is not None,
+        # Only where the module's lessons are taken in order. In a module
+        # already under way or completed, the check is practice: saying it
+        # "unlocks" the next lesson would be untrue (the card does not hold it).
+        "check_required": gate is not None and cert_svc.lesson_check(lesson) is not None,
         "diagram": lesson.get("diagram"),
         "is_last": lesson_number == len(lessons),
     }
