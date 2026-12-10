@@ -243,14 +243,17 @@ async def _listing_qualities(
             # As the quality card and Explore flag them: a score drop awaiting
             # review, or an edit since validation (which clears the date and
             # keeps the score).
-            if item_id in flagged:
-                row["needs_review"] = True
-            if item_id in edited:
-                row["outdated"] = True
         elif run is not None:
             row = {"quality_score": run["score"],
                    "quality_tier": compute_quality_tier(run["score"], quality_config) or "poor",
                    "last_validated": _day(run.get("created_at")), "num_test_cases": run.get("num_test_cases")}
+        else:
+            row = None
+        if row is not None:
+            if item_id in flagged:
+                row["needs_review"] = True
+            if item_id in edited:
+                row["outdated"] = True
         else:
             row = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
             if meta is not None and meta.quality_tier:
@@ -1639,40 +1642,51 @@ class _QualityItem(NamedTuple):
 async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
     """The template, workflow or KB get_quality_info was asked about, or None
     when the person may not see it (or it does not exist, or the check
-    failed). Templates and workflows follow the rule list_extraction_sets and
-    list_workflows list them by: the person's own, their team's, or verified,
-    so chat is never refused details of an item it has just listed. A search
-    set is found by uuid or ObjectId, since search_library gives both."""
-    deps = context.deps
-    try:
-        if item_kind in ("search_set", "workflow"):
-            model = SearchSet if item_kind == "search_set" else Workflow
-            found = None
-            if item_kind == "search_set":
-                found = await SearchSet.find_one(SearchSet.uuid == item_id)
-            if found is None and PydanticObjectId.is_valid(item_id):
-                found = await model.get(PydanticObjectId(item_id))
-            if found is None:
-                return None
-            visible = (
-                (deps.user_id and getattr(found, "user_id", None) == deps.user_id)
-                or bool(getattr(found, "verified", False))
-                or (deps.team_id and getattr(found, "team_id", None) == deps.team_id)
-            )
-            if not visible:
-                return None
-            if item_kind == "search_set":
-                return _QualityItem(found.title, found.uuid, str(found.id))
-            return _QualityItem(found.name, str(found.id), None)
-        if item_kind == "knowledge_base":
-            from app.services import access_control
+    failed). The app's own access checks decide (team libraries, other
+    teams, global templates, reviewers), and a template or workflow the
+    listings show (own, current team, verified) is admitted too, so chat is
+    never refused details of an item it has just listed. A search set is
+    found by uuid or ObjectId, since search_library gives both."""
+    from app.services import access_control
 
-            kb = await access_control.get_authorized_knowledge_base(item_id, deps.user)
+    deps = context.deps
+    user = deps.user
+    is_object_id = PydanticObjectId.is_valid(item_id)
+    try:
+        if item_kind == "search_set":
+            ss = await access_control.get_authorized_search_set(item_id, user)
+            if ss is None and is_object_id:
+                ss = await access_control.get_authorized_search_set_by_id(item_id, user)
+            if ss is None:
+                ss = await SearchSet.find_one(SearchSet.uuid == item_id)
+                if ss is None and is_object_id:
+                    ss = await SearchSet.get(PydanticObjectId(item_id))
+                if ss is not None and not _listed_to(deps, ss):
+                    ss = None
+            return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
+        if item_kind == "workflow":
+            wf = await access_control.get_authorized_workflow(item_id, user)
+            if wf is None and is_object_id:
+                wf = await Workflow.get(PydanticObjectId(item_id))
+                if wf is not None and not _listed_to(deps, wf):
+                    wf = None
+            return _QualityItem(wf.name, str(wf.id), None) if wf else None
+        if item_kind == "knowledge_base":
+            kb = await access_control.get_authorized_knowledge_base(item_id, user)
             return _QualityItem(kb.title, item_id, None) if kb else None
     except Exception as e:  # noqa: BLE001
         # Fail closed: an unchecked item reveals nothing.
         logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
     return None
+
+
+def _listed_to(deps: AgenticChatDeps, item: object) -> bool:
+    """Whether list_extraction_sets / list_workflows would list ``item``."""
+    return bool(
+        (deps.user_id and getattr(item, "user_id", None) == deps.user_id)
+        or getattr(item, "verified", False)
+        or (deps.team_id and getattr(item, "team_id", None) == deps.team_id)
+    )
 
 
 async def get_quality_info(

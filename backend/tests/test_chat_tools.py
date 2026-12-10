@@ -559,6 +559,9 @@ class TestGetQualityInfo:
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_search_set_by_id", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
              patch("app.services.chat_tools.SearchSet") as MockSS:
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
@@ -584,6 +587,9 @@ class TestGetQualityInfo:
         lookup = AsyncMock(side_effect=RuntimeError("mongo down")) if raises else AsyncMock(return_value=found)
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_search_set_by_id", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
              patch("app.services.chat_tools.Workflow") as MockWF:
             MockWF.get = lookup
             result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
@@ -599,10 +605,25 @@ class TestGetQualityInfo:
         from app.services.chat_tools import _quality_item
 
         ctx = _make_context()
-        with patch("app.services.chat_tools.Workflow") as MockWF:
+        with patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)), \
+patch("app.services.access_control.get_authorized_search_set_by_id", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
+             patch("app.services.chat_tools.Workflow") as MockWF:
             MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Catalog workflow", id="w", user_id="u9", team_id="t9", verified=True))
             item = await _quality_item(ctx, "workflow", "6650f0000000000000000000")
         assert item is not None and item.title == "Catalog workflow"
+
+    @pytest.mark.asyncio
+    async def test_an_item_the_app_lets_them_open_is_not_refused(self):
+        """A workflow shared through a team library, or from another of the
+        person's teams, is outside the listing's rule but theirs to open."""
+        from app.services.chat_tools import _quality_item
+
+        shared = SimpleNamespace(name="Shared workflow", id="6650f0000000000000000003", user_id="u9", team_id="t9", verified=False)
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=shared)):
+            item = await _quality_item(ctx, "workflow", "6650f0000000000000000003")
+        assert item is not None and item.title == "Shared workflow"
 
     @pytest.mark.asyncio
     async def test_a_search_set_asked_about_by_object_id_reads_its_uuid_runs(self):
@@ -610,9 +631,9 @@ class TestGetQualityInfo:
         from app.services.chat_tools import _quality_item
 
         ctx = _make_context()
-        with patch("app.services.chat_tools.SearchSet") as MockSS:
-            MockSS.find_one = AsyncMock(return_value=None)
-            MockSS.get = AsyncMock(return_value=SimpleNamespace(title="Mine", uuid="ss-uuid", id="6650f0000000000000000001", user_id="user1", team_id=None, verified=False))
+        mine = SimpleNamespace(title="Mine", uuid="ss-uuid", id="6650f0000000000000000001", user_id="user1", team_id=None, verified=False)
+        with patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_search_set_by_id", AsyncMock(return_value=mine)):
             item = await _quality_item(ctx, "search_set", "6650f0000000000000000001")
         assert item is not None
         assert item.run_id == "ss-uuid"

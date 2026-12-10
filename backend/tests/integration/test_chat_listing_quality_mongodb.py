@@ -197,3 +197,18 @@ async def test_review_flag_on_the_uuid_row_reaches_a_catalog_template(mongo_clie
     assert q["cat-1"]["quality_score"] == 93.0
     assert q["cat-1"]["needs_review"] is True
     assert q["cat-1"]["outdated"] is True
+
+
+async def test_flags_reach_a_score_read_from_the_runs(mongo_client):
+    """A dateless (edited) measured row is skipped by the merge, so the score
+    comes from the runs; its flags must still come with it."""
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-2", quality_tier="excellent").insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-2", quality_score=91.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=2, regression_pending_review=True).insert()
+    await _run("search_set", "cat-2", 91, 2)
+
+    q = await _listing_qualities("search_set", ["cat-2"], {"cat-2": "obj-2"})
+
+    assert q["cat-2"]["quality_score"] is not None
+    assert q["cat-2"]["needs_review"] is True
+    assert q["cat-2"]["outdated"] is True
