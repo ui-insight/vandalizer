@@ -5,6 +5,7 @@ using mocked dependencies and database queries.
 """
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
@@ -500,6 +501,12 @@ class TestGetDocumentText:
 # ---------------------------------------------------------------------------
 
 
+def _visible_item():
+    from app.services.chat_tools import _QualityItem
+
+    return AsyncMock(return_value=_QualityItem("Template", "ss-1", None))
+
+
 class TestGetQualityInfo:
     @pytest.mark.asyncio
     async def test_returns_validation_data(self):
@@ -517,7 +524,8 @@ class TestGetQualityInfo:
 
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
-             patch("app.services.chat_tools.QualityAlert") as MockQA:
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=run)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -532,7 +540,8 @@ class TestGetQualityInfo:
 
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
-             patch("app.services.chat_tools.QualityAlert") as MockQA:
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -550,35 +559,64 @@ class TestGetQualityInfo:
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.access_control.get_authorized_search_set",
-                   AsyncMock(return_value=MagicMock(title="NSF Award Extraction"))):
+             patch("app.services.chat_tools.SearchSet") as MockSS:
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            MockSS.find_one = AsyncMock(return_value=SimpleNamespace(
+                title="NSF Award Extraction", uuid="ss-1", id="obj-1", user_id="user1", team_id=None, verified=False,
+            ))
             result = await get_quality_info(ctx, "search_set", "ss-1")
 
         assert result["item_title"] == "NSF Award Extraction"
         assert result["score"] is None
 
     @pytest.mark.asyncio
-    async def test_reveals_nothing_about_an_item_the_user_cannot_open(self):
+    @pytest.mark.parametrize("found, raises", [
+        (SimpleNamespace(name="Other team's workflow", id="w", user_id="u2", team_id="t2", verified=False), False),
+        (None, False),
+        # A failed check reveals nothing either.
+        (None, True),
+    ])
+    async def test_reveals_nothing_about_an_item_the_user_cannot_see(self, found, raises):
         from app.services.chat_tools import get_quality_info
 
         ctx = _make_context()
+        lookup = AsyncMock(side_effect=RuntimeError("mongo down")) if raises else AsyncMock(return_value=found)
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.chat_tools.Workflow") as MockWF, \
-             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)) as authz:
-            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
-            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
-            MockWF.get = AsyncMock(return_value=MagicMock(name="Other team's workflow"))
+             patch("app.services.chat_tools.Workflow") as MockWF:
+            MockWF.get = lookup
             result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
 
-        # Neither its name nor its quality.
-        assert "item_title" not in result
         assert "error" in result
+        assert "item_title" not in result
         assert "score" not in result and "active_alerts" not in result
-        assert authz.await_args.args[0] == "6650f0000000000000000000"
         MockVR.find.assert_not_called()
+        MockQA.find.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_verified_item_the_listing_shows_is_not_refused(self):
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.Workflow") as MockWF:
+            MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Catalog workflow", id="w", user_id="u9", team_id="t9", verified=True))
+            item = await _quality_item(ctx, "workflow", "6650f0000000000000000000")
+        assert item is not None and item.title == "Catalog workflow"
+
+    @pytest.mark.asyncio
+    async def test_a_search_set_asked_about_by_object_id_reads_its_uuid_runs(self):
+        """search_library gives both IDs; the ObjectId used to be refused."""
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.SearchSet") as MockSS:
+            MockSS.find_one = AsyncMock(return_value=None)
+            MockSS.get = AsyncMock(return_value=SimpleNamespace(title="Mine", uuid="ss-uuid", id="6650f0000000000000000001", user_id="user1", team_id=None, verified=False))
+            item = await _quality_item(ctx, "search_set", "6650f0000000000000000001")
+        assert item is not None
+        assert item.run_id == "ss-uuid"
+        assert item.catalog_id == "6650f0000000000000000001"
 
 
 # ---------------------------------------------------------------------------

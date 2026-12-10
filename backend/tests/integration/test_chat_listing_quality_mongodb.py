@@ -163,7 +163,8 @@ async def test_quality_info_keeps_the_record_and_the_run_apart(mongo_client):
 
     assert info["score"] == 88.0
     assert info["num_test_cases"] == 6
-    assert info["last_validated_at"] == "2026-09-01"
+    # A full timestamp: a badge reads a bare date as UTC midnight.
+    assert info["last_validated_at"].startswith("2026-09-01T")
     assert "accuracy" not in info
     assert info["latest_run"]["score"] == 40
     assert info["latest_run"]["num_test_cases"] == 2
@@ -182,3 +183,17 @@ async def test_quality_info_refuses_another_teams_template(mongo_client):
 
     assert "error" in info
     assert "score" not in info and "item_title" not in info
+
+
+async def test_review_flag_on_the_uuid_row_reaches_a_catalog_template(mongo_client):
+    """Monitoring flags the row its runs land on; the merge kept the catalog row only."""
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-1", quality_score=93.0, quality_tier="excellent",
+                               last_validated_at=T0 + datetime.timedelta(days=5)).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-1", quality_score=90.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=3, regression_pending_review=True).insert()
+
+    q = await _listing_qualities("search_set", ["cat-1"], {"cat-1": "obj-1"})
+
+    assert q["cat-1"]["quality_score"] == 93.0
+    assert q["cat-1"]["needs_review"] is True
+    assert q["cat-1"]["outdated"] is True

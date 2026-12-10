@@ -156,6 +156,7 @@ async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fiel
 
 async def _listing_qualities(
     item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
+    *, full_dates: bool = False,
 ) -> dict[str, dict]:
     """Quality fields for rows of list_extraction_sets / list_workflows.
 
@@ -164,6 +165,8 @@ async def _listing_qualities(
     the configured tier cut-offs. ``catalog_ids`` maps a search set's uuid to
     its ObjectId, which keys its catalog row while its runs land on a
     uuid-keyed one; the two are merged as Explore merges them.
+    ``full_dates`` gives last_validated as a full timestamp (a badge reads a
+    bare date as UTC midnight and shows the day before west of UTC).
 
     An untested item says so: a row that only omitted the score left the
     model unable to tell "never validated" from "not reported", so asked which
@@ -183,11 +186,25 @@ async def _listing_qualities(
     for m in await VerifiedItemMetadata.find({"item_kind": item_kind, "item_id": {"$in": lookup}}).to_list():
         rows.setdefault(m.item_id, m)
     metas: dict[str, VerifiedItemMetadata] = {}
+    # Flags read from every row an item has, as catalog_provenance reads them:
+    # monitoring flags a drop, and an edit clears the date, on whichever row
+    # holds the results (the uuid-keyed one for an extraction), which the
+    # merge below may not keep.
+    flagged: set[str] = set()
+    edited: set[str] = set()
     for item_id in item_ids:
+        own_row = rows.get(item_id)
         catalog_row = rows.get(catalog_ids[item_id]) if item_id in catalog_ids else None
-        meta = with_measured_quality(catalog_row, rows.get(item_id)) if catalog_row else rows.get(item_id)
+        meta = with_measured_quality(catalog_row, own_row) if catalog_row else own_row
         if meta is not None:
             metas[item_id] = meta
+        for row_ in (own_row, catalog_row):
+            if row_ is None:
+                continue
+            if row_.regression_pending_review:
+                flagged.add(item_id)
+            if row_.quality_score is not None and row_.last_validated_at is None and row_.validation_run_count > 0:
+                edited.add(item_id)
     unmeasured = [i for i in item_ids if not (i in metas and metas[i].quality_score is not None)]
     runs: dict[str, dict] = {}
     if unmeasured:
@@ -211,7 +228,9 @@ async def _listing_qualities(
     quality_config = (await SystemConfig.get_config()).get_quality_config() if runs else {}
 
     def _day(value: object) -> str | None:
-        return value.date().isoformat() if isinstance(value, datetime.datetime) else None
+        if not isinstance(value, datetime.datetime):
+            return None
+        return value.isoformat() if full_dates else value.date().isoformat()
 
     out: dict[str, dict] = {}
     for item_id in item_ids:
@@ -224,9 +243,9 @@ async def _listing_qualities(
             # As the quality card and Explore flag them: a score drop awaiting
             # review, or an edit since validation (which clears the date and
             # keeps the score).
-            if meta.regression_pending_review:
+            if item_id in flagged:
                 row["needs_review"] = True
-            if meta.last_validated_at is None and meta.validation_run_count > 0:
+            if item_id in edited:
                 row["outdated"] = True
         elif run is not None:
             row = {"quality_score": run["score"],
@@ -1610,34 +1629,50 @@ async def list_workflows(
 
 
 class _QualityItem(NamedTuple):
-    title: str | None
+    title: str
+    # The ID its validation runs are recorded under: a search set's uuid
+    # (also when it was asked about by ObjectId), a workflow's ObjectId.
+    run_id: str
     catalog_id: str | None
-    # False when the person may not open the item (or it does not exist);
-    # None when that could not be checked.
-    allowed: bool | None
 
 
-async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> _QualityItem:
-    """The template, workflow or KB get_quality_info was asked about, if the
-    person may open it: its name, and a search set's ObjectId (which keys its
-    catalog row). An ID from another team reveals neither its name nor its
-    quality. A failed lookup leaves the answer unnamed rather than failing it."""
-    from app.services import access_control
-
-    user = context.deps.user
+async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
+    """The template, workflow or KB get_quality_info was asked about, or None
+    when the person may not see it (or it does not exist, or the check
+    failed). Templates and workflows follow the rule list_extraction_sets and
+    list_workflows list them by: the person's own, their team's, or verified,
+    so chat is never refused details of an item it has just listed. A search
+    set is found by uuid or ObjectId, since search_library gives both."""
+    deps = context.deps
     try:
-        if item_kind == "search_set":
-            ss = await access_control.get_authorized_search_set(item_uuid, user)
-            return _QualityItem(ss.title, str(ss.id), True) if ss else _QualityItem(None, None, False)
-        if item_kind == "workflow":
-            wf = await access_control.get_authorized_workflow(item_uuid, user)
-            return _QualityItem(wf.name, None, True) if wf else _QualityItem(None, None, False)
+        if item_kind in ("search_set", "workflow"):
+            model = SearchSet if item_kind == "search_set" else Workflow
+            found = None
+            if item_kind == "search_set":
+                found = await SearchSet.find_one(SearchSet.uuid == item_id)
+            if found is None and PydanticObjectId.is_valid(item_id):
+                found = await model.get(PydanticObjectId(item_id))
+            if found is None:
+                return None
+            visible = (
+                (deps.user_id and getattr(found, "user_id", None) == deps.user_id)
+                or bool(getattr(found, "verified", False))
+                or (deps.team_id and getattr(found, "team_id", None) == deps.team_id)
+            )
+            if not visible:
+                return None
+            if item_kind == "search_set":
+                return _QualityItem(found.title, found.uuid, str(found.id))
+            return _QualityItem(found.name, str(found.id), None)
         if item_kind == "knowledge_base":
-            kb = await access_control.get_authorized_knowledge_base(item_uuid, user)
-            return _QualityItem(kb.title, None, True) if kb else _QualityItem(None, None, False)
+            from app.services import access_control
+
+            kb = await access_control.get_authorized_knowledge_base(item_id, deps.user)
+            return _QualityItem(kb.title, item_id, None) if kb else None
     except Exception as e:  # noqa: BLE001
-        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-    return _QualityItem(None, None, None)
+        # Fail closed: an unchecked item reveals nothing.
+        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
+    return None
 
 
 async def get_quality_info(
@@ -1657,12 +1692,15 @@ async def get_quality_info(
     # The card and the copied conversation name the item: nineteen identical
     # "No validation runs found for this item." cards could not be told apart.
     item = await _quality_item(context, item_kind, item_uuid)
-    if item.allowed is False:
+    if item is None:
         return {
             "item_kind": item_kind,
             "item_uuid": item_uuid,
             "error": "That item was not found, or you don't have access to it.",
         }
+    # Runs, alerts and plans are recorded under the uuid for a search set,
+    # also when it was asked about by its ObjectId.
+    item_uuid = item.run_id
 
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
@@ -1681,8 +1719,7 @@ async def get_quality_info(
         "item_kind": item_kind,
         "item_uuid": item_uuid,
     }
-    if item.title:
-        result["item_title"] = item.title
+    result["item_title"] = item.title
 
     if latest_run:
         result["score"] = latest_run.score
@@ -1744,6 +1781,7 @@ async def get_quality_info(
         try:
             listed = (await _listing_qualities(
                 item_kind, [item_uuid], {item_uuid: item.catalog_id} if item.catalog_id else None,
+                full_dates=True,
             ))[item_uuid]
             if listed["quality_score"] is not None and listed["quality_score"] != result.get("score"):
                 if latest_run:
