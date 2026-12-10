@@ -6,7 +6,8 @@ receives ``RunContext[AgenticChatDeps]`` for user-scoped authorization.
 Tools are exported as the ``TOOLS`` list for bulk registration.
 """
 from collections.abc import Awaitable, Callable
-from typing import cast, Concatenate, ParamSpec, Protocol, TypedDict
+from typing import cast, Concatenate, NotRequired, ParamSpec, Protocol, TypedDict
+from beanie import PydanticObjectId
 from app.models.approval import ApprovalRequest
 from app.models.project import Project
 from app.models.user import User
@@ -83,6 +84,7 @@ class ExtractionSetListing(TypedDict):
     quality_score: float | None
     quality_tier: str
     last_validated: str | None
+    author_rating: NotRequired[str]
 
 
 class WorkflowProjectOptions(TypedDict, total=False):
@@ -136,36 +138,86 @@ def _unscored_quality() -> dict:
     }
 
 
-async def _latest_scored_runs(item_kind: str, item_ids: list[str]) -> dict[str, ValidationRun]:
-    """Each item's newest validation run that has a score, in one query."""
+# How many of a person's templates or workflows a listing ranks by quality
+# before it keeps the top MAX_RESULTS: enough that scored items are not lost
+# behind newer untested ones, bounded so a listing stays one cheap query.
+_QUALITY_SCAN_LIMIT = 500
+
+
+async def _accessible_ids(collection: Any, filters: dict, id_field: str, sort_field: str) -> list[str]:
+    """IDs of the items ``filters`` matches, newest first, without loading them."""
+    cursor = collection.find(filters, {id_field: 1}).sort(sort_field, -1).limit(_QUALITY_SCAN_LIMIT)
+    return [str(doc[id_field]) for doc in await cursor.to_list(length=None) if doc.get(id_field)]
+
+
+async def _listing_qualities(item_kind: str, item_ids: list[str]) -> dict[str, dict]:
+    """Quality fields for rows of list_extraction_sets / list_workflows.
+
+    The same answer the item's quality card gives: a measured catalog score
+    first, then the newest validation run (smoke tests skipped), with the
+    configured tier cut-offs. An untested item says so: a row that only
+    omitted the score left the model unable to tell "never validated" from
+    "not reported", so asked which templates and workflows had scores, it
+    called get_quality_info once per item and ran out of tool calls.
+    """
+    from app.models.system_config import SystemConfig
+    from app.models.verification import VerifiedItemMetadata
+    from app.services.quality_service import NOT_SMOKE_TEST, compute_quality_tier
+
     if not item_ids:
         return {}
-    runs = await ValidationRun.find({
-        "item_kind": item_kind,
-        "item_id": {"$in": item_ids},
-        "score": {"$ne": None},
-    }).sort("-created_at").to_list()
-    latest: dict[str, ValidationRun] = {}
-    for run in runs:
-        latest.setdefault(run.item_id, run)
-    return latest
+    metas: dict[str, VerifiedItemMetadata] = {}
+    for m in await VerifiedItemMetadata.find(
+        {"item_kind": item_kind, "item_id": {"$in": item_ids}},
+    ).to_list():
+        metas.setdefault(m.item_id, m)
+    unmeasured = [i for i in item_ids if not (i in metas and metas[i].quality_score is not None)]
+    runs: dict[str, dict] = {}
+    if unmeasured:
+        pipeline: list[dict] = [
+            {"$match": {"$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": {"$in": unmeasured}}]}},
+            # The (item_kind, item_id, created_at desc) index serves this sort.
+            {"$sort": {"item_kind": 1, "item_id": 1, "created_at": -1}},
+            {"$group": {"_id": "$item_id", "score": {"$first": "$score"}, "created_at": {"$first": "$created_at"}}},
+        ]
+        for row in await ValidationRun.get_motor_collection().aggregate(pipeline).to_list(length=None):
+            runs[row["_id"]] = row
+    quality_config = (await SystemConfig.get_config()).get_quality_config() if runs else {}
+
+    def _day(value: object) -> str | None:
+        return value.date().isoformat() if isinstance(value, datetime.datetime) else None
+
+    out: dict[str, dict] = {}
+    for item_id in item_ids:
+        meta = metas.get(item_id)
+        run = runs.get(item_id)
+        if meta is not None and meta.quality_score is not None:
+            # A measured score below the fair cut-off has no tier name.
+            row = {"quality_score": meta.quality_score, "quality_tier": meta.quality_tier or "poor",
+                   "last_validated": _day(meta.last_validated_at)}
+        elif run is not None and run.get("score") is not None:
+            row = {"quality_score": run["score"],
+                   "quality_tier": compute_quality_tier(run["score"], quality_config) or "poor",
+                   "last_validated": _day(run.get("created_at"))}
+        else:
+            row = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
+            if meta is not None and meta.quality_tier:
+                # The catalog author's claim, never a measurement (#1013).
+                row["author_rating"] = meta.quality_tier
+        out[item_id] = row
+    return out
 
 
-def _listing_quality(run: "ValidationRun | None") -> dict:
-    """Quality fields for one row of list_extraction_sets / list_workflows.
-
-    An untested item says so. A row that only omitted the score left the
-    model unable to tell "never validated" from "not reported", so asked which
-    templates and workflows had scores, it called get_quality_info once per
-    item and ran out of tool calls before writing an answer.
-    """
-    if run is None or run.score is None:
-        return {"quality_score": None, "quality_tier": "untested", "last_validated": None}
-    return {
-        "quality_score": run.score,
-        "quality_tier": _score_to_tier(run.score) or "untested",
-        "last_validated": run.created_at.date().isoformat() if run.created_at else None,
-    }
+def _quality_first(item_ids: list[str], qualities: dict[str, dict]) -> list[str]:
+    """The MAX_RESULTS items a listing shows: scored ones first, best score
+    leading, then the newest untested. Newest-first alone hid every scored
+    template behind twenty newer untested ones."""
+    scored = sorted(
+        (i for i in item_ids if qualities.get(i, {}).get("quality_score") is not None),
+        key=lambda i: -qualities[i]["quality_score"],
+    )
+    untested = [i for i in item_ids if qualities.get(i, {}).get("quality_score") is None]
+    return (scored + untested)[:MAX_RESULTS]
 
 
 def _score_to_tier(score: float | None) -> str | None:
@@ -1377,12 +1429,14 @@ async def list_extraction_sets(
 ) -> list[ExtractionSetListing]:
     """List extraction templates available to the user, with each one's quality.
 
-    Every entry carries quality_score, quality_tier and last_validated from its
-    latest validation run. quality_tier "untested" means it has never been
-    validated. To say which templates are scored and which are untested,
-    answer from this list: do not call get_quality_info for each one. At most
-    20 are listed (scored first, then newest); with 20, say the answer covers
-    those 20.
+    Every entry carries quality_score, quality_tier and last_validated, the
+    same as its quality card. quality_tier "untested" means it has never been
+    validated (author_rating, when present, is the catalog author's claim, not
+    a test). To say which templates are scored and which are untested, answer
+    from this list: do not call get_quality_info for each one. At most 20 are
+    listed: every scored template first (best score leading), then the newest
+    untested ones. With 20 listed there may be more untested templates; say
+    the answer covers the 20 listed.
 
     Args:
         context: The call context.
@@ -1403,32 +1457,35 @@ async def list_extraction_sets(
     if search:
         filters["title"] = {"$regex": re.escape(search), "$options": "i"}
 
-    sets = await SearchSet.find(filters).sort("-created_at").limit(MAX_RESULTS).to_list()
-
-    # Latest validation score per set: the tier is the primary sort key so the
-    # most trusted templates surface first (QUALITY_SIGNALS_EXPLAINED.md).
-    # Tier/score in a listing is deliberately model-visible — like
-    # get_quality_info, it helps the agent recommend trusted templates; the
-    # anti-inflation strip only applies to per-result badges.
-    latest = await _latest_scored_runs("search_set", [ss.uuid for ss in sets])
+    # Quality decides which templates are shown and in what order, so the
+    # most trusted surface first (QUALITY_SIGNALS_EXPLAINED.md). Tier/score in
+    # a listing is deliberately model-visible — like get_quality_info, it
+    # helps the agent recommend trusted templates; the anti-inflation strip
+    # only applies to per-result badges.
+    ids = await _accessible_ids(SearchSet.get_motor_collection(), filters, "uuid", "created_at")
+    qualities = await _listing_qualities("search_set", ids)
+    chosen = _quality_first(ids, qualities)
+    by_uuid = {ss.uuid: ss for ss in await SearchSet.find({"uuid": {"$in": chosen}}).to_list()} if chosen else {}
 
     results: list[ExtractionSetListing] = []
-    for ss in sets:
-        field_count = len(ss.item_order) if ss.item_order else 0
-        quality = _listing_quality(latest.get(ss.uuid))
+    for uuid in chosen:
+        ss = by_uuid.get(uuid)
+        if ss is None:
+            continue
+        quality = qualities[uuid]
         entry: ExtractionSetListing = {
             "uuid": ss.uuid,
             "title": ss.title,
             "verified": ss.verified or False,
-            "field_count": field_count,
+            "field_count": len(ss.item_order) if ss.item_order else 0,
             "domain": ss.domain,
             "quality_score": quality["quality_score"],
             "quality_tier": quality["quality_tier"],
             "last_validated": quality["last_validated"],
         }
+        if "author_rating" in quality:
+            entry["author_rating"] = quality["author_rating"]
         results.append(entry)
-    # Scored sets first (best score leading), untested keep recency order.
-    results.sort(key=lambda r: (r.get("quality_score") is None, -(r.get("quality_score") or 0.0)))
     return results
 
 
@@ -1438,12 +1495,14 @@ async def list_workflows(
 ) -> list[dict]:
     """List workflows available to the user, with each one's quality.
 
-    Every entry carries quality_score, quality_tier and last_validated from its
-    latest validation run. quality_tier "untested" means it has never been
-    validated. To say which workflows are scored and which are untested,
-    answer from this list: do not call get_quality_info for each one. At most
-    20 are listed (most recently updated first); with 20, say the answer
-    covers those 20.
+    Every entry carries quality_score, quality_tier and last_validated, the
+    same as its quality card. quality_tier "untested" means it has never been
+    validated (author_rating, when present, is the catalog author's claim, not
+    a test). To say which workflows are scored and which are untested, answer
+    from this list: do not call get_quality_info for each one. At most 20 are
+    listed: every scored workflow first (best score leading), then the most
+    recently updated untested ones. With 20 listed there may be more untested
+    workflows; say the answer covers the 20 listed.
 
     Args:
         context: The call context.
@@ -1463,36 +1522,42 @@ async def list_workflows(
     if search:
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
-    workflows = await Workflow.find(filters).sort("-updated_at").limit(MAX_RESULTS).to_list()
-    latest = await _latest_scored_runs("workflow", [str(w.id) for w in workflows])
+    ids = await _accessible_ids(Workflow.get_motor_collection(), filters, "_id", "updated_at")
+    qualities = await _listing_qualities("workflow", ids)
+    chosen = _quality_first(ids, qualities)
+    found = await Workflow.find({"_id": {"$in": [PydanticObjectId(i) for i in chosen]}}).to_list() if chosen else []
+    by_id = {str(w.id): w for w in found}
     return [
         {
-            "id": str(w.id),
+            "id": wf_id,
             "name": w.name,
             "description": w.description,
             "verified": w.verified or False,
             "step_count": len(w.steps) if w.steps else 0,
-            **_listing_quality(latest.get(str(w.id))),
+            **qualities[wf_id],
         }
-        for w in workflows
+        for wf_id in chosen
+        if (w := by_id.get(wf_id)) is not None
     ]
 
 
-async def _quality_item_title(item_kind: str, item_uuid: str) -> str | None:
-    """The name of the template, workflow or KB get_quality_info was asked about.
+async def _quality_item_title(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> str | None:
+    """The name of the template, workflow or KB get_quality_info was asked
+    about, only if the person may open it: an ID from another team must not
+    reveal its name. A failed lookup leaves the quality answer unnamed rather
+    than failing it."""
+    from app.services import access_control
 
-    Only a label: access is not checked here, and a failed lookup leaves the
-    quality answer unnamed rather than failing it.
-    """
+    user = context.deps.user
     try:
         if item_kind == "search_set":
-            ss = await SearchSet.find_one(SearchSet.uuid == item_uuid)
+            ss = await access_control.get_authorized_search_set(item_uuid, user)
             return ss.title if ss else None
         if item_kind == "workflow":
-            wf = await Workflow.get(item_uuid)
+            wf = await access_control.get_authorized_workflow(item_uuid, user)
             return wf.name if wf else None
         if item_kind == "knowledge_base":
-            kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_uuid)
+            kb = await access_control.get_authorized_knowledge_base(item_uuid, user)
             return kb.title if kb else None
     except Exception as e:  # noqa: BLE001
         logger.warning("Quality item title lookup failed for %s/%s: %s", item_kind, item_uuid, e)
@@ -1530,7 +1595,7 @@ async def get_quality_info(
     }
     # The card and the copied conversation name the item: nineteen identical
     # "No validation runs found for this item." cards could not be told apart.
-    title = await _quality_item_title(item_kind, item_uuid)
+    title = await _quality_item_title(context, item_kind, item_uuid)
     if title:
         result["item_title"] = title
 

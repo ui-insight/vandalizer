@@ -550,14 +550,31 @@ class TestGetQualityInfo:
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.chat_tools.SearchSet") as MockSS:
+             patch("app.services.access_control.get_authorized_search_set",
+                   AsyncMock(return_value=MagicMock(title="NSF Award Extraction"))):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
-            MockSS.find_one = AsyncMock(return_value=MagicMock(title="NSF Award Extraction"))
             result = await get_quality_info(ctx, "search_set", "ss-1")
 
         assert result["item_title"] == "NSF Award Extraction"
         assert result["score"] is None
+
+    @pytest.mark.asyncio
+    async def test_does_not_name_an_item_the_user_cannot_open(self):
+        from app.services.chat_tools import get_quality_info
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)) as authz:
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            MockWF.get = AsyncMock(return_value=MagicMock(name="Other team's workflow"))
+            result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
+
+        assert "item_title" not in result
+        assert authz.await_args.args[0] == "6650f0000000000000000000"
 
 
 # ---------------------------------------------------------------------------
@@ -565,14 +582,11 @@ class TestGetQualityInfo:
 # ---------------------------------------------------------------------------
 
 
-def _run(item_id, score, day):
-    from datetime import datetime
+_UNTESTED = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
 
-    run = MagicMock()
-    run.item_id = item_id
-    run.score = score
-    run.created_at = datetime(2026, 9, day, 18, 34)
-    return run
+
+def _scored(score, day="2026-09-08", tier="excellent"):
+    return {"quality_score": score, "quality_tier": tier, "last_validated": day}
 
 
 class TestListingQuality:
@@ -581,67 +595,79 @@ class TestListingQuality:
     answering: list_workflows carried no quality at all, and an untested
     template's row simply lacked the score field."""
 
+    def test_scored_items_are_kept_ahead_of_newer_untested_ones(self):
+        """Taking the 20 newest first hid every older scored template."""
+        from app.services.chat_tools import MAX_RESULTS, _quality_first
+
+        ids = [f"new-{i}" for i in range(30)] + ["old-a", "old-b"]
+        qualities = {i: dict(_UNTESTED) for i in ids}
+        qualities["old-a"] = _scored(70, tier="fair")
+        qualities["old-b"] = _scored(92)
+        chosen = _quality_first(ids, qualities)
+
+        assert len(chosen) == MAX_RESULTS
+        assert chosen[:3] == ["old-b", "old-a", "new-0"]
+
     @pytest.mark.asyncio
-    async def test_extraction_sets_mark_untested_and_scored(self):
+    async def test_extraction_sets_carry_quality_in_quality_order(self):
         from app.services.chat_tools import list_extraction_sets
 
         scored = MagicMock(uuid="ss-scored", title="NSF Award Extraction", verified=False, item_order=["a"], domain=None)
         untested = MagicMock(uuid="ss-new", title="Budget Analyzer", verified=False, item_order=[], domain=None)
+        catalog = MagicMock(uuid="ss-cat", title="NOA Summary", verified=True, item_order=[], domain=None)
+        qualities = {
+            "ss-new": dict(_UNTESTED),
+            "ss-cat": {**_UNTESTED, "author_rating": "excellent"},
+            "ss-scored": _scored(92),
+        }
         ctx = _make_context()
         with patch("app.services.chat_tools.SearchSet") as MockSS, \
-             patch("app.services.chat_tools.ValidationRun") as MockVR:
-            MockSS.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[untested, scored])
-            # Newest first: the latest scored run wins over an older one.
-            MockVR.find.return_value.sort.return_value.to_list = AsyncMock(
-                return_value=[_run("ss-scored", 92, 8), _run("ss-scored", 60, 1)]
-            )
+             patch("app.services.chat_tools._accessible_ids", AsyncMock(return_value=["ss-new", "ss-cat", "ss-scored"])), \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value=qualities)) as lq:
+            MockSS.find.return_value.to_list = AsyncMock(return_value=[untested, catalog, scored])
             result = await list_extraction_sets(ctx)
 
-        assert [r["uuid"] for r in result] == ["ss-scored", "ss-new"]
+        assert lq.await_args.args == ("search_set", ["ss-new", "ss-cat", "ss-scored"])
+        assert [r["uuid"] for r in result] == ["ss-scored", "ss-new", "ss-cat"]
         assert result[0]["quality_score"] == 92
-        assert result[0]["quality_tier"] == "excellent"
         assert result[0]["last_validated"] == "2026-09-08"
-        assert result[1]["quality_score"] is None
         assert result[1]["quality_tier"] == "untested"
-        assert result[1]["last_validated"] is None
-        query = MockVR.find.call_args.args[0]
-        assert query["item_kind"] == "search_set"
-        assert query["score"] == {"$ne": None}
+        assert "author_rating" not in result[1]
+        assert result[2]["author_rating"] == "excellent"
 
     @pytest.mark.asyncio
     async def test_workflows_carry_quality(self):
         from app.services.chat_tools import list_workflows
 
-        tested = MagicMock(id="wf1", description="", verified=True, steps=[1, 2])
+        wf1, wf2 = "6650f0000000000000000001", "6650f0000000000000000002"
+        tested = MagicMock(id=wf1, description="", verified=True, steps=[1, 2])
         tested.name = "Award Intake"
-        untested = MagicMock(id="wf2", description="", verified=False, steps=[])
+        untested = MagicMock(id=wf2, description="", verified=False, steps=[])
         untested.name = "New Subaward Intake"
         ctx = _make_context()
         with patch("app.services.chat_tools.Workflow") as MockWF, \
-             patch("app.services.chat_tools.ValidationRun") as MockVR:
-            MockWF.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[tested, untested])
-            MockVR.find.return_value.sort.return_value.to_list = AsyncMock(return_value=[_run("wf1", 48, 3)])
+             patch("app.services.chat_tools._accessible_ids", AsyncMock(return_value=[wf2, wf1])), \
+             patch("app.services.chat_tools._listing_qualities",
+                   AsyncMock(return_value={wf1: _scored(48, "2026-09-03", "poor"), wf2: dict(_UNTESTED)})) as lq:
+            MockWF.find.return_value.to_list = AsyncMock(return_value=[untested, tested])
             result = await list_workflows(ctx)
 
+        assert lq.await_args.args[0] == "workflow"
         assert [r["name"] for r in result] == ["Award Intake", "New Subaward Intake"]
         assert result[0]["quality_score"] == 48
         assert result[0]["quality_tier"] == "poor"
-        assert result[0]["last_validated"] == "2026-09-03"
         assert result[1]["quality_tier"] == "untested"
-        query = MockVR.find.call_args.args[0]
-        assert query["item_kind"] == "workflow"
-        assert query["item_id"] == {"$in": ["wf1", "wf2"]}
 
     @pytest.mark.asyncio
-    async def test_empty_listing_skips_the_quality_query(self):
+    async def test_empty_listing_skips_the_item_fetch(self):
         from app.services.chat_tools import list_workflows
 
         ctx = _make_context()
         with patch("app.services.chat_tools.Workflow") as MockWF, \
-             patch("app.services.chat_tools.ValidationRun") as MockVR:
-            MockWF.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+             patch("app.services.chat_tools._accessible_ids", AsyncMock(return_value=[])), \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})):
             assert await list_workflows(ctx) == []
-        MockVR.find.assert_not_called()
+        MockWF.find.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

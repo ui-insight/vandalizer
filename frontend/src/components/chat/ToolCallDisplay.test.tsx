@@ -410,4 +410,16 @@ describe('quality checks and listings', () => {
     // Rows saved before listings carried quality print as names only.
     expect(toolResultToText('list_workflows', [{ id: 'wf1', name: 'Award Intake' }])).toBe('Award Intake')
   })
+
+  it('copies a failed check or listing as its error, not as a made-up answer', () => {
+    expect(toolResultToText('get_quality_info', { error: 'Validation lookup failed' })).toContain('Validation lookup failed')
+    expect(toolResultToText('get_quality_info', { error: 'Validation lookup failed' })).not.toContain('not evaluated')
+    expect(toolResultToText('get_quality_info', 'Tool failed')).toBe('Tool failed')
+    expect(toolResultToText('list_workflows', [{ error: 'Lookup failed' }])).toContain('Lookup failed')
+  })
+
+  it('says whose rating an untested catalog item carries', () => {
+    expect(toolResultToText('list_workflows', [{ id: 'wf1', name: 'NOA Summary', quality_score: null, quality_tier: 'untested', author_rating: 'excellent' }]))
+      .toBe('NOA Summary · not evaluated (author rating: excellent)')
+  })
 })

@@ -187,10 +187,11 @@ async def test_model_receives_replaced_instructions_immediately_and_on_followup(
 
 @pytest.mark.asyncio
 async def test_extraction_listing_filters_out_skills_and_formatters_before_limit():
-    with patch.object(chat_tools, "SearchSet") as model:
-        model.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+    with patch.object(chat_tools, "SearchSet"), \
+         patch.object(chat_tools, "_accessible_ids", AsyncMock(return_value=[])) as scan, \
+         patch.object(chat_tools, "_listing_qualities", AsyncMock(return_value={})):
         assert await chat_tools.list_extraction_sets(_make_context()) == []
-    assert model.find.call_args.args[0]["set_type"] == {"$in": ["extraction", None]}
+    assert scan.await_args.args[1]["set_type"] == {"$in": ["extraction", None]}
 
 
 @pytest.mark.asyncio

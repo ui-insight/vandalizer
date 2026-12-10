@@ -643,7 +643,8 @@ function validatedOn(value: unknown): string {
 /** " · 92/100, validated 2026-09-08", " · not evaluated", or "" for a row without quality fields. */
 function listedQualityText(item: Record<string, unknown>): string {
   if (typeof item.quality_score === 'number') return ` · ${Math.round(item.quality_score)}/100${validatedOn(item.last_validated)}`
-  return item.quality_tier === 'untested' ? ' · not evaluated' : ''
+  if (item.quality_tier !== 'untested') return ''
+  return typeof item.author_rating === 'string' ? ` · not evaluated (author rating: ${item.author_rating})` : ' · not evaluated'
 }
 
 function qualityCheckText(obj: Record<string, unknown>): string {
@@ -683,10 +684,12 @@ export function toolResultToText(toolName: string, content: unknown): string {
   }
 
   // One line per quality check, never its raw JSON.
-  if (toolName === 'get_quality_info') return qualityCheckText(obj)
+  // A failed check copies its error as before, never as "not evaluated".
+  if (toolName === 'get_quality_info' && typeof content === 'object' && !Array.isArray(content) && !obj.error) return qualityCheckText(obj)
 
   // Templates and workflows: each one's quality, as the list gave it.
-  if ((toolName === 'list_extraction_sets' || toolName === 'list_workflows') && Array.isArray(content)) {
+  if ((toolName === 'list_extraction_sets' || toolName === 'list_workflows') && Array.isArray(content)
+    && content.every(item => item && typeof item === 'object' && !(item as Record<string, unknown>).error)) {
     return (content as Array<Record<string, unknown>>)
       .map(item => `${String(item.title || item.name || item.uuid || item.id || 'Untitled')}${listedQualityText(item)}`)
       .join('\n')
