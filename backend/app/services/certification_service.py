@@ -354,11 +354,31 @@ def lesson_check_for_learner(lesson: dict | None) -> dict | None:
 
 async def record_lessons_opened(user_id: str, module_id: str, lesson_ids: list[str]) -> list[str]:
     """Record lessons opened in chat or the panel. Opening counts as reading
-    only for a lesson without a knowledge check; returns every lesson id read."""
+    only for a lesson without a knowledge check; returns every lesson id read.
+
+    Where the module's lessons are not taken in order (admin-unlocked, or a
+    module already under way or completed), a check is practice and nothing
+    records passing it, so opening reads the lesson. Otherwise such a learner's
+    lessons would stay unread however often they were reviewed."""
     by_id = {row.get("id"): row for row in (get_lessons(module_id) or {}).get("lessons", [])}
+    if await _lessons_not_in_order(user_id, module_id):
+        return await mark_lessons_read(user_id, module_id, [i for i in lesson_ids if i in by_id])
     return await mark_lessons_read(
         user_id, module_id, [i for i in lesson_ids if lesson_check(by_id.get(i)) is None],
     )
+
+
+async def _lessons_not_in_order(user_id: str, module_id: str) -> bool:
+    """Whether this learner's lessons in the module are free to open in any
+    order. False when progress cannot be read: a failed read never counts a
+    checked lesson as read."""
+    try:
+        prog = await get_progress(user_id)
+    except Exception:
+        return False
+    modules = getattr(prog, "modules", None) or {}
+    started = modules.get(module_id) if isinstance(modules, dict) else None
+    return getattr(prog, "unlocked", False) is True or _module_started(started if isinstance(started, dict) else {})
 
 
 async def answer_lesson_check(user_id: str, module_id: str, lesson_id: str, choice: int) -> dict:

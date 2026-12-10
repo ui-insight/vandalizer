@@ -1,6 +1,6 @@
 {
   "ai_literacy": {
-    "overview": "Read the AI Literacy lessons and save your three original reflection answers.\n\nThe original reflection rubric checks that all three answers are present. It does not judge their correctness or establish the new course’s assessed outcomes.",
+    "overview": "Read the AI Literacy lessons and save your three reflection answers.",
     "documents": [],
     "instructions": [
       "Read the 9 lessons under **Learn**.",
@@ -23,7 +23,7 @@
     }
   },
   "process_mapping": {
-    "overview": "Read the process lessons and reflect on a fictional or authorized example using the four original questions.\n\nThe original reflection rubric checks that all four answers are present. It does not assess the quality of the process map or establish the new course’s outcomes.",
+    "overview": "Read the process lessons and answer four reflection questions about a process from your work, or a made-up one.",
     "documents": [],
     "instructions": [
       "Read the 10 lessons under **Learn**.",
@@ -69,7 +69,7 @@
     }
   },
   "foundations": {
-    "overview": "Build and run an extraction on the assigned NSF proposal, then inspect the actual source-supported values.\n\nThe original check uses field-name matches and execution metadata, which can come from different owned artifacts. It does not verify extracted values against this assigned document. Its three-, five- and eight-field tiers are preserved; the eight-field counter does not prove the named enrichment fields or source accuracy.",
+    "overview": "Build and run an extraction on the practice NSF proposal, then check its values against the proposal.",
     "documents": [
       "nsf-proposal-alpine-ecology.pdf"
     ],

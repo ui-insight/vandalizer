@@ -7510,6 +7510,7 @@ async def get_certification_lesson(
     module credit. When check_required is false and the lesson has a
     lesson_check, the check is practice: the learner can open any lesson
     without it, so never say it must be answered or that it unlocks anything.
+    Opening such a lesson reads it, and the card may not show its check.
     Apply editorial_notices when explaining outdated historical statements;
     those corrections preserve assessment requirements and earned credit.
     The result's unread_lessons lists lessons the learner has not opened yet,
