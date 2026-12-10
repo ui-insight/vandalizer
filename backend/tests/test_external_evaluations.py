@@ -219,6 +219,8 @@ def test_posting_the_same_evaluation_again_is_the_same_one_but_a_files_content_i
     for other in (dict(model="Qwen3.8-27B"), dict(evaluated_on="2027-01-10"), dict(version="v2")):
         assert svc.identity(_record()) != svc.identity(_record(**other))
     assert svc.identity(_record(links=[], summary="")) != svc.identity(_record(links=[], summary="", model="Qwen3.8-27B"))
+    # With no link, a corrected summary still replaces the first post.
+    assert svc.identity(_record(links=[], summary="Works on 18/20")) == svc.identity(_record(links=[], summary="Works on 17/20"))
     assert svc.identity(_record()) != svc.identity(_record(links=[{"label": "Results", "url": "https://e.edu/other"}]))
     assert svc.identity(_record(), exact=True) != svc.identity(_record(caveats=["Corrected caveat"]), exact=True)
 

@@ -1597,7 +1597,12 @@ async def get_quality_info(
             if not getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None):
                 from app.services import external_evaluation_service
 
-                outside = await external_evaluation_service.for_workflow(item_uuid)
+                # Never at the cost of what this site measured itself.
+                try:
+                    outside = await external_evaluation_service.for_workflow(item_uuid)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Outside evaluations could not be read for workflow %s: %s", item_uuid, e)
+                    outside = []
                 if outside:
                     result["evaluations_made_elsewhere"] = outside
                     result["note_evaluations_made_elsewhere"] = (

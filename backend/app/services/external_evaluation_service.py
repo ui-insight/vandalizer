@@ -51,7 +51,7 @@ def identity(record: EvaluationRecord, *, exact: bool = False) -> str:
         # One office can evaluate one workflow more than once: on another
         # model, on a later date, as a new version of its own test set.
         key = [
-            record.fingerprint, record.issuer.casefold(), record.links[0].url if record.links else record.summary.casefold(),
+            record.fingerprint, record.issuer.casefold(), record.links[0].url if record.links else "",
             record.model.casefold(), record.version.casefold(), str(record.evaluated_on or ""),
         ]
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:40]
@@ -80,7 +80,7 @@ async def _exported_item(workflow_id: str) -> Optional[dict[str, Any]]:
     from app.services import export_import_service
 
     try:
-        exported = await export_import_service.export_workflow(workflow_id, "", with_evaluations=False)
+        exported = await export_import_service.export_workflow(workflow_id, "", with_evaluations=False, internal=True)
     except Exception:
         return None
     item: dict[str, Any] = exported["items"][0]
@@ -135,6 +135,15 @@ def _pinned_extraction_models(config: dict[str, Any]) -> list[str]:
     return [name.strip() for name in pinned if isinstance(name, str) and name.strip()]
 
 
+def _same_deployment(pinned: str, forced: str) -> bool:
+    """Whether a pinned model is the one a run is forced onto. Stricter than
+    ``same_model``, which is for wording: two names that each give a
+    provider are the same only if the providers match (``azure/gpt-5`` is
+    not ``openai/gpt-5``), since the pinned one is what would run."""
+    providers = [name.rsplit("/", 1)[0].strip().casefold() for name in (pinned, forced) if "/" in name]
+    return same_model(pinned, forced) and (len(providers) < 2 or providers[0] == providers[1])
+
+
 async def forced_model_gap(workflow_id: str, model: str) -> Optional[str]:
     """Why a run forced onto ``model`` would not put every step on it, or
     None. An extraction step runs on the model the system extraction
@@ -147,7 +156,7 @@ async def forced_model_gap(workflow_id: str, model: str) -> Optional[str]:
     if not _own_models(item)[1]:
         return None
     pinned = _pinned_extraction_models((await SystemConfig.get_config()).get_extraction_config())
-    other = sorted({name for name in pinned if not same_model(name, model)})
+    other = sorted({name for name in pinned if not _same_deployment(name, model)})
     return ", ".join(other) or None
 
 async def store_imported(records: list[EvaluationRecord], workflow_id: str, user_id: str) -> int:

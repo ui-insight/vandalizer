@@ -262,7 +262,9 @@ def _unbound_note(titles: list[str], *, what: str) -> str:
     )
 
 
-async def _resolve_task_references(task_data: dict, task_name: str, user: "User | None" = None) -> dict:
+async def _resolve_task_references(
+    task_data: dict, task_name: str, user: "User | None" = None, *, internal: bool = False,
+) -> dict:
     """Resolve external object references in a task and embed their data inline.
 
     This makes the export self-contained so it can be imported on a different
@@ -271,6 +273,9 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     *user* is who is exporting. A knowledge base's or document's title goes
     into the file only if they can open it themselves: being able to view a
     workflow doesn't entitle someone to the names of everything it points at.
+    The same goes for the text of a linked Library prompt or formatter.
+    ``internal`` is for a read that hands nobody the file (the fingerprint):
+    it takes the linked text whoever is asking.
     """
     data = dict(task_data)
 
@@ -279,13 +284,22 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
     # (workflow_tasks._resolve_saved_prompt_formatter), and the inline copy
     # can be older, so without this the file would carry text the workflow
     # does not run, and its fingerprint would not change when the item does.
+    # Only for an exporter who can open the item: otherwise the step keeps
+    # the inline copy it already shows them.
     link_field, body_field = (
         ("saved_prompt_uuid", "prompt") if task_name == "Prompt"
         else ("saved_formatter_uuid", "format_template") if task_name in ("Formatter", "Format")
         else (None, None)
     )
-    if link_field and body_field and data.get(link_field):
-        linked = await SearchSet.find_one(SearchSet.uuid == data[link_field])
+    if link_field and body_field and isinstance(data.get(link_field), str) and data[link_field]:
+        if internal:
+            linked = await SearchSet.find_one(SearchSet.uuid == data[link_field])
+        elif user is not None:
+            from app.services import access_control
+
+            linked = await access_control.get_authorized_search_set(data[link_field], user, allow_admin=True)
+        else:
+            linked = None
         if linked:
             first = await SearchSetItem.find_one(SearchSetItem.searchset == data[link_field])
             body = (first.searchphrase if first else None) or (linked.extraction_config or {}).get("content")
@@ -384,6 +398,7 @@ async def _resolve_task_references(task_data: dict, task_name: str, user: "User 
 
 async def export_workflow(
     workflow_id: str, user_email: str, user: "User | None" = None, *, with_evaluations: bool = True,
+    internal: bool = False,
 ) -> dict:
     wf_data = await workflow_service.get_workflow(workflow_id)
     if not wf_data:
@@ -397,7 +412,7 @@ async def export_workflow(
     for step in wf_data.get("steps", []):
         tasks = []
         for t in step.get("tasks", []):
-            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user)
+            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user, internal=internal)
             tasks.append({"name": t["name"], "data": resolved_data})
 
             # Collect portability warnings for the user

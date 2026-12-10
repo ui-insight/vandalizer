@@ -188,6 +188,10 @@ anything and the note never changes a quality score.
    `definition_hash` equals step 1's and whose `models_used` is exactly the
    intended model (`model` is only what the run was started with). If a
    hash differs, the workflow was edited mid-evaluation: stop and say so.
+   Then export again and compare `.items[0].fingerprint` with step 1's:
+   `definition_hash` does not cover the text of a Library prompt or
+   formatter a step links to, and the fingerprint does. If it changed, a
+   linked item was edited during the runs: stop and say so.
    `409 extraction_model_pinned` means an extraction step runs on the
    model the site's extraction settings pin, whatever the run names: run
    without `force_model` and name both models in the record's `model`.

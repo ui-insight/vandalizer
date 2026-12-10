@@ -346,9 +346,18 @@ async def test_a_step_linked_to_a_saved_prompt_is_fingerprinted_by_the_text_it_r
     linked = Workflow(name="Linked", user_id="ra", steps=[step.id])
     await linked.insert()
 
-    exported = await eis.export_workflow(str(linked.id), "")
+    owner = User(user_id="ra", email="ra@x.test", name="Rae RA")
+    await owner.insert()
+    exported = await eis.export_workflow(str(linked.id), "ra@x.test", owner)
     # The file carries what the workflow runs, and is the same workflow as one with that text typed in.
     assert exported["items"][0]["steps"][0]["tasks"][0]["data"]["prompt"] == "List the deadlines."
+    # Someone who cannot open the saved item gets the copy the step already shows, not its current text.
+    other = User(user_id="tam", email="tam@x.test", name="Tam")
+    await other.insert()
+    for exporter in (other, None):
+        theirs = await eis.export_workflow(str(linked.id), "tam@x.test", exporter)
+        assert theirs["items"][0]["steps"][0]["tasks"][0]["data"]["prompt"] == "An older inline copy."
+        assert "List the deadlines." not in str(theirs)
     before = exported["items"][0]["fingerprint"]
     assert before == await svc.workflow_fingerprint_of(str((await _prompt_only()).id))
     # Where the saved item does not exist, the copy runs the text the file carried.
@@ -401,6 +410,12 @@ async def test_a_forced_model_is_refused_when_an_extraction_step_would_not_run_o
     await config.save()
     assert await svc.forced_model_gap(str(workflow.id), "kimi-k3") == "pinned-model"
     assert await svc.forced_model_gap(str(workflow.id), "Pinned Model") is None
+    # The same name from another provider is another deployment: the pinned one would run.
+    config.extraction_config = {"model": "azure/gpt-5"}
+    await config.save()
+    assert await svc.forced_model_gap(str(workflow.id), "openai/gpt-5") == "azure/gpt-5"
+    assert await svc.forced_model_gap(str(workflow.id), "Azure/GPT-5") is None
+    assert await svc.forced_model_gap(str(workflow.id), "gpt-5") is None
     # A model pinned for one pass counts; the template's own setting does not (workflow runs do not read it).
     config.extraction_config = {"model": "", "mode": "two_pass", "two_pass": {"pass_2": {"model": "pass-two"}}}
     await config.save()

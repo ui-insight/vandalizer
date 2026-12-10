@@ -120,6 +120,8 @@ An office can evaluate a workflow outside Vandalizer and attach a note saying so
 curl "$BASE/api/mgmt/v1/workflows/$WORKFLOW_ID/export" -H "X-API-Key: $K"
 
 # Each run reports models_used (what ran) and the definition_hash it started from.
+# definition_hash leaves out the text of a linked Library prompt or formatter:
+# export again after the runs and check the fingerprint has not changed.
 # Start runs with "force_model": true to put every step on the model you name:
 curl "$BASE/api/mgmt/v1/workflows/runs?workflow_id=$WORKFLOW_ID" -H "X-API-Key: $K"
 
