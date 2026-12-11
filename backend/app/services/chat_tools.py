@@ -154,41 +154,57 @@ async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fiel
     return list(await cursor.to_list(length=None))
 
 
-async def _without_other_orgs_catalog(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict]) -> list[dict]:
-    """``docs`` less the verified items listed only for being verified (not
-    the person's own or their team's) whose catalog entry is limited to
-    organizations the person is not in: the app would not let them open one,
-    and get_quality_info would refuse it. Fails closed on those items."""
+_LISTING_FIELDS = ["_id", "user_id", "team_id", "verified", "is_global"]
+
+
+async def _catalog_hidden_ids(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict]) -> set[str]:
+    """The ``_id`` of each item in ``docs`` the person may see only for being
+    verified (not their own, not one of their teams', not global) whose
+    catalog entry is limited to organizations they are not in. The listings
+    leave these out and get_quality_info refuses them, so a listed item is
+    always one chat can check. A failed check hides all such items."""
     from app.models.verification import VerifiedItemMetadata
-    from app.services.access_control import _org_scope_allows
+    from app.services import access_control
 
     deps = context.deps
+    try:
+        team_access = await access_control.get_team_access_context(deps.user)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Team lookup failed for %s listing: %s", item_kind, e)
+        team_access = None
     catalog_only = [
         d for d in docs
-        if d.get("verified") and d.get("user_id") != deps.user_id
-        and not (deps.team_id and d.get("team_id") == deps.team_id)
+        if d.get("verified") and not d.get("is_global") and d.get("user_id") != deps.user_id
+        and not (team_access and access_control._has_team_membership(d.get("team_id"), team_access))
+        and not (team_access is None and deps.team_id and d.get("team_id") == deps.team_id)
     ]
     if not catalog_only:
-        return docs
-    keys = {str(d["_id"]) for d in catalog_only} | {str(d["uuid"]) for d in catalog_only if d.get("uuid")}
-    hidden: set[str] = set()
+        return set()
     try:
+        keys = {str(d["_id"]) for d in catalog_only} | {str(d["uuid"]) for d in catalog_only if d.get("uuid")}
         rows = await VerifiedItemMetadata.find(
             {"item_kind": item_kind, "item_id": {"$in": list(keys)}, "organization_ids": {"$nin": [None, []]}},
         ).to_list()
-        if rows:
-            from app.services import organization_service
+        if not rows:
+            return set()
+        from app.services import organization_service
 
-            ancestry = await organization_service.get_user_org_ancestry(deps.user)
-            scoped_out = {r.item_id for r in rows if not _org_scope_allows(r.organization_ids, ancestry)}
-            hidden = {
-                str(d["_id"]) for d in catalog_only
-                if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
-            }
+        ancestry = await organization_service.get_user_org_ancestry(deps.user)
+        scoped_out = {r.item_id for r in rows if not access_control._org_scope_allows(r.organization_ids, ancestry)}
+        return {
+            str(d["_id"]) for d in catalog_only
+            if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
+        }
     except Exception as e:  # noqa: BLE001
         logger.warning("Catalog organization check failed for %s listing: %s", item_kind, e)
-        hidden = {str(d["_id"]) for d in catalog_only}
-    return [d for d in docs if str(d.get("_id")) not in hidden]
+        return {str(d["_id"]) for d in catalog_only}
+
+
+async def _visible_listing(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict], limit: int) -> list[dict]:
+    """``docs`` less another organization's catalog items, cut to ``limit``
+    after they are left out so they take no one's place."""
+    hidden = await _catalog_hidden_ids(context, item_kind, docs)
+    return [d for d in docs if str(d.get("_id")) not in hidden][:limit]
 
 
 async def _listing_qualities(
@@ -1580,10 +1596,9 @@ async def list_extraction_sets(
     # get_quality_info, it helps the agent recommend trusted templates; the
     # anti-inflation strip only applies to per-result badges.
     docs = await _scan_accessible(
-        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", "_id", "user_id", "team_id", "verified"],
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS], _QUALITY_SCAN_LIMIT,
     )
-    docs = await _without_other_orgs_catalog(context, "search_set", docs)
+    docs = await _visible_listing(context, "search_set", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
     qualities = await _listing_qualities(
         "search_set", ids, {str(d["uuid"]): str(d["_id"]) for d in docs if d.get("uuid")},
@@ -1656,10 +1671,9 @@ async def list_workflows(
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
     docs = await _scan_accessible(
-        Workflow.get_motor_collection(), filters, "updated_at", ["_id", "user_id", "team_id", "verified"],
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS, _QUALITY_SCAN_LIMIT,
     )
-    docs = await _without_other_orgs_catalog(context, "workflow", docs)
+    docs = await _visible_listing(context, "workflow", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["_id"]) for d in docs]
     qualities = await _listing_qualities("workflow", ids)
     chosen = _select_listed(ids, qualities, quality)
@@ -1682,23 +1696,35 @@ async def list_workflows(
     ]
 
 
+async def _catalog_visible(context: RunContext[AgenticChatDeps], item_kind: str, item: object) -> bool:
+    """Whether a verified item the app's own check refused is one the
+    listings show: verified, and not limited to another organization."""
+    if not getattr(item, "verified", False):
+        return False
+    doc = {"_id": str(getattr(item, "id", "")), "uuid": getattr(item, "uuid", None), "verified": True,
+           "user_id": None, "team_id": None, "is_global": False}
+    return not await _catalog_hidden_ids(context, item_kind, [doc])
+
+
 class _QualityItem(NamedTuple):
     title: str
     # The ID its validation runs are recorded under: a search set's uuid
     # (also when it was asked about by ObjectId), a workflow's ObjectId, a
     # KB's uuid.
     run_id: str
-    # A search set's ObjectId, under which an edit to a verified template
-    # records its "config_changed" alert.
+    # A search set's or KB's ObjectId, under which catalog alerts (an edit
+    # to a verified item, a stale verified KB) are recorded.
     object_id: str | None
 
 
 async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
     """The template, workflow or KB get_quality_info was asked about, or None
     when the person may not open it (or it does not exist, or the check
-    failed). Only the app's own access checks decide, so another team's or
-    another organization's item reveals nothing. A search set or KB is found
-    by uuid or ObjectId, since search_library gives both."""
+    failed). The app's own access checks decide, and a verified catalog
+    item the listings show is admitted too, under the same organization
+    rule (_catalog_hidden_ids), so another team's or another organization's
+    item reveals nothing and a listed item is never refused. A search set or
+    KB is found by uuid or ObjectId, since search_library gives both."""
     from app.services import access_control
 
     user = context.deps.user
@@ -1712,9 +1738,19 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 by_id = await SearchSet.get(PydanticObjectId(item_id))
                 if by_id is not None and by_id.uuid:
                     ss = await access_control.get_authorized_search_set(by_id.uuid, user, allow_admin=True)
+            if ss is None:
+                ss = await SearchSet.find_one(SearchSet.uuid == item_id)
+                if ss is None and is_object_id:
+                    ss = await SearchSet.get(PydanticObjectId(item_id))
+                if ss is not None and not await _catalog_visible(context, item_kind, ss):
+                    ss = None
             return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
         if item_kind == "workflow":
             wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
+            if wf is None and is_object_id:
+                wf = await Workflow.get(PydanticObjectId(item_id))
+                if wf is not None and not await _catalog_visible(context, item_kind, wf):
+                    wf = None
             return _QualityItem(wf.name, str(wf.id), None) if wf else None
         if item_kind == "knowledge_base":
             kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
@@ -1728,7 +1764,9 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 project_kbs = {p.kb_uuid for p in await project_service.list_projects(user) if p.kb_uuid}
                 if item_id in project_kbs:
                     kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_id)
-            return _QualityItem(kb.title, kb.uuid, None) if kb else None
+            # Its runs are recorded under the uuid, its catalog alerts under
+            # the ObjectId: both are read.
+            return _QualityItem(kb.title, kb.uuid, str(kb.id)) if kb else None
     except Exception as e:  # noqa: BLE001
         # Fail closed: an unchecked item reveals nothing.
         logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
@@ -1764,9 +1802,9 @@ async def get_quality_info(
         "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
     }).sort("-created_at").first_or_none()
 
-    # Active (unacknowledged) quality alerts. A search set's alerts are recorded under its uuid, except
-    # "config_changed", which an edit to a verified template records under
-    # the ObjectId: both are read.
+    # Active (unacknowledged) quality alerts. A search set's or KB's are
+    # recorded under its uuid, except the catalog's ("config_changed", a
+    # stale verified KB), recorded under the ObjectId: both are read.
     alert_ids = list(dict.fromkeys(i for i in (item_uuid, item.object_id) if i))
     alerts = await QualityAlert.find({
         "item_kind": item_kind,

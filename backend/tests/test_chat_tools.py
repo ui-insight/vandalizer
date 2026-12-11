@@ -591,15 +591,29 @@ class TestGetQualityInfo:
         assert authz.await_args.kwargs["allow_admin"] is True
 
     @pytest.mark.asyncio
-    async def test_a_verified_item_the_app_refuses_stays_refused(self):
-        """A catalog item limited to another organization: the app's check
-        decides, not the item's verified flag."""
+    @pytest.mark.parametrize("hidden, admitted", [(set(), True), ({"6650f0000000000000000000"}, False)])
+    async def test_a_verified_item_follows_the_listings_organization_rule(self, hidden, admitted):
+        """A verified catalog item outside any library (as onboarding seeds
+        one) is listed, so it is answered for, unless its catalog entry is
+        limited to another organization, when the listings leave it out."""
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
+             patch("app.services.chat_tools._catalog_hidden_ids", AsyncMock(return_value=hidden)), \
+             patch("app.services.chat_tools.Workflow") as MockWF:
+            MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Catalog workflow", id="6650f0000000000000000000", verified=True))
+            item = await _quality_item(ctx, "workflow", "6650f0000000000000000000")
+        assert (item is not None) is admitted
+
+    @pytest.mark.asyncio
+    async def test_an_unverified_item_the_app_refuses_stays_refused(self):
         from app.services.chat_tools import _quality_item
 
         ctx = _make_context()
         with patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
              patch("app.services.chat_tools.Workflow") as MockWF:
-            MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Catalog workflow", id="w", verified=True))
+            MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Their workflow", id="w", verified=False))
             assert await _quality_item(ctx, "workflow", "6650f0000000000000000000") is None
 
     @pytest.mark.asyncio
@@ -616,12 +630,14 @@ class TestGetQualityInfo:
     async def test_a_knowledge_base_asked_about_by_object_id_reads_its_uuid_runs(self):
         from app.services.chat_tools import _quality_item
 
-        kb = SimpleNamespace(title="Subaward Policies", uuid="kb-uuid")
+        kb = SimpleNamespace(title="Subaward Policies", uuid="kb-uuid", id="6650f0000000000000000004")
         ctx = _make_context()
         with patch("app.services.access_control.get_authorized_knowledge_base", AsyncMock(return_value=None)), \
              patch("app.services.access_control.get_authorized_knowledge_base_by_id", AsyncMock(return_value=kb)):
             item = await _quality_item(ctx, "knowledge_base", "6650f0000000000000000004")
         assert item is not None and item.run_id == "kb-uuid"
+        # Its catalog alerts are recorded under the ObjectId.
+        assert item.object_id == "6650f0000000000000000004"
 
     @pytest.mark.asyncio
     async def test_only_a_project_of_theirs_admits_its_knowledge_base(self):
@@ -631,7 +647,7 @@ class TestGetQualityInfo:
         with patch("app.services.access_control.get_authorized_knowledge_base", AsyncMock(return_value=None)), \
              patch("app.services.project_service.list_projects", AsyncMock(return_value=[SimpleNamespace(kb_uuid="kb-proj")])), \
              patch("app.services.chat_tools.KnowledgeBase") as MockKB:
-            MockKB.find_one = AsyncMock(return_value=SimpleNamespace(title="Project KB", uuid="kb-proj"))
+            MockKB.find_one = AsyncMock(return_value=SimpleNamespace(title="Project KB", uuid="kb-proj", id="kb-proj-oid"))
             item = await _quality_item(ctx, "knowledge_base", "kb-proj")
             assert item is not None and item.title == "Project KB"
             assert await _quality_item(ctx, "knowledge_base", "kb-other") is None
@@ -668,17 +684,31 @@ def _scored(score, day="2026-09-08", tier="excellent"):
 class TestListingQuality:
     @pytest.mark.asyncio
     async def test_a_failed_organization_check_hides_catalog_items_only(self):
-        from app.services.chat_tools import _without_other_orgs_catalog
+        from app.services.chat_tools import _catalog_hidden_ids
 
         ctx = _make_context()
         docs = [
             {"_id": "mine", "user_id": ctx.deps.user_id, "verified": True},
             {"_id": "catalog", "user_id": "u9", "verified": True},
+            {"_id": "global", "user_id": "u9", "verified": True, "is_global": True},
             {"_id": "plain", "user_id": ctx.deps.user_id, "verified": False},
         ]
-        with patch("app.models.verification.VerifiedItemMetadata.find", side_effect=RuntimeError("mongo down")):
-            kept = await _without_other_orgs_catalog(ctx, "workflow", docs)
-        assert [d["_id"] for d in kept] == ["mine", "plain"]
+        with patch("app.services.access_control.get_team_access_context", AsyncMock(return_value=SimpleNamespace(team_uuids=set(), team_object_ids=set()))), \
+             patch("app.models.verification.VerifiedItemMetadata.find", side_effect=RuntimeError("mongo down")):
+            assert await _catalog_hidden_ids(ctx, "workflow", docs) == {"catalog"}
+
+    @pytest.mark.asyncio
+    async def test_any_team_of_theirs_keeps_its_catalog_item(self):
+        """Another of the person's teams, in either ID form, counts as theirs."""
+        from app.services.chat_tools import _catalog_hidden_ids
+
+        ctx = _make_context()
+        docs = [{"_id": "t2-item", "user_id": "u9", "team_id": "team-2-oid", "verified": True}]
+        access = SimpleNamespace(team_uuids={"team-2-uuid"}, team_object_ids={"team-2-oid"})
+        with patch("app.services.access_control.get_team_access_context", AsyncMock(return_value=access)), \
+             patch("app.models.verification.VerifiedItemMetadata.find") as find:
+            assert await _catalog_hidden_ids(ctx, "workflow", docs) == set()
+        find.assert_not_called()
 
     """Asked which templates and workflows had scores, chat called
     get_quality_info once per item and ran out of tool calls before
@@ -709,21 +739,27 @@ class TestListingQuality:
 
     @pytest.mark.asyncio
     async def test_default_listing_scans_only_the_newest(self):
-        """A person's own new template is never crowded out by scored catalog ones."""
+        """A person's own new template is never crowded out by scored catalog
+        ones, nor by another organization's catalog items, left out before
+        the newest 20 are taken."""
         from app.services.chat_tools import MAX_RESULTS, list_extraction_sets
 
+        docs = [{"uuid": f"cat-{n}", "_id": f"c{n}"} for n in range(MAX_RESULTS)]
+        docs += [{"uuid": f"ss-{n}", "_id": f"o{n}"} for n in range(MAX_RESULTS + 10)]
+        hidden = {f"c{n}" for n in range(MAX_RESULTS)}
         ctx = _make_context()
         with patch("app.services.chat_tools.SearchSet") as MockSS, \
-             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=[])) as scan, \
-             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})):
+             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=docs)), \
+             patch("app.services.chat_tools._catalog_hidden_ids", AsyncMock(return_value=hidden)), \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})) as lq:
+            MockSS.find.return_value.to_list = AsyncMock(return_value=[])
             await list_extraction_sets(ctx)
-            assert scan.await_args.args[4] == MAX_RESULTS
+            assert lq.await_args.args[1] == [f"ss-{n}" for n in range(MAX_RESULTS)]
             await list_extraction_sets(ctx, quality="scored")
-            assert scan.await_args.args[4] > MAX_RESULTS
+            assert len(lq.await_args.args[1]) == MAX_RESULTS + 10
             # An unknown filter is the default listing, not an empty one.
             await list_extraction_sets(ctx, quality="best")
-            assert scan.await_args.args[4] == MAX_RESULTS
-        MockSS.find.assert_not_called()
+            assert len(lq.await_args.args[1]) == MAX_RESULTS
 
     @pytest.mark.asyncio
     async def test_extraction_sets_carry_quality(self):

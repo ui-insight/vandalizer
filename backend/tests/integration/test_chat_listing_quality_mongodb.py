@@ -169,15 +169,24 @@ async def test_listings_leave_out_another_organizations_catalog(mongo_client):
         workflows = {w["name"] for w in await list_workflows(ctx)}
         workflows_scored = {w["name"] for w in await list_workflows(ctx, quality="scored")}
         templates = {t["title"] for t in await list_extraction_sets(ctx)}
+        # The single-item check agrees with the lists, item by item.
+        refused = await get_quality_info(ctx, "workflow", str(theirs_wf.id))
+        refused_ss = await get_quality_info(ctx, "search_set", theirs_ss.uuid)
+        # Verified, in no library, limited to no organization: listed, so answered.
+        shared = await get_quality_info(ctx, "workflow", str(open_wf.id))
     assert workflows == {"Shared Intake", "My Intake"}
     assert "Org A Intake" not in workflows_scored
     assert "Org A Template" not in templates
+    assert "error" in refused and "score" not in refused
+    assert "error" in refused_ss and "score" not in refused_ss
+    assert shared["item_title"] == "Shared Intake"
 
     # In the organization (or an admin, whose ancestry is None): listed.
     for ancestry in (["org-a"], None):
         with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=ancestry)):
             assert "Org A Intake" in {w["name"] for w in await list_workflows(ctx)}
             assert "Org A Template" in {t["title"] for t in await list_extraction_sets(ctx)}
+            assert (await get_quality_info(ctx, "workflow", str(theirs_wf.id)))["score"] == 92
 
 
 async def test_workflows_carry_their_quality(mongo_client):
