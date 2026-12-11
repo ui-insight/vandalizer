@@ -40,6 +40,7 @@ import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
 import { CitedHtml } from '../workspace/CitedMarkdown'
+import { useHoldReadingPlace } from './holdReadingPlace'
 
 // ---------------------------------------------------------------------------
 // Tool metadata
@@ -1153,9 +1154,10 @@ function WorkflowOutput({ content, sources = [] }: {
   // The report runs its full length in the chat rather than scrolling in a
   // box of its own. A 480px box inside the chat's scroll, beside the document
   // viewer on a laptop, left a multi-part report (an NOA summary with its
-  // tables) readable only by scrolling one box inside another. The chat never
-  // auto-scrolls to new content, so a long report lands below the fold
-  // without moving the reader; wide tables keep their own sideways scroll.
+  // tables) readable only by scrolling one box inside another. The run card
+  // holds the reader's place as its report loads (useHoldReadingPlace), so a
+  // long report doesn't move what they are reading; wide tables keep their
+  // own sideways scroll.
   if (typeof output === 'string') {
     if (output.trim().length === 0) return null
     return (
@@ -1204,6 +1206,8 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const [fetchFailed, setFetchFailed] = useState(false)
   const [checking, setChecking] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const cardRef = useRef<HTMLElement>(null)
+  useHoldReadingPlace(cardRef)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1231,7 +1235,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const active = ['running', 'queued', 'pending'].includes(effective)
   const partial = status?.steps_output && Object.keys(status.steps_output).length ? status.steps_output : null
   return (
-    <section className="agent-workflow-progress" aria-label="Workflow run progress">
+    <section ref={cardRef} className="agent-workflow-progress" aria-label="Workflow run progress">
       <div role="status" aria-atomic="true" className="agent-run-status">
         {active && !fetchFailed ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : effective === 'completed' ? <Check size={14} aria-hidden="true" /> : <AlertTriangle size={14} aria-hidden="true" />}
         <span>{fetchFailed ? 'Workflow status unavailable' : labels[effective] || `Workflow status: ${effective}`}{total > 0 && ` · ${done}/${total} steps completed`}</span>
