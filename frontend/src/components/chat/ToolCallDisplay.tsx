@@ -40,6 +40,7 @@ import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
 import { CitedHtml } from '../workspace/CitedMarkdown'
+import { useAnnounceResize } from './announceResize'
 
 // ---------------------------------------------------------------------------
 // Tool metadata
@@ -1149,6 +1150,15 @@ function WorkflowOutput({ content, sources = [] }: {
   // If output is a string, render it as markdown — workflows commonly emit a
   // formatted report (headings, bold, bullets). Showing the raw source (or
   // truncating it) was the old behavior and looked broken.
+  //
+  // The report runs its full length in the chat rather than scrolling in a
+  // box of its own. A 480px box inside the chat's scroll, beside the document
+  // viewer on a laptop, left a multi-part report (an NOA summary with its
+  // tables) readable only by scrolling one box inside another. The run card
+  // tells the chat when its report arrives (useAnnounceResize), so a just-
+  // reopened conversation stays at its newest message and a report landing
+  // below the view shows the scroll-down arrow; wide tables keep their own
+  // sideways scroll.
   if (typeof output === 'string') {
     if (output.trim().length === 0) return null
     return (
@@ -1160,7 +1170,7 @@ function WorkflowOutput({ content, sources = [] }: {
           style={{
             fontSize: 'var(--workspace-font-control)', lineHeight: 1.6,
             color: '#374151', wordBreak: 'break-word',
-            maxHeight: 480, overflow: 'auto', padding: "var(--workspace-space-8) var(--workspace-space-12)",
+            padding: "var(--workspace-space-8) var(--workspace-space-12)",
             background: '#fafafa', borderRadius: 'var(--workspace-radius-small)', border: '1px solid #f3f4f6',
           }}
         />
@@ -1197,6 +1207,8 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const [fetchFailed, setFetchFailed] = useState(false)
   const [checking, setChecking] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const cardRef = useRef<HTMLElement>(null)
+  useAnnounceResize(cardRef)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1224,7 +1236,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const active = ['running', 'queued', 'pending'].includes(effective)
   const partial = status?.steps_output && Object.keys(status.steps_output).length ? status.steps_output : null
   return (
-    <section className="agent-workflow-progress" aria-label="Workflow run progress">
+    <section ref={cardRef} className="agent-workflow-progress" aria-label="Workflow run progress">
       <div role="status" aria-atomic="true" className="agent-run-status">
         {active && !fetchFailed ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : effective === 'completed' ? <Check size={14} aria-hidden="true" /> : <AlertTriangle size={14} aria-hidden="true" />}
         <span>{fetchFailed ? 'Workflow status unavailable' : labels[effective] || `Workflow status: ${effective}`}{total > 0 && ` · ${done}/${total} steps completed`}</span>

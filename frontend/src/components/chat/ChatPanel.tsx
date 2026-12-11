@@ -8,6 +8,7 @@ import { Loader2, BookOpen, X, ArrowDown, Upload, Zap, Sparkles, FolderKanban } 
 import { useQueryClient, useQueries } from '@tanstack/react-query'
 import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
+import { useFollowCardResizes } from './announceResize'
 import { ChatInput } from './ChatInput'
 import { AttachmentList } from './AttachmentList'
 import { ChatSkillDialog } from './ChatSkillDialog'
@@ -371,13 +372,24 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   }, [messages, streamingContent, thinkingContent, segments])
 
+  // A card can grow after it renders (a chat-started run's report arrives
+  // when its status loads), which none of the dependencies above see.
+  //
+  // Reopening a conversation jumps to its newest message, then each earlier
+  // run card loads its report above it. Until the reader scrolls, clicks,
+  // taps or types in the conversation (or sends a message), the view stays
+  // pinned to the newest message; after that a card's growth only re-checks
+  // the scroll-down arrow, like any other incoming content.
+  const newestPin = useFollowCardResizes(scrollContainerRef, setShowScrollDown)
+
   const prevConvoRef = useRef(conversationUuid)
   useEffect(() => {
     if (conversationUuid !== prevConvoRef.current) {
       prevConvoRef.current = conversationUuid
+      newestPin.release()
       setShowScrollDown(false)
     }
-  }, [conversationUuid])
+  }, [conversationUuid, newestPin])
 
   // Mirror the active conversation into workspace context so ActivityRail
   // can clear the chat when the user deletes the currently-open activity.
@@ -391,13 +403,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     if (messages.length > prevMsgCount.current) {
       const lastMsg = messages[messages.length - 1]
       if (lastMsg?.role === 'user') {
+        newestPin.release()
         setShowScrollDown(false)
         const el = scrollContainerRef.current
         if (el) el.scrollTop = el.scrollHeight
       }
     }
     prevMsgCount.current = messages.length
-  }, [messages])
+  }, [messages, newestPin])
 
   const scrollToBottom = useCallback(() => {
     setShowScrollDown(false)
@@ -458,16 +471,21 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             )
           }
         }
+        // Earlier runs' reports may still be loading: stay at the newest
+        // message as they arrive, until the reader takes over. Armed now, so
+        // a scroll or a switch of conversation in the next 50ms cancels it.
+        const pinToNewest = data ? newestPin.arm() : null
         setTimeout(() => {
           const el = scrollContainerRef.current
           if (el) el.scrollTop = el.scrollHeight
+          if (lastLoadedConvo.current === conversationToLoad) pinToNewest?.()
         }, 50)
       }).catch(() => {
         // loadHistory sets its own error state; swallow here so a failed
         // history fetch doesn't surface as an unhandled promise rejection.
       })
     }
-  }, [conversationToLoad, conversationUuid, loadHistory, setSelectedDocUuids, setSelectedDocNames, setSelectedFolderUuids, setSelectedFolderNames, replaceKBs, toast, applyDraftAttach, reapplyRestoredAttachments])
+  }, [conversationToLoad, conversationUuid, loadHistory, setSelectedDocUuids, setSelectedDocNames, setSelectedFolderUuids, setSelectedFolderNames, replaceKBs, toast, applyDraftAttach, reapplyRestoredAttachments, newestPin])
 
   const pendingHandled = useRef<PendingChatMessage | null>(null)
   useEffect(() => {

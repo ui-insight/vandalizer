@@ -30,3 +30,17 @@ describe('a chat-started workflow run names its model (ticket)', () => {
     expect(await screen.findByText('Models: moonshotai/kimi-k3, VandalAI')).toBeInTheDocument()
   })
 })
+
+// Ticket: an NOA Summary run from chat was hard to read on a laptop. The
+// report scrolled in a 480px box of its own inside the chat's scroll.
+describe('a finished chat-started run shows its whole report', () => {
+  it('does not put the report in a scroll box of its own', async () => {
+    vi.mocked(getWorkflowStatus).mockResolvedValue(status({ final_output: '## Part 1: Key Personnel & Contacts\n\nPI: Jordan Sample' }))
+    render(<WorkflowProgress sessionId="s-3" workflowId="wf-1" />)
+    const report = (await screen.findByText('Part 1: Key Personnel & Contacts')).closest('.chat-markdown') as HTMLElement
+    expect(report).not.toBeNull()
+    expect(report.style.maxHeight).toBe('')
+    expect(report.style.overflow).toBe('')
+    expect(screen.getByText('PI: Jordan Sample')).toBeInTheDocument()
+  })
+})
