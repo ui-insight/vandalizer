@@ -6,7 +6,9 @@ import { CredentialHistory } from '../certification/CredentialHistory'
 /** Certificate reads must use the card's earned course, never today's selection. */
 export function ChatCertificateAccess({ content }: { content: Record<string, unknown> }) {
   const enrollmentId = typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined
-  const programId = content.program_id === 'essentials' || content.program_id === 'architect' ? content.program_id : undefined
+  // A card saved when the first program was "essentials": that certificate is AI Literacy now.
+  const programId = content.program_id === 'essentials' ? 'ai_literacy'
+    : content.program_id === 'ai_literacy' || content.program_id === 'architect' ? content.program_id : undefined
   const certification = useCertificationPanelOptional()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

@@ -2,11 +2,15 @@ import datetime
 from typing import Literal, Optional
 
 from beanie import Document
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pymongo import IndexModel
 
 
-CertificationProgramId = Literal['essentials', 'architect']
+CertificationProgramId = Literal['ai_literacy', 'architect']
+# The first split (December 2026) had a three-module "essentials" program:
+# AI Literacy, Foundations and Thinking in Workflows. Its first module is now
+# the AI Literacy program and the other two count toward Workflow Architect.
+RETIRED_PROGRAM_IDS = {'essentials': 'ai_literacy'}
 
 
 class ProgramCredential(BaseModel):
@@ -24,10 +28,29 @@ class CertificationProgress(Document):
     user_id: str
     enrollment_id: Optional[str] = None
     course_version: Optional[str] = None
-    selected_program: CertificationProgramId = 'essentials'
+    selected_program: CertificationProgramId = 'ai_literacy'
     # Records created before the split can still finish the original certificate.
     legacy_course_eligible: bool | None = None
     program_credentials: dict[CertificationProgramId, ProgramCredential] = Field(default_factory=dict)
+
+    @model_validator(mode='before')
+    @classmethod
+    def _read_retired_program_ids(cls, data: object) -> object:
+        """A record saved under the retired "essentials" program still loads.
+        Its saved statement described three modules, so it is dropped here and
+        worked out again from module credit (``earned_programs``)."""
+        if not isinstance(data, dict):
+            return data
+        selected, saved = data.get('selected_program'), data.get('program_credentials')
+        retired = isinstance(saved, dict) and any(key in RETIRED_PROGRAM_IDS for key in saved)
+        if selected not in RETIRED_PROGRAM_IDS and not retired:
+            return data
+        data = dict(data)
+        if selected in RETIRED_PROGRAM_IDS:
+            data['selected_program'] = RETIRED_PROGRAM_IDS[selected]
+        if retired and isinstance(saved, dict):
+            data['program_credentials'] = {key: value for key, value in saved.items() if key not in RETIRED_PROGRAM_IDS}
+        return data
 
     def can_finish_original_course(self) -> bool:
         if self.legacy_course_eligible is not None:
