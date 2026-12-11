@@ -139,7 +139,8 @@ async def test_flags_a_score_the_card_would_not_trust(mongo_client):
                                last_validated_at=T0, regression_pending_review=True).insert()
     # An edit since validation clears the date and keeps the score.
     await VerifiedItemMetadata(item_kind="workflow", item_id="wf-edited", quality_score=90.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2).insert()
+                               last_validated_at=None, validation_run_count=2,
+                               updated_at=T0 + datetime.timedelta(days=10)).insert()
 
     q = await _listing_qualities("workflow", ["wf-review", "wf-edited"])
 
@@ -193,13 +194,28 @@ async def test_review_flag_on_the_uuid_row_reaches_a_catalog_template(mongo_clie
     await VerifiedItemMetadata(item_kind="search_set", item_id="obj-1", quality_score=93.0, quality_tier="excellent",
                                last_validated_at=T0 + datetime.timedelta(days=5)).insert()
     await VerifiedItemMetadata(item_kind="search_set", item_id="cat-1", quality_score=90.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=3, regression_pending_review=True).insert()
+                               last_validated_at=T0 + datetime.timedelta(days=2), validation_run_count=3,
+                               regression_pending_review=True).insert()
 
     q = await _listing_qualities("search_set", ["cat-1"], {"cat-1": "obj-1"})
 
     assert q["cat-1"]["quality_score"] == 93.0
     assert q["cat-1"]["needs_review"] is True
-    assert q["cat-1"]["outdated"] is True
+
+
+async def test_an_edit_after_the_measurement_marks_it_outdated(mongo_client):
+    """An edit clears the catalog row's date and stamps updated_at; the merge
+    then reports the uuid row's older measurement, which the edit outdates."""
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-4", quality_score=90.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=2,
+                               updated_at=T0 + datetime.timedelta(days=10)).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-4", quality_score=92.0, quality_tier="excellent",
+                               last_validated_at=T0 + datetime.timedelta(days=4), validation_run_count=2).insert()
+
+    q = await _listing_qualities("search_set", ["cat-4"], {"cat-4": "obj-4"})
+
+    assert q["cat-4"]["quality_score"] == 92.0
+    assert q["cat-4"]["outdated"] is True
 
 
 async def test_flags_reach_a_score_read_from_the_runs(mongo_client):
@@ -207,7 +223,8 @@ async def test_flags_reach_a_score_read_from_the_runs(mongo_client):
     comes from the runs; its flags must still come with it."""
     await VerifiedItemMetadata(item_kind="search_set", item_id="obj-2", quality_tier="excellent").insert()
     await VerifiedItemMetadata(item_kind="search_set", item_id="cat-2", quality_score=91.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2, regression_pending_review=True).insert()
+                               last_validated_at=None, validation_run_count=2, regression_pending_review=True,
+                               updated_at=T0 + datetime.timedelta(days=10)).insert()
     await _run("search_set", "cat-2", 91, 2)
 
     q = await _listing_qualities("search_set", ["cat-2"], {"cat-2": "obj-2"})
@@ -215,3 +232,16 @@ async def test_flags_reach_a_score_read_from_the_runs(mongo_client):
     assert q["cat-2"]["quality_score"] is not None
     assert q["cat-2"]["needs_review"] is True
     assert q["cat-2"]["outdated"] is True
+
+
+async def test_a_newer_measurement_is_not_marked_outdated_by_an_old_edit(mongo_client):
+    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-3", quality_score=90.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=2,
+                               updated_at=T0 + datetime.timedelta(days=1)).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-3", quality_score=95.0, quality_tier="excellent",
+                               last_validated_at=T0 + datetime.timedelta(days=6), validation_run_count=3).insert()
+
+    q = await _listing_qualities("search_set", ["cat-3"], {"cat-3": "obj-3"})
+
+    assert q["cat-3"]["quality_score"] == 95.0
+    assert "outdated" not in q["cat-3"]

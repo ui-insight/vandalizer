@@ -352,7 +352,8 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       // Named, so a run of checks can be told apart (it read "No validation
       // runs found for this item." nineteen times over).
       const title = typeof obj.item_title === 'string' && obj.item_title ? `${obj.item_title} · ` : ''
-      if (obj.score != null) return { text: title + qualityPresentation({ score: obj.score as number, tier: typeof obj.tier === 'string' ? obj.tier : undefined }).label, qualityHint }
+      // The same label as the badge: the configured tier, and the record's flags.
+      if (obj.score != null) return { text: title + qualityPresentation({ score: obj.score as number, tier: typeof obj.quality_tier === 'string' ? obj.quality_tier : typeof obj.tier === 'string' ? obj.tier : undefined, outdated: !!obj.outdated || !!obj.validation_stale, needsReview: !!obj.needs_review }).label, qualityHint }
       if (title) return { text: `${title}Not evaluated`, qualityHint: '' }
       return { text: obj.note ? String(obj.note) : 'No validation data', qualityHint: '' }
     }

@@ -191,20 +191,26 @@ async def _listing_qualities(
     # holds the results (the uuid-keyed one for an extraction), which the
     # merge below may not keep.
     flagged: set[str] = set()
-    edited: set[str] = set()
+    # When each item was last edited after a validation: an edit to a
+    # verified item clears its row's date and stamps updated_at
+    # (check_and_flag_stale_verification). A score measured before that is
+    # outdated; one measured after it, merged over the row, is not.
+    edited_at: dict[str, datetime.datetime] = {}
     for item_id in item_ids:
         own_row = rows.get(item_id)
         catalog_row = rows.get(catalog_ids[item_id]) if item_id in catalog_ids else None
         meta = with_measured_quality(catalog_row, own_row) if catalog_row else own_row
         if meta is not None:
             metas[item_id] = meta
-        for row_ in (own_row, catalog_row):
-            if row_ is None:
-                continue
-            if row_.regression_pending_review:
-                flagged.add(item_id)
-            if row_.quality_score is not None and row_.last_validated_at is None and row_.validation_run_count > 0:
-                edited.add(item_id)
+        present = [r for r in (own_row, catalog_row) if r is not None]
+        if any(r.regression_pending_review for r in present):
+            flagged.add(item_id)
+        edits = [
+            _aware(r.updated_at) for r in present
+            if r.quality_score is not None and r.last_validated_at is None and r.validation_run_count > 0
+        ]
+        if edits:
+            edited_at[item_id] = max(edits)
     unmeasured = [i for i in item_ids if not (i in metas and metas[i].quality_score is not None)]
     runs: dict[str, dict] = {}
     if unmeasured:
@@ -252,7 +258,11 @@ async def _listing_qualities(
         if row is not None:
             if item_id in flagged:
                 row["needs_review"] = True
-            if item_id in edited:
+            measured_at = (
+                meta.last_validated_at if meta is not None and meta.quality_score is not None
+                else run.get("created_at") if run is not None else None
+            )
+            if item_id in edited_at and (measured_at is None or _aware(measured_at) < edited_at[item_id]):
                 row["outdated"] = True
         else:
             row = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
@@ -261,6 +271,11 @@ async def _listing_qualities(
                 row["author_rating"] = meta.quality_tier
         out[item_id] = row
     return out
+
+
+def _aware(value: datetime.datetime) -> datetime.datetime:
+    """``value`` with UTC assumed when Mongo handed it back naive."""
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
 
 
 def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str | None) -> list[str]:

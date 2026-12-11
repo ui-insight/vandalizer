@@ -426,6 +426,14 @@ describe('quality checks and listings', () => {
     expect(toolResultToText('get_quality_info', { ...untested, author_rating: 'excellent' })).toBe('Quality · Budget Analyzer: not evaluated (author rating: excellent)')
   })
 
+  it('labels the card as the badge does, and shows a refusal as one', () => {
+    expect(toolResultExportText('get_quality_info', { ...scored, quality_tier: 'good', needs_review: true })).toContain('NSF Award Extraction · Needs review')
+    expect(toolResultExportText('get_quality_info', { ...scored, quality_tier: 'good', outdated: true })).toContain('NSF Award Extraction · Evaluation outdated')
+    const refused = toolResultExportText('get_quality_info', { item_kind: 'search_set', item_uuid: 'x', error: "That item was not found, or you don't have access to it." })
+    expect(refused).toContain("you don't have access")
+    expect(refused).not.toContain('No validation data')
+  })
+
   it('says whose rating an untested catalog item carries', () => {
     expect(toolResultToText('list_workflows', [{ id: 'wf1', name: 'NOA Summary', quality_score: null, quality_tier: 'untested', author_rating: 'excellent' }]))
       .toBe('NOA Summary · not evaluated (author rating: excellent)')
