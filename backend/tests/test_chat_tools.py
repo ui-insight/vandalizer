@@ -650,6 +650,22 @@ class TestRunWorkflow:
         assert result["status"] == "running"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("evaluation, trial", [(None, False), ("eval-1", True)])
+    async def test_a_run_in_an_evaluation_chat_is_a_trial(self, evaluation, trial):
+        """Someone trying a catalog workflow: its review steps pass and it saves nothing."""
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = evaluation
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1")
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        assert launch.await_args.kwargs["trial_run"] is trial
+
+    @pytest.mark.asyncio
     async def test_handles_error_when_confirmed(self):
         from app.services.chat_tools import run_workflow
 

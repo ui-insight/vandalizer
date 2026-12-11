@@ -113,3 +113,17 @@ def test_cited_passages_are_capped_and_in_citation_order():
     picked = chat_tools._cited_passages(output, sources)
     assert len(picked) == chat_tools.CITED_PASSAGES_LIMIT
     assert picked[0] is sources[19]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trial", [False, True])
+async def test_a_trial_run_says_nothing_was_saved_and_where_it_would_stop(trial):
+    """Support ticket: someone trying New Subaward Intake didn't know what its review step was for."""
+    done = _status("completed", 3, final_output={"output": "Would add 3 items."}, workflow_id="wf-1", trial_run=trial)
+    result, _ = await _check([done])
+    assert result.get("trial_run", False) is trial
+    if trial:
+        assert "nothing was added" in result["note_trial_run"]
+        assert "stops at its review step" in result["note_trial_run"]
+    else:
+        assert "note_trial_run" not in result

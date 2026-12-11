@@ -2614,6 +2614,10 @@ class ApprovalNode(Node):
         self.data = data
 
     def process(self, inputs: dict) -> dict:
+        if self.data.get("_pass_through"):
+            # A trial run: the gate passes its input on. The run's status says
+            # it was a trial (WorkflowResult.trial_run).
+            return {"output": inputs.get("output"), "input": inputs.get("output"), "step_name": self.name}
         review_instructions = self.data.get("review_instructions", "Please review the workflow output.")
         return {
             "output": inputs.get("output"),
@@ -2682,6 +2686,21 @@ class InboxDeadlinesNode(_ws._WorkspaceNode, Node):
     def process(self, inputs: dict) -> dict:
         docs = _ws.run_documents(inputs)
         project_uuid = _ws.run_project(inputs)
+        if self.previewing():
+            self.report_progress("Reading the documents for deadlines")
+            model, sys_cfg = self.model, self._sys_cfg
+
+            async def look() -> dict:
+                return await _ws.preview_deadlines(await self._user(), docs, model, sys_cfg)
+            try:
+                found = _ws._run(look)
+            except RuntimeError as e:
+                return {"output": "", "step_name": self.name, "error": f"Add deadlines to RA inbox: {e}."}
+            text, warning = _ws.describe_deadline_preview(found)
+            out = {"output": text, "input": inputs.get("output"), "step_name": self.name}
+            if warning:
+                out["warning"] = warning
+            return out
         if not self.acting():
             return _ws._preview(self.name, f"Would read {len(docs)} file(s) for reporting deadlines, required material "
                                            "and sponsor limits, check each against its quoted page, and add the ones "
@@ -3504,6 +3523,7 @@ def build_workflow_engine(
     config_override: dict | None = None,
     force_model: bool = False,
     workspace_actions: bool = False,
+    trial_run: bool = False,
 ) -> WorkflowEngine:
     """Build a WorkflowEngine from step data dicts.
 
@@ -3524,6 +3544,9 @@ def build_workflow_engine(
             to RA inbox, Award snapshot page) act. Only real runs set it;
             validation, step tests, the optimizer and certification get a
             description of what they would do.
+        trial_run: Someone trying a catalog workflow (``WorkflowResult.trial_run``):
+            Approval Gates pass their input on instead of pausing, and
+            workspace steps save nothing but show what they would add.
     """
     engine = WorkflowEngine()
     nodes: list[Node] = []
@@ -3640,10 +3663,13 @@ def build_workflow_engine(
                     n = WebSearchNode(data=task_data)
                     tasks.append(n)
                 elif task_name == "Approval":
+                    if trial_run:
+                        task_data["_pass_through"] = True
                     n = ApprovalNode(data=task_data)
                     tasks.append(n)
                 elif task_name in _ws.WORKSPACE_TASKS:
-                    task_data["_workspace_actions"] = workspace_actions
+                    task_data["_workspace_actions"] = workspace_actions and not trial_run
+                    task_data["_workspace_preview"] = trial_run
                     n = WORKSPACE_NODES[task_name](data=task_data)  # type: ignore[call-arg]
                     tasks.append(n)
                 else:

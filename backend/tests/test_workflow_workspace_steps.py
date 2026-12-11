@@ -71,6 +71,54 @@ def test_a_real_run_passes_the_new_project_to_the_later_steps():
     assert all(node.has_side_effects() for node in engine.get_topological_order()[1:])
 
 
+def test_a_trial_run_passes_its_review_and_shows_what_it_would_add():
+    """Support ticket: trying New Subaward Intake from "Help us test new tools"
+    stopped at a review assigned to the catalog workflow's owner, and approving
+    would have built a real project from the sample document."""
+    steps = _steps()
+    steps.insert(1, {"name": "Review before setup", "tasks": [{"name": "Approval", "data": {"assignee_role": "workflow_owner"}}]})
+    sync_db = MagicMock()
+    sync_db.smart_document.find.return_value = [{"uuid": "DOC1", "title": "NIFA_Subaward_2026-0412.pdf"}]
+    calc = SimpleNamespace(formula="2027-03-01 + 60 calendar days = 2027-04-30")
+    found = {"found": 3, "would_add": [{"title": "Annual progress report", "due_at": None, "deadline_calculation": calc}],
+             "refused": [{"title": "Quarterly reports", "reason": "unsupported relative anchor"}]}
+    preview = AsyncMock(return_value=found)
+
+    def run(make):
+        return asyncio.run(make())
+
+    with patch("app.tasks.get_sync_db", return_value=sync_db), patch.object(ws, "_run", run), \
+         patch.object(ws, "preview_deadlines", preview), patch.object(ws, "add_deadlines") as add, \
+         patch.object(ws, "create_project_for") as create, patch.object(ws, "snapshot_page") as snapshot, \
+         patch.object(ws._WorkspaceNode, "_user", AsyncMock(return_value=SimpleNamespace(user_id="ra"))):
+        engine = build_workflow_engine(steps, model="m", user_id="ra", workspace_actions=True, trial_run=True)
+        final, ran = engine.execute()
+    # It ran on past the review to the last step.
+    assert not (isinstance(final, dict) and final.get("_approval_pause"))
+    assert len(ran) == 5
+    assert "DOC1" in ran[1]["output"]  # the review passed its input on
+    # Nothing is created or saved.
+    create.assert_not_called(); add.assert_not_called(); snapshot.assert_not_called()
+    assert not any(node.has_side_effects() for node in engine.get_topological_order())
+    assert "Would create project “NIFA Subaward 2026-0412”" in ran[2]["output"]
+    assert preview.await_args.args[1] == ["DOC1"]
+    assert "Trial run, nothing saved" in ran[3]["output"]
+    assert "Annual progress report" in ran[3]["output"] and calc.formula in ran[3]["output"]
+    assert "1 item found but would not be added, for review: Quarterly reports" in ran[3]["warning"]
+    assert "Preview only" in ran[4]["output"]
+
+
+def test_only_a_trial_run_passes_an_approval_gate():
+    steps = [_steps()[0], {"name": "Review", "tasks": [{"name": "Approval", "data": {}}]}]
+    final, _ = build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True).execute()
+    assert final["_approval_pause"] is True
+
+
+def test_the_worker_starts_a_trial_run_from_its_record():
+    tasks = (Path(__file__).resolve().parents[1] / "app" / "tasks" / "workflow_tasks.py").read_text()
+    assert tasks.count('trial_run=bool(result_doc.get("trial_run"))') == 1
+
+
 def test_deadlines_and_pages_need_a_project_step_first():
     steps = [_steps()[0], _steps()[2]]
     with patch.object(ws, "_run") as run:

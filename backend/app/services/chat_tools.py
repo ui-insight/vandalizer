@@ -3508,6 +3508,11 @@ def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[st
     return getattr(conversation, "uuid", None) if conversation is not None else None
 
 
+def _in_evaluation(context: RunContext[AgenticChatDeps]) -> bool:
+    """Whether this chat is a catalog evaluation (someone trying a catalog item)."""
+    return bool(getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None))
+
+
 async def _execute_workflow(
     context: RunContext[AgenticChatDeps],
     wf: Workflow,
@@ -3572,6 +3577,10 @@ async def _execute_workflow(
             user=context.deps.user,
             activity_id=activity_id,
             force_model=bool(model),
+            # Someone trying a catalog workflow in an evaluation chat: its
+            # review steps would go to the catalog owner, and its workspace
+            # steps would build a project from a sample document.
+            trial_run=_in_evaluation(context),
             **project_options,
         )
     except ValueError as e:
@@ -3765,6 +3774,15 @@ async def get_workflow_status(
                 result["quality"] = quality
         except Exception:
             logger.exception("Workflow quality sidecar failed for %s", session_id)
+
+    if status.get("trial_run") and _run_settled(status["status"]):
+        result["trial_run"] = True
+        result["note_trial_run"] = (
+            "This was a trial run, so nothing was added to their workspace: any review (approval) step "
+            "passed without pausing, and steps that create a project or save a Page only say what they "
+            "would create, while the RA inbox step lists what it would add. In real use the workflow "
+            "stops at its review step for them to check before anything is created; say so in one line."
+        )
 
     if status["status"] == "completed" and status.get("final_output"):
         final = status["final_output"]

@@ -799,11 +799,14 @@ async def run_workflow(
     share_token: str | None = None,
     force_model: bool = False,
     project_context: dict | None = None,
+    trial_run: bool = False,
 ) -> str:
     """Start workflow execution. Returns session_id for polling.
 
     ``force_model`` runs every step on ``model``, including steps that name
     their own; without it ``model`` is only the default for steps that don't.
+    ``trial_run`` passes Approval Gates and keeps workspace steps to showing
+    what they would add (``WorkflowResult.trial_run``).
     """
     if user is not None:
         wf = await get_authorized_workflow(workflow_id, user, share_token=share_token)
@@ -858,6 +861,7 @@ async def run_workflow(
         input_context=trigger_step_data,
         model=model,
         model_forced=bool(force_model and model),
+        trial_run=trial_run,
         celery_task_id=celery_task_id,
     )
     await result.insert()
@@ -941,6 +945,8 @@ async def get_workflow_status(
         "document_title": result.document_title,
         "start_time": result.start_time,
         "model": result.model,
+        # Someone trying a catalog workflow: review steps passed, nothing saved.
+        "trial_run": bool(getattr(result, "trial_run", False)),
         "models_used": list(getattr(result, "models_used", None) or []),
         # Which models actually answered and with what settings, plus the
         # configuration to reproduce the run (services/run_metadata.py).

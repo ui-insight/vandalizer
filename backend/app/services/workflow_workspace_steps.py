@@ -22,7 +22,9 @@ Each step's output says exactly what it did, and anything partial is a step
 warning ("Completed with warnings"), so the run's step list is the honest
 checklist. They act only in real runs: built for a validation run, a step
 test or a certification exercise they describe what they would do instead
-(``workspace_actions``). Put an Approval Gate in front of them to review once
+(``workspace_actions``). In a trial run (someone trying a catalog workflow,
+``workspace_preview``) the deadlines step also finds and checks the
+deadlines and lists what it would add, saving nothing. Put an Approval Gate in front of them to review once
 before anything is created.
 """
 
@@ -93,6 +95,10 @@ class _WorkspaceNode:
 
     def acting(self) -> bool:
         return bool(self.data.get("_workspace_actions"))
+
+    def previewing(self) -> bool:
+        """A trial run: show what the step would add, save nothing."""
+        return not self.acting() and bool(self.data.get("_workspace_preview"))
 
     def has_side_effects(self) -> bool:
         # A failed step that already created a project must not be retried.
@@ -266,6 +272,45 @@ async def add_deadlines(user: Any, project_uuid: str, doc_uuids: list[str], mode
     already = [r for r in checked["rejected"] if "already in this project's inbox" in (r.get("reason") or "")]
     refused = [r for r in checked["rejected"] if r not in already]
     return {"project": project, "found": len(items), "saved": saved, "already": already, "refused": refused}
+
+
+async def preview_deadlines(user: Any, doc_uuids: list[str], model_name: str, sys_cfg: dict | None) -> dict:
+    """add_deadlines for a trial run: the same finding and checks, nothing saved."""
+    from app.services import access_control, obligation_service
+
+    documents = [d for d in [await access_control.get_authorized_document(u, user) for u in doc_uuids] if d is not None]
+    if not documents:
+        raise RuntimeError("no readable files reached this step")
+    items = await find_items(model_name, sys_cfg, documents)
+    checked = await obligation_service.propose(None, user, items)
+    return {"found": len(items), "would_add": [a["clean"] for a in checked["accepted"]], "refused": checked["rejected"]}
+
+
+def _item_line(title: str, due_at: Any, calc: Any) -> str:
+    due = due_at.date().isoformat() if due_at else ""
+    how = f" ({calc.formula})" if calc is not None and getattr(calc, "formula", None) else ""
+    return f"- {title}{f': {due}' if due else ''}{how}"
+
+
+def describe_deadline_preview(result: dict) -> tuple[str, Optional[str]]:
+    from app.services.chat_tools import _obligation_review_reason
+
+    would = result["would_add"]
+    lines = [f"Trial run, nothing saved. In real use this step would add {len(would)} "
+             f"item{'s' if len(would) != 1 else ''} to the new project's RA inbox, each checked against its page:"]
+    for row in would:
+        lines.append(_item_line(row.get("title") or "Item", row.get("due_at"), row.get("deadline_calculation")))
+    if not would:
+        lines.append("- nothing")
+    warning = None
+    if result["refused"]:
+        reasons = [f"{r.get('title') or 'Item'} ({_obligation_review_reason(r.get('reason') or '')})" for r in result["refused"]]
+        warning = f"{len(reasons)} item{'s' if len(reasons) != 1 else ''} found but would not be added, for review: " + "; ".join(reasons)
+        lines.append(warning)
+    if result["found"] == 0:
+        warning = "No deadlines, required material or limits were found in the documents."
+        lines.append(warning)
+    return "\n".join(lines), warning
 
 
 def describe_deadlines(result: dict) -> tuple[str, Optional[str]]:

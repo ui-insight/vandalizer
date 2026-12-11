@@ -1423,8 +1423,11 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             allow_code_execution=is_admin,
             config_override=workflow_doc.get("config_override"),
             force_model=bool(result_doc.get("model_forced")),
-            # A real run: workspace steps (Create project, …) act.
+            # A real run: workspace steps (Create project, …) act. A trial
+            # run (someone trying a catalog workflow) passes its review
+            # steps and only describes what it would create.
             workspace_actions=True,
+            trial_run=bool(result_doc.get("trial_run")),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(db, workflow_result_id, activity_id, str(e))
