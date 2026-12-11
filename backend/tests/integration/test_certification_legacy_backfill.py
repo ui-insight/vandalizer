@@ -10,6 +10,7 @@ from bson import json_util
 import pytest
 
 from app.models.certification import CertificationEnrollmentSelection
+from app.services.certification_programs import PROGRAMS
 from app.services.certification_versions import legacy_backfill
 from app.services.certification_versions.catalog import CourseCatalogError
 from app.services.certification_versions.enrollments import EnrollmentRepository, initial_enrollment_id
@@ -92,7 +93,16 @@ async def test_apply_backfills_reviewed_plan_without_resetting_and_reconciles_ev
     assert result['reconciled'] is True and result['backfilled_users'] == 4 and result['failed_users'] == 0
     assert result['totals_before'] == result['totals_after'] == plan['totals']
     assert result['record_counts']['after'] == result['record_counts']['expected_after']
-    assert await repo.progress.find({'enrollment_id': None}).sort('_id', 1).to_list(None) == legacy_before
+    legacy_after = await repo.progress.find({'enrollment_id': None}).sort('_id', 1).to_list(None)
+    # Nothing a learner earned is rewritten. The one addition is the program
+    # certificates their module credit had already earned, saved with the record.
+    earned = lambda row: {key: value for key, value in row.items() if key != 'program_credentials'}  # noqa: E731
+    assert [earned(row) for row in legacy_after] == [earned(row) for row in legacy_before]
+    saved = {row['user_id']: sorted(row.get('program_credentials', {})) for row in legacy_after}
+    assert saved['graduate@example.edu'] == sorted(PROGRAMS) and saved['unstarted@example.edu'] == []
+    graduate = next(row for row in result['users'] if row['user_key'] == legacy_backfill.user_key('graduate@example.edu'))
+    assert graduate['program_certificates'] == sorted(PROGRAMS) and graduate['program_certificates_match'] is True
+    assert all(row['program_certificates_match'] for row in result['users'] if row.get('error', '') is None)
     for user in ('unstarted@example.edu', 'partial@example.edu', 'graduate@example.edu', 'override@example.edu'):
         enrollment = await repo.current(user)
         assert enrollment.uuid == initial_enrollment_id(user) and enrollment.provenance == 'legacy_version_unknown'

@@ -2,9 +2,13 @@
 
 The dry run only reads. Apply runs only the exact plan an operator reviewed and
 uses `ensure_initial`: deterministic IDs, insert-only enrollment/selection
-writes and no write to the legacy progress record. Credit, stars, XP, dates,
-reflections and lab references therefore stay in place, and the before/after
-reconciliation proves it per user. Nothing is reset, merged or relabeled.
+writes and one addition to the legacy progress record: the program
+certificates the learner had already earned are saved with it
+(`program_credentials`), so a later versioned write cannot change what they
+were. Credit, stars, XP, dates, reflections and lab references stay in place,
+and the before/after reconciliation proves it per user, along with the saved
+certificates being exactly the earned ones. Nothing is reset, merged or
+relabeled.
 
 Historical version (C8-MIGRATE-02): only a versioned enrollment whose pinned
 manifest matches the catalog identifies a course version. No legacy field does.
@@ -43,6 +47,31 @@ def digest(value: object) -> str:
     return hashlib.sha256(json_util.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+# Written by ``ensure_initial`` from the record's own module credit. Left out
+# of the record's digest so that saving it is not read as a change to what
+# the learner earned; ``_program_certificates`` checks it instead.
+DERIVED_FIELDS = frozenset({'program_credentials'})
+
+
+def earned_digest(raw: Mapping) -> str:
+    return digest({key: value for key, value in raw.items() if key not in DERIVED_FIELDS})
+
+
+def _program_certificates(raw: Mapping) -> tuple[list[str], bool]:
+    """(the program certificates saved with a record, whether they are exactly
+    the ones its module credit earns)."""
+    from app.models.certification import CertificationProgress
+    from app.services.certification_programs import earned_programs
+
+    saved = raw.get('program_credentials')
+    saved = saved if isinstance(saved, dict) else {}
+    try:
+        earned = {key: record.model_dump() for key, record in earned_programs(CertificationProgress.model_validate(dict(raw))).items()}
+    except Exception:
+        return sorted(saved), False
+    return sorted(saved), saved == earned
+
+
 def user_key(user_id: str) -> str:
     """Stable pseudonymous key; reports never print account identifiers."""
     return hashlib.sha256(('vandalizer:certification:backfill:' + user_id).encode()).hexdigest()[:16]
@@ -62,7 +91,7 @@ def summarize(raw: dict, package: CoursePackage | None=None) -> dict:
     answers = [value['self_assessment'] for value in rows.values() if isinstance(value.get('self_assessment'), dict) and value['self_assessment']]
     certified_at = raw.get('certified_at')
     summary = {
-        'progress_sha256': digest(raw), 'completed_modules': completed,
+        'progress_sha256': earned_digest(raw), 'completed_modules': completed,
         'stars': sum(_count(rows[key].get('stars')) for key in completed),
         'total_xp': raw.get('total_xp'), 'module_xp': sum(_count(value.get('xp_earned')) for value in rows.values()),
         'completion_dates': len(dates), 'earliest_completion': dates[0] if dates else None,
@@ -213,8 +242,10 @@ async def apply(repository: EnrollmentRepository, database: AsyncIOMotorDatabase
             outcomes[row['user_key']] = None
         except (EnrollmentConflict, CourseCatalogError) as exc:
             outcomes[row['user_key']] = str(exc)
-    after, _ = build_plan(await read_records(database, max_records=max_records), repository.catalog)
+    records_after = await read_records(database, max_records=max_records)
+    after, _ = build_plan(records_after, repository.catalog)
     after_users = {row['user_key']: row for row in after['users']}
+    legacy_after = {row['user_id']: row for row in records_after['progress'] if not row.get('enrollment_id')}
     users = []
     for row in before['users']:
         later = after_users.get(row['user_key'])
@@ -223,6 +254,10 @@ async def apply(repository: EnrollmentRepository, database: AsyncIOMotorDatabase
                  'status_after': later['status'] if later else 'missing', 'progress_unchanged': unchanged}
         if row['user_key'] in outcomes:
             entry['error'] = outcomes[row['user_key']]
+            if outcomes[row['user_key']] is None:
+                record = legacy_after.get(internal[row['user_key']])
+                saved, exact = _program_certificates(record) if record is not None else ([], False)
+                entry.update(program_certificates=saved, program_certificates_match=exact)
         users.append(entry)
     backfilled = [row for row in users if 'error' in row and row['error'] is None]
     expected = {'progress': before['record_counts']['progress'],
@@ -230,6 +265,7 @@ async def apply(repository: EnrollmentRepository, database: AsyncIOMotorDatabase
                 'selections': before['record_counts']['selections'] + len(backfilled)}
     reconciled = (after['totals'] == before['totals'] and after['record_counts'] == expected
                   and all(row['progress_unchanged'] for row in users)
+                  and all(row['program_certificates_match'] for row in backfilled)
                   and all(row['status_after'] == 'already_backfilled' for row in backfilled))
     return {'schema_version': 1, 'kind': 'legacy_enrollment_backfill_result',
             'before_plan_sha256': before['plan_sha256'], 'after_plan_sha256': after['plan_sha256'],
