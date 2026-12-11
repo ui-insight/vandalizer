@@ -341,33 +341,33 @@ it.each(['learner', 'enrollment', 'manifest', 'module'])('discards delayed check
   expect(complete).not.toHaveBeenCalled()
 })
 
-it('switches from Essentials to the independent Architect curriculum and certificate', async () => {
+it('switches from AI Literacy to the independent Workflow Architect curriculum and certificate', async () => {
   const api = await import('../../api/certification')
   const select = vi.spyOn(api, 'selectCertificationProgram').mockResolvedValue({})
   const download = vi.spyOn(api, 'downloadCertificate').mockResolvedValue()
   const programs = [
-    { program_id: 'essentials' as const, course_title: 'Vandalizer Essentials', description: 'Everyday work',
-      module_ids: MODULES.slice(0, 3).map(module => module.id), modules_completed: 0, certified: false },
-    { program_id: 'architect' as const, course_title: 'Vandalizer Architect', description: 'Advanced workflows',
-      module_ids: MODULES.slice(3).map(module => module.id), modules_completed: 8, certified: true },
+    { program_id: 'ai_literacy' as const, course_title: 'AI Literacy', description: 'Everyday work',
+      module_ids: MODULES.slice(0, 1).map(module => module.id), modules_completed: 0, certified: false },
+    { program_id: 'architect' as const, course_title: 'Workflow Architect', description: 'Advanced workflows',
+      module_ids: MODULES.slice(1).map(module => module.id), modules_completed: 10, certified: true },
   ]
   localStorage.removeItem('cert-active-module:alice')
   panelState.progress = { ...progressWith(0, false), ...programs[0], programs }
   const view = render(<CertificationPanel />)
-  expect(screen.getByText('3 modules. Work at your own pace.', { exact: false })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /Vandalizer Essentials/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('1 module. Work at your own pace.', { exact: false })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /AI Literacy\s*Everyday work/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: 'Open AI Literacy' })).toBeVisible()
   expect(screen.getByText(/Optional walkthrough/).closest('details')).not.toHaveAttribute('open')
-  expect(screen.queryByRole('button', { name: /1 Workflow Design/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /1 Foundations/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Open AI Literacy' }))
   expect(screen.getByRole('button', { name: 'Curriculum' })).toBeVisible()
   panelState.programsRequest = 1
   view.rerender(<CertificationPanel />)
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: /Vandalizer Architect/ })))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: /Workflow Architect/ })))
   expect(select).toHaveBeenCalledWith('architect')
   panelState.progress = { ...panelState.progress, ...programs[1] }
   view.rerender(<CertificationPanel />)
-  expect(screen.getByRole('button', { name: /1 Workflow Design/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /1 Foundations/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /1 AI Literacy/ })).toBeNull()
   const certificate = screen.getByRole('button', { name: 'Download certificate (PDF)' })
   expect(certificate.closest('details')).toBeNull()
@@ -382,17 +382,17 @@ it('allows certificate downloads when the current course cannot load', async () 
   const api = await import('../../api/certification')
   const credentials = vi.spyOn(api, 'getCredentials').mockResolvedValue({
     credentials: [{
-      credential_id: 'saved-essentials', enrollment_id: null, program_id: 'essentials',
-      learner_name: 'Alice', course_title: 'Vandalizer Essentials', course_version: null,
+      credential_id: 'saved-ai-literacy', enrollment_id: null, program_id: 'ai_literacy',
+      learner_name: 'Alice', course_title: 'AI Literacy', course_version: null,
       certified_at: '2026-01-01', provenance: 'unversioned_program_completion',
     }],
   })
   const download = vi.spyOn(api, 'downloadPreservedCertificate').mockResolvedValue()
   render(<CertificationPanel />)
   expect(screen.getByText(/Certification is unavailable/)).toBeInTheDocument()
-  const button = await screen.findByRole('button', { name: 'Download certificate for Vandalizer Essentials' })
+  const button = await screen.findByRole('button', { name: 'Download certificate for AI Literacy' })
   await act(async () => fireEvent.click(button))
-  expect(download).toHaveBeenCalledWith('saved-essentials')
+  expect(download).toHaveBeenCalledWith('saved-ai-literacy')
   credentials.mockRestore()
   download.mockRestore()
 })

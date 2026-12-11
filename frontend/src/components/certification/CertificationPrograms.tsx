@@ -50,7 +50,7 @@ export function CertificationPrograms({ progress, onSelect }: {
             {selected && <Check size={13} strokeWidth={3} className="text-white" />}
           </span>
           <span className="col-span-2 text-sm leading-snug text-gray-700">{program.description}</span>
-          <span className="col-span-2 mt-1 text-xs font-medium text-gray-600">{program.certified ? 'Certified' : `${program.modules_completed} of ${program.module_ids.length} modules complete`}</span>
+          <span className="col-span-2 mt-1 text-xs font-medium text-gray-600">{program.certified ? 'Certified' : `${program.modules_completed} of ${program.module_ids.length} ${program.module_ids.length === 1 ? 'module' : 'modules'} complete`}</span>
         </button>
       })}
     </div>
