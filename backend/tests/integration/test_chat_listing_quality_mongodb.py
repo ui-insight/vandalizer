@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.models.quality_alert import QualityAlert
 from app.models.search_set import SearchSet
 from app.models.validation_run import SMOKE_TEST_SOURCE, ValidationRun
 from app.models.verification import VerifiedItemMetadata
@@ -117,6 +118,36 @@ async def test_quality_info_reports_the_listed_score(mongo_client):
 
     assert listed[0]["quality_score"] == 92
     assert info["score"] == 92
+
+
+async def test_quality_info_refuses_another_teams_template(mongo_client):
+    ss = await SearchSet(title="Their template", uuid="theirs-qi", set_type="extraction", status="active",
+                         user_id="u2", team_id="t2", created_at=T0).insert()
+    await _run("search_set", "theirs-qi", 95, 0)
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    for asked_by in (ss.uuid, str(ss.id)):
+        info = await get_quality_info(ctx, "search_set", asked_by)
+        assert "error" in info, asked_by
+        assert "score" not in info and "item_title" not in info
+
+
+async def test_quality_info_shows_an_edit_alert_by_either_id(mongo_client):
+    """Editing a verified template records its alert under the ObjectId, its runs under the uuid."""
+    ss = await SearchSet(title="Verified", uuid="verified-ss", set_type="extraction", status="active",
+                         user_id="u1", created_at=T0).insert()
+    await _run("search_set", "verified-ss", 90, 0)
+    await QualityAlert(alert_type="config_changed", item_kind="search_set", item_id=str(ss.id),
+                       severity="warning", message="Verified item was modified.").insert()
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    for asked_by in (ss.uuid, str(ss.id)):
+        info = await get_quality_info(ctx, "search_set", asked_by)
+        assert info["score"] == 90, asked_by
+        assert info["item_title"] == "Verified"
+        assert [a["type"] for a in info["active_alerts"]] == ["config_changed"], asked_by
 
 
 async def test_workflows_carry_their_quality(mongo_client):

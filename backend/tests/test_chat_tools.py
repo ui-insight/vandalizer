@@ -501,6 +501,12 @@ class TestGetDocumentText:
 # ---------------------------------------------------------------------------
 
 
+def _visible_item():
+    from app.services.chat_tools import _QualityItem
+
+    return AsyncMock(return_value=_QualityItem("Template", "ss-1", None))
+
+
 class TestGetQualityInfo:
     @pytest.mark.asyncio
     async def test_returns_validation_data(self):
@@ -518,7 +524,8 @@ class TestGetQualityInfo:
 
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
-             patch("app.services.chat_tools.QualityAlert") as MockQA:
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=run)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -533,7 +540,8 @@ class TestGetQualityInfo:
 
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
-             patch("app.services.chat_tools.QualityAlert") as MockQA:
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -552,7 +560,7 @@ class TestGetQualityInfo:
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
              patch("app.services.access_control.get_authorized_search_set",
-                   AsyncMock(return_value=SimpleNamespace(title="NSF Award Extraction"))):
+                   AsyncMock(return_value=SimpleNamespace(title="NSF Award Extraction", uuid="ss-1", id="obj-1"))):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -561,19 +569,88 @@ class TestGetQualityInfo:
         assert result["score"] is None
 
     @pytest.mark.asyncio
-    async def test_does_not_name_an_item_the_user_cannot_open(self):
+    @pytest.mark.parametrize("raises", [False, True])
+    async def test_reveals_nothing_about_an_item_the_user_cannot_open(self, raises):
+        """Any ID used to return that item's scores, another team's included.
+        A failed check reveals nothing either."""
         from app.services.chat_tools import get_quality_info
 
         ctx = _make_context()
+        authz = AsyncMock(side_effect=RuntimeError("mongo down")) if raises else AsyncMock(return_value=None)
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)) as authz:
-            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
-            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+             patch("app.services.access_control.get_authorized_workflow", authz):
             result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
 
+        assert "error" in result
         assert "item_title" not in result
-        assert authz.await_args.args[0] == "6650f0000000000000000000"
+        assert "score" not in result and "active_alerts" not in result
+        MockVR.find.assert_not_called()
+        MockQA.find.assert_not_called()
+        # Admins keep the access they had before this check.
+        assert authz.await_args.kwargs["allow_admin"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_verified_item_the_app_refuses_stays_refused(self):
+        """A catalog item limited to another organization: the app's check
+        decides, not the item's verified flag."""
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)), \
+             patch("app.services.chat_tools.Workflow") as MockWF:
+            MockWF.get = AsyncMock(return_value=SimpleNamespace(name="Catalog workflow", id="w", verified=True))
+            assert await _quality_item(ctx, "workflow", "6650f0000000000000000000") is None
+
+    @pytest.mark.asyncio
+    async def test_an_item_the_app_lets_them_open_is_named(self):
+        from app.services.chat_tools import _quality_item
+
+        shared = SimpleNamespace(name="Shared workflow", id="6650f0000000000000000003")
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=shared)):
+            item = await _quality_item(ctx, "workflow", "6650f0000000000000000003")
+        assert item is not None and item.title == "Shared workflow" and item.run_id == "6650f0000000000000000003"
+
+    @pytest.mark.asyncio
+    async def test_a_knowledge_base_asked_about_by_object_id_reads_its_uuid_runs(self):
+        from app.services.chat_tools import _quality_item
+
+        kb = SimpleNamespace(title="Subaward Policies", uuid="kb-uuid")
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_knowledge_base", AsyncMock(return_value=None)), \
+             patch("app.services.access_control.get_authorized_knowledge_base_by_id", AsyncMock(return_value=kb)):
+            item = await _quality_item(ctx, "knowledge_base", "6650f0000000000000000004")
+        assert item is not None and item.run_id == "kb-uuid"
+
+    @pytest.mark.asyncio
+    async def test_only_a_project_of_theirs_admits_its_knowledge_base(self):
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_knowledge_base", AsyncMock(return_value=None)), \
+             patch("app.services.project_service.list_projects", AsyncMock(return_value=[SimpleNamespace(kb_uuid="kb-proj")])), \
+             patch("app.services.chat_tools.KnowledgeBase") as MockKB:
+            MockKB.find_one = AsyncMock(return_value=SimpleNamespace(title="Project KB", uuid="kb-proj"))
+            item = await _quality_item(ctx, "knowledge_base", "kb-proj")
+            assert item is not None and item.title == "Project KB"
+            assert await _quality_item(ctx, "knowledge_base", "kb-other") is None
+
+    @pytest.mark.asyncio
+    async def test_a_search_set_asked_about_by_object_id_reads_its_uuid_runs(self):
+        """search_library gives both IDs. Checked under its uuid, which
+        covers the person's other teams."""
+        from app.services.chat_tools import _quality_item
+
+        ctx = _make_context()
+        mine = SimpleNamespace(title="Mine", uuid="ss-uuid", id="6650f0000000000000000001")
+        authz = AsyncMock(side_effect=lambda ident, *a, **k: mine if ident == "ss-uuid" else None)
+        with patch("app.services.access_control.get_authorized_search_set", authz), \
+             patch("app.services.chat_tools.SearchSet") as MockSS:
+            MockSS.get = AsyncMock(return_value=mine)
+            item = await _quality_item(ctx, "search_set", "6650f0000000000000000001")
+        assert [c.args[0] for c in authz.await_args_list] == ["6650f0000000000000000001", "ss-uuid"]
+        assert item is not None and item.run_id == "ss-uuid" and item.object_id == "6650f0000000000000000001"
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ receives ``RunContext[AgenticChatDeps]`` for user-scoped authorization.
 Tools are exported as the ``TOOLS`` list for bulk registration.
 """
 from collections.abc import Awaitable, Callable
-from typing import cast, Concatenate, NotRequired, ParamSpec, Protocol, TypedDict
+from typing import cast, Concatenate, NamedTuple, NotRequired, ParamSpec, Protocol, TypedDict
 from beanie import PydanticObjectId
 from app.models.approval import ApprovalRequest
 from app.models.project import Project
@@ -1643,26 +1643,56 @@ async def list_workflows(
     ]
 
 
-async def _quality_item_title(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> str | None:
-    """The name of the template, workflow or KB get_quality_info was asked
-    about, only if the person may open it: an ID from another team must not
-    reveal its name. A failed lookup leaves the answer unnamed rather than
-    failing it. (Gating the quality data itself is a separate change.)"""
+class _QualityItem(NamedTuple):
+    title: str
+    # The ID its validation runs are recorded under: a search set's uuid
+    # (also when it was asked about by ObjectId), a workflow's ObjectId, a
+    # KB's uuid.
+    run_id: str
+    # A search set's ObjectId, under which an edit to a verified template
+    # records its "config_changed" alert.
+    object_id: str | None
+
+
+async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
+    """The template, workflow or KB get_quality_info was asked about, or None
+    when the person may not open it (or it does not exist, or the check
+    failed). Only the app's own access checks decide, so another team's or
+    another organization's item reveals nothing. A search set or KB is found
+    by uuid or ObjectId, since search_library gives both."""
     from app.services import access_control
 
     user = context.deps.user
+    is_object_id = PydanticObjectId.is_valid(item_id)
     try:
         if item_kind == "search_set":
-            ss = await access_control.get_authorized_search_set(item_uuid, user, allow_admin=True)
-            return ss.title if ss else None
+            ss = await access_control.get_authorized_search_set(item_id, user, allow_admin=True)
+            if ss is None and is_object_id:
+                # Checked by its uuid: the by-id check leaves out the
+                # person's other teams.
+                by_id = await SearchSet.get(PydanticObjectId(item_id))
+                if by_id is not None and by_id.uuid:
+                    ss = await access_control.get_authorized_search_set(by_id.uuid, user, allow_admin=True)
+            return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
         if item_kind == "workflow":
-            wf = await access_control.get_authorized_workflow(item_uuid, user, allow_admin=True)
-            return wf.name if wf else None
+            wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
+            return _QualityItem(wf.name, str(wf.id), None) if wf else None
         if item_kind == "knowledge_base":
-            kb = await access_control.get_authorized_knowledge_base(item_uuid, user, allow_admin=True)
-            return kb.title if kb else None
+            kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
+            if kb is None and is_object_id:
+                kb = await access_control.get_authorized_knowledge_base_by_id(item_id, user, allow_admin=True)
+            if kb is None:
+                # A project's own KB, which list_knowledge_bases lists for
+                # every project the person belongs to.
+                from app.services import project_service
+
+                project_kbs = {p.kb_uuid for p in await project_service.list_projects(user) if p.kb_uuid}
+                if item_id in project_kbs:
+                    kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_id)
+            return _QualityItem(kb.title, kb.uuid, None) if kb else None
     except Exception as e:  # noqa: BLE001
-        logger.warning("Quality item title lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+        # Fail closed: an unchecked item reveals nothing.
+        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
     return None
 
 
@@ -1680,18 +1710,30 @@ async def get_quality_info(
     """
     from app.services.quality_service import NOT_SMOKE_TEST
 
+    item = await _quality_item(context, item_kind, item_uuid)
+    if item is None:
+        return {
+            "item_kind": item_kind,
+            "item_uuid": item_uuid,
+            "error": "That item was not found, or you don't have access to it.",
+        }
+    item_uuid = item.run_id
+
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
     latest_run = await ValidationRun.find({
         "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
     }).sort("-created_at").first_or_none()
 
-    # Active (unacknowledged) quality alerts
-    alerts = await QualityAlert.find(
-        QualityAlert.item_kind == item_kind,
-        QualityAlert.item_id == item_uuid,
-        QualityAlert.acknowledged != True,  # noqa: E712
-    ).sort("-created_at").limit(5).to_list()
+    # Active (unacknowledged) quality alerts. A search set's alerts are recorded under its uuid, except
+    # "config_changed", which an edit to a verified template records under
+    # the ObjectId: both are read.
+    alert_ids = list(dict.fromkeys(i for i in (item_uuid, item.object_id) if i))
+    alerts = await QualityAlert.find({
+        "item_kind": item_kind,
+        "item_id": {"$in": alert_ids},
+        "acknowledged": {"$ne": True},
+    }).sort("-created_at").limit(5).to_list()
 
     result: dict = {
         "item_kind": item_kind,
@@ -1699,9 +1741,7 @@ async def get_quality_info(
     }
     # The card and the copied conversation name the item: nineteen identical
     # "No validation runs found for this item." cards could not be told apart.
-    title = await _quality_item_title(context, item_kind, item_uuid)
-    if title:
-        result["item_title"] = title
+    result["item_title"] = item.title
 
     if latest_run:
         result["score"] = latest_run.score
