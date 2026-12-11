@@ -40,7 +40,7 @@ import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
 import { CitedHtml } from '../workspace/CitedMarkdown'
-import { useHoldReadingPlace } from './holdReadingPlace'
+import { useAnnounceResize } from './announceResize'
 
 // ---------------------------------------------------------------------------
 // Tool metadata
@@ -1155,9 +1155,10 @@ function WorkflowOutput({ content, sources = [] }: {
   // box of its own. A 480px box inside the chat's scroll, beside the document
   // viewer on a laptop, left a multi-part report (an NOA summary with its
   // tables) readable only by scrolling one box inside another. The run card
-  // holds the reader's place as its report loads (useHoldReadingPlace), so a
-  // long report doesn't move what they are reading; wide tables keep their
-  // own sideways scroll.
+  // tells the chat when its report arrives (useAnnounceResize), so a just-
+  // reopened conversation stays at its newest message and a report landing
+  // below the view shows the scroll-down arrow; wide tables keep their own
+  // sideways scroll.
   if (typeof output === 'string') {
     if (output.trim().length === 0) return null
     return (
@@ -1207,7 +1208,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const [checking, setChecking] = useState(true)
   const [attempt, setAttempt] = useState(0)
   const cardRef = useRef<HTMLElement>(null)
-  useHoldReadingPlace(cardRef)
+  useAnnounceResize(cardRef)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
