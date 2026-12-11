@@ -3521,6 +3521,18 @@ _MODEL_TASKS = frozenset({
 })
 
 
+def task_acts_outside_run(task_name: str, data: dict | None) -> bool:
+    """Whether a saved task acts outside the run when it runs (a write
+    request, a browser, code): what its node's has_side_effects() says, read
+    from the definition before anything is built. Workspace steps are not
+    counted: a trial run turns them into previews."""
+    if task_name in ("CodeNode", "BrowserAutomation", "Browser"):
+        return True
+    if task_name == "APINode":
+        return str((data or {}).get("method") or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
+    return False
+
+
 def build_workflow_engine(
     steps_data: list[dict],
     model: str,

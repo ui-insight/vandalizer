@@ -1676,7 +1676,8 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
     # Artifact delivery has its own deterministic per-run identity. Retry it
     # outside the legacy finalization claim so a worker restart can recover it.
     from app.services.artifacts import deliver_workflow_artifact, output_enabled
-    if output_enabled(workflow_doc.get("output_config")):
+    # A trial run (someone trying a catalog workflow) saves no Page either.
+    if output_enabled(workflow_doc.get("output_config")) and not (result_doc or {}).get("trial_run"):
         fresh_artifact_result = db.workflow_result.find_one({"_id": ObjectId(workflow_result_id)})
         if fresh_artifact_result and fresh_artifact_result.get("status") == "completed" and not fresh_artifact_result.get("is_passive"):
             deliver_workflow_artifact(db, fresh_artifact_result, _activity_owner(db, activity_id) or workflow_doc["user_id"])

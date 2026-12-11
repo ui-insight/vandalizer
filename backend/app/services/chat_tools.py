@@ -3498,9 +3498,26 @@ async def run_workflow(
 
     # Someone trying a catalog workflow in an evaluation chat: its review
     # steps would go to the catalog owner, and its workspace steps would build
-    # a project from a sample document.
+    # a project from a sample document, so it runs as a trial. A step a trial
+    # can't preview would really act, so such a workflow is not run at all.
+    trial_run = await _is_evaluated_workflow(context, wf)
+    if trial_run:
+        try:
+            acting = await _steps_acting_outside_run(wf)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not read the steps of workflow %s", wf.id)
+            return {"error": "This workflow can't be tried right now: its steps could not be read."}
+        if acting:
+            return {
+                "error": (
+                    f"This workflow can't be tried here: its step{'s' if len(acting) > 1 else ''} "
+                    f"{', '.join(chr(34) + n + chr(34) for n in acting)} would send data to another system, "
+                    "drive a browser or run code, which a trial can't do without really doing it."
+                ),
+                "trial_not_possible": True,
+            }
     return await _execute_workflow(
-        context, wf, run_docs, model=requested_model, trial_run=await _is_evaluated_workflow(context, wf),
+        context, wf, run_docs, model=requested_model, trial_run=trial_run,
         **({"project_context": project_context} if project_context else {}),
     )
 
@@ -3512,6 +3529,27 @@ def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[st
     """
     conversation = context.deps.conversation
     return getattr(conversation, "uuid", None) if conversation is not None else None
+
+
+async def _steps_acting_outside_run(wf: Workflow) -> list[str]:
+    """The names of ``wf``'s steps that act outside the run (a write request,
+    a browser, code), which a trial run cannot turn into a preview."""
+    from app.models.workflow import WorkflowStep, WorkflowStepTask
+    from app.services.workflow_engine import task_acts_outside_run
+
+    names: list[str] = []
+    if not wf.steps:
+        return names
+    steps = await WorkflowStep.find({"_id": {"$in": list(wf.steps)}}).to_list()
+    by_id = {s.id: s for s in steps}
+    for step_id in wf.steps or []:
+        step = by_id.get(step_id)
+        if step is None or not step.tasks:
+            continue
+        tasks = await WorkflowStepTask.find({"_id": {"$in": list(step.tasks)}}).to_list()
+        if any(task_acts_outside_run(t.name, t.data) for t in tasks):
+            names.append(step.name)
+    return names
 
 
 async def _is_evaluated_workflow(context: RunContext[AgenticChatDeps], wf: Workflow) -> bool:

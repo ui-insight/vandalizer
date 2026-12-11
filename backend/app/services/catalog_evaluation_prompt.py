@@ -35,12 +35,13 @@ base (with a question a person in their role would really ask about the document
 active in this chat: read the document (get_document_text) and apply the Skill to it; do not select \
 it again or call other tools to run it. If a tool needs their approval, tell them in one line what it \
 will do.
-- A workflow runs here as a trial, so nothing is added to their workspace: a review (approval) step \
-passes without pausing, a step that would create a project or save a Page says what it would create, \
-and a step that adds RA inbox items lists the ones it would add. Show those lists in full like the rest \
-of the output. When the result includes a review step, say in one line that in real use the workflow \
-stops there for them to check before anything is created. Never ask them to approve a workflow step \
-here.
+- The workflow being evaluated runs as a trial, so nothing is added to their workspace: a step that \
+would create a project or save a Page says what it would create, and a step that adds RA inbox items \
+lists the ones it would add. Show those lists in full like the rest of the output. When \
+get_workflow_status gives note_trial_run, follow it: it says whether a review step was passed. Never \
+ask them to approve a step of the workflow being evaluated. If run_workflow says the workflow can't be \
+tried here, that is the item not working: do not retry it, and handle it as a failure to run below. \
+Any other workflow they run in this chat is an ordinary run.
 - Your first message says, in a few words, who asked for their take (when you know), then gets on with \
 it. No greeting beyond that, no "I'm excited".
 - If the evaluation asks them to upload their own document and none is attached yet, ask for it in \

@@ -664,7 +664,7 @@ class TestRunWorkflow:
 
         ctx = _make_context()
         ctx.deps.conversation.catalog_evaluation_uuid = evaluation
-        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1")
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=[])
         wf.name = "New Subaward Intake"
         invite = SimpleNamespace(item_kind="workflow", item_ref=item_ref)
         with patch("app.services.chat_tools.Workflow") as MockWF, \
@@ -675,6 +675,36 @@ class TestRunWorkflow:
             MockWF.get = AsyncMock(return_value=wf)
             await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
         assert launch.await_args.kwargs["trial_run"] is trial
+
+    @pytest.mark.asyncio
+    async def test_a_trial_that_would_really_act_is_not_started(self):
+        """A write request after a review would be sent for real, or stall at
+        a review the person can't pass: the trial is refused instead."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=["s1"])
+        wf.name = "Notify Sponsor"
+        step = SimpleNamespace(id="s1", name="Post to sponsor", tasks=["t1"])
+        task = SimpleNamespace(name="APINode", data={"method": "POST"})
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one",
+                   AsyncMock(return_value=SimpleNamespace(item_kind="workflow", item_ref="wf-1"))), \
+             patch("app.models.workflow.WorkflowStep.find") as steps, \
+             patch("app.models.workflow.WorkflowStepTask.find") as tasks, \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            steps.return_value.to_list = AsyncMock(return_value=[step])
+            tasks.return_value.to_list = AsyncMock(return_value=[task])
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        launch.assert_not_called()
+        assert result["trial_not_possible"] is True
+        assert '"Post to sponsor"' in result["error"]
 
     @pytest.mark.asyncio
     async def test_handles_error_when_confirmed(self):

@@ -124,6 +124,19 @@ def test_the_worker_starts_a_trial_run_from_its_record():
     assert tasks.count('trial_run=bool(result_doc.get("trial_run"))') == 2
     # Neither finalize saves to the library, counts the run or notifies for a trial.
     assert tasks.count("if claimed.modified_count and not trial_run:") == 2
+    # Nor saves the workflow's Page output.
+    assert 'output_enabled(workflow_doc.get("output_config")) and not (result_doc or {}).get("trial_run")' in tasks
+
+
+@pytest.mark.parametrize("name, data, acts", [
+    ("APINode", {"method": "POST"}, True), ("APINode", {"method": "get"}, False), ("APINode", {}, False),
+    ("CodeNode", {}, True), ("Browser", {}, True), ("BrowserAutomation", {}, True),
+    ("Extraction", {}, False), ("CreateProject", {}, False), ("Approval", {}, False),
+])
+def test_which_saved_tasks_act_outside_the_run(name, data, acts):
+    from app.services.workflow_engine import task_acts_outside_run
+
+    assert task_acts_outside_run(name, data) is acts
 
 
 def test_a_trial_keeps_its_review_when_another_step_acts_outside_the_run():
