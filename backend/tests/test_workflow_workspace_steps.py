@@ -238,3 +238,10 @@ def test_the_snapshot_step_checks_edit_access_before_building():
             ws.snapshot_page(SimpleNamespace(user_id="viewer"), PROJECT)
     sync_db.award_snapshot.update_one.assert_not_called()
     build.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["", None, "get"])
+def test_the_engine_and_the_trial_check_read_a_blank_method_alike(method):
+    from app.services.workflow_engine import APICallNode, task_acts_outside_run
+
+    assert APICallNode({"method": method, "url": "https://example.org"}).has_side_effects() is task_acts_outside_run("APINode", {"method": method}) is False

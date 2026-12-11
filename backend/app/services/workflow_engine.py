@@ -1862,12 +1862,13 @@ class APICallNode(Node):
         return result
 
     def has_side_effects(self) -> bool:
-        return self.data.get("method", "GET").upper() not in ("GET", "HEAD", "OPTIONS")
+        # Same reading as task_acts_outside_run: a blank method is a GET.
+        return str(self.data.get("method") or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
 
     def process(self, inputs: dict) -> dict:
         from app.utils import templating
 
-        method = self.data.get("method", "GET").upper()
+        method = str(self.data.get("method") or "GET").upper()
         auth_strategy = (self.data.get("auth_strategy") or "none").lower()
         credential_id = self.data.get("credential_id") or ""
 

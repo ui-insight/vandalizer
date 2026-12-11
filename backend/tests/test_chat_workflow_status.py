@@ -129,6 +129,22 @@ async def test_a_trial_run_says_what_it_passed_and_saved_nothing():
 
 
 @pytest.mark.asyncio
+async def test_a_trial_hands_chat_the_inbox_list_not_only_the_last_step():
+    """The output is the last step's (the snapshot preview); the deadlines are the inbox step's."""
+    steps = {"Key details": {"step_name": "Extraction", "output": "FAIN 2026-67013-99999"},
+             "Add deadlines to RA inbox": {"step_name": "InboxDeadlines", "output": "- Dataset: 2026-12-15",
+                                           "warning": "1 item found but would not be added, for review: Quarterly"},
+             "Award snapshot page": {"step_name": "AwardSnapshotPage", "output": "Preview only: Would build..."}}
+    done = _status("completed", 3, final_output={"output": "Preview only: Would build..."}, workflow_id="wf-1",
+                   trial_run=True, steps_output=steps)
+    result, _ = await _check([done])
+    previews = result["trial_step_previews"]
+    assert [p["step"] for p in previews] == ["Add deadlines to RA inbox", "Award snapshot page"]
+    assert previews[0]["output"] == "- Dataset: 2026-12-15" and "Quarterly" in previews[0]["warning"]
+    assert "trial_step_previews" in result["note_trial_run"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("trial, steps, says_review, says_saved", [
     # No review step and no workspace step: nothing to explain.
     (True, {"Summarize": {"step_name": "Prompt"}}, None, None),
