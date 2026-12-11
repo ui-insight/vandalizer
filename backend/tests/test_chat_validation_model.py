@@ -180,7 +180,6 @@ class TestQualityInfoModelComparison:
                 "app.services.optimization_summary.latest_optimization_summary",
                 new_callable=AsyncMock, return_value=None,
             ),
-            patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", None))),
         ):
             MockVR.find.return_value = find_chain
             MockQA.find.return_value = alert_chain

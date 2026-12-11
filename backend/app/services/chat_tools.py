@@ -6,7 +6,7 @@ receives ``RunContext[AgenticChatDeps]`` for user-scoped authorization.
 Tools are exported as the ``TOOLS`` list for bulk registration.
 """
 from collections.abc import Awaitable, Callable
-from typing import cast, Concatenate, NamedTuple, NotRequired, ParamSpec, Protocol, TypedDict
+from typing import cast, Concatenate, NotRequired, ParamSpec, Protocol, TypedDict
 from beanie import PydanticObjectId
 from app.models.approval import ApprovalRequest
 from app.models.project import Project
@@ -156,7 +156,6 @@ async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fiel
 
 async def _listing_qualities(
     item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
-    *, full_dates: bool = False,
 ) -> dict[str, dict]:
     """Quality fields for rows of list_extraction_sets / list_workflows.
 
@@ -165,8 +164,6 @@ async def _listing_qualities(
     the configured tier cut-offs. ``catalog_ids`` maps a search set's uuid to
     its ObjectId, which keys its catalog row while its runs land on a
     uuid-keyed one; the two are merged as Explore merges them.
-    ``full_dates`` gives last_validated as a full timestamp (a badge reads a
-    bare date as UTC midnight and shows the day before west of UTC).
 
     An untested item says so: a row that only omitted the score left the
     model unable to tell "never validated" from "not reported", so asked which
@@ -234,9 +231,7 @@ async def _listing_qualities(
     quality_config = (await SystemConfig.get_config()).get_quality_config() if runs else {}
 
     def _day(value: object) -> str | None:
-        if not isinstance(value, datetime.datetime):
-            return None
-        return value.isoformat() if full_dates else value.date().isoformat()
+        return value.date().isoformat() if isinstance(value, datetime.datetime) else None
 
     out: dict[str, dict] = {}
     for item_id in item_ids:
@@ -1648,65 +1643,27 @@ async def list_workflows(
     ]
 
 
-class _QualityItem(NamedTuple):
-    title: str
-    # The ID its validation runs are recorded under: a search set's uuid
-    # (also when it was asked about by ObjectId), a workflow's ObjectId.
-    run_id: str
-    catalog_id: str | None
-
-
-async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
-    """The template, workflow or KB get_quality_info was asked about, or None
-    when the person may not see it (or it does not exist, or the check
-    failed). The app's own access checks decide (team libraries, other
-    teams, global templates, reviewers, admins, as before this check), and a template or workflow the
-    listings show (own, current team, verified) is admitted too, so chat is
-    never refused details of an item it has just listed. A search set is
-    found by uuid or ObjectId, since search_library gives both."""
+async def _quality_item_title(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> str | None:
+    """The name of the template, workflow or KB get_quality_info was asked
+    about, only if the person may open it: an ID from another team must not
+    reveal its name. A failed lookup leaves the answer unnamed rather than
+    failing it. (Gating the quality data itself is a separate change.)"""
     from app.services import access_control
 
-    deps = context.deps
-    user = deps.user
-    is_object_id = PydanticObjectId.is_valid(item_id)
+    user = context.deps.user
     try:
         if item_kind == "search_set":
-            ss = await access_control.get_authorized_search_set(item_id, user, allow_admin=True)
-            if ss is None and is_object_id:
-                ss = await access_control.get_authorized_search_set_by_id(item_id, user, allow_admin=True)
-            if ss is None:
-                ss = await SearchSet.find_one(SearchSet.uuid == item_id)
-                if ss is None and is_object_id:
-                    ss = await SearchSet.get(PydanticObjectId(item_id))
-                if ss is not None and not _listed_to(deps, ss):
-                    ss = None
-            return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
+            ss = await access_control.get_authorized_search_set(item_uuid, user, allow_admin=True)
+            return ss.title if ss else None
         if item_kind == "workflow":
-            wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
-            if wf is None and is_object_id:
-                wf = await Workflow.get(PydanticObjectId(item_id))
-                if wf is not None and not _listed_to(deps, wf):
-                    wf = None
-            return _QualityItem(wf.name, str(wf.id), None) if wf else None
+            wf = await access_control.get_authorized_workflow(item_uuid, user, allow_admin=True)
+            return wf.name if wf else None
         if item_kind == "knowledge_base":
-            kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
-            if kb is None and is_object_id:
-                kb = await access_control.get_authorized_knowledge_base_by_id(item_id, user, allow_admin=True)
-            # KB runs are recorded under its uuid.
-            return _QualityItem(kb.title, kb.uuid, None) if kb else None
+            kb = await access_control.get_authorized_knowledge_base(item_uuid, user, allow_admin=True)
+            return kb.title if kb else None
     except Exception as e:  # noqa: BLE001
-        # Fail closed: an unchecked item reveals nothing.
-        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
+        logger.warning("Quality item title lookup failed for %s/%s: %s", item_kind, item_uuid, e)
     return None
-
-
-def _listed_to(deps: AgenticChatDeps, item: object) -> bool:
-    """Whether list_extraction_sets / list_workflows would list ``item``."""
-    return bool(
-        (deps.user_id and getattr(item, "user_id", None) == deps.user_id)
-        or getattr(item, "verified", False)
-        or (deps.team_id and getattr(item, "team_id", None) == deps.team_id)
-    )
 
 
 async def get_quality_info(
@@ -1722,19 +1679,6 @@ async def get_quality_info(
         item_uuid: The UUID or ID of the item.
     """
     from app.services.quality_service import NOT_SMOKE_TEST
-
-    # The card and the copied conversation name the item: nineteen identical
-    # "No validation runs found for this item." cards could not be told apart.
-    item = await _quality_item(context, item_kind, item_uuid)
-    if item is None:
-        return {
-            "item_kind": item_kind,
-            "item_uuid": item_uuid,
-            "error": "That item was not found, or you don't have access to it.",
-        }
-    # Runs, alerts and plans are recorded under the uuid for a search set,
-    # also when it was asked about by its ObjectId.
-    item_uuid = item.run_id
 
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
@@ -1753,7 +1697,11 @@ async def get_quality_info(
         "item_kind": item_kind,
         "item_uuid": item_uuid,
     }
-    result["item_title"] = item.title
+    # The card and the copied conversation name the item: nineteen identical
+    # "No validation runs found for this item." cards could not be told apart.
+    title = await _quality_item_title(context, item_kind, item_uuid)
+    if title:
+        result["item_title"] = title
 
     if latest_run:
         result["score"] = latest_run.score
@@ -1806,44 +1754,6 @@ async def get_quality_info(
         result["score"] = None
         result["last_validated_at"] = None
         result["note"] = "No validation runs found for this item."
-
-    # The score the listings and the quality card give: a saved quality
-    # record outranks the latest run. When the two differ, the run's own
-    # figures move under "latest_run" so a record's score is never reported
-    # beside another run's accuracy, test cases and date.
-    if item_kind in ("search_set", "workflow"):
-        try:
-            listed = (await _listing_qualities(
-                item_kind, [item_uuid], {item_uuid: item.catalog_id} if item.catalog_id else None,
-                full_dates=True,
-            ))[item_uuid]
-            if listed["quality_score"] is not None and listed["quality_score"] != result.get("score"):
-                if latest_run:
-                    result["latest_run"] = {
-                        "score": latest_run.score,
-                        "accuracy": latest_run.accuracy,
-                        "consistency": latest_run.consistency,
-                        "grade": latest_run.grade,
-                        "num_test_cases": latest_run.num_test_cases,
-                        "model": latest_run.model,
-                        "validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
-                    }
-                for key in ("accuracy", "consistency", "grade", "num_test_cases", "num_runs", "model", "score_breakdown"):
-                    result.pop(key, None)
-                result["score"] = listed["quality_score"]
-                result["num_test_cases"] = listed.get("num_test_cases") or (
-                    latest_run.num_test_cases if latest_run else None
-                )
-                result["last_validated_at"] = listed["last_validated"]
-                result["score_source"] = "the item's saved quality record, as its quality card shows"
-                result.pop("note", None)
-            if listed["quality_score"] is not None:
-                result["quality_tier"] = listed["quality_tier"]
-            for flag in ("needs_review", "outdated", "author_rating"):
-                if listed.get(flag):
-                    result[flag] = listed[flag]
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Saved quality lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
     alert_list = [
         {
@@ -1947,33 +1857,14 @@ async def get_quality_info(
             logger.warning("Plan staleness lookup failed for workflow %s: %s", item_uuid, e)
 
     # Emit quality sidecar — streaming layer strips this and sends to frontend
-    # The staleness check above measured the latest run. When the saved
-    # record's score is reported instead, that verdict is about the run, not
-    # the score: it moves under latest_run, and the record's own "outdated"
-    # flag speaks for the score.
-    if "latest_run" in result:
-        run_stale = bool(result.get("validation_stale"))
-        for key in ("validation_stale", "validation_stale_reasons", "note_validation_stale"):
-            if key in result:
-                result["latest_run"][key] = result.pop(key)
-        # The template changed after even the newer run, so after the record
-        # too. Only a run newer than the record can say so.
-        record_at = result.get("last_validated_at")
-        run_at = result["latest_run"].get("validated_at")
-        if run_stale and (not record_at or (run_at and str(run_at) >= str(record_at))):
-            result["outdated"] = True
-        validation_stale = bool(result.get("outdated"))
-
-    if result.get("score") is not None:
+    if latest_run and latest_run.score is not None:
         result["quality"] = {
-            "needs_review": bool(result.get("needs_review")),
-            "outdated": bool(result.get("outdated")),
-            "score": result["score"],
-            "tier": result.get("quality_tier") or _score_to_tier(result["score"]),
-            "grade": result.get("grade"),
-            "last_validated_at": result.get("last_validated_at"),
-            "num_test_cases": result.get("num_test_cases"),
-            "num_runs": result.get("num_runs"),
+            "score": latest_run.score,
+            "tier": _score_to_tier(latest_run.score),
+            "grade": latest_run.grade,
+            "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
+            "num_test_cases": latest_run.num_test_cases,
+            "num_runs": latest_run.num_runs,
             "active_alerts": alert_list,
             "optimization": optimization_summary,
             "plan_stale": plan_stale,
