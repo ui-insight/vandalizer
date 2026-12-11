@@ -3543,6 +3543,7 @@ def build_workflow_engine(
     force_model: bool = False,
     workspace_actions: bool = False,
     trial_run: bool = False,
+    trial_user_id: str | None = None,
 ) -> WorkflowEngine:
     """Build a WorkflowEngine from step data dicts.
 
@@ -3568,6 +3569,8 @@ def build_workflow_engine(
             Approval Gates pass their input on instead of pausing unless
             another step acts outside the run (a write request, a browser,
             code), when they pause as usual.
+        trial_user_id: Who started a trial run: its workspace previews read
+            the documents as them, not as the workflow's owner.
     """
     engine = WorkflowEngine()
     nodes: list[Node] = []
@@ -3691,6 +3694,8 @@ def build_workflow_engine(
                 elif task_name in _ws.WORKSPACE_TASKS:
                     task_data["_workspace_actions"] = workspace_actions and not trial_run
                     task_data["_workspace_preview"] = trial_run
+                    if trial_run:
+                        task_data["_trial_user_id"] = trial_user_id
                     n = WORKSPACE_NODES[task_name](data=task_data)  # type: ignore[call-arg]
                     tasks.append(n)
                 else:

@@ -1428,6 +1428,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             # steps and only describes what it would create.
             workspace_actions=True,
             trial_run=bool(result_doc.get("trial_run")),
+            trial_user_id=(trigger_step_data or {}).get("user_id"),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(db, workflow_result_id, activity_id, str(e))
@@ -2187,6 +2188,7 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             # still saves nothing after the review.
             workspace_actions=True,
             trial_run=bool(result_doc.get("trial_run")),
+            trial_user_id=((result_doc.get("input_context") or {}).get("user_id")),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(

@@ -35,3 +35,35 @@ async def test_a_step_that_would_really_act_is_named(mongo_client):
     wf = await _workflow(("Summarize", [("Prompt", {})]), ("Post to sponsor", [("APINode", {"method": "POST"})]),
                          ("Fill portal", [("Browser", {})]))
     assert await _steps_acting_outside_run(wf) == ["Post to sponsor", "Fill portal"]
+
+
+async def test_a_trial_reads_the_testers_copy_of_the_sample(mongo_client):
+    """The engine runs as the workflow's owner, who can't open the copy
+    made for the person trying it: the preview reads as that person."""
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.document import SmartDocument
+    from app.models.user import User
+    from app.services import workflow_workspace_steps as ws
+
+    await User(user_id="catalog-owner", email="owner@example.test", name="Catalog").insert()
+    tester = await User(user_id="tester", email="tester@example.test", name="Tester").insert()
+    text = "Reporting Requirements\nThe greenhouse trial dataset is due December 15, 2026.\n"
+    await SmartDocument(uuid="copy-1", title="Sample subaward.pdf", path="p", downloadpath="p", user_id="tester",
+                        raw_text=text, text_markers=[{"char_offset": 0, "kind": "page", "value": 1}]).insert()
+    item = {"kind": "deadline", "deadline_type": "other", "title": "Greenhouse trial dataset",
+            "due_at": "2026-12-15", "due_text": "December 15, 2026",
+            "sources": [{"document_uuid": "copy-1", "page": 1, "quote": "The greenhouse trial dataset is due December 15, 2026."}]}
+    node = ws._WorkspaceNode()
+    node.data = {"user_id": "catalog-owner", "_trial_user_id": "tester", "_workspace_preview": True}
+    user = await node._user()
+    assert user.user_id == tester.user_id
+
+    # The same item twice (stated in two places) is one, not one for review.
+    with patch.object(ws, "find_items", AsyncMock(return_value=[item, item])):
+        found = await ws.preview_deadlines(user, ["copy-1"], "m", None)
+        as_owner = await User.find_one(User.user_id == "catalog-owner")
+        with pytest.raises(RuntimeError, match="no readable files"):
+            await ws.preview_deadlines(as_owner, ["copy-1"], "m", None)
+    assert [r["title"] for r in found["would_add"]] == ["Greenhouse trial dataset"]
+    assert found["refused"] == []

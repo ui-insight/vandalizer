@@ -701,10 +701,30 @@ class TestRunWorkflow:
             MockWF.get = AsyncMock(return_value=wf)
             steps.return_value.to_list = AsyncMock(return_value=[step])
             tasks.return_value.to_list = AsyncMock(return_value=[task])
-            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+            # Refused before asking for confirmation or preparing anything.
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=False)
         launch.assert_not_called()
         assert result["trial_not_possible"] is True
+        assert "needs_confirmation" not in result
         assert '"Post to sponsor"' in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_an_evaluation_chat_that_cant_tell_refuses_the_run(self):
+        """A failed lookup must not start the catalog workflow as a real run."""
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=[])
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(side_effect=RuntimeError("mongo down"))), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        launch.assert_not_called()
+        assert "can't be tried right now" in result["error"]
 
     @pytest.mark.asyncio
     async def test_handles_error_when_confirmed(self):

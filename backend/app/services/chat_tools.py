@@ -3463,6 +3463,27 @@ async def run_workflow(
             project_context = await snapshot_project_context(project_uuid, context.deps.user)
         except HTTPException as exc:
             return {"error": str(exc.detail)}
+    # Someone trying a catalog workflow in an evaluation chat: its review
+    # steps would go to the catalog owner, and its workspace steps would build
+    # a project from a sample document, so it runs as a trial. A step a trial
+    # can't preview would really act, so such a workflow is not run at all.
+    # Settled before the confirmation, so nothing is asked or prepared for a
+    # run that can't start; an evaluation chat that can't tell refuses.
+    try:
+        trial_run = await _is_evaluated_workflow(context, wf)
+        acting = await _steps_acting_outside_run(wf) if trial_run else []
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not tell how to run workflow %s in an evaluation chat", wf.id)
+        return {"error": "This workflow can't be tried right now. Try again in a moment."}
+    if acting:
+        return {
+            "error": (
+                f"This workflow can't be tried here: its step{'s' if len(acting) > 1 else ''} "
+                f"{', '.join(chr(34) + n + chr(34) for n in acting)} would send data to another system, "
+                "drive a browser or run code, which a trial can't do without really doing it."
+            ),
+            "trial_not_possible": True,
+        }
     gate = await _confirm_gate(
         context,
         tool_name="run_workflow",
@@ -3496,26 +3517,6 @@ async def run_workflow(
             logger.error("Failed to create temp document for workflow %s: %s", workflow_id, e)
             return {"error": "Couldn't prepare the text input for this run — try again."}
 
-    # Someone trying a catalog workflow in an evaluation chat: its review
-    # steps would go to the catalog owner, and its workspace steps would build
-    # a project from a sample document, so it runs as a trial. A step a trial
-    # can't preview would really act, so such a workflow is not run at all.
-    trial_run = await _is_evaluated_workflow(context, wf)
-    if trial_run:
-        try:
-            acting = await _steps_acting_outside_run(wf)
-        except Exception:  # noqa: BLE001
-            logger.exception("Could not read the steps of workflow %s", wf.id)
-            return {"error": "This workflow can't be tried right now: its steps could not be read."}
-        if acting:
-            return {
-                "error": (
-                    f"This workflow can't be tried here: its step{'s' if len(acting) > 1 else ''} "
-                    f"{', '.join(chr(34) + n + chr(34) for n in acting)} would send data to another system, "
-                    "drive a browser or run code, which a trial can't do without really doing it."
-                ),
-                "trial_not_possible": True,
-            }
     return await _execute_workflow(
         context, wf, run_docs, model=requested_model, trial_run=trial_run,
         **({"project_context": project_context} if project_context else {}),
@@ -3555,20 +3556,16 @@ async def _steps_acting_outside_run(wf: Workflow) -> list[str]:
 async def _is_evaluated_workflow(context: RunContext[AgenticChatDeps], wf: Workflow) -> bool:
     """Whether ``wf`` is the catalog workflow this evaluation chat is trying.
     Only that run is a trial: the person's own workflows run as usual. A
-    failed lookup runs it as usual too."""
+    failed lookup raises: the caller refuses the run rather than guess."""
+    from app.models.catalog_evaluation import CatalogEvaluationInvite
+    from app.services.catalog_evaluation_service import evaluation_for_conversation
+
     conversation = getattr(context.deps, "conversation", None)
     if not getattr(conversation, "catalog_evaluation_uuid", None):
         return False
-    try:
-        from app.models.catalog_evaluation import CatalogEvaluationInvite
-        from app.services.catalog_evaluation_service import evaluation_for_conversation
-
-        evaluation = await evaluation_for_conversation(conversation)
-        invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid}) if evaluation else None
-        return bool(invite and invite.item_kind == "workflow" and invite.item_ref == str(wf.id))
-    except Exception:  # noqa: BLE001
-        logger.exception("Could not tell whether workflow %s is the one being evaluated", wf.id)
-        return False
+    evaluation = await evaluation_for_conversation(conversation)
+    invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid}) if evaluation else None
+    return bool(invite and invite.item_kind == "workflow" and invite.item_ref == str(wf.id))
 
 
 async def _execute_workflow(

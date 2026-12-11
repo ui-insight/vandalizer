@@ -112,6 +112,13 @@ def test_a_trial_run_passes_its_review_and_shows_what_it_would_add():
     assert "Preview only" in ran[4]["output"]
 
 
+def test_a_trials_workspace_steps_know_who_started_it():
+    engine = build_workflow_engine(_steps(), model="m", user_id="owner", trial_run=True, trial_user_id="tester")
+    workspace = [t for n in engine.get_topological_order() for t in getattr(n, "tasks", []) if isinstance(t, ws._WorkspaceNode)]
+    assert len(workspace) == 3
+    assert all(t.data["_trial_user_id"] == "tester" and t.previewing() for t in workspace)
+
+
 def test_only_a_trial_run_passes_an_approval_gate():
     steps = [_steps()[0], {"name": "Review", "tasks": [{"name": "Approval", "data": {}}]}]
     final, _ = build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True).execute()
@@ -122,6 +129,8 @@ def test_the_worker_starts_a_trial_run_from_its_record():
     tasks = (Path(__file__).resolve().parents[1] / "app" / "tasks" / "workflow_tasks.py").read_text()
     # The first pass, and the resume after a review a trial kept.
     assert tasks.count('trial_run=bool(result_doc.get("trial_run"))') == 2
+    # Both builds say who started it: a trial reads documents as them.
+    assert tasks.count("trial_user_id=") == 2
     # Neither finalize saves to the library, counts the run or notifies for a trial.
     assert tasks.count("if claimed.modified_count and not trial_run:") == 2
     # Nor saves the workflow's Page output.

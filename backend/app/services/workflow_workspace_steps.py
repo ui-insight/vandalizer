@@ -107,7 +107,10 @@ class _WorkspaceNode:
     async def _user(self) -> Any:
         from app.models.user import User
 
-        user = await User.find_one(User.user_id == self.data.get("user_id"))
+        # A trial previews as the person trying the workflow, whose copy of
+        # the sample it reads; the workflow's owner may not open it.
+        user_id = self.data.get("_trial_user_id") if self.previewing() else None
+        user = await User.find_one(User.user_id == (user_id or self.data.get("user_id")))
         if user is None:
             raise RuntimeError("the user running this workflow was not found")
         return user
@@ -283,7 +286,9 @@ async def preview_deadlines(user: Any, doc_uuids: list[str], model_name: str, sy
         raise RuntimeError("no readable files reached this step")
     items = await find_items(model_name, sys_cfg, documents)
     checked = await obligation_service.propose(None, user, items)
-    return {"found": len(items), "would_add": [a["clean"] for a in checked["accepted"]], "refused": checked["rejected"]}
+    # A repeat within the batch is one item, as add_deadlines treats it.
+    refused = [r for r in checked["rejected"] if "already in this project's inbox" not in (r.get("reason") or "")]
+    return {"found": len(items), "would_add": [a["clean"] for a in checked["accepted"]], "refused": refused}
 
 
 def _item_line(title: str, due_at: Any, calc: Any) -> str:
