@@ -1,12 +1,12 @@
 # Vandalizer V5 certification
 
-**Start with Vandalizer Core.** A learner uses one fictional research award throughout Chat, Projects, Knowledge Bases, Skills and browser controls, then saves a private case note. Its six modules have twelve lessons and nine required judgments. The capstone also checks the learner’s own project and saved case chat. The suggested 41 minutes is an author estimate to test in a learner pilot.
+**Start with Vandalizer 5 Essentials** (the `core` track). A learner uses one fictional research award throughout Chat, Projects, Knowledge Bases, Skills and browser controls, then saves a private case note. Its six modules have twelve lessons and nine required judgments. The capstone also checks the learner’s own project and saved case chat. The suggested 41 minutes is an author estimate to test in a learner pilot.
 
-The default preview and QA staging commands assemble Core. Use `--track advanced` in a separate output directory to assemble Advanced Builder. Each package has its own course title, release identity, assessments and credential scope.
+The default preview and QA staging commands assemble Vandalizer 5 Essentials. Use `--track advanced` in a separate output directory to assemble Advanced Builder. Each package has its own course title, release identity, assessments and credential scope.
 
 ## Optional Advanced Builder
 
-Choose this course for extraction authoring, workflow design, validation, recovery and delivery. Its eleven modules and 33 outcomes are independent of Core completion. The Advanced Builder source inventory follows.
+Choose this course for extraction authoring, workflow design, validation, recovery and delivery. Its eleven modules and 33 outcomes are independent of Vandalizer 5 Essentials completion. The Advanced Builder source inventory follows.
 
 **State: unpublished design draft.** The current course, grading and enrollments are unchanged. This directory is outside the course registry; it cannot enroll a learner.
 

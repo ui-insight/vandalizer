@@ -19,7 +19,7 @@ export QA_CATALOG=/srv/vandalizer/qa-catalog      # any new directory outside th
 backend/.venv/bin/python scripts/stage_certification_v5_qa.py prepare "$QA_CATALOG"
 ```
 
-This assembles **Vandalizer Core**, the default training path. For the optional **Advanced Builder** course, run `prepare` with `--track advanced` and a separate output directory. Its default release ID is `v5.0-advanced-qa.1`. Substitute that ID throughout when testing Builder. The tool reads from `backend/certification-data/drafts/v5.0/` (the same code as `scripts/assemble_certification_v5_preview.py`), marks it for QA, and copies the legacy continuation baseline. Both are registered as drafts. The output prints both manifest digests. The default release ID is `v5.0-core-qa.1`; pass `--release-id v5.0-core-qa.2` for a rebuilt package. A release ID is never reused, and `prepare` refuses to overwrite an existing directory.
+This assembles **Vandalizer 5 Essentials** (the `core` track), the default training path. For the optional **Advanced Builder** course, run `prepare` with `--track advanced` and a separate output directory. Its default release ID is `v5.0-advanced-qa.1`. Substitute that ID throughout when testing Builder. The tool reads from `backend/certification-data/drafts/v5.0/` (the same code as `scripts/assemble_certification_v5_preview.py`), marks it for QA, and copies the legacy continuation baseline. Both are registered as drafts. The output prints both manifest digests. The default release ID is `v5.0-core-qa.1`; pass `--release-id v5.0-core-qa.2` for a rebuilt package. A release ID is never reused, and `prepare` refuses to overwrite an existing directory.
 
 To review the package before publishing:
 

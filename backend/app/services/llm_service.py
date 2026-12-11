@@ -2912,7 +2912,7 @@ VANDALIZER_CONTEXT = (
     "CERTIFICATION: Vandalizer offers AI Literacy (one module on checking AI answers) and Workflow Architect (ten modules on extraction and workflow building). Select a program in Certification. "
     "Open it from chat ('Start the Certification Program') or the 'Get Certified' button in the activity rail; either starts the course in chat, which links to the learning panel. The program has guided modules "
     "that teach document upload, extraction, workflow building, automation, and more. "
-    "The V5 courses, Vandalizer Core (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
+    "The V5 courses, Vandalizer 5 Essentials (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
     "Advanced Builder (extraction and workflow authoring), appear in the Certification panel once published. "
     "Go by the course title and requirements in the learner’s certification progress; never offer a course it does not show. "
     "Your selected course shows its own requirements, saved results and XP rules. "
