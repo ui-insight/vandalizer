@@ -245,7 +245,9 @@ async def _listing_qualities(
         if meta is not None and meta.quality_score is not None:
             # A measured score below the fair cut-off has no tier name.
             row = {"quality_score": meta.quality_score, "quality_tier": meta.quality_tier or "poor",
-                   "last_validated": _day(meta.last_validated_at), "num_test_cases": meta.test_case_count}
+                   "last_validated": _day(meta.last_validated_at),
+                   # 0 is the default of a row that never recorded a count.
+                   "num_test_cases": meta.test_case_count or None}
             # As the quality card and Explore flag them: a score drop awaiting
             # review, or an edit since validation (which clears the date and
             # keeps the score).
@@ -1658,7 +1660,7 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
     """The template, workflow or KB get_quality_info was asked about, or None
     when the person may not see it (or it does not exist, or the check
     failed). The app's own access checks decide (team libraries, other
-    teams, global templates, reviewers), and a template or workflow the
+    teams, global templates, reviewers, admins, as before this check), and a template or workflow the
     listings show (own, current team, verified) is admitted too, so chat is
     never refused details of an item it has just listed. A search set is
     found by uuid or ObjectId, since search_library gives both."""
@@ -1669,9 +1671,9 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
     is_object_id = PydanticObjectId.is_valid(item_id)
     try:
         if item_kind == "search_set":
-            ss = await access_control.get_authorized_search_set(item_id, user)
+            ss = await access_control.get_authorized_search_set(item_id, user, allow_admin=True)
             if ss is None and is_object_id:
-                ss = await access_control.get_authorized_search_set_by_id(item_id, user)
+                ss = await access_control.get_authorized_search_set_by_id(item_id, user, allow_admin=True)
             if ss is None:
                 ss = await SearchSet.find_one(SearchSet.uuid == item_id)
                 if ss is None and is_object_id:
@@ -1680,15 +1682,18 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                     ss = None
             return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
         if item_kind == "workflow":
-            wf = await access_control.get_authorized_workflow(item_id, user)
+            wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
             if wf is None and is_object_id:
                 wf = await Workflow.get(PydanticObjectId(item_id))
                 if wf is not None and not _listed_to(deps, wf):
                     wf = None
             return _QualityItem(wf.name, str(wf.id), None) if wf else None
         if item_kind == "knowledge_base":
-            kb = await access_control.get_authorized_knowledge_base(item_id, user)
-            return _QualityItem(kb.title, item_id, None) if kb else None
+            kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
+            if kb is None and is_object_id:
+                kb = await access_control.get_authorized_knowledge_base_by_id(item_id, user, allow_admin=True)
+            # KB runs are recorded under its uuid.
+            return _QualityItem(kb.title, kb.uuid, None) if kb else None
     except Exception as e:  # noqa: BLE001
         # Fail closed: an unchecked item reveals nothing.
         logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
@@ -1826,7 +1831,9 @@ async def get_quality_info(
                 for key in ("accuracy", "consistency", "grade", "num_test_cases", "num_runs", "model", "score_breakdown"):
                     result.pop(key, None)
                 result["score"] = listed["quality_score"]
-                result["num_test_cases"] = listed.get("num_test_cases")
+                result["num_test_cases"] = listed.get("num_test_cases") or (
+                    latest_run.num_test_cases if latest_run else None
+                )
                 result["last_validated_at"] = listed["last_validated"]
                 result["score_source"] = "the item's saved quality record, as its quality card shows"
                 result.pop("note", None)
@@ -1945,9 +1952,16 @@ async def get_quality_info(
     # the score: it moves under latest_run, and the record's own "outdated"
     # flag speaks for the score.
     if "latest_run" in result:
+        run_stale = bool(result.get("validation_stale"))
         for key in ("validation_stale", "validation_stale_reasons", "note_validation_stale"):
             if key in result:
                 result["latest_run"][key] = result.pop(key)
+        # The template changed after even the newer run, so after the record
+        # too. Only a run newer than the record can say so.
+        record_at = result.get("last_validated_at")
+        run_at = result["latest_run"].get("validated_at")
+        if run_stale and (not record_at or (run_at and str(run_at) >= str(record_at))):
+            result["outdated"] = True
         validation_stale = bool(result.get("outdated"))
 
     if result.get("score") is not None:

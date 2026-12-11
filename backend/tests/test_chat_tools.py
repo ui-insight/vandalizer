@@ -626,6 +626,19 @@ patch("app.services.access_control.get_authorized_search_set_by_id", AsyncMock(r
         assert item is not None and item.title == "Shared workflow"
 
     @pytest.mark.asyncio
+    async def test_a_knowledge_base_asked_about_by_object_id_reads_its_uuid_runs(self):
+        from app.services.chat_tools import _quality_item
+
+        kb = SimpleNamespace(title="Subaward Policies", uuid="kb-uuid")
+        ctx = _make_context()
+        with patch("app.services.access_control.get_authorized_knowledge_base", AsyncMock(return_value=None)) as by_uuid, \
+             patch("app.services.access_control.get_authorized_knowledge_base_by_id", AsyncMock(return_value=kb)):
+            item = await _quality_item(ctx, "knowledge_base", "6650f0000000000000000004")
+        assert item is not None and item.run_id == "kb-uuid"
+        # Admins keep the access they had before this check.
+        assert by_uuid.await_args.kwargs["allow_admin"] is True
+
+    @pytest.mark.asyncio
     async def test_a_search_set_asked_about_by_object_id_reads_its_uuid_runs(self):
         """search_library gives both IDs; the ObjectId used to be refused."""
         from app.services.chat_tools import _quality_item

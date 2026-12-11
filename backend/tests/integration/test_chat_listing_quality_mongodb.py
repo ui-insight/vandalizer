@@ -69,7 +69,7 @@ async def test_quality_follows_the_quality_card(mongo_client):
     )
 
     assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08", "num_test_cases": 0}
-    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01", "num_test_cases": 0}
+    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01", "num_test_cases": None}
     assert q["ss-claim"] == {"quality_score": None, "quality_tier": "untested", "last_validated": None, "author_rating": "excellent"}
     assert q["ss-smoke"]["quality_tier"] == "untested"
     assert q["ss-none"]["quality_tier"] == "untested"
@@ -245,3 +245,12 @@ async def test_a_newer_measurement_is_not_marked_outdated_by_an_old_edit(mongo_c
 
     assert q["cat-3"]["quality_score"] == 95.0
     assert "outdated" not in q["cat-3"]
+
+
+async def test_a_record_without_a_case_count_is_not_reported_as_zero(mongo_client):
+    await VerifiedItemMetadata(item_kind="workflow", item_id="wf-seed", quality_score=93.0, quality_tier="excellent",
+                               last_validated_at=T0).insert()
+
+    q = await _listing_qualities("workflow", ["wf-seed"])
+
+    assert q["wf-seed"]["num_test_cases"] is None
