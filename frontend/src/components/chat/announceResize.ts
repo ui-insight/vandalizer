@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 
 /** Sent to the chat's scroll region when a card in it resized on its own, so
  *  the chat can keep a just-opened conversation at its newest message and
@@ -42,42 +42,77 @@ export function useAnnounceResize(ref: RefObject<HTMLElement | null>) {
   }, [ref])
 }
 
+/** The chat's hold on its newest message after opening a conversation. */
+export interface NewestPin {
+  /** Call when the jump to the newest message is scheduled. Returns the
+   *  function that pins, which does nothing if the reader took over (or the
+   *  pin was released) in between. */
+  arm(): () => void
+  /** The reader took over, sent a message or switched conversation. */
+  release(): void
+}
+
 /**
  * The chat's side: follow the cards' resizes in its scroll region.
  *
- * Returns the "pinned to newest" flag. The chat sets it after jumping to the
- * newest message of a conversation it just opened; while it is set, a card's
- * growth (an earlier run's report loading above) keeps the view at the
- * newest message. The reader scrolling, clicking, tapping or typing in the
- * conversation clears it, and so should the chat when the reader sends a
- * message or switches conversation. Unpinned, a resize only re-checks the
- * scroll-down arrow, like any other incoming content.
+ * After the chat jumps to the newest message of a conversation it just
+ * opened, it pins there: a card's growth (an earlier run's report loading
+ * above) keeps the view at the newest message. The reader scrolling, clicking,
+ * tapping or typing in the conversation releases the pin, and so does any
+ * scroll that leaves the bottom (find in page, a screen reader, keys pressed
+ * outside the region). The pin's own scrolls don't count, even when another
+ * card has grown by the time their scroll event arrives.
+ * Unpinned, a resize only re-checks the scroll-down arrow, like any other
+ * incoming content.
  */
 export function useFollowCardResizes(
   scrollRef: RefObject<HTMLElement | null>,
   setShowScrollDown: (show: boolean) => void,
-): MutableRefObject<boolean> {
+): NewestPin {
   const pinned = useRef(false)
+  const generation = useRef(0)
+  // Where the pin last put the view. Its scroll event arrives a frame later,
+  // when another card may already have grown: still the pin's own scroll.
+  const ownTop = useRef<number | null>(null)
+  const pin = useRef<NewestPin>({
+    arm() {
+      const armedAt = generation.current
+      return () => {
+        if (generation.current !== armedAt) return
+        pinned.current = true
+        ownTop.current = scrollRef.current?.scrollTop ?? null
+      }
+    },
+    release() {
+      pinned.current = false
+      generation.current += 1
+    },
+  })
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
+    const { release } = pin.current
+    const fromBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight
     const onResized = () => {
       if (pinned.current && el.offsetParent !== null) {
         el.scrollTop = el.scrollHeight
+        ownTop.current = el.scrollTop
         setShowScrollDown(false)
         return
       }
-      setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 80)
+      setShowScrollDown(fromBottom() > 80)
     }
-    const unpin = () => { pinned.current = false }
+    const onScroll = () => { if (pinned.current && el.scrollTop !== ownTop.current && fromBottom() > 80) release() }
     el.addEventListener(CHAT_CONTENT_RESIZED, onResized)
-    for (const type of READER_INPUT) el.addEventListener(type, unpin, { capture: true, passive: true })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    for (const type of READER_INPUT) el.addEventListener(type, release, { capture: true, passive: true })
     return () => {
       el.removeEventListener(CHAT_CONTENT_RESIZED, onResized)
-      for (const type of READER_INPUT) el.removeEventListener(type, unpin, { capture: true })
+      el.removeEventListener('scroll', onScroll)
+      for (const type of READER_INPUT) el.removeEventListener(type, release, { capture: true })
     }
   }, [scrollRef, setShowScrollDown])
-  return pinned
+  return pin.current
 }
 
 const READER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
