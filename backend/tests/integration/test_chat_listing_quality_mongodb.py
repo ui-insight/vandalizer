@@ -169,6 +169,9 @@ async def test_quality_info_keeps_the_record_and_the_run_apart(mongo_client):
     assert info["latest_run"]["score"] == 40
     assert info["latest_run"]["num_test_cases"] == 2
     assert info["quality"]["num_test_cases"] == 6
+    assert info["quality"]["needs_review"] is False
+    # A staleness verdict about the 40-point run is not reported as the 88's.
+    assert "validation_stale" not in info and "note_validation_stale" not in info
     assert "catalog" not in info["score_source"]
 
 

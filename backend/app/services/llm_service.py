@@ -2235,7 +2235,7 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "- Summarize tool results in natural language — never dump raw JSON.\n"
     "- Quality numbers reach the user as a badge, not through you: cite a tier or "
     "score only when a tool actually returned it to you (get_quality_info, "
-    "list_extraction_sets), never from a result payload.\n"
+    "list_extraction_sets, list_workflows), never from a result payload.\n"
     "- If quality alerts are returned to you, mention them as a heads-up.\n"
     "- If a tool returns no results, say so clearly and suggest alternatives.\n"
     "- Never fabricate data that tools did not return.\n"

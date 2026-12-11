@@ -1925,8 +1925,20 @@ async def get_quality_info(
             logger.warning("Plan staleness lookup failed for workflow %s: %s", item_uuid, e)
 
     # Emit quality sidecar — streaming layer strips this and sends to frontend
+    # The staleness check above measured the latest run. When the saved
+    # record's score is reported instead, that verdict is about the run, not
+    # the score: it moves under latest_run, and the record's own "outdated"
+    # flag speaks for the score.
+    if "latest_run" in result:
+        for key in ("validation_stale", "validation_stale_reasons", "note_validation_stale"):
+            if key in result:
+                result["latest_run"][key] = result.pop(key)
+        validation_stale = bool(result.get("outdated"))
+
     if result.get("score") is not None:
         result["quality"] = {
+            "needs_review": bool(result.get("needs_review")),
+            "outdated": bool(result.get("outdated")),
             "score": result["score"],
             "tier": result.get("quality_tier") or _score_to_tier(result["score"]),
             "grade": result.get("grade"),

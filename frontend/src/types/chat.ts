@@ -104,6 +104,10 @@ export interface QualityMeta {
   // Workflows only: the saved validation plan no longer matches the
   // workflow definition (regenerate before trusting validation results).
   plan_stale?: boolean | null
+  /** The item's saved quality record flags a score drop awaiting review. */
+  needs_review?: boolean
+  /** The item was edited after the validation behind this score. */
+  outdated?: boolean
 }
 
 export interface ToolResultInfo {

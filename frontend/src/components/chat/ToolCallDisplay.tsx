@@ -610,7 +610,7 @@ export function toolResultExportText(toolName: string, content: unknown): string
 
 function formatQualityHint(quality: QualityMeta | null): string {
   if (!quality) return ''
-  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.plan_stale, needsReview: quality.active_alerts?.some(a => a.severity === 'critical') })
+  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.plan_stale || !!quality.outdated, needsReview: !!quality.needs_review || quality.active_alerts?.some(a => a.severity === 'critical') })
   return `${status.label} · ${status.evidence}`
 }
 
