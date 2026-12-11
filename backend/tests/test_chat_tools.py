@@ -5,6 +5,7 @@ using mocked dependencies and database queries.
 """
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
@@ -539,6 +540,165 @@ class TestGetQualityInfo:
 
         assert result["score"] is None
         assert "No validation runs" in result["note"]
+
+
+    @pytest.mark.asyncio
+    async def test_names_the_item_it_checked(self):
+        """Nineteen "No validation runs found for this item." cards could not
+        be told apart; the result now carries the template's title."""
+        from app.services.chat_tools import get_quality_info
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.access_control.get_authorized_search_set",
+                   AsyncMock(return_value=SimpleNamespace(title="NSF Award Extraction"))):
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            result = await get_quality_info(ctx, "search_set", "ss-1")
+
+        assert result["item_title"] == "NSF Award Extraction"
+        assert result["score"] is None
+
+    @pytest.mark.asyncio
+    async def test_does_not_name_an_item_the_user_cannot_open(self):
+        from app.services.chat_tools import get_quality_info
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)) as authz:
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            result = await get_quality_info(ctx, "workflow", "6650f0000000000000000000")
+
+        assert "item_title" not in result
+        assert authz.await_args.args[0] == "6650f0000000000000000000"
+
+
+# ---------------------------------------------------------------------------
+# list_extraction_sets / list_workflows quality
+# ---------------------------------------------------------------------------
+
+
+_UNTESTED = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
+
+
+def _scored(score, day="2026-09-08", tier="excellent"):
+    return {"quality_score": score, "quality_tier": tier, "last_validated": day}
+
+
+class TestListingQuality:
+    """Asked which templates and workflows had scores, chat called
+    get_quality_info once per item and ran out of tool calls before
+    answering: list_workflows carried no quality at all, and an untested
+    template's row simply lacked the score field."""
+
+    def test_default_listing_keeps_the_newest_and_puts_scored_first(self):
+        from app.services.chat_tools import _select_listed
+
+        ids = ["mine-new", "cat-a", "cat-b"]
+        qualities = {"mine-new": dict(_UNTESTED), "cat-a": _scored(70, tier="fair"), "cat-b": _scored(92)}
+        assert _select_listed(ids, qualities, None) == ["cat-b", "cat-a", "mine-new"]
+
+    def test_quality_filters_pick_from_the_wider_scan(self):
+        """Taking the 20 newest first hid every older scored template."""
+        from app.services.chat_tools import MAX_RESULTS, _select_listed
+
+        ids = [f"new-{i}" for i in range(30)] + ["old-a", "old-b"]
+        qualities = {i: dict(_UNTESTED) for i in ids}
+        qualities["old-a"] = _scored(70, tier="fair")
+        qualities["old-b"] = _scored(92)
+
+        assert _select_listed(ids, qualities, "scored") == ["old-b", "old-a"]
+        untested = _select_listed(ids, qualities, "untested")
+        assert len(untested) == MAX_RESULTS
+        assert untested[0] == "new-0"
+        assert "old-a" not in untested
+
+    @pytest.mark.asyncio
+    async def test_default_listing_scans_only_the_newest(self):
+        """A person's own new template is never crowded out by scored catalog ones."""
+        from app.services.chat_tools import MAX_RESULTS, list_extraction_sets
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.SearchSet") as MockSS, \
+             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=[])) as scan, \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})):
+            await list_extraction_sets(ctx)
+            assert scan.await_args.args[4] == MAX_RESULTS
+            await list_extraction_sets(ctx, quality="scored")
+            assert scan.await_args.args[4] > MAX_RESULTS
+            # An unknown filter is the default listing, not an empty one.
+            await list_extraction_sets(ctx, quality="best")
+            assert scan.await_args.args[4] == MAX_RESULTS
+        MockSS.find.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_extraction_sets_carry_quality(self):
+        from app.services.chat_tools import list_extraction_sets
+
+        scored = MagicMock(uuid="ss-scored", title="NSF Award Extraction", verified=False, item_order=["a"], domain=None)
+        untested = MagicMock(uuid="ss-new", title="Budget Analyzer", verified=False, item_order=[], domain=None)
+        catalog = MagicMock(uuid="ss-cat", title="NOA Summary", verified=True, item_order=[], domain=None)
+        qualities = {
+            "ss-new": dict(_UNTESTED),
+            "ss-cat": {**_UNTESTED, "author_rating": "excellent"},
+            "ss-scored": _scored(92),
+        }
+        docs = [{"uuid": "ss-new", "_id": "o1"}, {"uuid": "ss-cat", "_id": "o2"}, {"uuid": "ss-scored", "_id": "o3"}]
+        ctx = _make_context()
+        with patch("app.services.chat_tools.SearchSet") as MockSS, \
+             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=docs)), \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value=qualities)) as lq:
+            MockSS.find.return_value.to_list = AsyncMock(return_value=[untested, catalog, scored])
+            result = await list_extraction_sets(ctx)
+
+        # The catalog row is keyed by ObjectId, the runs by uuid.
+        assert lq.await_args.args == ("search_set", ["ss-new", "ss-cat", "ss-scored"], {"ss-new": "o1", "ss-cat": "o2", "ss-scored": "o3"})
+        # The second fetch keeps the access filter.
+        fetched = MockSS.find.call_args.args[0]
+        assert fetched["uuid"] == {"$in": ["ss-scored", "ss-new", "ss-cat"]}
+        assert "$or" in fetched
+        assert [r["uuid"] for r in result] == ["ss-scored", "ss-new", "ss-cat"]
+        assert result[0]["quality_score"] == 92
+        assert result[1]["quality_tier"] == "untested"
+        assert "author_rating" not in result[1]
+        assert result[2]["author_rating"] == "excellent"
+
+    @pytest.mark.asyncio
+    async def test_workflows_carry_quality(self):
+        from app.services.chat_tools import list_workflows
+
+        wf1, wf2 = "6650f0000000000000000001", "6650f0000000000000000002"
+        tested = MagicMock(id=wf1, description="", verified=True, steps=[1, 2])
+        tested.name = "Award Intake"
+        untested = MagicMock(id=wf2, description="", verified=False, steps=[])
+        untested.name = "New Subaward Intake"
+        ctx = _make_context()
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=[{"_id": wf2}, {"_id": wf1}])), \
+             patch("app.services.chat_tools._listing_qualities",
+                   AsyncMock(return_value={wf1: _scored(48, "2026-09-03", "poor"), wf2: dict(_UNTESTED)})):
+            MockWF.find.return_value.to_list = AsyncMock(return_value=[untested, tested])
+            result = await list_workflows(ctx)
+
+        assert "$or" in MockWF.find.call_args.args[0]
+        assert [r["name"] for r in result] == ["Award Intake", "New Subaward Intake"]
+        assert result[0]["quality_score"] == 48
+        assert result[0]["quality_tier"] == "poor"
+        assert result[1]["quality_tier"] == "untested"
+
+    @pytest.mark.asyncio
+    async def test_empty_listing_skips_the_item_fetch(self):
+        from app.services.chat_tools import list_workflows
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.chat_tools._scan_accessible", AsyncMock(return_value=[])), \
+             patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})):
+            assert await list_workflows(ctx) == []
+        MockWF.find.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

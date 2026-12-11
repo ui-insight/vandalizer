@@ -26,3 +26,13 @@ it('labels an extraction with no validation run Unscored (v5 retest ticket)', ()
   fireEvent.click(button)
   expect(screen.getByRole('region', { name: 'Tool quality details' })).toHaveTextContent('Not evaluated')
 })
+
+// A saved quality record can flag its score while the score itself is high.
+it('shows a flagged or outdated record score as such, not as strong', () => {
+  const base = { tier: 'excellent', score: 94, grade: null, num_test_cases: 6, last_validated_at: null, active_alerts: [] }
+  const { unmount } = render(<QualityBadge quality={{ ...base, needs_review: true } as QualityMeta} />)
+  expect(screen.getByRole('button', { name: /^Needs review/ })).toBeInTheDocument()
+  unmount()
+  render(<QualityBadge quality={{ ...base, outdated: true } as QualityMeta} />)
+  expect(screen.getByRole('button', { name: /^Evaluation outdated/ })).toBeInTheDocument()
+})

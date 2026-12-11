@@ -255,6 +255,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
   const unconfirmedWebFactsRef = useRef<string[]>([])
   const claimChecksRef = useRef<ClaimChecks | null>(null)
   const answerCheckRef = useRef<AnswerCheck | null>(null)
+  const streamErrorRef = useRef<string | null>(null)
 
   /** Drop the streaming turn's live display and release Stop's handle. */
   const clearLiveTurn = useCallback(() => {
@@ -361,6 +362,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
       unconfirmedWebFactsRef.current = []
       claimChecksRef.current = null
       answerCheckRef.current = null
+      streamErrorRef.current = null
 
       // Capture the invocation before tool results can change turnSkill.
       const invokedSkill = turnSkill
@@ -429,6 +431,9 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
         }
         if (answerCheckRef.current) {
           assistantMsg.answer_check = answerCheckRef.current
+        }
+        if (streamErrorRef.current) {
+          assistantMsg.ended_with_error = streamErrorRef.current
         }
         setMessages((prev) => [...prev, assistantMsg])
       }
@@ -616,6 +621,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
                 },
               ])
             } else if (chunk.kind === 'error') {
+              streamErrorRef.current = chunk.content
               setError(chunk.content)
               setErrorDetails({
                 message: chunk.content,
