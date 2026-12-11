@@ -19,8 +19,8 @@ export function getUpgradePreview(enrollmentId: string, targetVersion: string) {
     `${enrolledPath('/api/certification/upgrade-preview', enrollmentId)}&target_version=${encodeURIComponent(targetVersion)}`)
 }
 
-export function selectCertificationProgram(programId: CertificationProgramId) {
-  return apiFetch(`/api/certification/program/${programId}`, { method: 'PUT' })
+export function selectCertificationProgram(programId: CertificationProgramId, enrollmentId?: string) {
+  return apiFetch(enrolledPath(`/api/certification/program/${programId}`, enrollmentId), { method: 'PUT' })
 }
 
 export function getProgress() {

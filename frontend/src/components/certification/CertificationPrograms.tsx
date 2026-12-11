@@ -23,7 +23,8 @@ export function CertificationPrograms({ progress, onSelect }: {
     setError('')
     setPending(true)
     try {
-      await selectCertificationProgram(programId)
+      // Under an enrollment in the original course, the choice is saved there.
+      await selectCertificationProgram(programId, progress.enrollment_id ?? undefined)
       try { localStorage.setItem(CERTIFICATION_PROGRAM_CHANGE, `${programId}:${Date.now()}`) } catch { /* The current window still refreshes. */ }
       await onSelect()
     } catch {

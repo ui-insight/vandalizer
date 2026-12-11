@@ -136,8 +136,12 @@ function keepCourseFocusVisible(event: React.FocusEvent<HTMLDivElement>) {
 
 export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () => Promise<void> }) {
   const { isOpen, mode, closePanel, setMode, progress, course, pendingCompletions, savedWritePendingRefresh, loading, validate, complete, provision, getExercise, submitAssessment, savePosition, refresh, refreshAfterWrite, assessmentDestination, consumeAssessmentDestination, programsRequest } = useCertificationPanel()
-  const MODULES = useMemo(() => course?.modules ?? programModules(progress), [course, progress])
-  const LEVEL_THRESHOLDS = course?.levels ?? (progress?.program_id ? LEGACY_LEVELS.filter(level => level.xp <= (progress.maximum_xp ?? 0)) : LEGACY_LEVELS)
+  // A program (AI Literacy, Workflow Architect) shows only its own modules,
+  // also when the original course is served as an enrollment.
+  const MODULES = useMemo(() => course
+    ? (progress?.program_id && progress.module_ids ? course.modules.filter(module => progress.module_ids?.includes(module.id)) : course.modules)
+    : programModules(progress), [course, progress])
+  const LEVEL_THRESHOLDS = progress?.program_id ? LEGACY_LEVELS.filter(level => level.xp <= (progress.maximum_xp ?? 0)) : course?.levels ?? LEGACY_LEVELS
   const TIERS = course?.tiers ?? LEGACY_TIERS
   const { user } = useAuth()
   const { toast } = useToast()
