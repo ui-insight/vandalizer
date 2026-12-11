@@ -10,6 +10,7 @@ from bson import json_util
 import pytest
 
 from app.models.certification import CertificationEnrollmentSelection
+from app.services.certification_programs import PROGRAMS
 from app.services.certification_versions import legacy_backfill
 from app.services.certification_versions.catalog import CourseCatalogError
 from app.services.certification_versions.enrollments import EnrollmentRepository, initial_enrollment_id
@@ -92,7 +93,16 @@ async def test_apply_backfills_reviewed_plan_without_resetting_and_reconciles_ev
     assert result['reconciled'] is True and result['backfilled_users'] == 4 and result['failed_users'] == 0
     assert result['totals_before'] == result['totals_after'] == plan['totals']
     assert result['record_counts']['after'] == result['record_counts']['expected_after']
-    assert await repo.progress.find({'enrollment_id': None}).sort('_id', 1).to_list(None) == legacy_before
+    legacy_after = await repo.progress.find({'enrollment_id': None}).sort('_id', 1).to_list(None)
+    # Nothing a learner earned is rewritten. The one addition is the program
+    # certificates their module credit had already earned, saved with the record.
+    earned = lambda row: {key: value for key, value in row.items() if key != 'program_credentials'}  # noqa: E731
+    assert [earned(row) for row in legacy_after] == [earned(row) for row in legacy_before]
+    saved = {row['user_id']: sorted(row.get('program_credentials', {})) for row in legacy_after}
+    assert saved['graduate@example.edu'] == sorted(PROGRAMS) and saved['unstarted@example.edu'] == []
+    graduate = next(row for row in result['users'] if row['user_key'] == legacy_backfill.user_key('graduate@example.edu'))
+    assert graduate['program_certificates'] == sorted(PROGRAMS) and graduate['program_certificates_match'] is True
+    assert all(row['program_certificates_match'] for row in result['users'] if row.get('error', '') is None)
     for user in ('unstarted@example.edu', 'partial@example.edu', 'graduate@example.edu', 'override@example.edu'):
         enrollment = await repo.current(user)
         assert enrollment.uuid == initial_enrollment_id(user) and enrollment.provenance == 'legacy_version_unknown'
@@ -187,3 +197,34 @@ async def test_operator_script_dry_runs_then_applies_only_the_reviewed_plan(repo
     code, out, _ = await run('--apply', '--expected-plan-sha256', plan['plan_sha256'])
     result = json.loads(out)
     assert code == 0 and result['reconciled'] is True and result['backfilled_users'] == 4
+
+
+async def test_saved_program_certificates_are_pinned_by_the_plan_and_checked_against_the_record(repo):
+    await seed(repo)
+    # A record with no owner is reported by the dry run; apply must not trip on it.
+    await repo.progress.insert_one({'enrollment_id': None, 'course_version': None, 'modules': {}, 'total_xp': 0})
+    plan = await legacy_backfill.dry_run(repo.progress.database, repo.catalog)
+    assert plan['can_apply'] is True
+
+    # A certificate saved or changed after the review is a changed record.
+    forged = {'course_title': 'Not earned', 'module_count': 1, 'level': 'novice', 'certified_at': None}
+    program_id = sorted(PROGRAMS)[0]
+    await repo.progress.update_one({'user_id': 'partial@example.edu'}, {'$set': {f'program_credentials.{program_id}': forged}})
+    with pytest.raises(legacy_backfill.BackfillChanged):
+        await legacy_backfill.apply(repo, repo.progress.database, expected_plan_sha256=plan['plan_sha256'])
+    await repo.progress.update_one({'user_id': 'partial@example.edu'}, {'$unset': {'program_credentials': ''}})
+
+    result = await legacy_backfill.apply(repo, repo.progress.database, expected_plan_sha256=plan['plan_sha256'])
+    assert result['reconciled'] is True and result['backfilled_users'] == 4
+
+    # What binding saved is compared with the record as it was before: one
+    # that module credit did not earn, or an altered one, is a mismatch.
+    before = await repo.progress.find_one({'user_id': 'partial@example.edu', 'enrollment_id': None})
+    assert legacy_backfill._program_certificates(before, before) == ([], True)
+    assert legacy_backfill._program_certificates(before, {**before, 'program_credentials': {program_id: forged}}) == ([program_id], False)
+    graduate = await repo.progress.find_one({'user_id': 'graduate@example.edu', 'enrollment_id': None})
+    earlier = {**graduate, 'program_credentials': {}}
+    assert legacy_backfill._program_certificates(earlier, graduate) == (sorted(PROGRAMS), True)
+    altered = {**graduate, 'program_credentials': {**graduate['program_credentials'], program_id: forged}}
+    assert legacy_backfill._program_certificates(earlier, altered) == (sorted(PROGRAMS), False)
+    assert legacy_backfill._program_certificates(earlier, earlier) == ([], False)  # earned, and not saved
