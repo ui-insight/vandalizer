@@ -666,6 +666,20 @@ def _scored(score, day="2026-09-08", tier="excellent"):
 
 
 class TestListingQuality:
+    @pytest.mark.asyncio
+    async def test_a_failed_organization_check_hides_catalog_items_only(self):
+        from app.services.chat_tools import _without_other_orgs_catalog
+
+        ctx = _make_context()
+        docs = [
+            {"_id": "mine", "user_id": ctx.deps.user_id, "verified": True},
+            {"_id": "catalog", "user_id": "u9", "verified": True},
+            {"_id": "plain", "user_id": ctx.deps.user_id, "verified": False},
+        ]
+        with patch("app.models.verification.VerifiedItemMetadata.find", side_effect=RuntimeError("mongo down")):
+            kept = await _without_other_orgs_catalog(ctx, "workflow", docs)
+        assert [d["_id"] for d in kept] == ["mine", "plain"]
+
     """Asked which templates and workflows had scores, chat called
     get_quality_info once per item and ran out of tool calls before
     answering: list_workflows carried no quality at all, and an untested

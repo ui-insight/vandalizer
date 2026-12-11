@@ -154,6 +154,43 @@ async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fiel
     return list(await cursor.to_list(length=None))
 
 
+async def _without_other_orgs_catalog(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict]) -> list[dict]:
+    """``docs`` less the verified items listed only for being verified (not
+    the person's own or their team's) whose catalog entry is limited to
+    organizations the person is not in: the app would not let them open one,
+    and get_quality_info would refuse it. Fails closed on those items."""
+    from app.models.verification import VerifiedItemMetadata
+    from app.services.access_control import _org_scope_allows
+
+    deps = context.deps
+    catalog_only = [
+        d for d in docs
+        if d.get("verified") and d.get("user_id") != deps.user_id
+        and not (deps.team_id and d.get("team_id") == deps.team_id)
+    ]
+    if not catalog_only:
+        return docs
+    keys = {str(d["_id"]) for d in catalog_only} | {str(d["uuid"]) for d in catalog_only if d.get("uuid")}
+    hidden: set[str] = set()
+    try:
+        rows = await VerifiedItemMetadata.find(
+            {"item_kind": item_kind, "item_id": {"$in": list(keys)}, "organization_ids": {"$nin": [None, []]}},
+        ).to_list()
+        if rows:
+            from app.services import organization_service
+
+            ancestry = await organization_service.get_user_org_ancestry(deps.user)
+            scoped_out = {r.item_id for r in rows if not _org_scope_allows(r.organization_ids, ancestry)}
+            hidden = {
+                str(d["_id"]) for d in catalog_only
+                if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
+            }
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Catalog organization check failed for %s listing: %s", item_kind, e)
+        hidden = {str(d["_id"]) for d in catalog_only}
+    return [d for d in docs if str(d.get("_id")) not in hidden]
+
+
 async def _listing_qualities(
     item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
 ) -> dict[str, dict]:
@@ -1543,9 +1580,10 @@ async def list_extraction_sets(
     # get_quality_info, it helps the agent recommend trusted templates; the
     # anti-inflation strip only applies to per-result badges.
     docs = await _scan_accessible(
-        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", "_id"],
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", "_id", "user_id", "team_id", "verified"],
         _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
     )
+    docs = await _without_other_orgs_catalog(context, "search_set", docs)
     ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
     qualities = await _listing_qualities(
         "search_set", ids, {str(d["uuid"]): str(d["_id"]) for d in docs if d.get("uuid")},
@@ -1618,9 +1656,10 @@ async def list_workflows(
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
     docs = await _scan_accessible(
-        Workflow.get_motor_collection(), filters, "updated_at", ["_id"],
+        Workflow.get_motor_collection(), filters, "updated_at", ["_id", "user_id", "team_id", "verified"],
         _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
     )
+    docs = await _without_other_orgs_catalog(context, "workflow", docs)
     ids = [str(d["_id"]) for d in docs]
     qualities = await _listing_qualities("workflow", ids)
     chosen = _select_listed(ids, qualities, quality)

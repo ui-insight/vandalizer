@@ -9,7 +9,7 @@ quality, read the way its quality card reads it.
 
 import datetime
 import os
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -148,6 +148,36 @@ async def test_quality_info_shows_an_edit_alert_by_either_id(mongo_client):
         assert info["score"] == 90, asked_by
         assert info["item_title"] == "Verified"
         assert [a["type"] for a in info["active_alerts"]] == ["config_changed"], asked_by
+
+
+async def test_listings_leave_out_another_organizations_catalog(mongo_client):
+    """A verified item limited to another organization was listed with its
+    score, then refused by get_quality_info."""
+    theirs_wf = await Workflow(name="Org A Intake", user_id="u9", verified=True, updated_at=T0).insert()
+    open_wf = await Workflow(name="Shared Intake", user_id="u9", verified=True, updated_at=T0).insert()
+    await Workflow(name="My Intake", user_id="u1", verified=True, updated_at=T0).insert()
+    theirs_ss = await SearchSet(title="Org A Template", uuid="org-a-ss", set_type="extraction", status="active",
+                                user_id="u9", verified=True, created_at=T0).insert()
+    await _run("workflow", str(theirs_wf.id), 92, 0)
+    for kind, item_id in (("workflow", str(theirs_wf.id)), ("search_set", str(theirs_ss.id))):
+        await VerifiedItemMetadata(item_kind=kind, item_id=item_id, organization_ids=["org-a"]).insert()
+    await VerifiedItemMetadata(item_kind="workflow", item_id=str(open_wf.id), organization_ids=[]).insert()
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["org-b"])):
+        workflows = {w["name"] for w in await list_workflows(ctx)}
+        workflows_scored = {w["name"] for w in await list_workflows(ctx, quality="scored")}
+        templates = {t["title"] for t in await list_extraction_sets(ctx)}
+    assert workflows == {"Shared Intake", "My Intake"}
+    assert "Org A Intake" not in workflows_scored
+    assert "Org A Template" not in templates
+
+    # In the organization (or an admin, whose ancestry is None): listed.
+    for ancestry in (["org-a"], None):
+        with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=ancestry)):
+            assert "Org A Intake" in {w["name"] for w in await list_workflows(ctx)}
+            assert "Org A Template" in {t["title"] for t in await list_extraction_sets(ctx)}
 
 
 async def test_workflows_carry_their_quality(mongo_client):
