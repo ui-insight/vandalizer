@@ -37,19 +37,35 @@ class CertificationProgress(Document):
     @classmethod
     def _read_retired_program_ids(cls, data: object) -> object:
         """A record saved under the retired "essentials" program still loads.
-        Its saved statement described three modules, so it is dropped here and
-        worked out again from module credit (``earned_programs``)."""
+
+        Its holder completed AI Literacy, so the selection and the saved
+        statement become that program's. On a record with no enrollment the
+        statement is dropped and worked out again from module credit
+        (``earned_programs``), which gives AI Literacy its own date; an
+        enrolled record's statements are never recomputed, so there it is
+        rewritten in place. A learner who had already finished AI Literacy
+        was on to the two modules that are now Workflow Architect's, and is
+        left on that program."""
         if not isinstance(data, dict):
             return data
         selected, saved = data.get('selected_program'), data.get('program_credentials')
-        retired = isinstance(saved, dict) and any(key in RETIRED_PROGRAM_IDS for key in saved)
+        retired = [key for key in saved if key in RETIRED_PROGRAM_IDS] if isinstance(saved, dict) else []
         if selected not in RETIRED_PROGRAM_IDS and not retired:
             return data
         data = dict(data)
         if selected in RETIRED_PROGRAM_IDS:
-            data['selected_program'] = RETIRED_PROGRAM_IDS[selected]
+            modules = data.get('modules')
+            first = modules.get(RETIRED_PROGRAM_IDS[selected]) if isinstance(modules, dict) else None
+            done = isinstance(first, dict) and first.get('completed') is True
+            data['selected_program'] = 'architect' if done else RETIRED_PROGRAM_IDS[selected]
         if retired and isinstance(saved, dict):
-            data['program_credentials'] = {key: value for key, value in saved.items() if key not in RETIRED_PROGRAM_IDS}
+            kept = {key: value for key, value in saved.items() if key not in RETIRED_PROGRAM_IDS}
+            if data.get('enrollment_id') or data.get('course_version'):
+                for key in retired:
+                    statement = saved[key].model_dump() if isinstance(saved[key], BaseModel) else saved[key]
+                    if isinstance(statement, dict):
+                        kept.setdefault(RETIRED_PROGRAM_IDS[key], {**statement, 'course_title': 'AI Literacy', 'module_count': 1})
+            data['program_credentials'] = kept
         return data
 
     def can_finish_original_course(self) -> bool:

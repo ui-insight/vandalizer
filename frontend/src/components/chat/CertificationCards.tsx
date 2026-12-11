@@ -60,7 +60,9 @@ function matchesSelectedCourse(content: Record<string, unknown>, certification: 
   const { progress, course } = certification
   if (!progress) return false
   if (!enrolled) return !progress.enrollment_id && !course
-    && (!content.program_id || content.program_id === progress.program_id)
+    // A card saved under the retired "essentials" program is about modules
+    // the learner can still open, whichever program they are on now.
+    && (!content.program_id || content.program_id === 'essentials' || content.program_id === progress.program_id)
   return !!course && course.enrollment_id === content.enrollment_id && progress.enrollment_id === content.enrollment_id
     && course.course_version === content.course_version && progress.course_version === content.course_version
     && course.manifest_sha256 === content.manifest_sha256 && progress.manifest_sha256 === content.manifest_sha256

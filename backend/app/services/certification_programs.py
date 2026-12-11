@@ -41,6 +41,12 @@ class CertificationProgram:
         # explicitly instead of substituting today's date.
         dates = [date for row in rows if (date := _completion_date(row)) is not None]
         earned_at = max(dates) if certified and len(dates) == len(rows) else None
+        # A certificate already issued stands, whatever the program's modules
+        # are now: Architect had eight when some were earned.
+        issued = (getattr(record, 'program_credentials', None) or {}).get(self.id)
+        if issued is not None and not certified:
+            certified = True
+            earned_at = _completion_date({'completed_at': issued.certified_at})
         max_star_bonus = LEGACY_STAR_BONUS_XP * LEGACY_MAXIMUM_STARS
         return {
             'program_id': self.id, 'course_title': self.title, 'description': self.description,

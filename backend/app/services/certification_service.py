@@ -926,7 +926,8 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         summary = program.progress(prog)
         result.update({key: summary[key] for key in ('program_id', 'course_title', 'modules_total', 'certified', 'level', 'total_xp')})
         result['level_up'] = summary['level'] != _compute_level(summary['total_xp'] - xp_earned)
-        if summary['certified'] and not already_completed:
+        # Not a second award for a program whose certificate was already issued.
+        if summary['certified'] and not already_completed and program.id not in prog.program_credentials:
             result['program_awarded'] = True
         if newly_certified:
             result['legacy_course_awarded'] = True
