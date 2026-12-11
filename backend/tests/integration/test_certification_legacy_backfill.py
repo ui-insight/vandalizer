@@ -197,3 +197,34 @@ async def test_operator_script_dry_runs_then_applies_only_the_reviewed_plan(repo
     code, out, _ = await run('--apply', '--expected-plan-sha256', plan['plan_sha256'])
     result = json.loads(out)
     assert code == 0 and result['reconciled'] is True and result['backfilled_users'] == 4
+
+
+async def test_saved_program_certificates_are_pinned_by_the_plan_and_checked_against_the_record(repo):
+    await seed(repo)
+    # A record with no owner is reported by the dry run; apply must not trip on it.
+    await repo.progress.insert_one({'enrollment_id': None, 'course_version': None, 'modules': {}, 'total_xp': 0})
+    plan = await legacy_backfill.dry_run(repo.progress.database, repo.catalog)
+    assert plan['can_apply'] is True
+
+    # A certificate saved or changed after the review is a changed record.
+    forged = {'course_title': 'Not earned', 'module_count': 1, 'level': 'novice', 'certified_at': None}
+    program_id = sorted(PROGRAMS)[0]
+    await repo.progress.update_one({'user_id': 'partial@example.edu'}, {'$set': {f'program_credentials.{program_id}': forged}})
+    with pytest.raises(legacy_backfill.BackfillChanged):
+        await legacy_backfill.apply(repo, repo.progress.database, expected_plan_sha256=plan['plan_sha256'])
+    await repo.progress.update_one({'user_id': 'partial@example.edu'}, {'$unset': {'program_credentials': ''}})
+
+    result = await legacy_backfill.apply(repo, repo.progress.database, expected_plan_sha256=plan['plan_sha256'])
+    assert result['reconciled'] is True and result['backfilled_users'] == 4
+
+    # What binding saved is compared with the record as it was before: one
+    # that module credit did not earn, or an altered one, is a mismatch.
+    before = await repo.progress.find_one({'user_id': 'partial@example.edu', 'enrollment_id': None})
+    assert legacy_backfill._program_certificates(before, before) == ([], True)
+    assert legacy_backfill._program_certificates(before, {**before, 'program_credentials': {program_id: forged}}) == ([program_id], False)
+    graduate = await repo.progress.find_one({'user_id': 'graduate@example.edu', 'enrollment_id': None})
+    earlier = {**graduate, 'program_credentials': {}}
+    assert legacy_backfill._program_certificates(earlier, graduate) == (sorted(PROGRAMS), True)
+    altered = {**graduate, 'program_credentials': {**graduate['program_credentials'], program_id: forged}}
+    assert legacy_backfill._program_certificates(earlier, altered) == (sorted(PROGRAMS), False)
+    assert legacy_backfill._program_certificates(earlier, earlier) == ([], False)  # earned, and not saved
