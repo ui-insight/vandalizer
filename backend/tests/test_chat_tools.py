@@ -650,16 +650,27 @@ class TestRunWorkflow:
         assert result["status"] == "running"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("evaluation, trial", [(None, False), ("eval-1", True)])
-    async def test_a_run_in_an_evaluation_chat_is_a_trial(self, evaluation, trial):
+    @pytest.mark.parametrize("evaluation, item_ref, trial", [
+        (None, "wf-1", False),
+        ("eval-1", "wf-1", True),
+        # Their own workflow, run in an evaluation chat: a real run.
+        ("eval-1", "other-wf", False),
+    ])
+    async def test_only_the_evaluated_workflow_runs_as_a_trial(self, evaluation, item_ref, trial):
         """Someone trying a catalog workflow: its review steps pass and it saves nothing."""
+        from types import SimpleNamespace
+
         from app.services.chat_tools import run_workflow
 
         ctx = _make_context()
         ctx.deps.conversation.catalog_evaluation_uuid = evaluation
-        wf = MagicMock(verified=False, user_id="user1", team_id="team1")
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1")
         wf.name = "New Subaward Intake"
+        invite = SimpleNamespace(item_kind="workflow", item_ref=item_ref)
         with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one", AsyncMock(return_value=invite)), \
              patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
             MockWF.get = AsyncMock(return_value=wf)
             await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)

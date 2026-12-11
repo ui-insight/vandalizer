@@ -116,14 +116,39 @@ def test_cited_passages_are_capped_and_in_citation_order():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("trial", [False, True])
-async def test_a_trial_run_says_nothing_was_saved_and_where_it_would_stop(trial):
+async def test_a_trial_run_says_what_it_passed_and_saved_nothing():
     """Support ticket: someone trying New Subaward Intake didn't know what its review step was for."""
-    done = _status("completed", 3, final_output={"output": "Would add 3 items."}, workflow_id="wf-1", trial_run=trial)
+    steps = {"Key details": {"step_name": "Extraction"}, "Review": {"step_name": "Approval", "trial_passed": True},
+             "Create project": {"step_name": "CreateProject"}}
+    done = _status("completed", 3, final_output={"output": "Would add 3 items."}, workflow_id="wf-1",
+                   trial_run=True, steps_output=steps)
     result, _ = await _check([done])
-    assert result.get("trial_run", False) is trial
-    if trial:
-        assert "nothing was added" in result["note_trial_run"]
-        assert "stops at its review step" in result["note_trial_run"]
+    assert result["trial_run"] is True
+    assert "Nothing was added" in result["note_trial_run"]
+    assert "stops there" in result["note_trial_run"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trial, steps, says_review, says_saved", [
+    # No review step and no workspace step: nothing to explain.
+    (True, {"Summarize": {"step_name": "Prompt"}}, None, None),
+    # Workspace steps but no review: no review is promised.
+    (True, {"Create project": {"step_name": "CreateProject"}}, False, True),
+    # Not a trial.
+    (False, {"Review": {"step_name": "Approval", "trial_passed": True}}, None, None),
+])
+async def test_a_trial_note_names_only_what_the_run_had(trial, steps, says_review, says_saved):
+    done = _status("completed", 3, final_output={"output": "x"}, workflow_id="wf-1", trial_run=trial, steps_output=steps)
+    result, _ = await _check([done])
+    note = result.get("note_trial_run")
+    if says_review is None:
+        assert note is None
     else:
-        assert "note_trial_run" not in result
+        assert ("stops there" in note) is says_review
+        assert ("Nothing was added" in note) is says_saved
+
+
+@pytest.mark.asyncio
+async def test_a_failed_trial_run_promises_nothing():
+    result, _ = await _check([_status("error", 1, error="Step 2 timed out", trial_run=True)])
+    assert "note_trial_run" not in result

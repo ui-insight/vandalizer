@@ -956,6 +956,7 @@ class MultiTaskNode(Node):
         field_sources: list[dict] = []
         filled_values: dict = {}
         rule_checks: list[dict] = []
+        trial_passed = False
         for result in results:
             if result.get("_approval_pause"):
                 return result
@@ -1015,11 +1016,16 @@ class MultiTaskNode(Node):
             # Preserve the underlying task step_name for downstream routing
             if result.get("step_name"):
                 task_step_name = result["step_name"]
+            if result.get("trial_passed"):
+                trial_passed = True
 
         # Unwrap single-element lists for cleaner downstream data flow
         final_output = collected[0] if len(collected) == 1 else collected
 
         out = {"input": inputs.get("input"), "output": final_output, "step_name": task_step_name}
+        if trial_passed:
+            # A review step a trial run passed (ApprovalNode, _pass_through).
+            out["trial_passed"] = True
         if merged_sources:
             out["retrieved_sources"] = merged_sources
         if warnings:
@@ -2615,9 +2621,10 @@ class ApprovalNode(Node):
 
     def process(self, inputs: dict) -> dict:
         if self.data.get("_pass_through"):
-            # A trial run: the gate passes its input on. The run's status says
-            # it was a trial (WorkflowResult.trial_run).
-            return {"output": inputs.get("output"), "input": inputs.get("output"), "step_name": self.name}
+            # A trial run: the gate passes its input on, and its step says so
+            # (read by chat's get_workflow_status).
+            return {"output": inputs.get("output"), "input": inputs.get("output"), "step_name": self.name,
+                    "trial_passed": True}
         review_instructions = self.data.get("review_instructions", "Please review the workflow output.")
         return {
             "output": inputs.get("output"),
@@ -3545,8 +3552,10 @@ def build_workflow_engine(
             validation, step tests, the optimizer and certification get a
             description of what they would do.
         trial_run: Someone trying a catalog workflow (``WorkflowResult.trial_run``):
-            Approval Gates pass their input on instead of pausing, and
-            workspace steps save nothing but show what they would add.
+            workspace steps save nothing but show what they would add, and
+            Approval Gates pass their input on instead of pausing unless
+            another step acts outside the run (a write request, a browser,
+            code), when they pause as usual.
     """
     engine = WorkflowEngine()
     nodes: list[Node] = []
@@ -3701,6 +3710,15 @@ def build_workflow_engine(
             nodes.append(node)
 
         engine.add_node(node)
+
+    # A trial passes its review steps only when nothing in it acts outside the
+    # run: its workspace steps save nothing, but a write request, a browser or
+    # code would really run, so a workflow with one keeps its reviews.
+    if trial_run and any(node.has_side_effects() for node in nodes):
+        for node in nodes:
+            for task in getattr(node, "tasks", []):
+                if isinstance(task, ApprovalNode):
+                    task.data["_pass_through"] = False
 
     # Connect sequentially
     for i in range(1, len(nodes)):

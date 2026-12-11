@@ -1705,7 +1705,10 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
         {"_id": ObjectId(workflow_result_id), "finalized_at": None},
         {"$set": {"finalized_at": _dt.datetime.now(_dt.timezone.utc)}},
     )
-    if claimed.modified_count:
+    # A trial run (someone trying a catalog workflow) leaves no trace in the
+    # workflow's library, count or notifications.
+    trial_run = bool((result_doc or {}).get("trial_run"))
+    if claimed.modified_count and not trial_run:
         # Save output to library if configured. Manual runs don't go through
         # process_outputs (which also fires notifications/webhooks/chains for
         # passive runs); this targets storage only.
@@ -1749,7 +1752,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             {"$inc": {"num_executions": 1}},
         )
         _notify_run_completed(db, activity_id, workflow_doc, workflow_result_id)
-    else:
+    elif not trial_run:
         logger.info(
             "Workflow %s finalize side effects already ran; skipping on retry",
             workflow_result_id,
@@ -2178,8 +2181,11 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             allow_code_execution=is_admin,
             config_override=workflow_doc.get("config_override"),
             force_model=bool(result_doc.get("model_forced")),
-            # A real run: workspace steps (Create project, …) act.
+            # A real run: workspace steps (Create project, …) act. A trial
+            # run that kept its review (it has a step acting outside the run)
+            # still saves nothing after the review.
             workspace_actions=True,
+            trial_run=bool(result_doc.get("trial_run")),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(
@@ -2361,13 +2367,14 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
         {"_id": ObjectId(workflow_result_id), "finalized_at": None},
         {"$set": {"finalized_at": _dt.datetime.now(_dt.timezone.utc)}},
     )
-    if claimed.modified_count:
+    trial_run = bool((result_doc or {}).get("trial_run"))
+    if claimed.modified_count and not trial_run:
         db.workflow.update_one(
             {"_id": ObjectId(workflow_id)},
             {"$inc": {"num_executions": 1}},
         )
         _notify_run_completed(db, _act["_id"] if _act else None, workflow_doc, workflow_result_id)
-    else:
+    elif not trial_run:
         logger.info(
             "Approval-gated workflow %s finalize side effects already ran; "
             "skipping on retry", workflow_result_id,

@@ -3496,7 +3496,13 @@ async def run_workflow(
             logger.error("Failed to create temp document for workflow %s: %s", workflow_id, e)
             return {"error": "Couldn't prepare the text input for this run — try again."}
 
-    return await _execute_workflow(context, wf, run_docs, model=requested_model, **({"project_context": project_context} if project_context else {}))
+    # Someone trying a catalog workflow in an evaluation chat: its review
+    # steps would go to the catalog owner, and its workspace steps would build
+    # a project from a sample document.
+    return await _execute_workflow(
+        context, wf, run_docs, model=requested_model, trial_run=await _is_evaluated_workflow(context, wf),
+        **({"project_context": project_context} if project_context else {}),
+    )
 
 
 def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[str]:
@@ -3508,9 +3514,23 @@ def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[st
     return getattr(conversation, "uuid", None) if conversation is not None else None
 
 
-def _in_evaluation(context: RunContext[AgenticChatDeps]) -> bool:
-    """Whether this chat is a catalog evaluation (someone trying a catalog item)."""
-    return bool(getattr(getattr(context.deps, "conversation", None), "catalog_evaluation_uuid", None))
+async def _is_evaluated_workflow(context: RunContext[AgenticChatDeps], wf: Workflow) -> bool:
+    """Whether ``wf`` is the catalog workflow this evaluation chat is trying.
+    Only that run is a trial: the person's own workflows run as usual. A
+    failed lookup runs it as usual too."""
+    conversation = getattr(context.deps, "conversation", None)
+    if not getattr(conversation, "catalog_evaluation_uuid", None):
+        return False
+    try:
+        from app.models.catalog_evaluation import CatalogEvaluationInvite
+        from app.services.catalog_evaluation_service import evaluation_for_conversation
+
+        evaluation = await evaluation_for_conversation(conversation)
+        invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid}) if evaluation else None
+        return bool(invite and invite.item_kind == "workflow" and invite.item_ref == str(wf.id))
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not tell whether workflow %s is the one being evaluated", wf.id)
+        return False
 
 
 async def _execute_workflow(
@@ -3519,8 +3539,12 @@ async def _execute_workflow(
     document_uuids: list[str],
     model: Optional[str] = None,
     project_context: dict | None = None,
+    trial_run: bool = False,
 ) -> dict:
     """Dispatch an already-authorized workflow against documents.
+
+    ``trial_run``: the catalog workflow an evaluation chat is trying
+    (``WorkflowResult.trial_run``), set by run_workflow only.
 
     ``model`` (a configured name the user asked for) runs every step on it;
     without it the run uses the workflow's model, else the chat's, as the
@@ -3577,10 +3601,7 @@ async def _execute_workflow(
             user=context.deps.user,
             activity_id=activity_id,
             force_model=bool(model),
-            # Someone trying a catalog workflow in an evaluation chat: its
-            # review steps would go to the catalog owner, and its workspace
-            # steps would build a project from a sample document.
-            trial_run=_in_evaluation(context),
+            trial_run=trial_run,
             **project_options,
         )
     except ValueError as e:
@@ -3775,14 +3796,11 @@ async def get_workflow_status(
         except Exception:
             logger.exception("Workflow quality sidecar failed for %s", session_id)
 
-    if status.get("trial_run") and _run_settled(status["status"]):
+    if status.get("trial_run") and status["status"] == "completed":
         result["trial_run"] = True
-        result["note_trial_run"] = (
-            "This was a trial run, so nothing was added to their workspace: any review (approval) step "
-            "passed without pausing, and steps that create a project or save a Page only say what they "
-            "would create, while the RA inbox step lists what it would add. In real use the workflow "
-            "stops at its review step for them to check before anything is created; say so in one line."
-        )
+        note = _trial_run_note(status.get("steps_output") or {})
+        if note:
+            result["note_trial_run"] = note
 
     if status["status"] == "completed" and status.get("final_output"):
         final = status["final_output"]
@@ -3841,6 +3859,32 @@ async def get_workflow_status(
         result["preview"] = status["current_step_preview"]
 
     return result
+
+
+_WORKSPACE_TASK_NAMES = {"CreateProject", "InboxDeadlines", "AwardSnapshotPage"}
+
+
+def _trial_run_note(steps_output: dict) -> str | None:
+    """What the assistant should say about a finished trial run, from the
+    steps it actually had: a review step it passed, workspace steps that
+    saved nothing. None when it had neither."""
+    steps = [s for s in steps_output.values() if isinstance(s, dict)]
+    passed = any(s.get("trial_passed") for s in steps)
+    workspace = any(s.get("step_name") in _WORKSPACE_TASK_NAMES for s in steps)
+    if not (passed or workspace):
+        return None
+    parts = ["This was a trial run."]
+    if workspace:
+        parts.append(
+            "Nothing was added to their workspace: steps that create a project or save a Page only say "
+            "what they would create, and the RA inbox step lists what it would add."
+        )
+    if passed:
+        parts.append(
+            "Its review (approval) step passed without pausing. In real use the workflow stops there "
+            "for them to check before going on; say so in one line."
+        )
+    return " ".join(parts)
 
 
 # A run parked at an approval gate. The engine writes "pending_approval";

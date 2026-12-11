@@ -92,11 +92,15 @@ def test_a_trial_run_passes_its_review_and_shows_what_it_would_add():
          patch.object(ws, "create_project_for") as create, patch.object(ws, "snapshot_page") as snapshot, \
          patch.object(ws._WorkspaceNode, "_user", AsyncMock(return_value=SimpleNamespace(user_id="ra"))):
         engine = build_workflow_engine(steps, model="m", user_id="ra", workspace_actions=True, trial_run=True)
-        final, ran = engine.execute()
+        saved: dict = {}
+        final, ran = engine.execute(workflow_result_updater=saved.update)
     # It ran on past the review to the last step.
     assert not (isinstance(final, dict) and final.get("_approval_pause"))
     assert len(ran) == 5
     assert "DOC1" in ran[1]["output"]  # the review passed its input on
+    # The run's record marks the review a trial passed (read by chat).
+    review = next(v for k, v in saved.items() if k.startswith("steps_output.") and v.get("step_name") == "Approval")
+    assert review["trial_passed"] is True
     # Nothing is created or saved.
     create.assert_not_called(); add.assert_not_called(); snapshot.assert_not_called()
     assert not any(node.has_side_effects() for node in engine.get_topological_order())
@@ -116,7 +120,19 @@ def test_only_a_trial_run_passes_an_approval_gate():
 
 def test_the_worker_starts_a_trial_run_from_its_record():
     tasks = (Path(__file__).resolve().parents[1] / "app" / "tasks" / "workflow_tasks.py").read_text()
-    assert tasks.count('trial_run=bool(result_doc.get("trial_run"))') == 1
+    # The first pass, and the resume after a review a trial kept.
+    assert tasks.count('trial_run=bool(result_doc.get("trial_run"))') == 2
+    # Neither finalize saves to the library, counts the run or notifies for a trial.
+    assert tasks.count("if claimed.modified_count and not trial_run:") == 2
+
+
+def test_a_trial_keeps_its_review_when_another_step_acts_outside_the_run():
+    """A write request after the review would really be sent: the review stays."""
+    steps = [_steps()[0], {"name": "Review", "tasks": [{"name": "Approval", "data": {}}]},
+             {"name": "Post", "tasks": [{"name": "APINode", "data": {"method": "POST", "url": "https://example.org/hook"}}]}]
+    engine = build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True, trial_run=True)
+    final, _ = engine.execute()
+    assert final["_approval_pause"] is True
 
 
 def test_deadlines_and_pages_need_a_project_step_first():
