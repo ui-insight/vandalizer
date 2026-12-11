@@ -18,12 +18,36 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 interface Anchor { node: Element; top: number }
 
-/** The element at the top edge of the visible area, and where it sits. */
-function readAnchor(scroller: HTMLElement): Anchor | null {
-  const box = scroller.getBoundingClientRect()
-  const node = document.elementFromPoint(box.left + box.width / 2, box.top + 1)
-  if (!node || node === scroller || !scroller.contains(node)) return null
-  return { node, top: node.getBoundingClientRect().top }
+/**
+ * The element the reader's view starts at, for holding a card's growth.
+ *
+ * Walks down from the scroll region: at each level, the first child that
+ * reaches the top edge of the view (so a gap between two messages resolves
+ * to the message below it). It stops at the first such element that does not
+ * contain the card. That is the shallowest element whose position the card's
+ * growth can move: a message's container, a sibling after the card, or a
+ * section of the card itself. Shallow elements outlive a streamed reply's
+ * re-rendered paragraphs. Overlays (an absolute or fixed popover, menu or
+ * toast) and anything not laid out are skipped, so an open popover is never
+ * the anchor.
+ */
+function readAnchor(scroller: HTMLElement, card: HTMLElement): Anchor | null {
+  const edge = scroller.getBoundingClientRect().top
+  let parent: Element = scroller
+  for (;;) {
+    let hit: Element | null = null
+    for (const child of Array.from(parent.children)) {
+      const box = child.getBoundingClientRect()
+      if (box.bottom <= edge || (box.width === 0 && box.height === 0)) continue
+      const { position } = getComputedStyle(child)
+      if (position === 'absolute' || position === 'fixed') continue
+      hit = child
+      break
+    }
+    if (!hit) return null
+    if (!hit.contains(card)) return { node: hit, top: hit.getBoundingClientRect().top }
+    parent = hit
+  }
 }
 
 /**
@@ -36,9 +60,9 @@ function readAnchor(scroller: HTMLElement): Anchor | null {
  * conversation jumps to its newest message, then every older report that
  * loads pushes that message down and the reader lands mid-report.
  *
- * This does the anchoring for the card. It remembers the element at the top
- * of the visible area; when the card resizes and that element has moved, the
- * scroll position moves with it. So a report loading above what the reader
+ * This does the anchoring for the card. It remembers the element the view
+ * starts at (readAnchor); when the card resizes and that element has moved,
+ * the scroll position moves with it. So a report loading above what the reader
  * sees doesn't move it, and a report appearing below the line they are
  * reading (the card's own status line, or a section they just opened) grows
  * in place. Then the chat is told to re-check its scroll-down arrow.
@@ -56,7 +80,7 @@ export function useHoldReadingPlace(ref: RefObject<HTMLElement | null>) {
     let height = el.offsetHeight
     const remember = () => {
       if (hidden()) return
-      anchor = readAnchor(scroller)
+      anchor = readAnchor(scroller, el)
       height = el.offsetHeight
     }
     // The reader scrolled. But a scroll event can land after the card grew
