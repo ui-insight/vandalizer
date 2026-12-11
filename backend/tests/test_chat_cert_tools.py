@@ -60,14 +60,14 @@ def _progress(modules=None, **overrides):
 async def test_progress_service_contract(state, legacy_streak):
     from app.services import certification_service as cert_svc
 
-    required = cert_svc.PROGRAMS["essentials"].module_ids
+    required = cert_svc.PROGRAMS["architect"].module_ids
     completed_ids = {
         "new": (),
         "active": required[:2],
         "certified": required,
     }[state]
     stored = SimpleNamespace(**_progress(
-        enrollment_id=None, course_version=None, selected_program="essentials",
+        enrollment_id=None, course_version=None, selected_program="architect",
         modules={mid: {"completed": True, "stars": 3, "xp_earned": cert_svc.MODULE_XP[mid] + 75} for mid in completed_ids},
         total_xp=sum(cert_svc.MODULE_XP[mid] + 75 for mid in completed_ids),
         level="novice" if state == "new" else "apprentice",
@@ -84,7 +84,7 @@ async def test_progress_service_contract(state, legacy_streak):
     get_record.assert_awaited_once_with("user1")
     assert result["modules_completed"] == len(completed_ids)
     assert result["modules_total"] == len(required)
-    assert result["course_title"] == "Vandalizer Essentials"
+    assert result["course_title"] == "Workflow Architect"
     assert result["next_module_id"] == (
         required[len(completed_ids)] if state != "certified" else None
     )
@@ -311,8 +311,15 @@ async def test_get_lesson_returns_content_and_position():
             },
         ],
     }
-    with patch("app.services.certification_service.get_lessons", return_value=lessons):
+    taking_in_order = AsyncMock(return_value={"next_lesson": 2, "lesson_count": 2, "unread_lessons": [2]})
+    with patch("app.services.certification_service.get_lessons", return_value=lessons), \
+         patch("app.services.certification_service.lesson_gate", taking_in_order):
         result = await get_certification_lesson(_make_context(), "foundations", 2)
+    # A module already under way or completed is not gated: its check is practice.
+    with patch("app.services.certification_service.get_lessons", return_value=lessons), \
+         patch("app.services.certification_service.lesson_gate", AsyncMock(return_value=None)):
+        reviewing = await get_certification_lesson(_make_context(), "foundations", 2)
+    assert reviewing["check_required"] is False and reviewing["lesson_check"] == result["lesson_check"]
 
     assert result["module_title"] == "Foundations"
     assert result["lesson_number"] == 2
@@ -598,7 +605,8 @@ async def test_real_lesson_export_preserves_identity_diagrams_and_practice():
     for module_id in cert_svc.MODULE_ORDER:
         authored = cert_svc.get_lessons(module_id)
         for index, lesson in enumerate(authored['lessons']):
-            result = await get_certification_lesson(_make_context(), module_id, index + 1)
+            with patch("app.services.certification_service.lesson_gate", AsyncMock(return_value={"next_lesson": index + 1, "lesson_count": len(authored['lessons']), "unread_lessons": [index + 1]})):
+                result = await get_certification_lesson(_make_context(), module_id, index + 1)
             assert result['content'] == lesson['content']
             assert result['lesson_id'] == lesson['id']
             assert result['lesson_revision'] == lesson['revision']

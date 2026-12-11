@@ -1,20 +1,20 @@
 {
   "ai_literacy": {
-    "overview": "Read the AI Literacy lessons and save your three original reflection answers.\n\nThe original reflection rubric checks that all three answers are present. It does not judge their correctness or establish the new course’s assessed outcomes.",
+    "overview": "Read the AI Literacy lessons and save your three reflection answers.",
     "documents": [],
     "instructions": [
-      "Read the 9 lessons listed in **Learn** for this module. The displayed lesson list is authoritative; earlier six-lesson instructions are outdated.",
-      "Open **Challenge** and answer all 3 original reflection questions. Use a fictional or authorized example where workplace details would be sensitive.",
-      "Save the reflection answers and inspect the saved response. Reading or an unsent reply does not establish saved progress.",
-      "Use **Check Progress**, review the result, then **Complete Module** to save original course credit. Chat may help with those actions when available; the learning panel provides the direct route.",
-      "The original reflection rubric checks that all three answers are present. It does not judge their correctness or establish the new course’s assessed outcomes."
+      "Read the 9 lessons under **Learn**.",
+      "Open **Challenge** and answer the 3 reflection questions. Use a made-up example if real workplace details would be sensitive.",
+      "Save your answers and check that they show as saved.",
+      "Select **Check Progress**, then **Complete Module**. You can also ask chat to do both.",
+      "The check confirms only that all three answers are saved. There are no wrong answers, and everyone who saves all three earns 3 stars."
     ],
     "chat_instructions": [
-      "Ask chat to teach this module’s 9 lessons one at a time using your saved original course. The returned lesson list is authoritative; earlier six-lesson instructions are outdated.",
-      "Answer all 3 original reflection questions in chat. Use a fictional or authorized example where workplace details would be sensitive.",
-      "Ask chat to save your supplied reflection answers and inspect the saved response. Reading or an unsent reply does not establish saved progress.",
-      "Ask chat to check the module, review its returned requirements, then request completion to save original course credit. Inspect the saved completion receipt before continuing.",
-      "The original reflection rubric checks that all three answers are present. It does not judge their correctness or establish the new course’s assessed outcomes."
+      "Ask chat to teach this module’s 9 lessons, one at a time.",
+      "Answer the 3 reflection questions in chat. Use a made-up example if real workplace details would be sensitive.",
+      "Ask chat to save your answers, and check that it confirms they were saved.",
+      "Ask chat to check the module, then ask it to complete the module.",
+      "The check confirms only that all three answers are saved. There are no wrong answers, and everyone who saves all three earns 3 stars."
     ],
     "expected_fields": [],
     "expected_values": {},
@@ -23,21 +23,21 @@
     }
   },
   "process_mapping": {
-    "overview": "Read the process lessons and reflect on a fictional or authorized example using the four original questions.\n\nThe original reflection rubric checks that all four answers are present. It does not assess the quality of the process map or establish the new course’s outcomes.",
+    "overview": "Read the process lessons and answer four reflection questions about a process from your work, or a made-up one.",
     "documents": [],
     "instructions": [
-      "Read the 10 lessons listed in **Learn** for this module. The displayed lesson list is authoritative; earlier six-lesson instructions are outdated.",
-      "Open **Challenge** and answer all 4 original reflection questions. Use a fictional or authorized example where workplace details would be sensitive.",
-      "Save the reflection answers and inspect the saved response. Reading or an unsent reply does not establish saved progress.",
-      "Use **Check Progress**, review the result, then **Complete Module** to save original course credit. Chat may help with those actions when available; the learning panel provides the direct route.",
-      "The original reflection rubric checks that all four answers are present. It does not assess the quality of the process map or establish the new course’s outcomes."
+      "Read the 10 lessons under **Learn**.",
+      "Open **Challenge** and answer the 4 reflection questions. Use a made-up example if real workplace details would be sensitive.",
+      "Save your answers and check that they show as saved.",
+      "Select **Check Progress**, then **Complete Module**. You can also ask chat to do both.",
+      "The check confirms only that all four answers are saved. There are no wrong answers, and everyone who saves all four earns 3 stars."
     ],
     "chat_instructions": [
-      "Ask chat to teach this module’s 10 lessons one at a time using your saved original course. The returned lesson list is authoritative; earlier six-lesson instructions are outdated.",
-      "Answer all 4 original reflection questions in chat. Use a fictional or authorized example where workplace details would be sensitive.",
-      "Ask chat to save your supplied reflection answers and inspect the saved response. Reading or an unsent reply does not establish saved progress.",
-      "Ask chat to check the module, review its returned requirements, then request completion to save original course credit. Inspect the saved completion receipt before continuing.",
-      "The original reflection rubric checks that all four answers are present. It does not assess the quality of the process map or establish the new course’s outcomes."
+      "Ask chat to teach this module’s 10 lessons, one at a time.",
+      "Answer the 4 reflection questions in chat. Use a made-up example if real workplace details would be sensitive.",
+      "Ask chat to save your answers, and check that it confirms they were saved.",
+      "Ask chat to check the module, then ask it to complete the module.",
+      "The check confirms only that all four answers are saved. There are no wrong answers, and everyone who saves all four earns 3 stars."
     ],
     "expected_fields": [],
     "expected_values": {},
@@ -69,27 +69,27 @@
     }
   },
   "foundations": {
-    "overview": "Build and run an extraction on the assigned NSF proposal, then inspect the actual source-supported values.\n\nThe original check uses field-name matches and execution metadata, which can come from different owned artifacts. It does not verify extracted values against this assigned document. Its three-, five- and eight-field tiers are preserved; the eight-field counter does not prove the named enrichment fields or source accuracy.",
+    "overview": "Build and run an extraction on the practice NSF proposal, then check its values against the proposal.",
     "documents": [
       "nsf-proposal-alpine-ecology.pdf"
     ],
     "instructions": [
-      "Use **Set Up Lab** when offered and check the resulting readiness status for **nsf-proposal-alpine-ecology.pdf**. Open the assigned source rather than relying only on its title.",
-      "Ask for a proposal limited to this source and the intended PI Name, Institution, Total Budget, Project Period and Sponsoring Agency fields. Review scope before authorizing creation; the original three-field base and five-/eight-field enrichment remain separate.",
-      "Name the saved extraction **NSF Proposal Extractor** or another clear name. Inspect the complete saved field definitions in the editor; a proposed list does not prove those fields were saved.",
-      "Authorize a run on the assigned proposal only after checking the saved configuration and input scope. Inspect actual run status and returned values.",
-      "Compare PI Name and Total Budget with the assigned source, including period and currency. Sarah Chen and $485,000 are example targets, not evidence that extraction occurred. A score can be absent and does not establish that this result is correct.",
-      "For the editor route, use Library → New → New Workflow, add an Extractions task and select the intended template. Either route needs the same source and result checks.",
-      "Use **Check Progress** and inspect its preserved criteria before **Complete Module**. A saved completion receipt establishes course credit; the historical check does not inspect source accuracy."
+      "Select **Set Up Lab** to add the practice proposal, **nsf-proposal-alpine-ecology.pdf**, to your files. Open it and skim it so you know what it says.",
+      "In chat, ask for an extraction that reads only this proposal and finds five fields: PI Name, Institution, Total Budget, Project Period and Sponsoring Agency. Read the preview, and confirm only if the document and the fields are right.",
+      "Name it **NSF Proposal Extractor**, or another clear name. Open it in the editor and check that every field was saved.",
+      "Run it on the practice proposal and look at the values it returns.",
+      "Compare PI Name and Total Budget with the proposal itself: it names Sarah Chen and $485,000. If a value is wrong or missing, give that field a clearer name or description and run it again.",
+      "Prefer the editor? Use Library → New → New Workflow, add an Extractions task and choose your extraction. Run it and check the values the same way.",
+      "Select **Check Progress** to see which requirements are met, then **Complete Module**. Three of the five fields and one run earn 1 star, all five fields earn 2, and eight or more fields (for example Co-PI, Abstract and Program Officer) earn 3. The check counts fields and runs. It does not check that the values are right, which is why you compare them yourself."
     ],
     "chat_instructions": [
-      "Ask chat for this module’s saved original requirements. Ask chat to prepare the assigned lab when needed and check the resulting readiness status for **nsf-proposal-alpine-ecology.pdf**. Open the assigned source rather than relying only on its title.",
-      "Ask for a proposal limited to this source and the intended PI Name, Institution, Total Budget, Project Period and Sponsoring Agency fields. Review scope before authorizing creation; the original three-field base and five-/eight-field enrichment remain separate.",
-      "Name the saved extraction **NSF Proposal Extractor** or another clear name. Inspect the complete saved field definitions in the editor; a proposed list does not prove those fields were saved.",
-      "Authorize a run on the assigned proposal only after checking the saved configuration and input scope. Inspect actual run status and returned values.",
-      "Compare PI Name and Total Budget with the assigned source, including period and currency. Sarah Chen and $485,000 are example targets, not evidence that extraction occurred. A score can be absent and does not establish that this result is correct.",
-      "For the editor route, use Library → New → New Workflow, add an Extractions task and select the intended template. Either route needs the same source and result checks.",
-      "Ask chat to check the module and inspect its preserved criteria before requesting completion. A saved completion receipt establishes course credit; the historical check does not inspect source accuracy."
+      "Ask chat to set up the lab for this module. It adds the practice proposal, **nsf-proposal-alpine-ecology.pdf**, to your files. Open it and skim it so you know what it says.",
+      "In chat, ask for an extraction that reads only this proposal and finds five fields: PI Name, Institution, Total Budget, Project Period and Sponsoring Agency. Read the preview, and confirm only if the document and the fields are right.",
+      "Name it **NSF Proposal Extractor**, or another clear name. Open it in the editor and check that every field was saved.",
+      "Run it on the practice proposal and look at the values it returns.",
+      "Compare PI Name and Total Budget with the proposal itself: it names Sarah Chen and $485,000. If a value is wrong or missing, give that field a clearer name or description and run it again.",
+      "Prefer the editor? Use Library → New → New Workflow, add an Extractions task and choose your extraction. Run it and check the values the same way.",
+      "Ask chat to check the module to see which requirements are met, then ask it to complete the module. Three of the five fields and one run earn 1 star, all five fields earn 2, and eight or more fields (for example Co-PI, Abstract and Program Officer) earn 3. The check counts fields and runs. It does not check that the values are right, which is why you compare them yourself."
     ],
     "expected_fields": [
       "PI Name",

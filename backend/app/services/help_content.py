@@ -493,8 +493,8 @@ HELP_TOPICS: list[dict] = [
             "modules", "lessons", "training", "tutorial", "learn vandalizer",
         ],
         "body": (
-            "Start with **Vandalizer Essentials** to learn AI literacy, extraction and process mapping, plus everyday use of chat, files, knowledge bases, shared examples, projects, automations and Pages. "
-            "Choose **Vandalizer Architect** for workflow design, validation, batch processing and governance. "
+            "Start with **AI Literacy** to learn what AI is good and bad at and how to check its answers against sources. "
+            "Choose **Workflow Architect** for extraction, process mapping, workflow design, validation, batch processing and governance; its first two modules also cover everyday use of chat, files, knowledge bases, shared examples, projects, automations and Pages. "
             "Each program awards its own certificate. "
             "The V5 courses, **Vandalizer Core** (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
             "**Advanced Builder** (extraction and workflow authoring), appear in the Certification panel once they are published. "

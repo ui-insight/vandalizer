@@ -134,7 +134,9 @@ async def process_onboarding_drips(settings: Settings | None = None) -> int:
         # This old sequence has fixed module titles and a once-per-user cursor.
         # Versioned courses need their own reviewed notification sequence;
         # leave the old cursor untouched until that rollout is implemented.
-        if cert and (cert.enrollment_id or cert.selected_program == 'architect'):
+        # Foundations and Thinking in Workflows are Workflow Architect's first
+        # modules, so choosing that program no longer ends the sequence.
+        if cert and cert.enrollment_id:
             continue
         if cert:
             module_data = cert.modules.get(module["id"], {})

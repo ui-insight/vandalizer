@@ -1,8 +1,11 @@
-"""Programs offered by the unversioned curriculum, sharing its saved module credit."""
+"""Programs offered by the unversioned curriculum, sharing its saved module credit.
+
+AI Literacy is one module; Workflow Architect is the other ten. A learner who
+completed them before the programs were drawn this way holds the certificate."""
 import datetime
 from dataclasses import dataclass
 
-from app.models.certification import CertificationProgramId, CertificationProgress, ProgramCredential
+from app.models.certification import RETIRED_PROGRAM_IDS, CertificationProgramId, CertificationProgress, ProgramCredential
 from app.services.certification_versions.rubrics import legacy_20261002 as rubric
 
 
@@ -38,6 +41,12 @@ class CertificationProgram:
         # explicitly instead of substituting today's date.
         dates = [date for row in rows if (date := _completion_date(row)) is not None]
         earned_at = max(dates) if certified and len(dates) == len(rows) else None
+        # A certificate already issued stands, whatever the program's modules
+        # are now: Architect had eight when some were earned.
+        issued = (getattr(record, 'program_credentials', None) or {}).get(self.id)
+        if issued is not None and not certified:
+            certified = True
+            earned_at = _completion_date({'completed_at': issued.certified_at})
         max_star_bonus = LEGACY_STAR_BONUS_XP * LEGACY_MAXIMUM_STARS
         return {
             'program_id': self.id, 'course_title': self.title, 'description': self.description,
@@ -49,16 +58,16 @@ class CertificationProgram:
 
 
 PROGRAMS: dict[CertificationProgramId, CertificationProgram] = {
-    'essentials': CertificationProgram(
-        'essentials', 'Vandalizer Essentials',
-        'Check AI answers against sources, run your first extraction, and learn everyday chat, files, knowledge bases, projects, automations and Pages.',
-        ('ai_literacy', 'foundations', 'process_mapping'),
+    'ai_literacy': CertificationProgram(
+        'ai_literacy', 'AI Literacy',
+        'Learn what AI is good and bad at, and how to check its answers against sources before you rely on them.',
+        ('ai_literacy',),
     ),
     'architect': CertificationProgram(
-        'architect', 'Vandalizer Architect',
-        'Design multi-step workflows, validate their outputs, and manage batch runs and sharing across teams.',
-        ('workflow_design', 'extraction_engine', 'multi_step', 'advanced_nodes', 'output_delivery',
-         'validation_qa', 'batch_processing', 'governance'),
+        'architect', 'Workflow Architect',
+        'Run your first extraction and map a process, then design multi-step workflows, validate their outputs, and manage batch runs and sharing across teams.',
+        ('foundations', 'process_mapping', 'workflow_design', 'extraction_engine', 'multi_step', 'advanced_nodes',
+         'output_delivery', 'validation_qa', 'batch_processing', 'governance'),
     ),
 }
 
@@ -70,7 +79,17 @@ def program_credential_id(progress_id: str, program_id: CertificationProgramId) 
     return f'{progress_id.upper()}-{program_id.upper()}'
 
 
+def current_credential_id(credential_id: str) -> str:
+    """A credential id issued under a retired program id, as it is known now."""
+    for retired, current in RETIRED_PROGRAM_IDS.items():
+        if credential_id.endswith(f'-{retired.upper()}'):
+            return credential_id[: -len(retired)] + current.upper()
+    return credential_id
+
+
 def earned_programs(progress: CertificationProgress) -> dict[CertificationProgramId, ProgramCredential]:
+    """A saved statement is kept as it was earned: an Architect certificate
+    from when that program had eight modules stays an Architect certificate."""
     saved = dict(progress.program_credentials)
     if progress.enrollment_id or progress.course_version:
         return saved
