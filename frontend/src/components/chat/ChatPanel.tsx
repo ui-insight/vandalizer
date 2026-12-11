@@ -8,6 +8,7 @@ import { Loader2, BookOpen, X, ArrowDown, Upload, Zap, Sparkles, FolderKanban } 
 import { useQueryClient, useQueries } from '@tanstack/react-query'
 import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
+import { CHAT_CONTENT_RESIZED } from './holdReadingPlace'
 import { ChatInput } from './ChatInput'
 import { AttachmentList } from './AttachmentList'
 import { ChatSkillDialog } from './ChatSkillDialog'
@@ -370,6 +371,16 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       setShowScrollDown(true)
     }
   }, [messages, streamingContent, thinkingContent, segments])
+
+  // A card can grow after it renders (a chat-started run's report arrives
+  // when its status loads), which none of the dependencies above see.
+  useEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const recheck = () => setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 80)
+    el.addEventListener(CHAT_CONTENT_RESIZED, recheck)
+    return () => el.removeEventListener(CHAT_CONTENT_RESIZED, recheck)
+  }, [])
 
   const prevConvoRef = useRef(conversationUuid)
   useEffect(() => {
