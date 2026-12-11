@@ -117,6 +117,27 @@ async def test_core_is_offered_to_legacy_learners_and_graduates_switch_after_pre
     assert (await repo.current('partial')).course_version == core
 
 
+async def test_a_learner_whose_course_cannot_load_is_reported_and_the_run_continues(repo, monkeypatch):
+    from app.services.certification_versions.catalog import CourseCatalogError as CatalogError
+    from app.services.certification_versions.credentials import CredentialRepository as Credentials
+    for user_id in ('first', 'second'):
+        await learner(user_id, legacy.MODULE_ORDER)
+        await repo.ensure_initial(user_id)
+    original = Credentials.preserve_legacy
+
+    async def broken_for_first(self, repository, user_id, enrollment_id, name):
+        if user_id == 'first':
+            raise CatalogError('Unknown course version')
+        return await original(self, repository, user_id, enrollment_id, name)
+    monkeypatch.setattr(Credentials, 'preserve_legacy', broken_for_first)
+    database = CertificationProgress.get_motor_collection().database
+    plan = await legacy_credentials.dry_run(database)
+    result = await legacy_credentials.apply(repo, database, expected_plan_sha256=plan['plan_sha256'])
+    assert result['preserved'] == 1 and result['failed'] == 1 and result['complete'] is False and result['remaining'] == 1
+    assert {row['user_key']: row.get('error') for row in result['users']} == {
+        legacy_credentials.user_key('first'): 'CourseCatalogError', legacy_credentials.user_key('second'): None}
+
+
 def test_learner_name_falls_back_to_email_then_account_id():
     assert legacy_credentials.learner_name({'name': ' Ada ', 'email': 'a@x'}, 'u') == 'Ada'
     assert legacy_credentials.learner_name({'name': '', 'email': 'a@x'}, 'u') == 'a@x'

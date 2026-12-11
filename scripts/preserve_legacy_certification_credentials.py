@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
 from app.services.certification_versions import legacy_credentials  # noqa: E402
-from app.services.certification_versions.catalog import CATALOG_ROOT, CourseCatalog  # noqa: E402
+from app.services.certification_versions.catalog import CourseCatalog, configured_root  # noqa: E402
 
 
 async def run(args):
@@ -37,7 +37,8 @@ async def run(args):
             from app.services.certification_versions.enrollments import EnrollmentRepository
             await init_beanie(database=database, document_models=[
                 CertificationCredential, CertificationEnrollment, CertificationEnrollmentSelection, CertificationProgress])
-            report = await legacy_credentials.apply(EnrollmentRepository(CourseCatalog(Path(args.catalog_root))), database,
+            root = Path(args.catalog_root) if args.catalog_root else configured_root()
+            report = await legacy_credentials.apply(EnrollmentRepository(CourseCatalog(root)), database,
                                                     expected_plan_sha256=args.expected_plan_sha256, max_records=args.max_records)
         print(json.dumps(report, indent=2, sort_keys=True, default=str))
         return 0 if not args.apply or report['complete'] else 3
@@ -48,7 +49,8 @@ async def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--database', required=True, help='Explicit authorized database')
-    parser.add_argument('--catalog-root', default=str(CATALOG_ROOT))
+    parser.add_argument('--catalog-root', default=None,
+                        help='Catalog the learners use; defaults to CERTIFICATION_CATALOG_ROOT or the application catalog')
     parser.add_argument('--max-records', type=int, default=100000)
     parser.add_argument('--apply', action='store_true', help='Preserve the certificates in the reviewed plan')
     parser.add_argument('--expected-plan-sha256', help='plan_sha256 from the reviewed dry run (required with --apply)')

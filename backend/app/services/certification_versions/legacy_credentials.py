@@ -21,6 +21,7 @@ import hashlib
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from .catalog import CourseCatalogError
 from .credentials import CredentialRepository
 from .enrollments import EnrollmentConflict, EnrollmentRepository
 from .legacy_backfill import digest, user_key
@@ -114,7 +115,9 @@ async def apply(repository: EnrollmentRepository, database: AsyncIOMotorDatabase
             record = await credentials.preserve_legacy(repository, row['user_id'], row['enrollment_id'],
                                                        learner_name(users.get(row['user_id']), row['user_id']))
             entry.update(preserved=True, has_completion_date=record.certified_at is not None)
-        except EnrollmentConflict as exc:
+        except (EnrollmentConflict, CourseCatalogError, ValueError) as exc:
+            # One learner's failure is reported, and the run goes on to the
+            # next, so the report always says which certificates were saved.
             entry.update(preserved=False, error=type(exc).__name__)
         results.append(entry)
     after, after_skipped = await _candidates(database, max_records=max_records)
