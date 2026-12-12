@@ -799,11 +799,14 @@ async def run_workflow(
     share_token: str | None = None,
     force_model: bool = False,
     project_context: dict | None = None,
+    trial_run: bool = False,
 ) -> str:
     """Start workflow execution. Returns session_id for polling.
 
     ``force_model`` runs every step on ``model``, including steps that name
     their own; without it ``model`` is only the default for steps that don't.
+    ``trial_run`` passes Approval Gates and keeps workspace steps to showing
+    what they would add (``WorkflowResult.trial_run``).
     """
     if user is not None:
         wf = await get_authorized_workflow(workflow_id, user, share_token=share_token)
@@ -858,6 +861,7 @@ async def run_workflow(
         input_context=trigger_step_data,
         model=model,
         model_forced=bool(force_model and model),
+        trial_run=trial_run,
         celery_task_id=celery_task_id,
     )
     await result.insert()
@@ -941,6 +945,8 @@ async def get_workflow_status(
         "document_title": result.document_title,
         "start_time": result.start_time,
         "model": result.model,
+        # Someone trying a catalog workflow: review steps passed, nothing saved.
+        "trial_run": bool(getattr(result, "trial_run", False)),
         "models_used": list(getattr(result, "models_used", None) or []),
         # Which models actually answered and with what settings, plus the
         # configuration to reproduce the run (services/run_metadata.py).
@@ -1896,6 +1902,7 @@ async def save_expected_output(
         WorkflowResult.session_id == session_id,
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712  (a preview, not real output)
     )
     if not wr:
         raise ValueError("Completed workflow result not found for this session")
@@ -3117,9 +3124,11 @@ async def validate_workflow(workflow_id: str, user: User | None = None) -> dict:
     )
 
     # Find the last N completed WorkflowResults for consistency measurement
+    # A trial run's output is a preview, not the workflow's real output.
     num_runs = min(3, await WorkflowResult.find(
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712
     ).count())
     if num_runs == 0:
         num_runs = 1  # Will trigger the no-results path below
@@ -3127,6 +3136,7 @@ async def validate_workflow(workflow_id: str, user: User | None = None) -> dict:
     last_results = await WorkflowResult.find(
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712
     ).sort("-_id").limit(max(num_runs, 1)).to_list()
 
     # Which models produced the executions being graded. Workflow validation

@@ -3463,6 +3463,11 @@ async def run_workflow(
             project_context = await snapshot_project_context(project_uuid, context.deps.user)
         except HTTPException as exc:
             return {"error": str(exc.detail)}
+    # Settled before the confirmation, so nothing is asked or prepared for a
+    # run that can't start.
+    trial_run, refused = await _trial_decision(context, wf)
+    if refused:
+        return refused
     gate = await _confirm_gate(
         context,
         tool_name="run_workflow",
@@ -3496,7 +3501,10 @@ async def run_workflow(
             logger.error("Failed to create temp document for workflow %s: %s", workflow_id, e)
             return {"error": "Couldn't prepare the text input for this run — try again."}
 
-    return await _execute_workflow(context, wf, run_docs, model=requested_model, **({"project_context": project_context} if project_context else {}))
+    return await _execute_workflow(
+        context, wf, run_docs, model=requested_model, trial_run=trial_run,
+        **({"project_context": project_context} if project_context else {}),
+    )
 
 
 def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[str]:
@@ -3508,14 +3516,94 @@ def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[st
     return getattr(conversation, "uuid", None) if conversation is not None else None
 
 
+async def _steps_acting_outside_run(wf: Workflow) -> list[str]:
+    """The names of ``wf``'s steps that keep it from running as a trial
+    (workflow_engine.trial_blockers), read from its saved definition."""
+    from app.models.workflow import WorkflowStep, WorkflowStepTask
+    from app.services.workflow_engine import trial_blockers
+
+    if not wf.steps:
+        return []
+    by_id = {s.id: s for s in await WorkflowStep.find({"_id": {"$in": list(wf.steps)}}).to_list()}
+    ordered = [by_id[i] for i in wf.steps if i in by_id]
+    task_ids = [t for s in ordered for t in (s.tasks or [])]
+    tasks = {t.id: t for t in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list()} if task_ids else {}
+    return trial_blockers([
+        (s.name, [(tasks[t].name, tasks[t].data) for t in (s.tasks or []) if t in tasks]) for s in ordered
+    ])
+
+
+async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) -> tuple[bool, dict | None]:
+    """Whether a chat run of ``wf`` is a trial, or why it can't run.
+
+    Someone trying a catalog workflow in an evaluation chat: its review
+    steps would go to the catalog owner, and its workspace steps would build
+    a project from a sample document, so it runs as a trial. A step a trial
+    can't preview would really act, so such a workflow is not run at all,
+    and an evaluation chat that can't tell refuses rather than guess. Used
+    by every chat entry point that starts a workflow."""
+    retry = {"error": "Something went wrong getting this run ready. Try again in a moment.", "retryable": True}
+    try:
+        trial_run = await _is_evaluated_workflow(context, wf)
+    except Exception as e:  # noqa: BLE001
+        # Only a verified catalog workflow, not their own, can be the item
+        # being evaluated: anything else runs as usual.
+        if not getattr(wf, "verified", False) or getattr(wf, "user_id", None) == context.deps.user_id:
+            return False, None
+        if isinstance(e, LookupError):
+            return False, {"error": (
+                "This chat's evaluation is no longer available, so a catalog workflow can't be tried here. "
+                "Start it again from Help us test new tools on Home."
+            )}
+        logger.exception("Could not tell how to run workflow %s in an evaluation chat", wf.id)
+        return False, retry
+    if not trial_run:
+        return False, None
+    # The workflow being evaluated: never run for real, so a failed check
+    # refuses the run.
+    try:
+        acting = await _steps_acting_outside_run(wf)
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not read the steps of workflow %s", wf.id)
+        return True, retry
+    if acting:
+        from app.services.workflow_engine import trial_not_possible_message
+
+        return True, {"error": trial_not_possible_message(acting), "trial_not_possible": True}
+    return trial_run, None
+
+
+async def _is_evaluated_workflow(context: RunContext[AgenticChatDeps], wf: Workflow) -> bool:
+    """Whether ``wf`` is the catalog workflow this evaluation chat is trying.
+    Only that run is a trial: the person's own workflows run as usual. A
+    failed lookup raises: the caller refuses the run rather than guess."""
+    from app.models.catalog_evaluation import CatalogEvaluationInvite
+    from app.services.catalog_evaluation_service import evaluation_for_conversation
+
+    conversation = getattr(context.deps, "conversation", None)
+    if not getattr(conversation, "catalog_evaluation_uuid", None):
+        return False
+    evaluation = await evaluation_for_conversation(conversation)
+    invite = await CatalogEvaluationInvite.find_one({"uuid": evaluation.invite_uuid}) if evaluation else None
+    if invite is None:
+        # An evaluation chat whose evaluation (or invite) is gone can't say
+        # which workflow it was trying.
+        raise LookupError("this chat's evaluation could not be found")
+    return invite.item_kind == "workflow" and invite.item_ref == str(wf.id)
+
+
 async def _execute_workflow(
     context: RunContext[AgenticChatDeps],
     wf: Workflow,
     document_uuids: list[str],
     model: Optional[str] = None,
     project_context: dict | None = None,
+    trial_run: bool = False,
 ) -> dict:
     """Dispatch an already-authorized workflow against documents.
+
+    ``trial_run``: the catalog workflow an evaluation chat is trying
+    (``WorkflowResult.trial_run``), set by run_workflow only.
 
     ``model`` (a configured name the user asked for) runs every step on it;
     without it the run uses the workflow's model, else the chat's, as the
@@ -3572,6 +3660,7 @@ async def _execute_workflow(
             user=context.deps.user,
             activity_id=activity_id,
             force_model=bool(model),
+            trial_run=trial_run,
             **project_options,
         )
     except ValueError as e:
@@ -3579,6 +3668,11 @@ async def _execute_workflow(
     except Exception as e:
         logger.error("Workflow launch failed: %s", e)
         return {"error": f"Failed to start workflow: {e}"}
+
+    # A trial is someone trying a catalog workflow, not one of their routines:
+    # it is not remembered, and not their first chat workflow run.
+    if trial_run:
+        return _workflow_started(session_id, run_model)
 
     # Record behavioral memory — best-effort, never blocks the tool.
     from app.services import user_memory_service
@@ -3598,6 +3692,10 @@ async def _execute_workflow(
     except Exception:
         logger.exception("Failed to stamp first_chat_workflow_at for %s", user_id)
 
+    return _workflow_started(session_id, run_model)
+
+
+def _workflow_started(session_id: str, run_model: str | None) -> dict:
     return {
         "session_id": session_id,
         "status": "running",
@@ -3766,6 +3864,17 @@ async def get_workflow_status(
         except Exception:
             logger.exception("Workflow quality sidecar failed for %s", session_id)
 
+    if status.get("trial_run") and status["status"] == "completed":
+        result["trial_run"] = True
+        note = _trial_run_note(status.get("steps_output") or {})
+        if note:
+            result["note_trial_run"] = note
+        # The output is only the last step's; what each workspace step would
+        # create or add (the RA inbox list above all) is what they judge.
+        previews = _trial_step_previews(status.get("steps_output") or {})
+        if previews:
+            result["trial_step_previews"] = previews
+
     if status["status"] == "completed" and status.get("final_output"):
         final = status["final_output"]
         # Return the output but cap size
@@ -3823,6 +3932,49 @@ async def get_workflow_status(
         result["preview"] = status["current_step_preview"]
 
     return result
+
+
+_WORKSPACE_TASK_NAMES = {"CreateProject", "InboxDeadlines", "AwardSnapshotPage"}
+
+
+def _trial_step_previews(steps_output: dict) -> list[dict]:
+    """Each workspace step's output in a trial run, in step order."""
+    return [
+        {"step": key, "output": str(value.get("output") or "")[:6000],
+         **({"warning": value["warning"]} if value.get("warning") else {})}
+        for key, value in steps_output.items()
+        if isinstance(value, dict) and value.get("step_name") in _WORKSPACE_TASK_NAMES
+    ]
+
+
+def _trial_run_note(steps_output: dict) -> str | None:
+    """What the assistant should say about a finished trial run, from the
+    steps it actually had: a review step it passed, workspace steps that
+    saved nothing. None when it had neither."""
+    steps = [s for s in steps_output.values() if isinstance(s, dict)]
+    passed = any(s.get("trial_passed") for s in steps)
+    kinds = {s.get("step_name") for s in steps} & _WORKSPACE_TASK_NAMES
+    if not (passed or kinds):
+        return None
+    parts = ["This was a trial run."]
+    if kinds:
+        made = [w for k, w in (("CreateProject", "create a project"), ("AwardSnapshotPage", "save a Page")) if k in kinds]
+        said = []
+        if made:
+            said.append(f"the step{'s' if len(made) > 1 else ''} that would {' or '.join(made)} only "
+                        f"say{'' if len(made) > 1 else 's'} what {'they' if len(made) > 1 else 'it'} would create")
+        if "InboxDeadlines" in kinds:
+            said.append("the RA inbox step lists what it would add (show that list in full)")
+        parts.append(
+            "Nothing was added to their workspace: " + ", and ".join(said)
+            + ". Each of those steps' output is in trial_step_previews."
+        )
+    if passed:
+        parts.append(
+            "Its review (approval) step passed without pausing. In real use the workflow stops there "
+            "for them to check before going on; say so in one line."
+        )
+    return " ".join(parts)
 
 
 # A run parked at an approval gate. The engine writes "pending_approval";
@@ -5727,8 +5879,11 @@ async def run_pin_on_project(
         wf = await access_control.get_authorized_workflow(target_id, context.deps.user)
         if not wf:
             return {"error": project_service.pin_access_denied_message("workflow")}
+        trial_run, refused = await _trial_decision(context, wf)
+        if refused:
+            return refused
         project_options: WorkflowProjectOptions = {"project_context": project_context} if project_context else {}
-        result = await _execute_workflow(context, wf, doc_uuids, **project_options)
+        result = await _execute_workflow(context, wf, doc_uuids, trial_run=trial_run, **project_options)
         if len(doc_uuids) > 10 and "error" not in result:
             result["note"] = (
                 "Ran on the first 10 of "

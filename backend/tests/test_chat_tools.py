@@ -650,6 +650,154 @@ class TestRunWorkflow:
         assert result["status"] == "running"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("evaluation, item_ref, trial", [
+        (None, "wf-1", False),
+        ("eval-1", "wf-1", True),
+        # Their own workflow, run in an evaluation chat: a real run.
+        ("eval-1", "other-wf", False),
+    ])
+    async def test_only_the_evaluated_workflow_runs_as_a_trial(self, evaluation, item_ref, trial):
+        """Someone trying a catalog workflow: its review steps pass and it saves nothing."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = evaluation
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=[])
+        wf.name = "New Subaward Intake"
+        invite = SimpleNamespace(item_kind="workflow", item_ref=item_ref)
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one", AsyncMock(return_value=invite)), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        assert launch.await_args.kwargs["trial_run"] is trial
+
+    @pytest.mark.asyncio
+    async def test_a_trial_that_would_really_act_is_not_started(self):
+        """A write request after a review would be sent for real, or stall at
+        a review the person can't pass: the trial is refused instead."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=["s1"])
+        wf.name = "Notify Sponsor"
+        step = SimpleNamespace(id="s1", name="Post to sponsor", tasks=["t1"])
+        task = SimpleNamespace(id="t1", name="APINode", data={"method": "POST"})
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one",
+                   AsyncMock(return_value=SimpleNamespace(item_kind="workflow", item_ref="wf-1"))), \
+             patch("app.models.workflow.WorkflowStep.find") as steps, \
+             patch("app.models.workflow.WorkflowStepTask.find") as tasks, \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            steps.return_value.to_list = AsyncMock(return_value=[step])
+            tasks.return_value.to_list = AsyncMock(return_value=[task])
+            # Refused before asking for confirmation or preparing anything.
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=False)
+        launch.assert_not_called()
+        assert result["trial_not_possible"] is True
+        assert "needs_confirmation" not in result
+        assert '"Post to sponsor"' in result["error"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("owner, verified, runs", [
+        ("catalog", True, False),
+        ("user1", True, True),   # their own
+        ("teammate", False, True),  # a teammate's: not a catalog item
+    ])
+    async def test_an_evaluation_chat_whose_evaluation_is_gone_refuses_only_a_catalog_workflow(self, owner, verified, runs):
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-deleted"
+        wf = MagicMock(verified=verified, user_id=owner, team_id="team1", id="wf-1", steps=[])
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation", AsyncMock(return_value=None)), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        if runs:
+            assert launch.await_args.kwargs["trial_run"] is False
+        else:
+            launch.assert_not_called()
+            assert "no longer available" in result["error"] and "Try again" not in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_trial_is_not_remembered_as_their_routine(self):
+        from app.services.chat_tools import _execute_workflow
+
+        ctx = _make_context()
+        wf = MagicMock(id="wf-1")
+        wf.name = "New Subaward Intake"
+        with patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1"), \
+             patch("app.services.user_memory_service.record_workflow", new_callable=AsyncMock) as remember, \
+             patch("app.models.user.User.find_one", new_callable=AsyncMock) as first_run:
+            result = await _execute_workflow(ctx, wf, ["doc-1"], trial_run=True)
+        assert result["session_id"] == "s-1"
+        remember.assert_not_called()
+        first_run.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("owner, verified", [("user1", False), ("catalog", True)])
+    async def test_the_evaluated_workflow_never_runs_for_real_when_its_steps_cant_be_read(self, owner, verified):
+        """Even one the tester owns, or out of sync on its verified flag."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=verified, user_id=owner, team_id=None, id="wf-1", steps=["s1"])
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one",
+                   AsyncMock(return_value=SimpleNamespace(item_kind="workflow", item_ref="wf-1"))), \
+             patch("app.models.workflow.WorkflowStep.find", side_effect=RuntimeError("mongo blip")), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        launch.assert_not_called()
+        assert result["retryable"] is True
+
+    def test_every_chat_entry_point_that_starts_a_workflow_decides_the_trial(self):
+        import inspect
+
+        from app.services import chat_tools
+
+        assert "_trial_decision(context, wf)" in inspect.getsource(chat_tools.run_workflow)
+        assert "_trial_decision(context, wf)" in inspect.getsource(chat_tools.run_pin_on_project)
+
+    @pytest.mark.asyncio
+    async def test_an_evaluation_chat_that_cant_tell_refuses_the_run(self):
+        """A failed lookup must not start the catalog workflow as a real run."""
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=True, user_id="catalog", team_id=None, id="wf-1", steps=[])
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(side_effect=RuntimeError("mongo down"))), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        launch.assert_not_called()
+        assert result["retryable"] is True and "trial_not_possible" not in result
+
+    @pytest.mark.asyncio
     async def test_handles_error_when_confirmed(self):
         from app.services.chat_tools import run_workflow
 
