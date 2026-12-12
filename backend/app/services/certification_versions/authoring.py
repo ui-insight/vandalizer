@@ -124,3 +124,51 @@ def choose_default(catalog: CourseCatalog, release_id: str, *, legacy_continuati
         registry[key] = release_id
         registry['transition_policy'] = 'optional'
         write_registry(catalog.root, registry)
+
+
+def offer(catalog: CourseCatalog, source_id: str, target_id: str, *, reviews_root: Path | None=None) -> list[str]:
+    """Offer a published course as an optional switch to learners on ``source_id``.
+
+    Registry only: nobody is moved. A learner sees the offer, can compare the
+    two courses and switch, and can switch back (``upgrade_comparison``).
+    The target is checked as a new-learner default would be, since offering
+    it also advertises it as current. Returns the source's offers.
+    """
+    with authoring_lock(catalog.root):
+        registry = catalog.registry()
+        if source_id not in registry['releases']:
+            raise CourseCatalogError('Unknown source course')
+        if source_id == target_id:
+            raise CourseCatalogError('A course cannot be offered to its own learners')
+        package = catalog.load(target_id, new_enrollment=True)
+        if package.entry.state != 'published':
+            raise CourseCatalogError('Only a published course can be offered')
+        from .outcomes import package_outcomes
+        if package_outcomes(package) is None:
+            # The comparison learners see is built from the target's outcomes.
+            raise CourseCatalogError('Only a course with an outcome contract can be offered for comparison')
+        from .compatibility_reviews import REVIEWS_ROOT, require_compatible
+        require_compatible(package, reviews_root or REVIEWS_ROOT)
+        offers = registry.setdefault('optional_upgrade_offers', {})
+        targets = offers.setdefault(source_id, [])
+        if target_id not in targets:
+            targets.append(target_id)
+            write_registry(catalog.root, registry)
+        return list(targets)
+
+
+def withdraw_offer(catalog: CourseCatalog, source_id: str, target_id: str) -> list[str]:
+    """Stop offering ``target_id`` to learners on ``source_id``. Learners who
+    already switched keep their enrollment, and can still switch back."""
+    with authoring_lock(catalog.root):
+        registry = catalog.registry()
+        offers = registry.get('optional_upgrade_offers', {})
+        targets = [target for target in offers.get(source_id, []) if target != target_id]
+        if targets:
+            offers[source_id] = targets
+        else:
+            offers.pop(source_id, None)
+        if not offers:
+            registry.pop('optional_upgrade_offers', None)
+        write_registry(catalog.root, registry)
+        return targets

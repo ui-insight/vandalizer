@@ -92,7 +92,34 @@ done
 
 The fingerprints must match, and the 5.0 release must show `verified_with_installed_runner`. An administrator can also open the certification health report (`GET /api/admin/certifications/health`); it includes `release_identity` for the worker that answered and `release_incidents` for any enrolled course that worker cannot serve.
 
-Test learners who have never started the certification are enrolled in 5.0 on their first course open. Existing staging users with legacy progress continue the legacy course with their credit intact. This runbook does not configure upgrade offers from legacy to 5.0; `optional_upgrade_offers` has no command yet.
+Test learners who have never started the certification are enrolled in 5.0 on their first course open. Existing staging users with legacy progress continue the legacy course with their credit intact, and are not offered 5.0 until step 4a.
+
+### 4a. Offer 5.0 to learners on the legacy course (optional)
+
+Existing learners can then be offered 5.0 as an optional switch. Nobody is moved: a learner sees the offer, compares the two courses and decides. Their original credit, dates and certificates stay with the legacy course.
+
+A learner who completed the whole legacy course needs their original certificate preserved before they can switch. The old course recorded only that they were certified, so run the enrollment backfill first, then preserve. Both are a reviewed dry run followed by an apply of exactly that plan:
+
+```bash
+export CERTIFICATION_BACKFILL_MONGO_URL='mongodb://<staging-host>:27017/'   # never the application connection
+backend/.venv/bin/python scripts/backfill_certification_enrollments.py --database <staging-db> --catalog-root "$QA_CATALOG"
+backend/.venv/bin/python scripts/backfill_certification_enrollments.py --database <staging-db> --catalog-root "$QA_CATALOG" \
+  --apply --expected-plan-sha256 <plan_sha256 from the dry run>
+backend/.venv/bin/python scripts/preserve_legacy_certification_credentials.py --database <staging-db> --catalog-root "$QA_CATALOG"
+backend/.venv/bin/python scripts/preserve_legacy_certification_credentials.py --database <staging-db> --catalog-root "$QA_CATALOG" \
+  --apply --expected-plan-sha256 <plan_sha256 from the dry run>
+```
+
+The preserved certificate carries the original completion date (or none, if the old record has none) and the learner's current profile name, falling back to their email: the old course did not keep the name it printed. Reports name learners only by a pseudonymous key.
+
+Then offer the course:
+
+```bash
+backend/.venv/bin/python scripts/manage_certification_release.py --catalog-root "$QA_CATALOG" \
+  offer v5.0-core-qa.1 --to legacy-2026-10-02.1
+```
+
+The command refuses a course that is not published or has no outcome contract. To stop offering it, run `withdraw-offer` with the same arguments; learners who already switched keep their new enrollment.
 
 ## 5. Diagnose a course incident
 
@@ -106,7 +133,7 @@ Test learners who have never started the certification are enrolled in 5.0 on th
 backend/.venv/bin/python scripts/stage_certification_v5_qa.py rollback "$QA_CATALOG"
 ```
 
-New learners return to the legacy baseline and 5.0 is retired: it is closed to new enrollment and still served to testers already enrolled, so their work stays readable. Nothing is deleted.
+Withdraw any offer from step 4a first (`withdraw-offer`). New learners return to the legacy baseline and 5.0 is retired: it is closed to new enrollment and still served to testers already enrolled, so their work stays readable. Nothing is deleted.
 
 To turn the versioned course off entirely, restart with the flag disabled:
 
