@@ -496,7 +496,7 @@ HELP_TOPICS: list[dict] = [
             "Start with **AI Literacy** to learn what AI is good and bad at and how to check its answers against sources. "
             "Choose **Workflow Architect** for extraction, process mapping, workflow design, validation, batch processing and governance; its first two modules also cover everyday use of chat, files, knowledge bases, shared examples, projects, automations and Pages. "
             "Each program awards its own certificate. "
-            "The V5 courses, **Vandalizer Core** (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
+            "The V5 courses, **Vandalizer 5 Essentials** (Chat, Projects, Knowledge Bases, Skills and browser controls) and "
             "**Advanced Builder** (extraction and workflow authoring), appear in the Certification panel once they are published. "
             "Go by the course your Certification panel shows. "
             "Your selected course defines its modules, assessments and XP; an earned "

@@ -183,7 +183,7 @@ def assemble(output, release_id, *, track="core", data_root=DATA):
         artifacts = {str(path.relative_to(package_path)): digest(path)
                      for path in sorted(package_path.rglob('*')) if path.is_file()}
         manifest = {'schema_version': 1, 'course_id': 'vandalizer-core' if track == 'core' else 'vandal-workflow-architect',
-                    'release_id': release_id, 'title': 'Vandalizer Core' if track == 'core' else 'Vandalizer Advanced Builder',
+                    'release_id': release_id, 'title': 'Vandalizer 5 Essentials' if track == 'core' else 'Vandalizer Advanced Builder',
                     'description': contract.credential_promise, 'historical_provenance': 'authored-release',
                     'rubric_id': contract.rubric_id, 'star_bonus_xp': 0, 'maximum_stars': 1,
                     'modules': [{'id': item['id'], 'title': item['title'], 'base_xp': item['xp'],
