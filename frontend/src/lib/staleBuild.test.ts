@@ -1,54 +1,97 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RELOAD_KEY, RELOAD_WINDOW_MS, installStaleBuildReload, reloadForNewBuild } from './staleBuild'
+import { RELOAD_KEY, installStaleBuildReload, missingFileKey, reloadForNewBuild } from './staleBuild'
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = { ...initial }
   return { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => { data[k] = v }, data }
 }
 
+const CHROME_ERROR = new TypeError('Failed to fetch dynamically imported module: https://vandalizer-dev.example.edu/assets/Assistant-nOemBeYv.js')
+
 // Support ticket: after a redeploy, an open tab's settings button opened an
 // error page because the page's old code file was gone.
 describe('reloading for a new build', () => {
-  it('reloads once when a page\'s code is missing', () => {
+  const opened = { pathname: '/assistant', workingPath: '/' }
+
+  it('reloads once when the page just opened has lost its code', () => {
     const storage = memoryStorage()
     const reload = vi.fn()
-    expect(reloadForNewBuild(storage, reload, 50_000)).toBe(true)
+    expect(reloadForNewBuild({ storage, reload, key: 'a.js', ...opened })).toBe(true)
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(storage.data[RELOAD_KEY]).toBe('50000')
+    expect(JSON.parse(storage.data[RELOAD_KEY])).toEqual(['a.js'])
   })
 
-  it('does not reload again straight after reloading, so an outage shows its error', () => {
-    const storage = memoryStorage({ [RELOAD_KEY]: '50000' })
+  it('does not reload again for the same missing file, however much later', () => {
+    const storage = memoryStorage({ [RELOAD_KEY]: JSON.stringify(['a.js']) })
     const reload = vi.fn()
-    expect(reloadForNewBuild(storage, reload, 50_000 + RELOAD_WINDOW_MS - 1)).toBe(false)
+    expect(reloadForNewBuild({ storage, reload, key: 'a.js', ...opened })).toBe(false)
     expect(reload).not.toHaveBeenCalled()
   })
 
-  it('reloads for a later deploy', () => {
-    const storage = memoryStorage({ [RELOAD_KEY]: '50000' })
+  it('reloads for a later deploy, whose files have new names', () => {
+    const storage = memoryStorage({ [RELOAD_KEY]: JSON.stringify(['a.js']) })
     const reload = vi.fn()
-    expect(reloadForNewBuild(storage, reload, 50_000 + RELOAD_WINDOW_MS)).toBe(true)
-    expect(reload).toHaveBeenCalledTimes(1)
+    expect(reloadForNewBuild({ storage, reload, key: 'b.js', ...opened })).toBe(true)
+  })
+
+  it('reloads when the tab was opened straight at the page', () => {
+    const reload = vi.fn()
+    expect(reloadForNewBuild({ storage: memoryStorage(), reload, key: 'a.js', pathname: '/assistant', workingPath: null })).toBe(true)
+  })
+
+  it('leaves the page being worked on alone: a reload would lose unsaved work', () => {
+    // An Admin tab's lazy code fails while the admin edits settings on /admin.
+    const reload = vi.fn()
+    expect(reloadForNewBuild({ storage: memoryStorage(), reload, key: 'a.js', pathname: '/admin', workingPath: '/admin' })).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('does not reload when the browser blocks session storage', () => {
     const reload = vi.fn()
     const blocked = { getItem: () => { throw new Error('denied') }, setItem: () => {} }
-    expect(reloadForNewBuild(blocked, reload)).toBe(false)
+    expect(reloadForNewBuild({ storage: blocked, reload, key: 'a.js', ...opened })).toBe(false)
     expect(reload).not.toHaveBeenCalled()
   })
 })
 
-describe('the app listens for Vite\'s failed page load', () => {
-  afterEach(() => { vi.restoreAllMocks(); window.sessionStorage.clear() })
+describe('naming the missing file', () => {
+  it('takes the file from the browser\'s error', () => {
+    expect(missingFileKey(CHROME_ERROR, '/assistant')).toBe('https://vandalizer-dev.example.edu/assets/Assistant-nOemBeYv.js')
+    expect(missingFileKey(new Error('Unable to preload CSS for /assets/Docs-abc.css'), '/docs')).toBe('/assets/Docs-abc.css')
+  })
 
-  it('reloads on vite:preloadError and leaves the error alone', () => {
-    const reload = vi.fn()
-    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload } as Location)
-    installStaleBuildReload()
-    const event = new Event('vite:preloadError', { cancelable: true })
+  it('falls back to the page when the error names no file (Safari)', () => {
+    expect(missingFileKey(new TypeError('Importing a module script failed.'), '/assistant')).toBe('page:/assistant')
+  })
+})
+
+describe('the app listens for Vite\'s failed page load', () => {
+  let uninstall = () => {}
+  afterEach(() => { uninstall(); window.sessionStorage.clear(); window.history.replaceState({}, '', '/') })
+
+  function preloadError() {
+    const event = Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: CHROME_ERROR })
     window.dispatchEvent(event)
+    return event
+  }
+
+  it('reloads after a click opened another page, and leaves the error alone', () => {
+    const reload = vi.fn()
+    uninstall = installStaleBuildReload(reload)
+    window.history.replaceState({}, '', '/workspace')
+    window.dispatchEvent(new Event('pointerdown'))       // the settings button
+    window.history.pushState({}, '', '/assistant')
+    const event = preloadError()
     expect(reload).toHaveBeenCalledTimes(1)
     expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('does not reload for a lazy piece of the page being worked on', () => {
+    const reload = vi.fn()
+    uninstall = installStaleBuildReload(reload)
+    window.history.replaceState({}, '', '/admin')
+    window.dispatchEvent(new KeyboardEvent('keydown'))   // editing a setting
+    preloadError()
+    expect(reload).not.toHaveBeenCalled()
   })
 })

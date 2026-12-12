@@ -9,23 +9,43 @@
  * `vite:preloadError`; reloading fetches the new build and opens the page the
  * reader asked for, since the address already changed.
  *
- * One reload per RELOAD_WINDOW_MS per tab: if the new build can't load the
- * page either (the server is down, a file is genuinely missing), the error
- * shows as before rather than reloading forever. The error itself is left
- * alone, so the app behaves as it did whenever it doesn't reload.
+ * Two limits:
+ * - Only right after moving to another page. A lazy piece inside the page
+ *   being worked on (an Admin tab, the document viewer) fails the same way,
+ *   but a reload there would throw away unsaved work, so its error shows as
+ *   before.
+ * - Once per missing file per tab. If the new build can't load it either
+ *   (the server is down, a file is genuinely missing), the error shows
+ *   instead of reloading again. A later deploy names its files anew, so it
+ *   gets its own reload. When the browser's error doesn't name the file
+ *   (Safari), the page's address stands in for it.
  */
-export const RELOAD_KEY = 'vandalizer:stale-build-reload'
-export const RELOAD_WINDOW_MS = 10_000
+export const RELOAD_KEY = 'vandalizer:stale-build-reloads'
+const MAX_REMEMBERED = 20
 
-export function reloadForNewBuild(
-  storage: Pick<Storage, 'getItem' | 'setItem'>,
-  reload: () => void,
-  now: number = Date.now(),
-): boolean {
+type Store = Pick<Storage, 'getItem' | 'setItem'>
+
+/** What failed to load: the file's address when the error names one. */
+export function missingFileKey(error: unknown, pathname: string): string {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  const file = message.match(/(?:https?:\/\/[^\s'"]+|\/assets\/[^\s'"]+)/)
+  return file ? file[0] : `page:${pathname}`
+}
+
+export function reloadForNewBuild({ storage, reload, key, pathname, workingPath }: {
+  storage: Store
+  reload: () => void
+  key: string
+  /** Where the app is now. */
+  pathname: string
+  /** Where the reader last clicked or typed: the page they were working on. */
+  workingPath: string | null
+}): boolean {
+  if (workingPath !== null && workingPath === pathname) return false
   try {
-    const last = Number(storage.getItem(RELOAD_KEY) || 0)
-    if (now - last < RELOAD_WINDOW_MS) return false
-    storage.setItem(RELOAD_KEY, String(now))
+    const done: string[] = JSON.parse(storage.getItem(RELOAD_KEY) || '[]')
+    if (done.includes(key)) return false
+    storage.setItem(RELOAD_KEY, JSON.stringify([...done, key].slice(-MAX_REMEMBERED)))
   } catch {
     // No session storage (blocked by the browser): without a guard a reload
     // could repeat, so show the error instead.
@@ -35,8 +55,26 @@ export function reloadForNewBuild(
   return true
 }
 
-export function installStaleBuildReload() {
-  window.addEventListener('vite:preloadError', () => {
-    reloadForNewBuild(window.sessionStorage, () => window.location.reload())
-  })
+/** Returns the function that removes the listeners again. */
+export function installStaleBuildReload(reload: () => void = () => window.location.reload()): () => void {
+  let workingPath: string | null = null
+  const working = () => { workingPath = window.location.pathname }
+  const onPreloadError = (event: Event) => {
+    const pathname = window.location.pathname
+    reloadForNewBuild({
+      storage: window.sessionStorage,
+      reload,
+      key: missingFileKey((event as Event & { payload?: unknown }).payload, pathname),
+      pathname,
+      workingPath,
+    })
+  }
+  window.addEventListener('pointerdown', working, true)
+  window.addEventListener('keydown', working, true)
+  window.addEventListener('vite:preloadError', onPreloadError)
+  return () => {
+    window.removeEventListener('pointerdown', working, true)
+    window.removeEventListener('keydown', working, true)
+    window.removeEventListener('vite:preloadError', onPreloadError)
+  }
 }
