@@ -341,6 +341,35 @@ it.each(['learner', 'enrollment', 'manifest', 'module'])('discards delayed check
   expect(complete).not.toHaveBeenCalled()
 })
 
+it('keeps program modules and the program choice inside an enrollment in the original course', async () => {
+  const api = await import('../../api/certification')
+  const select = vi.spyOn(api, 'selectCertificationProgram').mockResolvedValue({})
+  const identity = { enrollment_id: 'legacy-enrollment', course_version: 'legacy-2026-10-02.1', manifest_sha256: 'hash' }
+  const programs = [
+    { program_id: 'ai_literacy' as const, course_title: 'AI Literacy', description: 'Everyday work',
+      module_ids: MODULES.slice(0, 1).map(module => module.id), modules_completed: 0, certified: false },
+    { program_id: 'architect' as const, course_title: 'Workflow Architect', description: 'Advanced workflows',
+      module_ids: MODULES.slice(1).map(module => module.id), modules_completed: 0, certified: false },
+  ]
+  localStorage.removeItem('cert-active-module:alice')
+  panelState.progress = { ...progressWith(0, false), ...identity, ...programs[1], programs }
+  // As the continuation serves it: AI Literacy is module 0 of the course.
+  const served = MODULES.map((module, index) => ({ ...module, number: index }))
+  panelState.course = { ...identity, versioned: true, modules: served, prerequisites: Object.fromEntries(MODULES.map(module => [module.id, []])) } as unknown as CourseDefinition
+  const view = render(<CertificationPanel />)
+  // The served course has all eleven modules; Workflow Architect shows its ten.
+  expect(screen.getByRole('button', { name: /1 Foundations/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /1 AI Literacy/ })).toBeNull()
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: /AI Literacy\s*Everyday work/ })))
+  expect(select).toHaveBeenCalledWith('ai_literacy', 'legacy-enrollment')
+  // AI Literacy is numbered within its program, not by its place in the course.
+  panelState.progress = { ...panelState.progress, ...programs[0] }
+  view.rerender(<CertificationPanel />)
+  expect(screen.getByRole('button', { name: /1 AI Literacy/ })).toBeInTheDocument()
+  expect(screen.getByText('Up next · Module 1 of 1', { exact: false })).toBeInTheDocument()
+  select.mockRestore()
+})
+
 it('switches from AI Literacy to the independent Workflow Architect curriculum and certificate', async () => {
   const api = await import('../../api/certification')
   const select = vi.spyOn(api, 'selectCertificationProgram').mockResolvedValue({})
@@ -364,7 +393,7 @@ it('switches from AI Literacy to the independent Workflow Architect curriculum a
   panelState.programsRequest = 1
   view.rerender(<CertificationPanel />)
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /Workflow Architect/ })))
-  expect(select).toHaveBeenCalledWith('architect')
+  expect(select).toHaveBeenCalledWith('architect', undefined)
   panelState.progress = { ...panelState.progress, ...programs[1] }
   view.rerender(<CertificationPanel />)
   expect(screen.getByRole('button', { name: /1 Foundations/ })).toBeInTheDocument()

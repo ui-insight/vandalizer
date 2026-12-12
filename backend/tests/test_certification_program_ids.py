@@ -78,3 +78,26 @@ def test_an_enrolled_records_essentials_statement_becomes_ai_literacy_in_place()
     record = SimpleNamespace(enrollment_id='e1', course_version='legacy', modules={},
                              program_credentials={'ai_literacy': ProgramCredential(**loaded['program_credentials']['ai_literacy'])})
     assert set(earned_programs(record)) == {'ai_literacy'}
+
+
+def test_programs_apply_to_the_original_course_and_its_continuation_but_not_to_an_authored_course(monkeypatch):
+    from app.services import certification_service as service
+
+    def serving(provenance):
+        operation = SimpleNamespace(package=SimpleNamespace(manifest=SimpleNamespace(historical_provenance=provenance)))
+        monkeypatch.setattr(service, 'current_operation', lambda: operation)
+
+    unversioned = SimpleNamespace(enrollment_id=None, course_version=None)
+    enrolled = SimpleNamespace(enrollment_id='e1', course_version='v1')
+    monkeypatch.setattr(service, 'current_operation', lambda: None)
+    assert service.programs_apply(unversioned) and not service.programs_apply(enrolled)
+    serving('continuation-baseline')
+    assert service.programs_apply(enrolled)
+    serving('authored-release')
+    assert not service.programs_apply(enrolled)
+
+
+def test_an_enrolled_record_earns_programs_only_when_told_it_is_the_original_course():
+    record = SimpleNamespace(enrollment_id='e1', course_version='v1', program_credentials={}, modules=_done('ai_literacy'))
+    assert earned_programs(record) == {}
+    assert set(earned_programs(record, award=True)) == {'ai_literacy'}
