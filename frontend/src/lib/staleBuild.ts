@@ -25,11 +25,17 @@ const MAX_REMEMBERED = 20
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
-/** What failed to load: the file's address when the error names one. */
-export function missingFileKey(error: unknown, pathname: string): string {
+/** The build this tab is running: its entry script, whose name has the build's hash. */
+function currentBuild(): string {
+  return document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? ''
+}
+
+/** What failed to load: the file's address when the error names one, else
+ *  the page in this build, so the next deploy gets its own reload. */
+export function missingFileKey(error: unknown, pathname: string, build: string = currentBuild()): string {
   const message = error instanceof Error ? error.message : String(error ?? '')
   const file = message.match(/(?:https?:\/\/[^\s'"]+|\/assets\/[^\s'"]+)/)
-  return file ? file[0] : `page:${pathname}`
+  return file ? file[0] : `page:${pathname}@${build}`
 }
 
 export function reloadForNewBuild({ storage, reload, key, pathname, workingPath }: {

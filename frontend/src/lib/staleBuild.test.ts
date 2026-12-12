@@ -60,8 +60,19 @@ describe('naming the missing file', () => {
     expect(missingFileKey(new Error('Unable to preload CSS for /assets/Docs-abc.css'), '/docs')).toBe('/assets/Docs-abc.css')
   })
 
-  it('falls back to the page when the error names no file (Safari)', () => {
-    expect(missingFileKey(new TypeError('Importing a module script failed.'), '/assistant')).toBe('page:/assistant')
+  it('falls back to the page in the running build when the error names no file (Safari)', () => {
+    const safari = new TypeError('Importing a module script failed.')
+    expect(missingFileKey(safari, '/assistant', '/assets/index-A.js')).toBe('page:/assistant@/assets/index-A.js')
+    // The next deploy runs another build, so the same page gets its own reload.
+    expect(missingFileKey(safari, '/assistant', '/assets/index-B.js')).not.toBe(missingFileKey(safari, '/assistant', '/assets/index-A.js'))
+  })
+
+  it('reads the running build from the entry script', () => {
+    const script = Object.assign(document.createElement('script'), { type: 'module', src: '/assets/index-Abc123.js' })
+    document.head.append(script)
+    try {
+      expect(missingFileKey(new TypeError('Importing a module script failed.'), '/docs')).toBe(`page:/docs@${script.src}`)
+    } finally { script.remove() }
   })
 })
 
