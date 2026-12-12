@@ -2665,7 +2665,7 @@ class CreateProjectNode(_ws._WorkspaceNode, Node):
         template = str(self.data.get("name_template") or "{document}")
         if not self.acting():
             title = _ws.project_title(template, _doc_titles(docs))
-            return _ws._preview(self.name, f"Would create project “{title}” and move {len(docs)} file(s) into it "
+            return _ws._preview(self.name, f"{_ws.WOULD_CREATE_PROJECT}“{title}” and move {len(docs)} file(s) into it "
                                            "(or reuse the project a file is already in).")
         self.report_progress("Creating the project")
 
@@ -2695,6 +2695,9 @@ class InboxDeadlinesNode(_ws._WorkspaceNode, Node):
         docs = _ws.run_documents(inputs)
         project_uuid = _ws.run_project(inputs)
         if self.previewing():
+            # A real run fails here without a project; so does the trial.
+            if not _ws.run_would_have_project(inputs):
+                return {"output": "", "step_name": self.name, "error": _NO_PROJECT}
             self.report_progress("Reading the documents for deadlines")
             model, sys_cfg = self.model, self._sys_cfg
 
@@ -2738,6 +2741,8 @@ class AwardSnapshotPageNode(_ws._WorkspaceNode, Node):
 
     def process(self, inputs: dict) -> dict:
         project_uuid = _ws.run_project(inputs)
+        if self.previewing() and not _ws.run_would_have_project(inputs):
+            return {"output": "", "step_name": self.name, "error": _NO_PROJECT}
         if not self.acting():
             return _ws._preview(self.name, "Would build the project's award snapshot (key facts with their sources, "
                                            "deadlines, status) and save it as a project Page.")

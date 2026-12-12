@@ -82,6 +82,19 @@ def run_project(inputs: dict) -> Optional[str]:
     return None
 
 
+# How a Create project step that didn't act begins its output.
+WOULD_CREATE_PROJECT = "Would create project "
+
+
+def run_would_have_project(inputs: dict) -> bool:
+    """In a trial, whether an earlier Create project step would have made the
+    project the later steps work in, as run_project finds it in a real run."""
+    return any(
+        isinstance(s, dict) and isinstance(s.get("output"), str) and s["output"].startswith(WOULD_CREATE_PROJECT)
+        for s in inputs.get(EARLIER) or []
+    )
+
+
 def _preview(name: str, says: str) -> dict:
     return {"output": f"{says}\n\n_Preview only: workspace changes are made only when the workflow runs for real._",
             "step_name": name}

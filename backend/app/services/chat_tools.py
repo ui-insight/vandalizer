@@ -3549,7 +3549,15 @@ async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) ->
     try:
         trial_run = await _is_evaluated_workflow(context, wf)
         acting = await _steps_acting_outside_run(wf) if trial_run else []
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        # Their own workflow is never the catalog item: it runs as usual.
+        if getattr(wf, "user_id", None) == context.deps.user_id:
+            return False, None
+        if isinstance(e, LookupError):
+            return False, {"error": (
+                "This chat's evaluation is no longer available, so a catalog workflow can't be tried here. "
+                "Start it again from Help us test new tools on Home."
+            )}
         logger.exception("Could not tell how to run workflow %s in an evaluation chat", wf.id)
         return False, {"error": "This workflow can't be tried right now. Try again in a moment."}
     if acting:

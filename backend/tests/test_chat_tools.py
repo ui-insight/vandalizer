@@ -709,20 +709,24 @@ class TestRunWorkflow:
         assert '"Post to sponsor"' in result["error"]
 
     @pytest.mark.asyncio
-    async def test_an_evaluation_chat_whose_evaluation_is_gone_refuses_the_run(self):
+    @pytest.mark.parametrize("owner, runs", [("catalog", False), ("user1", True)])
+    async def test_an_evaluation_chat_whose_evaluation_is_gone_refuses_only_a_catalog_workflow(self, owner, runs):
         from app.services.chat_tools import run_workflow
 
         ctx = _make_context()
         ctx.deps.conversation.catalog_evaluation_uuid = "eval-deleted"
-        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=[])
+        wf = MagicMock(verified=True, user_id=owner, team_id=None, id="wf-1", steps=[])
         wf.name = "New Subaward Intake"
         with patch("app.services.chat_tools.Workflow") as MockWF, \
              patch("app.services.catalog_evaluation_service.evaluation_for_conversation", AsyncMock(return_value=None)), \
-             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
             MockWF.get = AsyncMock(return_value=wf)
             result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
-        launch.assert_not_called()
-        assert "can't be tried right now" in result["error"]
+        if runs:
+            assert launch.await_args.kwargs["trial_run"] is False
+        else:
+            launch.assert_not_called()
+            assert "no longer available" in result["error"] and "Try again" not in result["error"]
 
     def test_every_chat_entry_point_that_starts_a_workflow_decides_the_trial(self):
         import inspect
@@ -739,7 +743,7 @@ class TestRunWorkflow:
 
         ctx = _make_context()
         ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
-        wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=[])
+        wf = MagicMock(verified=True, user_id="catalog", team_id=None, id="wf-1", steps=[])
         wf.name = "New Subaward Intake"
         with patch("app.services.chat_tools.Workflow") as MockWF, \
              patch("app.services.catalog_evaluation_service.evaluation_for_conversation",

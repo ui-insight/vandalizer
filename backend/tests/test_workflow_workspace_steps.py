@@ -245,3 +245,13 @@ def test_the_engine_and_the_trial_check_read_a_blank_method_alike(method):
     from app.services.workflow_engine import APICallNode, task_acts_outside_run
 
     assert APICallNode({"method": method, "url": "https://example.org"}).has_side_effects() is task_acts_outside_run("APINode", {"method": method}) is False
+
+
+def test_a_trial_without_a_create_project_step_fails_as_a_real_run_would():
+    steps = [_steps()[0], _steps()[2]]
+    with patch.object(ws, "preview_deadlines") as preview:
+        engine = build_workflow_engine(steps, model="m", user_id="ra", workspace_actions=True, trial_run=True, trial_user_id="tester")
+        with pytest.raises(Exception) as exc:
+            engine.execute()
+    preview.assert_not_called()
+    assert "put a Create project step before this one" in str(exc.value)
