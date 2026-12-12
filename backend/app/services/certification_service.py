@@ -953,16 +953,21 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         "validation": validation,
     }
     program = program_for_module(module_id) if programs_apply(prog) else None
+    # Another enrollment row may already hold a program; a learner holds each
+    # program once, so it is neither awarded again nor saved here.
+    held_elsewhere = await _programs_held_elsewhere(prog) if program and operation else set()
     if program:
         summary = program.progress(prog)
         result.update({key: summary[key] for key in ('program_id', 'course_title', 'modules_total', 'certified', 'level', 'total_xp')})
         result['level_up'] = summary['level'] != _compute_level(summary['total_xp'] - xp_earned)
         # Not a second award for a program whose certificate was already issued.
-        if summary['certified'] and not already_completed and program.id not in prog.program_credentials:
+        if (summary['certified'] and not already_completed and program.id not in prog.program_credentials
+                and program.id not in held_elsewhere):
             result['program_awarded'] = True
         if newly_certified:
             result['legacy_course_awarded'] = True
-        prog.program_credentials = earned_programs(prog, award=operation is not None)
+        prog.program_credentials = {key: value for key, value in earned_programs(prog, award=operation is not None).items()
+                                    if key in prog.program_credentials or key not in held_elsewhere}
     if attempt:
         result['attempt_id'] = attempt['uuid']
         if transferred:
@@ -990,6 +995,12 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         # its issuance record; only a program award is announced here.
         await _announce_unversioned_awards(user_id, {**result, 'legacy_course_awarded': False, 'certified': False} if operation else result)
     return result
+
+
+async def _programs_held_elsewhere(progress: CertificationProgress) -> set[str]:
+    rows = await CertificationProgress.find(CertificationProgress.user_id == progress.user_id,
+                                            CertificationProgress.id != progress.id).to_list()
+    return {program_id for row in rows for program_id in earned_programs(row)}
 
 
 async def _finish_pending_credential(progress: CertificationProgress) -> None:

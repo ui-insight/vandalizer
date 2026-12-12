@@ -353,13 +353,20 @@ it('keeps program modules and the program choice inside an enrollment in the ori
   ]
   localStorage.removeItem('cert-active-module:alice')
   panelState.progress = { ...progressWith(0, false), ...identity, ...programs[1], programs }
-  panelState.course = { ...identity, versioned: true, modules: MODULES, prerequisites: Object.fromEntries(MODULES.map(module => [module.id, []])) } as unknown as CourseDefinition
-  render(<CertificationPanel />)
+  // As the continuation serves it: AI Literacy is module 0 of the course.
+  const served = MODULES.map((module, index) => ({ ...module, number: index }))
+  panelState.course = { ...identity, versioned: true, modules: served, prerequisites: Object.fromEntries(MODULES.map(module => [module.id, []])) } as unknown as CourseDefinition
+  const view = render(<CertificationPanel />)
   // The served course has all eleven modules; Workflow Architect shows its ten.
   expect(screen.getByRole('button', { name: /1 Foundations/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /1 AI Literacy/ })).toBeNull()
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /AI Literacy\s*Everyday work/ })))
   expect(select).toHaveBeenCalledWith('ai_literacy', 'legacy-enrollment')
+  // AI Literacy is numbered within its program, not by its place in the course.
+  panelState.progress = { ...panelState.progress, ...programs[0] }
+  view.rerender(<CertificationPanel />)
+  expect(screen.getByRole('button', { name: /1 AI Literacy/ })).toBeInTheDocument()
+  expect(screen.getByText('Up next · Module 1 of 1', { exact: false })).toBeInTheDocument()
   select.mockRestore()
 })
 

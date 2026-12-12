@@ -138,9 +138,15 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   const { isOpen, mode, closePanel, setMode, progress, course, pendingCompletions, savedWritePendingRefresh, loading, validate, complete, provision, getExercise, submitAssessment, savePosition, refresh, refreshAfterWrite, assessmentDestination, consumeAssessmentDestination, programsRequest } = useCertificationPanel()
   // A program (AI Literacy, Workflow Architect) shows only its own modules,
   // also when the original course is served as an enrollment.
+  // Numbered from 1 within the program, as programModules does.
   const MODULES = useMemo(() => course
-    ? (progress?.program_id && progress.module_ids ? course.modules.filter(module => progress.module_ids?.includes(module.id)) : course.modules)
+    ? (progress?.program_id && progress.module_ids
+      ? course.modules.filter(module => progress.module_ids?.includes(module.id)).map((module, index) => ({ ...module, number: index + 1 }))
+      : course.modules)
     : programModules(progress), [course, progress])
+  // Every module the served course has, for work that may sit outside the
+  // selected program: a pending completion or an assessment opened from chat.
+  const COURSE_MODULES = course?.modules ?? MODULES
   const LEVEL_THRESHOLDS = progress?.program_id ? LEGACY_LEVELS.filter(level => level.xp <= (progress.maximum_xp ?? 0)) : course?.levels ?? LEGACY_LEVELS
   const TIERS = course?.tiers ?? LEGACY_TIERS
   const { user } = useAuth()
@@ -465,7 +471,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
 
   const handleDragEnd = () => { dragRef.current = null }
 
-  const activeModuleDef = MODULES.find(m => m.id === activeModule)
+  const activeModuleDef = MODULES.find(m => m.id === activeModule) ?? COURSE_MODULES.find(m => m.id === activeModule)
   const nextLessonModule = MODULES.find(module => !progress?.modules[module.id]?.completed && !isModuleLocked(module.id))
 
   if (!isOpen) return null
@@ -611,7 +617,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
       <summary className="cursor-pointer text-sm font-medium text-gray-700">Course progress and credential</summary>
       {course && <CourseLearningPolicy course={course} />}
       <CourseHistory key={`course-history:${uid}`} />
-      {(progress.enrollment_id || progress.programs?.some(program => program.certified)) && <CredentialHistory refreshKey={`${progress.enrollment_id ?? progress.program_id}:${progress.certified}`} />}
+      {(progress.enrollment_id || progress.programs?.some(program => program.certified)) && <CredentialHistory refreshKey={`${progress.enrollment_id ?? progress.program_id}:${progress.certified}:${progress.legacy_certificate_available}`} />}
       {progress?.enrollment_id && <UpgradeComparison key={progress.enrollment_id} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} updateAvailable={course?.optional_update_available} />}
       {progress?.enrollment_id && <SavedCourseChoices key={`saved-choices:${progress.enrollment_id}`} enrollmentId={progress.enrollment_id} onRefreshCourse={refreshCourseChoice} />}
       {/* Compact hero */}
@@ -728,7 +734,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
           <p className="text-xs font-medium text-gray-700" aria-label="Your course">{courseLabel(course)}</p>
           <CourseUpdateNotice available={course.optional_update_available} className="mt-1 text-xs text-gray-700" compareHint="Compare it under “Course progress and credential” when you are ready." />
         </div>}
-        <CompletionResumeNotice pending={pendingCompletions} modules={MODULES} course={course ?? progress} busy={completing || loading} onOpen={setActiveModule} onRetry={handleComplete} onRefresh={refresh} onHelp={closePanel} />
+        <CompletionResumeNotice pending={pendingCompletions} modules={COURSE_MODULES} course={course ?? progress} busy={completing || loading} onOpen={setActiveModule} onRetry={handleComplete} onRefresh={refresh} onHelp={closePanel} />
         {/* Panel body */}
         {panelContent}
         </div>

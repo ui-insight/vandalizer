@@ -237,3 +237,27 @@ async def test_programs_continue_under_an_enrollment_in_the_original_course(repo
         assert (await service.guided_step(learner))['module_id'] == 'foundations'
         chat = await chat_tools.get_certification_progress(SimpleNamespace(deps=SimpleNamespace(user_id=learner)))
         assert chat['next_module_id'] == 'foundations' and chat['modules_total'] == 10
+
+
+async def test_a_program_held_on_another_row_is_not_awarded_or_saved_again(repo, monkeypatch):
+    monkeypatch.setattr(runtime, 'versioning_enabled', lambda: True)
+    monkeypatch.setattr(runtime, 'EnrollmentRepository', lambda: repo)
+    monkeypatch.setattr(service, 'validate_module', AsyncMock(return_value={'passed': True, 'stars': 1}))
+    notifications = AsyncMock()
+    monkeypatch.setattr(service, '_fire_certification_complete_hooks', notifications)
+    learner = 'held-elsewhere'
+    await repo.progress.insert_one({'user_id': learner, 'modules': {}})
+    async with client_for(learner) as client:
+        enrollment_id = (await client.get('/progress')).json()['enrollment_id']
+        # An earlier enrollment row already holds AI Literacy.
+        await repo.progress.insert_one({'user_id': learner, 'enrollment_id': 'e' * 32, 'course_version': 'earlier', 'modules': {},
+            'program_credentials': {'ai_literacy': {'course_title': 'AI Literacy', 'module_count': 1, 'level': 'novice',
+                                                    'certified_at': '2026-01-01T00:00:00+00:00'}}})
+        result = await service.complete_module(learner, 'ai_literacy', enrollment_id=enrollment_id, request_id=uuid4().hex)
+        assert result['certified'] and not result.get('program_awarded')
+        assert not notifications.await_args_list
+        current = await repo.progress.find_one({'user_id': learner, 'enrollment_id': enrollment_id})
+        assert current.get('program_credentials', {}) == {}
+        credentials = (await client.get('/credentials')).json()['credentials']
+        assert [item['program_id'] for item in credentials] == ['ai_literacy']
+        assert (await client.get('/certificate', params={'program_id': 'ai_literacy'})).status_code == 200
