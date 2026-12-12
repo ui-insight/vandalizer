@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
-from app.services.certification_versions.authoring import choose_default, publish, retire  # noqa: E402
+from app.services.certification_versions.authoring import choose_default, offer, publish, retire, withdraw_offer  # noqa: E402
 from app.services.certification_versions.catalog import CourseCatalog, CourseCatalogError, configured_root  # noqa: E402
 
 
@@ -28,6 +28,11 @@ def main():
                                  help='Publish a marked QA package to a separate staging catalog; recorded as not production-authorized')
             command.add_argument('--reason', help='Why this QA staging publication is needed (required with --qa-staging)')
             command.add_argument('--actor', help='Who authorized this QA staging publication (required with --qa-staging)')
+    for action in ('offer', 'withdraw-offer'):
+        command = actions.add_parser(action, help='Offer a published course as an optional switch to learners on another course'
+                                     if action == 'offer' else 'Stop offering a course; learners who switched keep it')
+        command.add_argument('release_id', help='The course offered')
+        command.add_argument('--to', dest='source_id', required=True, help='Learners on this course see the offer')
     args = parser.parse_args()
     catalog = CourseCatalog(args.catalog_root if args.catalog_root is not None else configured_root())
     print(f'Catalog: {catalog.root}', file=sys.stderr)
@@ -43,6 +48,10 @@ def main():
         retire(catalog, args.release_id)
     elif args.action in ('default', 'legacy-continuation'):
         choose_default(catalog, args.release_id, legacy_continuation=args.action == 'legacy-continuation')
+    elif args.action == 'offer':
+        offer(catalog, args.source_id, args.release_id)
+    elif args.action == 'withdraw-offer':
+        withdraw_offer(catalog, args.source_id, args.release_id)
     output = {'release': catalog.load(args.release_id, preview=True).summary()}
     if record is not None:
         output['publication'] = record
@@ -51,7 +60,7 @@ def main():
             output['changes'] = change_summary(report)
     if args.action != 'inspect':
         registry = catalog.registry()
-        output['registry'] = {key: registry.get(key) for key in ('new_enrollment_default', 'legacy_continuation')}
+        output['registry'] = {key: registry.get(key) for key in ('new_enrollment_default', 'legacy_continuation', 'optional_upgrade_offers')}
     print(json.dumps(output, indent=2))
     if args.action != 'inspect':
         print('Local release metadata updated. No learner records were changed.')
