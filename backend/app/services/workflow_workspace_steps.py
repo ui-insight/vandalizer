@@ -65,7 +65,13 @@ def _run(make: Callable[[], Awaitable[T]]) -> T:
 
 
 def run_documents(inputs: dict) -> list[str]:
-    """The run's input files: the Document step's output."""
+    """The run's input files: the Document step's output.
+
+    Only the files the run was started on. The workflow's pinned (fixed)
+    documents are merged into a separate list in the worker, used to
+    preload text for extraction and prompt steps, and never reach this
+    output. So a trial, which reads these as the person trying it, reads
+    the same files a real run does."""
     for step in inputs.get(EARLIER) or []:
         if isinstance(step, dict) and step.get("name") == "Document" and isinstance(step.get("output"), list):
             return [str(u) for u in step["output"] if u]
