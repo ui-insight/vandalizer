@@ -275,3 +275,29 @@ def test_a_passed_review_after_an_empty_step_is_still_marked():
     step.add_tasks([gate])
     out = step.process({"output": None})
     assert out["trial_passed"] is True
+
+
+@pytest.mark.parametrize("steps, blocked", [
+    # A lookup before the review happens in a real run too.
+    ([("Lookup", [("APINode", {"method": "GET"})]), ("Review", [("Approval", {})])], []),
+    # After it, a trial would send the data out unreviewed.
+    ([("Review", [("Approval", {})]), ("Lookup", [("APINode", {"method": "GET"})])], ["Lookup"]),
+    ([("Review", [("Approval", {})]), ("Search", [("WebSearch", {})]), ("Crawl", [("CrawlerNode", {})])], ["Search", "Crawl"]),
+    # A write request anywhere really acts.
+    ([("Post", [("APINode", {"method": "POST"})])], ["Post"]),
+    # Steps that stay inside Vandalizer are fine after a review.
+    ([("Review", [("Approval", {})]), ("Extract", [("Extraction", {})]), ("Inbox", [("InboxDeadlines", {})])], []),
+])
+def test_what_keeps_a_workflow_from_being_tried(steps, blocked):
+    from app.services.workflow_engine import trial_blockers
+
+    assert trial_blockers(steps) == blocked
+
+
+def test_a_trial_with_an_outbound_step_after_its_review_fails_to_build():
+    from app.services.workflow_engine import WorkflowStepError
+
+    steps = [_steps()[0], {"name": "Review", "tasks": [{"name": "Approval", "data": {}}]},
+             {"name": "Look up award", "tasks": [{"name": "APINode", "data": {"method": "GET", "url": "https://example.org/x"}}]}]
+    with pytest.raises(WorkflowStepError, match='"Look up award"'):
+        build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True, trial_run=True)

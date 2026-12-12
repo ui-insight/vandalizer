@@ -3541,6 +3541,36 @@ def task_acts_outside_run(task_name: str, data: dict | None) -> bool:
     return False
 
 
+# Tasks that reach outside Vandalizer when they run, even only to read: a
+# trial passes its review steps, so one after a review would send the run's
+# data out without the review its author put there.
+_OUTBOUND_TASKS = frozenset({
+    "APINode", "AddWebsite", "CrawlerNode", "ResearchNode", "WebSearch", "Browser", "BrowserAutomation", "CodeNode",
+})
+
+
+def trial_not_possible_message(blockers: list[str]) -> str:
+    names = ", ".join(f'"{n}"' for n in blockers)
+    return (f"This workflow can't be tried here: its step{'s' if len(blockers) > 1 else ''} {names} would send "
+            "data outside Vandalizer, drive a browser or run code without the review a real run has first, "
+            "and a trial can't do that safely.")
+
+
+def trial_blockers(steps: list[tuple[str, list[tuple[str, dict | None]]]]) -> list[str]:
+    """The steps, by name, that keep a workflow from running as a trial: one
+    that acts outside the run anywhere (task_acts_outside_run), or one that
+    reaches outside after a review step, which a trial passes. ``steps`` is
+    ``[(step name, [(task name, task data), ...]), ...]`` in order."""
+    blockers: list[str] = []
+    after_review = False
+    for name, tasks in steps:
+        if any(task_acts_outside_run(t, d) or (after_review and t in _OUTBOUND_TASKS) for t, d in tasks):
+            blockers.append(name)
+        if any(t == "Approval" for t, _ in tasks):
+            after_review = True
+    return blockers
+
+
 def build_workflow_engine(
     steps_data: list[dict],
     model: str,
@@ -3743,13 +3773,12 @@ def build_workflow_engine(
     # catches a step added to the definition after that, failing the run
     # rather than sending the tester back to a review they can't pass.
     if trial_run:
-        acting = next((node for node in nodes if node.has_side_effects()), None)
-        if acting is not None:
-            raise WorkflowStepError(
-                acting.name,
-                f'This workflow can\'t be tried here: its step "{acting.name}" would send data to another '
-                "system, drive a browser or run code, which a trial can't do without really doing it.",
-            )
+        blockers = trial_blockers([
+            (s.get("name", ""), [(t.get("name", ""), t.get("data")) for t in s.get("tasks") or []])
+            for s in steps_data
+        ])
+        if blockers:
+            raise WorkflowStepError(blockers[0], trial_not_possible_message(blockers))
 
     # Connect sequentially
     for i in range(1, len(nodes)):

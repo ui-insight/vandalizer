@@ -24,11 +24,38 @@ async def _workflow(*steps: tuple[str, list[tuple[str, dict]]]) -> Workflow:
     return await Workflow(name="Trial", user_id="catalog", steps=step_ids).insert()
 
 
-async def test_the_intake_routine_can_be_tried(mongo_client):
-    wf = await _workflow(("Key award details", [("Extraction", {})]), ("Review before setup", [("Approval", {})]),
-                         ("Create project", [("CreateProject", {})]), ("Add deadlines", [("InboxDeadlines", {})]),
-                         ("Look up the sponsor", [("APINode", {"method": "GET"})]))
+def _seed_steps(path: str) -> list[tuple[str, list[tuple[str, dict]]]]:
+    import json
+    from pathlib import Path
+
+    found: list = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("tasks"), list) and o.get("name"):
+                found.append((o["name"], [(t["name"], t.get("data") or {}) for t in o["tasks"] if isinstance(t, dict)]))
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(json.loads((Path(__file__).resolve().parents[2] / path).read_text()))
+    return found
+
+
+async def test_the_shipped_intake_workflow_can_be_tried(mongo_client):
+    steps = _seed_steps("seeds/workflows/new_subaward_intake.json")
+    assert [n for n, _ in steps][:2] == ["Key award details", "Review before setup"]
+    wf = await _workflow(*steps)
     assert await _steps_acting_outside_run(wf) == []
+
+
+async def test_a_lookup_after_the_review_is_named(mongo_client):
+    """A trial passes the review, so the lookup would send data out unreviewed."""
+    wf = await _workflow(("Look up first", [("APINode", {"method": "GET"})]), ("Review", [("Approval", {})]),
+                         ("Look up the sponsor", [("APINode", {"method": "GET"})]))
+    assert await _steps_acting_outside_run(wf) == ["Look up the sponsor"]
 
 
 async def test_a_step_that_would_really_act_is_named(mongo_client):

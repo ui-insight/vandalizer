@@ -168,3 +168,12 @@ async def test_a_trial_note_names_only_what_the_run_had(trial, steps, says_revie
 async def test_a_failed_trial_run_promises_nothing():
     result, _ = await _check([_status("error", 1, error="Step 2 timed out", trial_run=True)])
     assert "note_trial_run" not in result
+
+
+def test_a_trial_note_without_an_inbox_step_does_not_mention_one():
+    from app.services.chat_tools import _trial_run_note
+
+    note = _trial_run_note({"Create": {"step_name": "CreateProject", "output": "Would create project “X”"}})
+    assert "create a project" in note and "RA inbox" not in note
+    note = _trial_run_note({"Inbox": {"step_name": "InboxDeadlines", "output": "Trial run, nothing saved."}})
+    assert "RA inbox step lists" in note and "create a project" not in note

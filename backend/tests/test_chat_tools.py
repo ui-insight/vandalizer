@@ -689,7 +689,7 @@ class TestRunWorkflow:
         wf = MagicMock(verified=False, user_id="user1", team_id="team1", id="wf-1", steps=["s1"])
         wf.name = "Notify Sponsor"
         step = SimpleNamespace(id="s1", name="Post to sponsor", tasks=["t1"])
-        task = SimpleNamespace(name="APINode", data={"method": "POST"})
+        task = SimpleNamespace(id="t1", name="APINode", data={"method": "POST"})
         with patch("app.services.chat_tools.Workflow") as MockWF, \
              patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
                    AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \

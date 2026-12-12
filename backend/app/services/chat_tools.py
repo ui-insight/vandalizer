@@ -3517,24 +3517,20 @@ def _source_conversation_id(context: RunContext[AgenticChatDeps]) -> Optional[st
 
 
 async def _steps_acting_outside_run(wf: Workflow) -> list[str]:
-    """The names of ``wf``'s steps that act outside the run (a write request,
-    a browser, code), which a trial run cannot turn into a preview."""
+    """The names of ``wf``'s steps that keep it from running as a trial
+    (workflow_engine.trial_blockers), read from its saved definition."""
     from app.models.workflow import WorkflowStep, WorkflowStepTask
-    from app.services.workflow_engine import task_acts_outside_run
+    from app.services.workflow_engine import trial_blockers
 
-    names: list[str] = []
     if not wf.steps:
-        return names
-    steps = await WorkflowStep.find({"_id": {"$in": list(wf.steps)}}).to_list()
-    by_id = {s.id: s for s in steps}
-    for step_id in wf.steps or []:
-        step = by_id.get(step_id)
-        if step is None or not step.tasks:
-            continue
-        tasks = await WorkflowStepTask.find({"_id": {"$in": list(step.tasks)}}).to_list()
-        if any(task_acts_outside_run(t.name, t.data) for t in tasks):
-            names.append(step.name)
-    return names
+        return []
+    by_id = {s.id: s for s in await WorkflowStep.find({"_id": {"$in": list(wf.steps)}}).to_list()}
+    ordered = [by_id[i] for i in wf.steps if i in by_id]
+    task_ids = [t for s in ordered for t in (s.tasks or [])]
+    tasks = {t.id: t for t in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list()} if task_ids else {}
+    return trial_blockers([
+        (s.name, [(tasks[t].name, tasks[t].data) for t in (s.tasks or []) if t in tasks]) for s in ordered
+    ])
 
 
 async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) -> tuple[bool, dict | None]:
@@ -3571,14 +3567,9 @@ async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) ->
         logger.exception("Could not read the steps of workflow %s", wf.id)
         return True, retry
     if acting:
-        return True, {
-            "error": (
-                f"This workflow can't be tried here: its step{'s' if len(acting) > 1 else ''} "
-                f"{', '.join(chr(34) + n + chr(34) for n in acting)} would send data to another system, "
-                "drive a browser or run code, which a trial can't do without really doing it."
-            ),
-            "trial_not_possible": True,
-        }
+        from app.services.workflow_engine import trial_not_possible_message
+
+        return True, {"error": trial_not_possible_message(acting), "trial_not_possible": True}
     return trial_run, None
 
 
@@ -3962,15 +3953,21 @@ def _trial_run_note(steps_output: dict) -> str | None:
     saved nothing. None when it had neither."""
     steps = [s for s in steps_output.values() if isinstance(s, dict)]
     passed = any(s.get("trial_passed") for s in steps)
-    workspace = any(s.get("step_name") in _WORKSPACE_TASK_NAMES for s in steps)
-    if not (passed or workspace):
+    kinds = {s.get("step_name") for s in steps} & _WORKSPACE_TASK_NAMES
+    if not (passed or kinds):
         return None
     parts = ["This was a trial run."]
-    if workspace:
+    if kinds:
+        made = [w for k, w in (("CreateProject", "create a project"), ("AwardSnapshotPage", "save a Page")) if k in kinds]
+        said = []
+        if made:
+            said.append(f"the step{'s' if len(made) > 1 else ''} that would {' or '.join(made)} only "
+                        f"say{'' if len(made) > 1 else 's'} what {'they' if len(made) > 1 else 'it'} would create")
+        if "InboxDeadlines" in kinds:
+            said.append("the RA inbox step lists what it would add (show that list in full)")
         parts.append(
-            "Nothing was added to their workspace: steps that create a project or save a Page only say "
-            "what they would create, and the RA inbox step lists what it would add. Each of those steps' "
-            "output is in trial_step_previews: show the RA inbox list from there in full."
+            "Nothing was added to their workspace: " + ", and ".join(said)
+            + ". Each of those steps' output is in trial_step_previews."
         )
     if passed:
         parts.append(
