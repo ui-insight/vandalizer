@@ -67,3 +67,30 @@ async def test_a_trial_reads_the_testers_copy_of_the_sample(mongo_client):
             await ws.preview_deadlines(as_owner, ["copy-1"], "m", None)
     assert [r["title"] for r in found["would_add"]] == ["Greenhouse trial dataset"]
     assert found["refused"] == []
+
+
+async def test_grading_and_test_cases_leave_out_trial_runs(mongo_client):
+    """A trial's output is a preview: validation and the test-case generator
+    must read only real runs, old ones without the field included."""
+    import inspect
+
+    from beanie import PydanticObjectId
+
+    from app.models.workflow import WorkflowResult
+    from app.services import workflow_service, workflow_test_case_generator
+
+    wf_id = PydanticObjectId()
+    await WorkflowResult(workflow=wf_id, session_id="real", status="completed", num_steps_total=1).insert()
+    await WorkflowResult(workflow=wf_id, session_id="trial", status="completed", num_steps_total=1, trial_run=True).insert()
+    # A run recorded before the field existed.
+    await WorkflowResult.get_motor_collection().insert_one({"workflow": wf_id, "session_id": "old", "status": "completed"})
+
+    typed = await WorkflowResult.find(
+        WorkflowResult.workflow == wf_id, WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712
+    ).to_list()
+    raw = await WorkflowResult.find({"workflow": wf_id, "status": "completed", "trial_run": {"$ne": True}}).to_list()
+    assert sorted(r.session_id for r in typed) == sorted(r.session_id for r in raw) == ["old", "real"]
+    # Both readers use these filters.
+    assert inspect.getsource(workflow_service.validate_workflow).count("WorkflowResult.trial_run != True") == 2
+    assert inspect.getsource(workflow_test_case_generator).count('"trial_run": {"$ne": True}') == 2

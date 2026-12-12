@@ -3550,8 +3550,9 @@ async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) ->
         trial_run = await _is_evaluated_workflow(context, wf)
         acting = await _steps_acting_outside_run(wf) if trial_run else []
     except Exception as e:  # noqa: BLE001
-        # Their own workflow is never the catalog item: it runs as usual.
-        if getattr(wf, "user_id", None) == context.deps.user_id:
+        # Only a verified catalog workflow, not their own, can be the item
+        # being evaluated: anything else runs as usual.
+        if not getattr(wf, "verified", False) or getattr(wf, "user_id", None) == context.deps.user_id:
             return False, None
         if isinstance(e, LookupError):
             return False, {"error": (
@@ -3668,6 +3669,11 @@ async def _execute_workflow(
         logger.error("Workflow launch failed: %s", e)
         return {"error": f"Failed to start workflow: {e}"}
 
+    # A trial is someone trying a catalog workflow, not one of their routines:
+    # it is not remembered, and not their first chat workflow run.
+    if trial_run:
+        return _workflow_started(session_id, run_model)
+
     # Record behavioral memory — best-effort, never blocks the tool.
     from app.services import user_memory_service
     await user_memory_service.record_workflow(
@@ -3686,6 +3692,10 @@ async def _execute_workflow(
     except Exception:
         logger.exception("Failed to stamp first_chat_workflow_at for %s", user_id)
 
+    return _workflow_started(session_id, run_model)
+
+
+def _workflow_started(session_id: str, run_model: str | None) -> dict:
     return {
         "session_id": session_id,
         "status": "running",

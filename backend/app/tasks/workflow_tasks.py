@@ -1793,7 +1793,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
                 {"_id": ObjectId(activity_id)},
                 {"tags": 1, "user_id": 1},
             )
-            if activity_doc and "chat" in (activity_doc.get("tags") or []):
+            if activity_doc and "chat" in (activity_doc.get("tags") or []) and not trial_run:
                 db.user.update_one(
                     {"user_id": activity_doc["user_id"]},
                     {"$inc": {"chat_workflow_count": 1}},
@@ -1803,9 +1803,11 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
         except Exception as e:
             logger.warning("Could not finalize activity for workflow %s: %s", workflow_id, e)
 
-    # Fire-and-forget auto-validation if validation plan exists
-    from app.tasks.quality_tasks import auto_validate_workflow
-    auto_validate_workflow.delay(workflow_id)
+    # Fire-and-forget auto-validation if validation plan exists. Not for a
+    # trial: it would grade the catalog workflow on a tester's try.
+    if not trial_run:
+        from app.tasks.quality_tasks import auto_validate_workflow
+        auto_validate_workflow.delay(workflow_id)
 
     return {
         "status": "completed",

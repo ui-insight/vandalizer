@@ -960,6 +960,10 @@ class MultiTaskNode(Node):
         for result in results:
             if result.get("_approval_pause"):
                 return result
+            # Before any skip below: a passed gate whose input was empty
+            # still passed.
+            if result.get("trial_passed"):
+                trial_passed = True
             # Citations, warnings, errors, and the API request preview must
             # survive the wrapper even when a task produced no output (e.g. a
             # failed KB lookup reports a warning, a blocked API call an error).
@@ -1016,8 +1020,6 @@ class MultiTaskNode(Node):
             # Preserve the underlying task step_name for downstream routing
             if result.get("step_name"):
                 task_step_name = result["step_name"]
-            if result.get("trial_passed"):
-                trial_passed = True
 
         # Unwrap single-element lists for cleaner downstream data flow
         final_output = collected[0] if len(collected) == 1 else collected

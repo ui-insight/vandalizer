@@ -1902,6 +1902,7 @@ async def save_expected_output(
         WorkflowResult.session_id == session_id,
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712  (a preview, not real output)
     )
     if not wr:
         raise ValueError("Completed workflow result not found for this session")
@@ -3123,9 +3124,11 @@ async def validate_workflow(workflow_id: str, user: User | None = None) -> dict:
     )
 
     # Find the last N completed WorkflowResults for consistency measurement
+    # A trial run's output is a preview, not the workflow's real output.
     num_runs = min(3, await WorkflowResult.find(
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712
     ).count())
     if num_runs == 0:
         num_runs = 1  # Will trigger the no-results path below
@@ -3133,6 +3136,7 @@ async def validate_workflow(workflow_id: str, user: User | None = None) -> dict:
     last_results = await WorkflowResult.find(
         WorkflowResult.workflow == wf.id,
         WorkflowResult.status == "completed",
+        WorkflowResult.trial_run != True,  # noqa: E712
     ).sort("-_id").limit(max(num_runs, 1)).to_list()
 
     # Which models produced the executions being graded. Workflow validation

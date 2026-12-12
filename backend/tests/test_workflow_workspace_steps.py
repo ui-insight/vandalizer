@@ -133,6 +133,10 @@ def test_the_worker_starts_a_trial_run_from_its_record():
     assert tasks.count("trial_user_id=") == 2
     # Neither finalize saves to the library, counts the run or notifies for a trial.
     assert tasks.count("if claimed.modified_count and not trial_run:") == 2
+    # Nor queues a validation of the catalog workflow, nor counts toward the
+    # tester's chat-workflow milestone.
+    assert "if not trial_run:\n        from app.tasks.quality_tasks import auto_validate_workflow" in tasks
+    assert '"chat" in (activity_doc.get("tags") or []) and not trial_run' in tasks
     # Nor saves the workflow's Page output.
     assert 'output_enabled(workflow_doc.get("output_config")) and not (result_doc or {}).get("trial_run")' in tasks
 
@@ -255,3 +259,14 @@ def test_a_trial_without_a_create_project_step_fails_as_a_real_run_would():
             engine.execute()
     preview.assert_not_called()
     assert "put a Create project step before this one" in str(exc.value)
+
+
+def test_a_passed_review_after_an_empty_step_is_still_marked():
+    """The gate's pass-through output is empty when the step before it was."""
+    from app.services.workflow_engine import ApprovalNode, MultiTaskNode
+
+    gate = ApprovalNode({"_pass_through": True})
+    step = MultiTaskNode("Review")
+    step.add_tasks([gate])
+    out = step.process({"output": None})
+    assert out["trial_passed"] is True
