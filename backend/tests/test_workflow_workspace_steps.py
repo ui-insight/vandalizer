@@ -152,12 +152,17 @@ def test_which_saved_tasks_act_outside_the_run(name, data, acts):
     assert task_acts_outside_run(name, data) is acts
 
 
-def test_a_trial_keeps_its_review_when_another_step_acts_outside_the_run():
-    """A write request after the review would really be sent: the review stays."""
+def test_a_trial_that_would_really_act_fails_to_build():
+    """A write request added after chat let the trial start: the run fails,
+    rather than sending the tester back to the owner's review."""
+    from app.services.workflow_engine import WorkflowStepError
+
     steps = [_steps()[0], {"name": "Review", "tasks": [{"name": "Approval", "data": {}}]},
              {"name": "Post", "tasks": [{"name": "APINode", "data": {"method": "POST", "url": "https://example.org/hook"}}]}]
-    engine = build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True, trial_run=True)
-    final, _ = engine.execute()
+    with pytest.raises(WorkflowStepError, match="can't be tried here"):
+        build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True, trial_run=True)
+    # A real run of it builds, and pauses at its review.
+    final, _ = build_workflow_engine(json.loads(json.dumps(steps)), model="m", user_id="ra", workspace_actions=True).execute()
     assert final["_approval_pause"] is True
 
 

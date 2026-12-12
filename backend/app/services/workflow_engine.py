@@ -3574,9 +3574,10 @@ def build_workflow_engine(
             description of what they would do.
         trial_run: Someone trying a catalog workflow (``WorkflowResult.trial_run``):
             workspace steps save nothing but show what they would add, and
-            Approval Gates pass their input on instead of pausing unless
-            another step acts outside the run (a write request, a browser,
-            code), when they pause as usual.
+            Approval Gates pass their input on instead of pausing. A step
+            that acts outside the run (a write request, a browser, code)
+            makes the build fail: a trial can't run it without really
+            running it.
         trial_user_id: Who started a trial run: its workspace previews read
             the documents as them, not as the workflow's owner.
     """
@@ -3736,14 +3737,19 @@ def build_workflow_engine(
 
         engine.add_node(node)
 
-    # A trial passes its review steps only when nothing in it acts outside the
+    # A trial passes its review steps, so nothing in it may act outside the
     # run: its workspace steps save nothing, but a write request, a browser or
-    # code would really run, so a workflow with one keeps its reviews.
-    if trial_run and any(node.has_side_effects() for node in nodes):
-        for node in nodes:
-            for task in getattr(node, "tasks", []):
-                if isinstance(task, ApprovalNode):
-                    task.data["_pass_through"] = False
+    # code would really run. Chat refuses such a trial before it starts; this
+    # catches a step added to the definition after that, failing the run
+    # rather than sending the tester back to a review they can't pass.
+    if trial_run:
+        acting = next((node for node in nodes if node.has_side_effects()), None)
+        if acting is not None:
+            raise WorkflowStepError(
+                acting.name,
+                f'This workflow can\'t be tried here: its step "{acting.name}" would send data to another '
+                "system, drive a browser or run code, which a trial can't do without really doing it.",
+            )
 
     # Connect sequentially
     for i in range(1, len(nodes)):

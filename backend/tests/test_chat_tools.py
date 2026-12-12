@@ -747,6 +747,30 @@ class TestRunWorkflow:
         remember.assert_not_called()
         first_run.assert_not_called()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("owner, verified", [("user1", False), ("catalog", True)])
+    async def test_the_evaluated_workflow_never_runs_for_real_when_its_steps_cant_be_read(self, owner, verified):
+        """Even one the tester owns, or out of sync on its verified flag."""
+        from types import SimpleNamespace
+
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.conversation.catalog_evaluation_uuid = "eval-1"
+        wf = MagicMock(verified=verified, user_id=owner, team_id=None, id="wf-1", steps=["s1"])
+        wf.name = "New Subaward Intake"
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.catalog_evaluation_service.evaluation_for_conversation",
+                   AsyncMock(return_value=SimpleNamespace(invite_uuid="inv-1"))), \
+             patch("app.models.catalog_evaluation.CatalogEvaluationInvite.find_one",
+                   AsyncMock(return_value=SimpleNamespace(item_kind="workflow", item_ref="wf-1"))), \
+             patch("app.models.workflow.WorkflowStep.find", side_effect=RuntimeError("mongo blip")), \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        launch.assert_not_called()
+        assert result["retryable"] is True
+
     def test_every_chat_entry_point_that_starts_a_workflow_decides_the_trial(self):
         import inspect
 
@@ -771,7 +795,7 @@ class TestRunWorkflow:
             MockWF.get = AsyncMock(return_value=wf)
             result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
         launch.assert_not_called()
-        assert "can't be tried right now" in result["error"]
+        assert result["retryable"] is True and "trial_not_possible" not in result
 
     @pytest.mark.asyncio
     async def test_handles_error_when_confirmed(self):

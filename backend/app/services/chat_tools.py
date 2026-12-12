@@ -3546,9 +3546,9 @@ async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) ->
     can't preview would really act, so such a workflow is not run at all,
     and an evaluation chat that can't tell refuses rather than guess. Used
     by every chat entry point that starts a workflow."""
+    retry = {"error": "Something went wrong getting this run ready. Try again in a moment.", "retryable": True}
     try:
         trial_run = await _is_evaluated_workflow(context, wf)
-        acting = await _steps_acting_outside_run(wf) if trial_run else []
     except Exception as e:  # noqa: BLE001
         # Only a verified catalog workflow, not their own, can be the item
         # being evaluated: anything else runs as usual.
@@ -3560,7 +3560,16 @@ async def _trial_decision(context: RunContext[AgenticChatDeps], wf: Workflow) ->
                 "Start it again from Help us test new tools on Home."
             )}
         logger.exception("Could not tell how to run workflow %s in an evaluation chat", wf.id)
-        return False, {"error": "This workflow can't be tried right now. Try again in a moment."}
+        return False, retry
+    if not trial_run:
+        return False, None
+    # The workflow being evaluated: never run for real, so a failed check
+    # refuses the run.
+    try:
+        acting = await _steps_acting_outside_run(wf)
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not read the steps of workflow %s", wf.id)
+        return True, retry
     if acting:
         return True, {
             "error": (
