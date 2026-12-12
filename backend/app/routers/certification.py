@@ -231,10 +231,10 @@ async def get_progress(user: User = Depends(get_current_user)) -> dict:
 
 @router.put('/program/{program_id}', response_model=None)
 @course_operation(write=True, http=True)
-async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user)) -> dict:
-    if current_operation():
-        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
+async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user), enrollment_id: str | None = None) -> dict:
     prog = await svc.get_progress(user.user_id)
+    if not svc.programs_apply(prog):
+        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
     if prog.selected_program != program_id:
         prog.selected_program = program_id
         await save_progress(prog)
