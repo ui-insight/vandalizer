@@ -254,6 +254,32 @@ class TestWorkflowUnscored:
         assert quality["tier"] == "unscored"
         assert quality["score"] is None
 
+    @pytest.mark.asyncio
+    async def test_zero_case_score_is_not_presented_as_measured_quality(self):
+        from app.services import chat_tools
+
+        latest = MagicMock(
+            score=100, grade="A", accuracy=None, consistency=None,
+            num_test_cases=0, num_runs=3, created_at=None,
+        )
+        chain = MagicMock()
+        chain.sort.return_value.first_or_none = AsyncMock(return_value=latest)
+        alerts = MagicMock()
+        alerts.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+        with (
+            patch.object(chat_tools, "ValidationRun") as MockRun,
+            patch.object(chat_tools, "QualityAlert") as MockAlert,
+            patch("app.services.workflow_service.get_validation_plan", AsyncMock(return_value={"plan_stale": True})),
+        ):
+            MockRun.find.return_value = chain
+            MockAlert.find.return_value = alerts
+            quality = await chat_tools._workflow_quality_sidecar("wf-1", MagicMock())
+
+        assert quality["tier"] == "unscored"
+        assert quality["score"] is None
+        assert quality["grade"] is None
+        assert quality["plan_stale"] is True
+
 
 class TestAFailedRunSaysWhy:
     """#1035: the editor's run turns an engine failure into an HTTPException

@@ -11,11 +11,25 @@ interface SpreadsheetViewerProps {
   docUuid: string
   processing?: boolean
   taskStatus?: string | null
+  highlightSheet?: string | null
+  highlightTerms?: string[]
+}
+
+function citationSearchTerms(terms: string[]): string[] {
+  const out = terms.flatMap(term => term.includes('|')
+    ? term.split('|').map(part => part.trim()).filter(part => part && !/^[-:\s]+$/.test(part))
+    : [term.trim()],
+  )
+  return [...new Set(out.filter(Boolean))]
+}
+
+function normalizedCellText(text: string): string {
+  return text.toLowerCase().replace(/[$,\s]/g, '')
 }
 
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus }: SpreadsheetViewerProps) {
+export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus, highlightSheet = null, highlightTerms = [] }: SpreadsheetViewerProps) {
   const [zoom, setZoom] = useState(2)
   const [headers, setHeaders] = useState<string[]>([])
   const [rows, setRows] = useState<string[][]>([])
@@ -23,6 +37,7 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
   const [activeSheet, setActiveSheet] = useState(0)
   const [serverSheets, setServerSheets] = useState<ServerSheet[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sheetError, setSheetError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadAttempt, setLoadAttempt] = useState(0)
 
@@ -49,27 +64,30 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
   }, [])
   useFindInDocumentHotkey(rootRef, searchOpen, openSearch, closeSearch)
 
-  // Compute matches across the active sheet (header row uses r = -1).
+  // Compute matches across the active sheet (header row uses r = -1). Typed
+  // Find uses its query; a citation instead uses cell-level preview terms.
   const matches = useMemo(() => {
-    if (!searchOpen) return [] as Array<{ r: number; c: number }>
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return [] as Array<{ r: number; c: number }>
+    const terms = searchOpen ? [searchQuery.trim()] : citationSearchTerms(highlightTerms)
+    const queries = [...new Set(terms.filter(Boolean).map(normalizedCellText))]
+    if (!queries.length || queries.every(query => !query)) return [] as Array<{ r: number; c: number }>
     const out: Array<{ r: number; c: number }> = []
     headers.forEach((h, c) => {
-      if (h.toLowerCase().includes(q)) out.push({ r: -1, c })
+      const cell = normalizedCellText(h)
+      if (queries.some(query => query && cell.includes(query))) out.push({ r: -1, c })
     })
     rows.forEach((row, r) => {
       row.forEach((cell, c) => {
-        if (cell.toLowerCase().includes(q)) out.push({ r, c })
+        const normalized = normalizedCellText(cell)
+        if (queries.some(query => query && normalized.includes(query))) out.push({ r, c })
       })
     })
     return out
-  }, [searchOpen, searchQuery, headers, rows])
+  }, [searchOpen, searchQuery, highlightTerms, headers, rows])
 
-  // Reset cursor when match set changes.
+  // Citation matches favor the supporting value over its row label.
   useEffect(() => {
-    setCurrentMatchIdx(0)
-  }, [matches])
+    setCurrentMatchIdx(searchOpen ? 0 : Math.max(0, matches.length - 1))
+  }, [matches, searchOpen])
 
   // Map (r,c) → match index for fast cell lookup during render.
   const matchIndexByKey = useMemo(() => {
@@ -138,6 +156,22 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
     return () => { cancelled = true }
   }, [docUuid, loadAttempt, reloadKey])
 
+  // A citation chooses only its named worksheet. A missing sheet is disclosed;
+  // it never triggers a search through unrelated tabs.
+  useEffect(() => {
+    if (!serverSheets) return
+    const index = highlightSheet
+      ? serverSheets.findIndex(sheet => sheet.name.toLowerCase() === highlightSheet.toLowerCase())
+      : 0
+    if (index < 0) {
+      setSheetError(`Sheet “${highlightSheet}” was not found in this workbook.`)
+      showServerSheet(serverSheets, 0)
+      return
+    }
+    setSheetError(null)
+    showServerSheet(serverSheets, index)
+  }, [highlightSheet, serverSheets])
+
   useEffect(() => {
     if (processing) return
     let cancelled = false
@@ -180,6 +214,14 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
       setRetrying(false)
     }
   }, [docUuid])
+
+  const requestedSheetSelected = !highlightSheet
+    || sheets[activeSheet]?.toLowerCase() === highlightSheet.toLowerCase()
+  const citationWarning = sheetError ?? (
+    requestedSheetSelected && !searchOpen && highlightTerms.length > 0 && matches.length === 0
+      ? `The cited passage was not found in ${sheets[activeSheet] || 'this sheet'}. The saved preview may describe an earlier version.`
+      : null
+  )
 
   const retryButton = (
     <button
@@ -304,6 +346,17 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
             <strong>Text extraction failed</strong> &mdash; chat and extraction can&rsquo;t read this spreadsheet. {extractionFailure.message}
           </span>
           {extractionFailure.retryable && retryButton}
+        </div>
+      )}
+
+      {citationWarning && (
+        <div role="alert" style={{
+          display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
+          padding: '10px 12px', fontSize: 13, lineHeight: 1.4, color: '#92400e',
+          backgroundColor: '#fffbeb', borderBottom: '1px solid #fde68a',
+        }}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} aria-hidden="true" />
+          <span>{citationWarning}</span>
         </div>
       )}
 

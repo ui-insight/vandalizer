@@ -20,6 +20,7 @@ help, Skills and reading the person's own files are what chat is.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any
 
 from pydantic_ai import RunContext
@@ -185,10 +186,24 @@ def tool_is_off(tool_name: str, off: frozenset[str] | None) -> bool:
 _EVALUATION_TOOLS = frozenset({
     "get_catalog_evaluation", "save_evaluation_progress", "submit_catalog_evaluation",
 })
+_NO_TOOL_REQUEST = re.compile(
+    r"\bwithout\b[^.\n]{0,100}\b(?:running|using|calling|invoking)\s+(?:another\s+|any\s+)?tools?\b"
+    r"|\b(?:do not|don't)\s+(?:run|use|call|invoke)\s+(?:another\s+|any\s+)?tools?\b"
+    r"|\buse\s+no\s+tools?\b"
+    r"|\bno\s+(?:more|additional)\s+tools?\b",
+    re.IGNORECASE,
+)
+
+
+def no_tools_requested(message: str) -> bool:
+    """The current request explicitly forbids tool use, not tool output."""
+    return bool(_NO_TOOL_REQUEST.search(message or ""))
 
 
 async def gate(context: RunContext[Any], tool_def: ToolDefinition) -> ToolDefinition | None:
     """Withhold a tool whose capability is off for this request."""
+    if no_tools_requested(getattr(context.deps, "user_message", "") or ""):
+        return None
     if tool_is_off(tool_def.name, getattr(context.deps, "capabilities_off", None)):
         return None
     # Evaluation tools exist only in a chat opened from an evaluation invite.

@@ -54,7 +54,8 @@ class TestWhenToSwitch:
         )
         assert d.switched is True
         assert d.model_name == "large"
-        assert "41,213" in d.reason and "large" in d.reason
+        assert "too large for the selected model" in d.reason and "larger-capacity model" in d.reason
+        assert "41,213" not in d.reason
 
     def test_no_switch_when_the_candidate_would_also_compact(self):
         """Switching buys nothing if the document is trimmed either way —
@@ -146,8 +147,8 @@ class TestTheReasonIsUsable:
             candidate_name="large", candidate_config=LARGE,
             input_tokens=41213,
         )
-        # The notice goes to a person, so it names both models and the size.
-        assert "small" in d.reason and "large" in d.reason
+        # The notice explains capacity without exposing internal model aliases.
+        assert "selected model" in d.reason and "larger-capacity model" in d.reason
         assert d.reason.endswith(".")
 
 

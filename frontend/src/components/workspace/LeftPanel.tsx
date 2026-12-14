@@ -25,7 +25,7 @@ import type { Folder } from '../../types/document'
 export function LeftPanel() {
   const {
     selectedDocUuids, selectedDocNames, selectedFolderUuids, setSelectedDocUuids, setSelectedDocNames, setSelectedFolderUuids, setSelectedFolderNames,
-    highlightTerms, highlightPage, highlightPageApproximate, setHighlightTerms,
+    highlightTerms, highlightPage, highlightPageApproximate, highlightSheet, setHighlightTerms,
     setProcessingDoc, setSelectedDocsProcessing, updateDocumentReadiness, viewDocumentRequest, clearViewDocumentRequest,
     verificationSession, setVerificationSession, setVerificationCompletion,
     focusChat, openWorkflow, openExtraction, activateKB,
@@ -162,6 +162,7 @@ export function LeftPanel() {
           viewDocumentRequest.highlight.terms,
           viewDocumentRequest.highlight.page,
           viewDocumentRequest.highlight.pageApproximate,
+          viewDocumentRequest.highlight.sheet,
         )
       } else {
         setHighlightTerms([])
@@ -328,6 +329,7 @@ export function LeftPanel() {
             highlightTerms={highlightTerms}
             highlightPage={highlightPage}
             highlightPageApproximate={highlightPageApproximate}
+            highlightSheet={highlightSheet}
             onClearHighlights={verificationActive ? undefined : () => setHighlightTerms([])}
             processing={viewingDoc.processing}
             taskStatus={viewingDoc.taskStatus}

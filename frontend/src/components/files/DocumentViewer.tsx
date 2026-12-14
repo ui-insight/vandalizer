@@ -28,6 +28,8 @@ interface DocumentViewerProps {
   /** The cited page was interpolated from OCR text, not read from the
    *  document's structure — so the viewer must not state it as fact. */
   highlightPageApproximate?: boolean
+  /** The worksheet a spreadsheet citation points at. */
+  highlightSheet?: string | null
   onClearHighlights?: () => void
   processing?: boolean
   taskStatus?: string | null
@@ -306,7 +308,7 @@ export function highlightMissLabel(
     : `passage not matched — showing page ${page}`
 }
 
-export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highlightPage = null, highlightPageApproximate = false, onClearHighlights, processing, taskStatus, hideHighlightNavBar, unavailableHelp = 'The saved citation preview may describe an earlier version. Return to Chat to continue your conversation.' }: DocumentViewerProps) {
+export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highlightPage = null, highlightPageApproximate = false, highlightSheet = null, onClearHighlights, processing, taskStatus, hideHighlightNavBar, unavailableHelp = 'The saved citation preview may describe an earlier version. Return to Chat to continue your conversation.' }: DocumentViewerProps) {
   const [zoom, setZoom] = useState(2) // index into ZOOM_LEVELS, default 100%
   const [isPdf, setIsPdf] = useState<boolean | null>(null) // null = loading
   const [isSpreadsheet, setIsSpreadsheet] = useState(false)
@@ -1058,7 +1060,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
 
   // Spreadsheet viewer for CSV / Excel
   if (isSpreadsheet) {
-    return <SpreadsheetViewer docUuid={docUuid} processing={processing} taskStatus={taskStatus} />
+    return <SpreadsheetViewer docUuid={docUuid} processing={processing} taskStatus={taskStatus} highlightSheet={highlightSheet} highlightTerms={highlightTerms} />
   }
 
   // DOCX rendered markdown viewer

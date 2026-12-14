@@ -24,6 +24,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
+from beanie.exceptions import CollectionWasNotInitialized
 from bson.errors import InvalidId
 from pydantic_ai.tools import RunContext, ToolDefinition, ToolFuncContext
 from pymongo.errors import PyMongoError
@@ -1270,6 +1271,8 @@ async def search_knowledge_base(
             "chunk_id": r.get("chunk_id"),
             "score": r.get("score"),
             "content_preview": content[:240],
+            # Full snippet for the output validator; never sent as a citation chip.
+            "evidence_text": content,
             "source_reference": src.source_reference if src and src.source_reference else None,
             "url": src.url if src and src.source_type == "url" and src.url else None,
         })
@@ -2958,8 +2961,16 @@ async def run_extraction(
     if not document_uuids:
         return {"error": "Give me at least one document to extract from."}
 
-    # Load the search set
+    # Load by UUID, or resolve one exact title without a failed title-as-UUID
+    # round trip. Duplicates still require the UUID so a same-named template
+    # from another context can never be selected by accident.
     ss = await SearchSet.find_one(SearchSet.uuid == extraction_set_uuid)
+    if not ss:
+        title_matches = await SearchSet.find(
+            SearchSet.title == extraction_set_uuid,
+        ).limit(2).to_list()
+        if len(title_matches) == 1:
+            ss = title_matches[0]
     if not ss:
         return _err(
             f"Extraction set '{extraction_set_uuid}' not found.",
@@ -3730,6 +3741,10 @@ async def run_workflow(
         use_project_context: Only true when the user explicitly asks to apply the
             active project brief to Prompt and Formatter steps. Defaults false.
     """
+    from app.services.approval_claims import workflow_run_forbidden
+    if workflow_run_forbidden(getattr(context.deps, "user_message", "") or ""):
+        return {"error": "The user explicitly asked not to run a workflow. No workflow preview or run was started."}
+
     requested_model, model_error = await _resolve_requested_model(model)
     if model_error:
         return model_error
@@ -3740,12 +3755,29 @@ async def run_workflow(
     document_uuids = _resolve_doc_uuids(context, document_uuids) if not (text_input or "").strip() else list(document_uuids or [])
     text = (text_input or "").strip()
 
-    # Look up workflow and verify access. A workflow's name in place of its
-    # id fails Beanie's id validation; treat it as not found, with the fix.
+    # Look up workflow and verify access. Resolve an exact title once, using
+    # the same ownership/team visibility as list_workflows, rather than making
+    # the user recover from a predictable title-as-ID failure.
+    team_id = context.deps.team_id
+    user_id = context.deps.user_id
     try:
         wf = await Workflow.get(workflow_id)
     except (ValidationError, InvalidId, TypeError):
         wf = None
+    if not wf:
+        filters: dict = {
+            "name": workflow_id,
+            "$or": [{"user_id": user_id}, {"verified": True}],
+        }
+        if team_id:
+            filters["$or"].append({"team_id": team_id})
+        try:
+            candidates = await Workflow.find(filters).limit(2).to_list()
+        except CollectionWasNotInitialized:
+            candidates = []
+        if len(candidates) == 1:
+            wf = candidates[0]
+            workflow_id = str(wf.id)
     if not wf:
         return _err(
             f"Workflow '{workflow_id}' not found.",
@@ -3781,11 +3813,9 @@ async def run_workflow(
         else "its pinned inputs"
     )
     run_model, model_source = _workflow_run_model(context, wf, requested_model)
-    model_note = {
-        "named": f", every step on {run_model}",
-        "workflow": f", on {run_model} (the workflow's model)",
-        "chat": f", on {run_model} (this chat's model)",
-    }[model_source] if run_model else ""
+    # Only a user-chosen model belongs in the approval preview. Default
+    # workflow/chat aliases are internal routing detail, not an RA decision.
+    model_note = f", every step on {run_model}" if run_model and model_source == "named" else ""
     project_context = None
     if use_project_context:
         from app.services.project_context import snapshot_project_context
@@ -6126,13 +6156,16 @@ async def run_pin_on_project(
     target_id: str,
     confirmed: bool = False,
     use_project_context: bool = False,
+    document_uuids: Optional[list[str]] = None,
 ) -> dict:
-    """Run a project-pinned workflow or extraction on ALL the project's documents.
+    """Run a project-pinned workflow or extraction on the project's documents.
 
     Resolves the project's document set automatically — you do not need to list
-    documents first. ``pin_type`` must be "workflow" or "extraction" and must
-    match a capability pinned to the project (see the Active project section).
-    Automation pins cannot be run from chat.
+    documents first. When the user names one file or a subset, pass their UUIDs
+    in ``document_uuids``; the server accepts only members of this project.
+    ``pin_type`` must be "workflow" or "extraction" and must match a capability
+    pinned to the project (see the Active project section). Automation pins
+    cannot be run from chat.
 
     Call first with confirmed=false to preview, then confirmed=true after the
     user approves.
@@ -6144,6 +6177,8 @@ async def run_pin_on_project(
         confirmed: Must be true to actually run; false returns a preview.
         use_project_context: Only true when explicitly requested for a workflow.
             Applies to Prompt and Formatter steps; never to extraction evidence.
+        document_uuids: Optional project-document subset named by the user.
+            Preview and confirmed execution use this exact same scope.
     """
     project = await _resolve_active_project(context)
     if not project:
@@ -6156,6 +6191,19 @@ async def run_pin_on_project(
                 f"'{pin_type}' is not runnable here."
             )
         }
+
+    if pin_type == "workflow":
+        from app.services.approval_claims import workflow_run_forbidden
+        if workflow_run_forbidden(getattr(context.deps, "user_message", "") or ""):
+            return {"error": "The user explicitly asked not to run a workflow. No workflow preview or run was started."}
+
+    # Verify subset identity before any preview or permission-specific branch.
+    # Otherwise the model can guess a UUID and create a competing card before
+    # the real project listing arrives.
+    if document_uuids is not None:
+        from app.services.approval_claims import _tools_called_this_turn
+        if "list_project_documents" not in _tools_called_this_turn(context.messages):
+            return {"error": "Call list_project_documents first to verify the project document UUIDs for this subset."}
 
     # Checked before the approval card, so nobody approves a run that is off.
     from app.services import assistant_capabilities
@@ -6186,6 +6234,13 @@ async def run_pin_on_project(
     doc_uuids = await project_service.get_project_document_uuids(project)
     if not doc_uuids:
         return {"error": "This project has no documents to run on yet."}
+    if document_uuids is not None:
+        requested = list(dict.fromkeys(document_uuids))
+        if not requested:
+            return {"error": "No project documents were selected for this run."}
+        if any(uuid not in set(doc_uuids) for uuid in requested):
+            return {"error": "Only documents in this project can be included in this run."}
+        doc_uuids = [uuid for uuid in doc_uuids if uuid in set(requested)]
 
     project_context = None
     if use_project_context:
@@ -6199,7 +6254,13 @@ async def run_pin_on_project(
     gate = await _confirm_gate(
         context,
         tool_name="run_pin_on_project",
-        key={"project": project.uuid, "pin_type": pin_type, "target_id": target_id, **({"project_context": project_context} if project_context else {})},
+        key={
+            "project": project.uuid,
+            "pin_type": pin_type,
+            "target_id": target_id,
+            "document_uuids": doc_uuids,
+            **({"project_context": project_context} if project_context else {}),
+        },
         preview=await _with_provenance({
             "action": "run_pin_on_project",
             "preview": (

@@ -1160,9 +1160,8 @@ def plan_and_compact_context(
             CompactionAction(
                 kind="over_budget",
                 detail=(
-                    f"System prompt + your message alone ({floor} tokens) already "
-                    f"exceed this model's input budget ({input_budget} tokens). "
-                    "Shorten the message or pick a larger model."
+                    "The selected model cannot hold this request. Shorten it or "
+                    "choose a larger model with a bigger context window."
                 ),
             )
         )

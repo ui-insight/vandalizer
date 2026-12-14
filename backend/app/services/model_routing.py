@@ -168,25 +168,22 @@ def choose_document_model(
         return RoutingDecision(
             current_name,
             False,
-            f"This request is {input_tokens:,} tokens and does not fit "
-            f"{candidate_name} either, so it stays on {current_name}.",
+            "This request does not fit the alternate model either, so it stays on the selected model.",
         )
 
     if _privacy_rank(candidate_config) > _privacy_rank(current_config):
         return RoutingDecision(
             current_name,
             False,
-            f"{candidate_name} could hold this request but has weaker privacy "
-            f"than {current_name}, so it was not used. Part of the document "
-            "will be trimmed.",
+            "The alternate model could hold this request but has weaker privacy, "
+            "so it was not used. The document cannot be used in full with the selected model.",
         )
 
     return RoutingDecision(
         candidate_name,
         True,
-        f"This request is {input_tokens:,} tokens, more than {current_name} "
-        f"can hold ({current_budget:,}), so it was answered with "
-        f"{candidate_name} to keep the whole document in view.",
+        "This request is too large for the selected model, so it was answered with "
+        "a larger-capacity model to keep the whole document in view.",
     )
 
 

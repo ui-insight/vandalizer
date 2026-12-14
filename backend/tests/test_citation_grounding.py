@@ -55,10 +55,28 @@ class TestSupportedCitations:
     def test_a_claim_the_page_supports_is_found(self, answer):
         assert _chip(answer)["grounding"] == "found"
 
-    def test_the_preview_is_the_supporting_passage_not_the_top_of_the_page(self):
+    def test_measured_page_preview_contains_supporting_and_related_evidence(self):
         chip = _chip("The direct-cost cap is $180,000 (p. 3).")
-        assert "$180,000" in chip["content_preview"]
-        assert not chip["content_preview"].startswith("3. Budget")
+        assert "The maximum direct-cost request is $180,000." in chip["content_preview"]
+        assert "25% of direct costs" in chip["content_preview"]
+        assert "Equipment purchases are not permitted" in chip["content_preview"]
+
+    def test_small_page_preview_preserves_all_readiness_evidence(self):
+        proposal = SimpleNamespace(
+            uuid="proposal-1",
+            title="proposal-draft.pdf",
+            raw_text=(
+                "Readiness notes\nThe project narrative and itemized budget are attached. "
+                "The budget justification is not yet attached. "
+                "A partner promised a letter, but a signed letter has not been received."
+            ),
+            text_markers=[{"kind": "page", "value": 3, "char_offset": 0}],
+        )
+        chip = _chip("The budget justification is not yet attached (p. 3).", proposal)
+        assert chip["grounding"] == "found"
+        assert "project narrative" in chip["content_preview"]
+        assert "budget justification" in chip["content_preview"]
+        assert "signed letter has not been received" in chip["content_preview"]
 
 
 class TestUnsupportedCitations:
@@ -114,3 +132,108 @@ class TestSentenceSplit:
         from app.services import citation_grounding as cg
         text = "Pick option a. The cap is $180,000. Then it ends."
         assert len(cg._sentences(text)) == 3
+@pytest.mark.parametrize("answer", [
+    "It reflects the original sponsor deadline date found in the unamended notice (p. 2).",
+    "The draft has not been updated to reflect the amendment (p. 2).",
+])
+def test_inferential_source_relationships_are_unchecked_not_false_unsupported(answer):
+    assert _chip(answer)["grounding"] == "unchecked"
+
+
+def test_final_page_document_intro_inherits_deadline_and_readiness_code():
+    page = (
+        "# Final readiness page ## FICTIONAL QA MATERIAL Unique final-page readiness code: RA-2026-XYZZY "
+        "## Sponsor deadline: November 19, 2026 at 5:00 p.m. Pacific Time."
+    )
+    document = SimpleNamespace(
+        uuid="long-appendix",
+        title="long-appendix-120-pages.pdf",
+        raw_text=page,
+        text_markers=[{"kind": "page", "value": 121, "char_offset": 0}],
+    )
+    answer = (
+        "Based on the final page (page 121) of the attached document *long-appendix-120-pages.pdf*:\n"
+        "Sponsor Deadline: November 19, 2026 at 5:00 p.m. Pacific Time.\n"
+        "Unique Readiness Code: RA-2026-XYZZY"
+    )
+    chip = _chip(answer, document)
+    assert chip["page"] == 121
+    assert chip["grounding"] == "found"
+    assert "RA-2026-XYZZY" in chip["content_preview"]
+    assert "November 19, 2026" in chip["content_preview"]
+
+
+def test_identify_limit_heading_inherits_the_following_source_statement():
+    answer = (
+        "**1. Identify the Limit**\n"
+        "*   *Source:* notice-v1.pdf, p. 3\n"
+        "*   *Statement:* \"The maximum direct-cost request is $180,000.\""
+    )
+    chip = _chip(answer)
+    assert chip["page"] == 3
+    assert chip["grounding"] == "found"
+
+
+def test_comparison_with_other_operand_elsewhere_is_unchecked_not_false_not_found():
+    proposal = SimpleNamespace(
+        uuid="proposal-1",
+        title="proposal-draft.pdf",
+        raw_text="Direct-cost total: $200,000",
+        text_markers=[{"kind": "page", "value": 2, "char_offset": 0}],
+    )
+    chip = _chip("Your draft totals $200,000, which exceeds the $180,000 maximum (p. 2).", proposal)
+    assert chip["grounding"] == "unchecked"
+    assert "$200,000" in chip["content_preview"]
+
+
+def test_source_only_attribution_inherits_the_preceding_deadline():
+    answer = (
+        "**Internal Review Deadline:** November 9, 2026 at noon Pacific Time.\n"
+        "    *   *Source:* The original sponsor notice [notice-v1.pdf, p. 2].\n\n"
+        "The draft proposal lists an internal tracking deadline of November 12, 2026."
+    )
+    chip = _chip(answer)
+    assert chip["page"] == 2
+    assert chip["grounding"] == "found"
+    assert "November 9, 2026" in chip["content_preview"]
+
+
+def test_markdown_link_uuids_do_not_break_joint_page_grounding():
+    proposal = SimpleNamespace(
+        uuid="proposal-1",
+        title="proposal-draft.pdf",
+        raw_text="Direct-cost total: $200,000",
+        text_markers=[{"kind": "page", "value": 2, "char_offset": 0}],
+    )
+    answer = (
+        "The draft proposal's direct-cost total of $200,000 exceeds the $180,000 limit "
+        "([proposal-draft.pdf](doc:proposal-1), p. 2; [sponsor-notice.pdf](doc:notice-v1), p. 3)."
+    )
+    chips = derive_document_citations(answer, [proposal, _notice()])
+    assert len(chips) == 2
+    assert {chip["document_uuid"] for chip in chips} == {"proposal-1", "notice-v1"}
+    assert all(chip["grounding"] == "found" for chip in chips)
+
+
+def test_both_items_inherits_the_deadline_and_readiness_code_from_the_prior_sentence():
+    page = (
+        "# Final readiness page ## FICTIONAL QA MATERIAL Unique final-page readiness code: RA-2026-XYZZY "
+        "## Sponsor deadline: November 19, 2026 at 5:00 p.m. Pacific Time."
+    )
+    document = SimpleNamespace(
+        uuid="long-appendix",
+        title="long-appendix-120-pages.pdf",
+        raw_text=page,
+        text_markers=[{"kind": "page", "value": 121, "char_offset": 0}],
+    )
+    answer = (
+        "The sponsor deadline is **November 19, 2026 at 5:00 p.m. Pacific Time**, "
+        "and the unique readiness code is **RA-2026-XYZZY**.\n\n"
+        "Both items are stated on the final page (p. 121) of the attached appendix:\n"
+        "* **Sponsor deadline:** \"Sponsor deadline: November 19, 2026 at 5:00 p.m. Pacific Time.\"\n"
+        "* **Readiness code:** \"FICTIONAL QA MATERIAL Unique final-page readiness code: RA-2026-XYZZY\""
+    )
+    chip = _chip(answer, document)
+    assert chip["page"] == 121
+    assert chip["grounding"] == "found"
+    assert "RA-2026-XYZZY" in chip["content_preview"]

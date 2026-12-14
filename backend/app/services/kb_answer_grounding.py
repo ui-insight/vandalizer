@@ -54,6 +54,7 @@ _PERCENT_RE = re.compile(
 )
 
 
+
 def _money_values(text: str) -> dict[float, str]:
     out: dict[float, str] = {}
     for m in _MONEY_RE.finditer(text):
@@ -381,6 +382,10 @@ def calculated_only(figures: list[str], answer: str, calculate_outputs: list[str
 # ---------------------------------------------------------------------------
 
 _CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_DIRECT_SOURCE_CITATION_RE = re.compile(
+    r"\[\s*((?!Source:|S\d+\b)[^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
+    re.IGNORECASE,
+)
 _LOCATOR_RE = re.compile(r"\([^)]*\)")
 # Text the model has already marked as general knowledge isn't attributed to
 # the citation that follows it.
@@ -436,9 +441,24 @@ def _content_words(text: str) -> set[str]:
 
 
 def _normalize_name(name: str) -> str:
-    # Page and sheet locators — "(p. 4)", "(pp. 2–3)", "(Sheet1)" — are not
-    # part of the name.
+    # Retrieval labels may append the KB title: "file.pdf (p. 2) — Sponsor KB".
+    # The answer cites only "file.pdf, p. 2"; the KB suffix is not part of the
+    # document identity. Page and sheet locators are not part of the name either.
+    name = name.split(" — ", 1)[0]
     return " ".join(_WORD_RE.findall(_LOCATOR_RE.sub(" ", name).lower()))
+
+
+_PAGE_CITATION_RE = re.compile(r"(?:\(\s*p{1,2}\.?\s*\d|\bp{1,2}\.?\s*\d|,\s*p{1,2}\.?\s*\d)", re.IGNORECASE)
+
+
+def _page_contributes(claim: set[str], support: set[str]) -> bool:
+    """A page cited for a dated/numeric claim must carry that evidence itself."""
+    overlap = claim & support
+    if any(token[:1].isdigit() for token in overlap):
+        return True
+    if any(token[:1].isdigit() for token in claim):
+        return False
+    return len(overlap) >= 2 and len(overlap) / len(claim) >= 0.05
 
 
 def _matching_sources(cited: str, names: list[str]) -> list[str]:
@@ -475,6 +495,7 @@ def unsupported_citations(
     """
     if not answer or not answer.strip():
         return []
+    answer = _DIRECT_SOURCE_CITATION_RE.sub(r"[Source: \1]", answer)
     answer = _BEYOND_RE.sub(" ", answer)
     names = list(source_texts)
     vocab = {name: _content_words(text) for name, text in source_texts.items()}
@@ -498,9 +519,22 @@ def unsupported_citations(
         if len(claim) < _MIN_CLAIM_WORDS:
             continue
         support: set[str] = set()
+        contributing: set[str] = set()
         for c in cited:
+            cited_support: set[str] = set()
             for name in _matching_sources(c, names):
-                support |= vocab[name]
+                cited_support |= vocab[name]
+            support |= cited_support
+            if claim & cited_support and (
+                not _PAGE_CITATION_RE.search(c) or _page_contributes(claim, cited_support)
+            ):
+                contributing.add(c)
+        # A source cited alongside a supporting one must add something to the
+        # claim too. Otherwise an unrelated page can hide behind the union and
+        # look verified (for example readiness notes cited for a deadline on p.1).
+        if contributing != set(cited):
+            flagged.extend(c for c in cited if c not in contributing and c not in flagged)
+            continue
         if len(claim & support) / len(claim) < _MIN_SUPPORT:
             flagged.extend(c for c in cited if c not in flagged)
     return flagged
@@ -522,14 +556,22 @@ def unsupported_citations(
 # matches. gpt-oss also writes "(S1)" and bolds the number, "[**S1**]": seven
 # of twelve KB answers in #1005 run 3 left those raw, so the reader saw
 # "(S1)" where a source should be and the snippet never counted as used.
-_SNIPPET_REF_RE = re.compile(
-    r"\[\s*\**\s*S\d+(?:\s*[,;]\s*S?\d+)*\s*\**\s*\]"
-    r"|\(\s*\**\s*S\d+(?:\s*[,;]\s*S?\d+)*\s*\**\s*\)"
+_SNIPPET_PAGE = r"(?:\s*,\s*p{1,2}\.?\s*~?\s*\d+(?:\s*[–-]\s*\d+)?)?"
+_SNIPPET_REF_BODY = (
+    rf"\**\s*S\d+{_SNIPPET_PAGE}(?:\s*[,;]\s*S?\d+{_SNIPPET_PAGE})*\s*\**"
 )
-_DIGITS_RE = re.compile(r"\d+")
+_SNIPPET_REF_RE = re.compile(rf"\[{_SNIPPET_REF_BODY}\]|\({_SNIPPET_REF_BODY}\)")
+# The snippet numbers in a ref: S-prefixed, or bare after a separator
+# ("[S1, 3]"), never a page number (", p. 2").
+_SNIPPET_NUMBER_RE = re.compile(r"(?:\bS|[,;]\s*S?)(\d+)\b", re.IGNORECASE)
+_HYBRID_SNIPPET_REF_RE = re.compile(r"\[\s*(S\d+):\s*[^\]]+\]", re.IGNORECASE)
 # The filename form the prompt asked for before snippets were numbered, which
 # a model can still fall back on, e.g. after seeing it in earlier turns.
 _FILENAME_CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_DIRECT_FILENAME_CITATION_RE = re.compile(
+    r"\[\s*([^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
+    re.IGNORECASE,
+)
 _CITED_PAGE_RE = re.compile(r"\bp(?:age|p)?\.?\s*~?\s*(\d+)", re.IGNORECASE)
 
 
@@ -549,6 +591,16 @@ def _covers_page(source: dict, pages: set[int]) -> bool:
     page_end = source.get("page_end")
     end = page_end if isinstance(page_end, int) else start
     return any(start <= p <= end for p in pages)
+
+
+def _normalize_hybrid_snippet_refs(answer: str) -> str:
+    """Turn ``[S1: file.pdf, p. 2]`` into the canonical ``[S1]`` form, keeping
+    every ref of a group: ``[S1: a.pdf, p. 2; S3: b.pdf]`` -> ``[S1, S3]``."""
+    def canonical(match: re.Match[str]) -> str:
+        refs = re.findall(r"\b(S\d+)\s*:", match.group(0), re.IGNORECASE) or [match.group(1)]
+        return f"[{', '.join(dict.fromkeys(r.upper() for r in refs))}]"
+
+    return _HYBRID_SNIPPET_REF_RE.sub(canonical, answer)
 
 
 # "8.1.2.5", "200.308": a section number the answer names beside a claim.
@@ -598,6 +650,13 @@ def _passages_behind_claim(claim: str, cited: str, texts: dict[int, str]) -> set
     return (named | close) or set(texts)
 
 
+def _source_names(s: dict) -> set[str]:
+    cite_label = (s.get("cite_label") or "").lower()
+    label_title = re.sub(r"(?:,|\s·)\s*p{1,2}\.?\s*~?\s*\d+(?:\s*[–-]\s*\d+)?$", "", cite_label)
+    names = ((s.get("document_title") or "").lower(), (s.get("document_display_title") or "").lower(), label_title)
+    return {name for name in names if name}
+
+
 def used_snippet_refs(
     answer: str,
     sources: list[dict],
@@ -615,24 +674,26 @@ def used_snippet_refs(
     """
     from app.services.kb_grounding import _locator, _norm_citation
 
+    answer = _normalize_hybrid_snippet_refs(answer)
     by_ref = _by_ref(sources)
     texts = texts or {}
     used: set[int] = set()
     for m in _SNIPPET_REF_RE.finditer(answer):
-        used.update(n for n in map(int, _DIGITS_RE.findall(m.group(0))) if n in by_ref)
-    # A claim runs from the citation before it, numbered ones included.
-    ends = sorted(
-        m.end() for regex in (_SNIPPET_REF_RE, _FILENAME_CITATION_RE) for m in regex.finditer(answer)
+        used.update(n for n in map(int, _SNIPPET_NUMBER_RE.findall(m.group(0))) if n in by_ref)
+    filename_citations = sorted(
+        (m for regex in (_FILENAME_CITATION_RE, _DIRECT_FILENAME_CITATION_RE) for m in regex.finditer(answer)),
+        key=lambda m: m.start(),
     )
+    # A claim runs from the citation before it, numbered ones included.
+    ends = sorted([*(m.end() for m in _SNIPPET_REF_RE.finditer(answer)), *(m.end() for m in filename_citations)])
     claim = ""
-    for m in _FILENAME_CITATION_RE.finditer(answer):
+    for m in filename_citations:
         claim_start = max((e for e in ends if e <= m.start()), default=0)
         cited = m.group(1).lower()
         pages = {int(p) for p in _CITED_PAGE_RE.findall(cited)}
-        titled = {
-            ref: s for ref, s in by_ref.items()
-            if (title := (s.get("document_title") or "").lower()) and title in cited
-        }
+        # By its file name, the shortened name chat showed it under, or the
+        # source line it was labelled with.
+        titled = {ref: s for ref, s in by_ref.items() if any(name in cited for name in _source_names(s))}
         # A page-less source's passages are told apart by where they sit
         # ("§ 200.307 · part 2", kb_grounding._passage_label): a citation
         # naming the place one is labelled with used that passage only.
@@ -678,6 +739,7 @@ def expand_snippet_refs(
     from app.services.citation_grounding import page_holding_claim
     from app.services.page_locator import format_page, format_page_range
 
+    answer = _normalize_hybrid_snippet_refs(answer)
     by_ref = _by_ref(sources)
     page_segments = page_segments or {}
     chosen: dict[int, set[int | None]] = {}
@@ -697,7 +759,7 @@ def expand_snippet_refs(
 
     def expand(m: re.Match[str]) -> str:
         labels: list[str] = []
-        for n in map(int, _DIGITS_RE.findall(m.group(0))):
+        for n in map(int, _SNIPPET_NUMBER_RE.findall(m.group(0))):
             s = by_ref.get(n)
             if s is None:
                 return m.group(0)

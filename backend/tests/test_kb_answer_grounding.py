@@ -6,9 +6,11 @@ from pathlib import Path
 from app.services.kb_answer_grounding import (
     bare_amounts_as_money,
     check_figures,
+    expand_snippet_refs,
     tool_output_as_source,
     unsupported_citations,
     unsupported_figures,
+    used_snippet_refs,
 )
 
 # The § 200.501 text the 2 CFR 200 KB actually holds (2024 revision).
@@ -274,6 +276,35 @@ def test_citations_name_the_source_loosely():
         assert unsupported_citations(answer, {STUB_332: RULE_TEXT}) == []
 
 
+def test_kb_title_suffix_does_not_hide_a_supporting_source():
+    label = "sponsor-amendment.pdf (p. 1) — RA Review KB"
+    text = (
+        "This amendment supersedes the sponsor deadline. The new sponsor deadline is "
+        "November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline "
+        "remains November 9, 2026 at noon Pacific Time."
+    )
+    answer = (
+        "Use the new sponsor deadline of November 19, 2026 at 5:00 p.m. Pacific Time "
+        "[Source: sponsor-amendment.pdf, p. 1]. The institutional review deadline remains "
+        "November 9, 2026 at noon Pacific Time [Source: sponsor-amendment.pdf, p. 1]."
+    )
+    assert unsupported_citations(answer, {label: text}, "Which deadline should we use?") == []
+
+
+def test_unrelated_page_cannot_hide_beside_a_supporting_source():
+    sources = {
+        "sponsor-notice.pdf, p. 2": "The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time.",
+        "proposal-draft.pdf, p. 3": "Proposal draft readiness notes: the budget justification is not yet attached.",
+    }
+    answer = (
+        "The proposal reflects the original sponsor deadline of November 12, 2026 "
+        "[Source: sponsor-notice.pdf, p. 2; proposal-draft.pdf, p. 3]."
+    )
+    assert unsupported_citations(answer, sources, "Why does the proposal show this date?") == [
+        "proposal-draft.pdf, p. 3",
+    ]
+
+
 def test_adjacent_citations_share_the_span_before_them():
     answer = GROUNDED.replace(f"[Source: {STUB_332}]", f"[Source: {STUB_332}] [Source: Stub]")
     assert unsupported_citations(answer, {STUB_332: RULE_TEXT, "Stub": STUB_TEXT}) == []
@@ -379,3 +410,72 @@ def test_other_tools_results_are_not_sources():
     results = [{"tool_name": "fetch_url", "tool_call_id": "t2",
                 "content": [{"source_name": STUB_332, "content": RULE_TEXT}]}]
     assert _miscited(GROUNDED, results, kbs_attached=True) == [STUB_332]
+
+
+def test_hybrid_snippet_references_count_as_used_and_expand_readably():
+    sources = [
+        {"ref": 1, "document_title": "sponsor-amendment.pdf", "cite_label": "sponsor-amendment.pdf, p. 1"},
+        {"ref": 4, "document_title": "sponsor-notice.pdf", "cite_label": "sponsor-notice.pdf, p. 2"},
+    ]
+    answer = "Deadline [S1: sponsor-amendment.pdf, p. 1] and original [S4: sponsor-notice.pdf, p. 2]."
+    assert used_snippet_refs(answer, sources) == [1, 4]
+    expanded = expand_snippet_refs(answer, sources)
+    assert "[S1:" not in expanded and "[S4:" not in expanded
+    assert "[Source: sponsor-amendment.pdf, p. 1]" in expanded
+    assert "[Source: sponsor-notice.pdf, p. 2]" in expanded
+
+
+def test_page_locators_inside_snippet_references_are_normalized():
+    sources = [
+        {"ref": 1, "document_title": "sponsor-amendment.pdf", "cite_label": "sponsor-amendment.pdf, p. 1"},
+        {"ref": 4, "document_title": "sponsor-notice.pdf", "cite_label": "sponsor-notice.pdf, p. 2"},
+    ]
+    answer = "Amended [S1, p. 1] and original [S1, p. 1; S4, p. 2]."
+    assert used_snippet_refs(answer, sources) == [1, 4]
+    expanded = expand_snippet_refs(answer, sources)
+    assert "[S1" not in expanded and "[S4" not in expanded
+    assert expanded.count("sponsor-amendment.pdf, p. 1") == 2
+    assert "sponsor-notice.pdf, p. 2" in expanded
+
+
+def test_direct_filename_page_references_also_count_as_used():
+    sources = [
+        {"ref": 1, "document_title": "chat-07-a1-sponsor-amendment.pdf", "cite_label": "sponsor-amendment.pdf, p. 1"},
+        {"ref": 4, "document_title": "chat-07-a1-sponsor-notice.pdf", "cite_label": "sponsor-notice.pdf, p. 2"},
+    ]
+    answer = (
+        "Current [chat-07-a1-sponsor-amendment.pdf, p. 1] and original "
+        "[chat-07-a1-sponsor-notice.pdf, p. 2]."
+    )
+    assert used_snippet_refs(answer, sources) == [1, 4]
+
+
+def test_semantic_display_labels_count_as_used_sources():
+    sources = [
+        {
+            "ref": 1,
+            "document_title": "chat-07-a1-1797133150199-sponsor-amendment.pdf",
+            "cite_label": "sponsor-amendment.pdf, p. 1",
+            "page": 1,
+        },
+        {
+            "ref": 4,
+            "document_title": "chat-07-a1-1797133150199-sponsor-notice.pdf",
+            "cite_label": "sponsor-notice.pdf, p. 2",
+            "page": 2,
+        },
+    ]
+    answer = "Amended [sponsor-amendment.pdf, p. 1] and original [sponsor-notice.pdf, p. 2]."
+    assert used_snippet_refs(answer, sources) == [1, 4]
+
+
+def test_direct_filename_citation_is_checked_for_page_support():
+    answer = (
+        "The proposal draft shows November 12, 2026 "
+        "[chat-07-a1-proposal-draft.pdf, p. 3; chat-07-a1-sponsor-notice.pdf, p. 2]."
+    )
+    texts = {
+        "chat-07-a1-proposal-draft.pdf, p. 3": "Readiness notes: the signed letter is not yet attached.",
+        "chat-07-a1-sponsor-notice.pdf, p. 2": "The sponsor deadline is November 12, 2026.",
+    }
+    assert unsupported_citations(answer, texts) == ["chat-07-a1-proposal-draft.pdf, p. 3"]

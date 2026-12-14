@@ -68,6 +68,18 @@ def test_the_budget_answer_key_matches_the_budget():
     assert "overstated by $5,000" in example["label"]
 
 
+def test_readiness_prompt_requires_every_cost_category_including_zero():
+    seed = _load("pre_award_proposal_review")
+    prompt = seed["items"][0]["steps"][1]["tasks"][0]["data"]["prompt"]
+    assert "enumerate every category present in the extracted metadata and full document" in prompt
+    assert "including zero-value categories" in prompt
+    assert "Equipment: $0" in prompt
+    assert "including when every item in a category is missing" in prompt
+    assert "without inserting labels between the operands" in prompt
+    extraction = seed["items"][0]["steps"][0]["tasks"][0]["data"]["searchphrases"]
+    assert "Budget Justification Present, Project Title" in extraction
+
+
 def test_the_award_answer_key_dates_follow_from_the_award():
     (example,) = _load("noa_summary")["items"][0]["validation_inputs"]
     period_end, project_end = datetime.date(2028, 6, 30), datetime.date(2029, 6, 30)

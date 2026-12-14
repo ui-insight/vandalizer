@@ -61,6 +61,7 @@ import { stageCopy, isDocReady } from '../../utils/processingStatus'
 import { partitionNewFiles } from './attachmentDedup'
 import { missingFilesMessage } from './missingFiles'
 import { shouldAutoContinueAfterAttach } from './autoContinue'
+import { chatQaTrace } from '../../lib/chatQaTrace'
 
 interface ChatPanelProps {
   workspaceLabel?: string
@@ -72,6 +73,10 @@ interface ChatPanelProps {
 }
 
 export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, onDraftChange, workspaceLabel }: ChatPanelProps) {
+  useEffect(() => {
+    chatQaTrace('panel-mount')
+    return () => chatQaTrace('panel-unmount')
+  }, [])
   const coreSkills = useCoreSkills()
   const certification = useCertificationPanelOptional()
   const announceChatWrite = useChatWriteAnnouncer()
@@ -532,10 +537,13 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   // For the banner / pills: prefer the doc the user is actively viewing, but
   // fall back to any selected-but-still-processing doc so the chat doesn't
   // claim "ready for analysis" while OCR/indexing is still in flight.
+  const firstDroppedUuid = justDroppedUuids.values().next().value as string | undefined
   const bannerProcessingDoc = processingDoc ?? (selectedDocsProcessing.length > 0
     ? { title: selectedDocsProcessing[0].title, status: selectedDocsProcessing[0].status }
-    : null)
-  const processingCount = processingDoc ? 1 : selectedDocsProcessing.length
+    : firstDroppedUuid
+      ? { title: selectedDocNames[firstDroppedUuid] || 'Document', status: 'processing' }
+      : null)
+  const processingCount = processingDoc ? 1 : Math.max(selectedDocsProcessing.length, justDroppedUuids.size)
 
   // Per-document readiness: a selected doc is "processing" if FileBrowser
   // reports it not-ready, or it was just dropped and hasn't been reported yet.
@@ -565,6 +573,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   }
   for (const [u, phase] of Object.entries(recentlyReady)) {
+    // Extraction failures already have a quiet attachment state, the assistant's
+    // answer, and a Files retry path. Do not add a generic processing card and
+    // a repeated red alert for the same failure.
+    if (phase === 'error') continue
     if (!processingByUuid[u] && selectedDocUuids.includes(u) && !processingCellDocs.some(d => d.uuid === u)) {
       processingCellDocs.push({ uuid: u, name: selectedDocNames[u] || 'Document', status: statusFor(u), phase })
     }
@@ -1080,7 +1092,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           contextNearLimit={contextMeter?.state ? contextMeter.state !== 'ok' : contextWindow > 0 && contextTokens / contextWindow >= 0.7}
           moreAttention={pendingApprovals.length > 0 || !!coreSkills.error || coreSkillsNeedingAttention(coreSkills.page).length > 0}
           contextMeter={
-            messages.length > 0 && (contextMeter || contextTokens > 0) ? (
+            messages.length > 0 && errorDetails?.code !== 'context_over_budget_convertible' && (contextMeter || contextTokens > 0) ? (
               <ContextMeter
                 tokensUsed={contextMeter?.estimated_tokens ?? contextTokens}
                 contextWindow={contextMeter?.context_window ?? contextWindow}
@@ -1463,7 +1475,12 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         {error && (
           <div role="alert" className="mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 border border-red-200">
             <div className="flex items-start gap-2">
-              <div className="flex-1">{missingFilesNotice ?? error}</div>
+              <div className="flex-1">
+                {missingFilesNotice ?? error}
+                {errorDetails?.code === 'context_over_budget_convertible' && contextNotices
+                  .filter(n => n.action === 'model_routed' || n.action === 'model_not_routed')
+                  .map((n, i) => <div key={i} className="mt-1 text-xs text-red-600/80">{n.detail}</div>)}
+              </div>
               <button
                 onClick={clearError}
                 aria-label="Dismiss error"
@@ -1538,7 +1555,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             ) : (
               <div className="mt-2">
                 <button
-                  onClick={retry}
+                  onClick={() => { chatQaTrace('panel-retry-click'); retry() }}
                   className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
                 >
                   Retry
@@ -1611,29 +1628,36 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             bucket rather than borrowing the compaction heading. */}
         {(() => {
           const notReady = contextNotices.filter(n => n.action === 'documents_not_ready')
-          const failed = contextNotices.filter(n => n.action === 'documents_extraction_failed')
           const lowQuality = contextNotices.filter(n => n.action === 'documents_low_quality')
           const kbFailed = contextNotices.filter(n => n.action === 'kb_retrieval_failed')
           const builtin = contextNotices.filter(n => n.action === 'builtin_kbs_consulted')
-          const routing = contextNotices.filter(
-            n => n.action === 'model_routed' || n.action === 'model_not_routed',
-          )
+          const routing = errorDetails?.code === 'context_over_budget_convertible'
+            ? []
+            : contextNotices.filter(
+              n => n.action === 'model_routed' || n.action === 'model_not_routed',
+            )
           const partlySent = contextNotices.filter(
             n => n.action === 'documents_trimmed' || n.action === 'attachments_trimmed',
           )
           const COMPACTION_ACTIONS = new Set([
-            'auto_compacted', 'autocompact_unavailable', 'history_trimmed', 'over_budget',
+            'auto_compacted', 'autocompact_unavailable', 'history_trimmed',
           ])
           const HANDLED = new Set([
             'documents_not_ready', 'documents_extraction_failed',
             'documents_low_quality', 'kb_retrieval_failed',
             'model_routed', 'model_not_routed',
-            'documents_trimmed', 'attachments_trimmed', 'builtin_kbs_consulted',
+            'documents_trimmed', 'attachments_trimmed', 'builtin_kbs_consulted', 'over_budget',
           ])
-          const compacted = contextNotices.filter(n => COMPACTION_ACTIONS.has(n.action))
-          const other = contextNotices.filter(
-            n => !HANDLED.has(n.action) && !COMPACTION_ACTIONS.has(n.action),
-          )
+          const compacted = contextNotices.filter(n => (
+            COMPACTION_ACTIONS.has(n.action) && (n.action === 'auto_compacted' || n.tokens_dropped > 0)
+          ))
+          const overBudget = errorDetails?.code === 'context_over_budget_convertible'
+            ? []
+            : contextNotices.filter(n => n.action === 'over_budget')
+          const other = contextNotices.filter(n => (
+            (!HANDLED.has(n.action) && !COMPACTION_ACTIONS.has(n.action))
+            || (COMPACTION_ACTIONS.has(n.action) && n.action !== 'auto_compacted' && n.tokens_dropped <= 0)
+          ))
           return (
             <>
               {notReady.length > 0 && (
@@ -1649,20 +1673,6 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     >
                       Resend now
                     </button>
-                  </div>
-                </div>
-              )}
-              {failed.length > 0 && (
-                <div className="mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 border border-red-200">
-                  <div className="font-medium mb-1">Couldn't read these files</div>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    {failed.map((n, i) => <li key={i}>{n.detail}</li>)}
-                  </ul>
-                  <div className="mt-2 text-red-600/80">
-                    This usually means the file is scanned/image-only, password-protected,
-                    or in an unsupported format. Try re-saving it as a text-based PDF or
-                    DOCX and re-uploading from the Files tab — or paste the relevant text
-                    here directly.
                   </div>
                 </div>
               )}
@@ -1703,6 +1713,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                   <div className="font-medium mb-1">Only part of a large file was sent</div>
                   <ul className="list-disc pl-4 space-y-0.5">
                     {partlySent.map((n, i) => <li key={i}>{n.detail}</li>)}
+                  </ul>
+                </div>
+              )}
+              {overBudget.length > 0 && (
+                <div className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 border border-amber-200">
+                  <div className="font-medium mb-1">Request exceeds this model's context</div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {overBudget.map((n, i) => <li key={i}>{n.detail}</li>)}
                   </ul>
                 </div>
               )}

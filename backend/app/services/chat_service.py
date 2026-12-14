@@ -68,11 +68,12 @@ from app.services.context_budget import (
     resolve_context_window,
     token_safety_margin,
 )
-from app.services.citation_grounding import ground_citation, normalize_citation_markup
+from app.services.citation_grounding import evidence_preview, ground_citation, normalize_citation_markup, sheet_claim_for_ref
 from app.services.approval_claims import announces_unfinished_action, unprepared_card_note, unrun_approval_note
 from app.services.page_authoring import declares_page_too_large, requests_page
 from app.services.chat_output import public_chat_text
 from app.services.hidden_drafts import had_hidden_retry, without_draft_corrections, without_refuted_figures
+from app.services.chat_diagnostics import trace_chat_output
 from app.services.chat_budget_tables import reconcile_budget_tables
 from app.services.chat_source_claims import attachment_sources, ground_source_checks
 from app.services.chat_spreadsheet_figures import spreadsheet_figures_note
@@ -271,38 +272,81 @@ def _page_positions(markers: list[dict] | None, text_len: int) -> list[tuple[int
 
 
 _PAGE_REF_RE = re.compile(r"\bp(?:p|age|g)?\.?\s*~?\s*(\d{1,4})\b", re.IGNORECASE)
-_MAX_DERIVED_CITATIONS = 6
+_MAX_DERIVED_CITATIONS = 12
 
 
 _DASHES = str.maketrans({c: "-" for c in "‐‑‒–—―−"})
 _CITATION_WINDOW = 80
-_FILE_NAME_RE = re.compile(r"[\w.\u2010-\u2015-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b", re.IGNORECASE)
+_FILE_NAME_RE = re.compile(r"[\w.\u2010-\u2015\u2026-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b", re.IGNORECASE)
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]+)\]\(([^)\n]+)\)")
 _OPENERS, _CLOSERS = "([{", ")]}"
+
+
+def _compact_title(title: str) -> str:
+    """A compact source label; full identity stays in previews/Open."""
+    name = (title or "").strip()
+    # Run-scoped synthetic uploads have unique full titles but a meaningful
+    # filename suffix. Use it only through _display_title's collision check.
+    name = re.sub(r"^chat-\d+-a\d+-\d+-", "", name, flags=re.IGNORECASE)
+    if len(name) <= 36:
+        return name
+    return f"{name[:16]}…{name[-18:]}"
+
+
+def _semantic_title(title: str) -> str:
+    """Remove only a synthetic run prefix; never elide a real source name."""
+    name = (title or "").strip()
+    return re.sub(r"^chat-\d+-a\d+-\d+-", "", name, flags=re.IGNORECASE) or name
+
+
+def _display_title(document: DocumentT, documents: list[DocumentT]) -> str:
+    """Compact source label, unless elision collides with another attachment."""
+    title = getattr(document, "title", "") or document.uuid
+    compact = _compact_title(title)
+    collisions = sum(
+        _compact_title(getattr(other, "title", "") or other.uuid) == compact
+        for other in documents
+    )
+    return title if collisions > 1 else compact
 
 
 def _title_variants(title: str) -> list[str]:
     """How an answer may name a file: with or without its extension."""
     name = (title or "").translate(_DASHES).lower().strip()
     stem = name.rsplit(".", 1)[0] if "." in name else name
-    return [v for v in dict.fromkeys([name, stem]) if len(v) >= 4]
+    compact = _compact_title(name)
+    compact_stem = compact.rsplit(".", 1)[0] if "." in compact else compact
+    legacy_elided = f"{name[:16]}…{name[-18:]}" if len(name) > 36 else name
+    legacy_elided_stem = legacy_elided.rsplit(".", 1)[0] if "." in legacy_elided else legacy_elided
+    humanized = stem.replace("-", " ").replace("_", " ")
+    return [
+        v for v in dict.fromkeys([
+            name, stem, compact, compact_stem, legacy_elided, legacy_elided_stem, humanized,
+        ]) if len(v) >= 4
+    ]
 
 
-def _cited_document(text: str, ref: tuple[int, int], named: list[tuple[list[str], DocumentT]]) -> DocumentT | None:
-    """The attached document a page reference names, or None.
+def _cited_document(
+    text: str,
+    ref: tuple[int, int],
+    named: list[tuple[list[str], DocumentT]],
+) -> tuple[DocumentT | None, bool]:
+    """Return ``(document, explicit_identity_seen)`` for a page reference.
 
-    Looks inside the brackets around the reference — "(sponsor-notice.pdf,
-    p. 2)", "[p. 3 of proposal-draft.pdf]", "[Source: budget.pdf (p. 2)]" —
-    or, outside brackets, within 80 characters on the same line, and takes the
-    name nearest the reference. A bare "p. 3" with several documents attached
-    names none.
+    Bracketed citations are parsed in full, never through an 80-character
+    fragment. Markdown destinations can carry an exact document UUID. A short
+    filename is accepted only when it identifies one attachment; an ambiguous
+    name must not fall through to content-based attribution.
     """
     lo, hi = ref
-    left = text[max(0, lo - _CITATION_WINDOW):lo]
-    right = text[hi:hi + _CITATION_WINDOW]
+    left = text[:lo]
+    right = text[hi:]
     left = left[left.rfind("\n") + 1:]
     nl = right.find("\n")
     right = right[:nl] if nl >= 0 else right
-    # Inside a bracket group, look only within it.
+
+    # Inside a bracket group, retain the complete group. Truncating it first
+    # loses long Markdown labels and can attribute the page to the next file.
     depth, open_at = 0, -1
     for i in range(len(left) - 1, -1, -1):
         ch = left[i]
@@ -326,25 +370,194 @@ def _cited_document(text: str, ref: tuple[int, int], named: list[tuple[list[str]
                 depth -= 1
         right = right[:close_at] if close_at >= 0 else right
         # "(sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2)" is two
-        # citations: each page looks only within its own part. Otherwise
-        # "p. 1" can take the name after the semicolon (#1005 run 4).
+        # citations: each page looks only within its own part.
         left = left[left.rfind(";") + 1:]
         semi = right.find(";")
         right = right[:semi] if semi >= 0 else right
+    else:
+        left = left[-_CITATION_WINDOW:]
+        right = right[:_CITATION_WINDOW]
+
     left_n, right_n = left.translate(_DASHES).lower(), right.translate(_DASHES).lower()
+    markdown_links = list(_MARKDOWN_LINK_RE.finditer(left_n + right_n))
+    for link in markdown_links:
+        destination = link.group(2)
+        matches = [doc for _variants, doc in named if doc.uuid.lower() in destination]
+        if len(matches) == 1:
+            return matches[0], True
+        if len(matches) > 1:
+            return None, True
+
     best: DocumentT | None = None
     best_distance: int | None = None
-    for variants, doc in named:
-        for v in variants:
-            i = left_n.rfind(v)
-            if i >= 0:
-                d = len(left_n) - (i + len(v))
-                if best_distance is None or d < best_distance:
-                    best, best_distance = doc, d
-            j = right_n.find(v)
-            if j >= 0 and (best_distance is None or j < best_distance):
-                best, best_distance = doc, j
-    return best
+    best_ambiguous = False
+    identity_seen = bool(markdown_links)
+
+    def match_names(context: str, *, from_right: bool) -> None:
+        nonlocal best, best_distance, best_ambiguous, identity_seen
+        for match in _FILE_NAME_RE.finditer(context):
+            identity_seen = True
+            label = match.group(0)
+            matches = [
+                doc for variants, doc in named
+                if any(v == label or v.endswith("-" + label) or v.endswith("…" + label) for v in variants)
+            ]
+            distance = match.start() if from_right else len(context) - match.end()
+            if not matches:
+                # An unknown/stale filename is an explicit failed identity, not
+                # an invitation to attribute the claim by page content instead.
+                if best_distance is None or distance < best_distance:
+                    best_distance = distance
+                    best = None
+                    best_ambiguous = True
+                continue
+            if best_distance is None or distance < best_distance:
+                best_distance = distance
+                best = matches[0] if len(matches) == 1 else None
+                best_ambiguous = len(matches) > 1
+
+    match_names(left_n, from_right=False)
+    match_names(right_n, from_right=True)
+
+    # Extensionless names ("proposal-draft, p. 2") use the complete variants
+    # too. Collect every nearest match: two documents with the same compact
+    # stem are ambiguous just as surely as two with the same compact filename.
+    if best_distance is None:
+        nearest: list[tuple[int, DocumentT]] = []
+        for variants, doc in named:
+            for v in variants:
+                i = left_n.rfind(v)
+                if i >= 0:
+                    distance = len(left_n) - (i + len(v))
+                    nearest.append((distance, doc))
+                    identity_seen = True
+                j = right_n.find(v)
+                if j >= 0:
+                    nearest.append((j, doc))
+                    identity_seen = True
+        if nearest:
+            best_distance = min(distance for distance, _doc in nearest)
+            matches = {doc.uuid: doc for distance, doc in nearest if distance == best_distance}
+            best = next(iter(matches.values())) if len(matches) == 1 else None
+            best_ambiguous = len(matches) > 1
+    if best_ambiguous:
+        return None, True
+    return best, identity_seen
+
+
+def _sheet_sections(document) -> list[dict]:
+    """Exact worksheet sections from persisted XLSX sheet markers."""
+    raw = getattr(document, "raw_text", None) or ""
+    markers = []
+    for marker in getattr(document, "text_markers", None) or []:
+        if not isinstance(marker, dict) or marker.get("kind") != "sheet":
+            continue
+        name = marker.get("value")
+        offset = marker.get("char_offset")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= len(raw):
+            continue
+        markers.append((offset, name.strip()))
+    markers.sort()
+    sections = []
+    for index, (offset, name) in enumerate(markers):
+        end = markers[index + 1][0] if index + 1 < len(markers) else len(raw)
+        sections.append({"name": name, "text": raw[offset:end]})
+    return sections
+
+
+def _sheet_context(text: str, start: int, end: int) -> bool:
+    """Whether an actual sheet name is used as a worksheet reference."""
+    before = text[max(0, start - 48):start].lower()
+    after = text[end:end + 48].lower()
+    return bool(
+        re.search(r"\b(?:sheet|worksheet|tab)\s*[*_`\"“”]*$", before)
+        or re.search(r"^\s*[*_`\"“”]*(?:\s+on\s+(?:a\s+)?(?:separate\s+)?sheet|\s+worksheet|\s+sheet)\b", after)
+    )
+
+
+def _named_sheet_document(text: str, start: int, end: int, documents: list) -> object | None:
+    """Resolve a filename near a sheet reference, if it names exactly one file."""
+    context = text[max(0, start - 100):min(len(text), end + 48)].translate(_DASHES).lower()
+    matches = []
+    for document in documents:
+        variants = _title_variants(getattr(document, "title", ""))
+        for match in _FILE_NAME_RE.finditer(context):
+            label = match.group(0)
+            if any(v == label or v.endswith("-" + label) for v in variants):
+                matches.append(document)
+                break
+    unique = list({document.uuid: document for document in matches}.values())
+    return unique[0] if len(unique) == 1 else None
+
+
+def _sheet_grounding_text(text: str) -> str:
+    """Bare workbook amounts plus decimal rates written as percentages."""
+    extras = []
+    for line in text.splitlines():
+        if not re.search(r"\b(?:rate|percent|percentage)\b", line, re.IGNORECASE):
+            continue
+        for match in re.finditer(r"(?<![\d.,])(0\.\d+|1\.0+)(?![\d.,])", line):
+            extras.append(f"{float(match.group(1)) * 100:.10g}%")
+    return "\n".join([bare_amounts_as_money(text), *extras])
+
+
+def derive_sheet_citations(text: str, documents: list) -> list[dict]:
+    """Citations for explicit references to marker-backed workbook sheets."""
+    if not text or not documents:
+        return []
+    sections_by_doc = {
+        document.uuid: (document, sections)
+        for document in documents
+        if (sections := _sheet_sections(document))
+    }
+    if not sections_by_doc:
+        return []
+    by_name: dict[str, list[tuple[object, dict]]] = {}
+    for document, sections in sections_by_doc.values():
+        for section in sections:
+            by_name.setdefault(section["name"].casefold(), []).append((document, section))
+
+    refs: dict[tuple[str, str], dict] = {}
+    for folded, entries in by_name.items():
+        # Longest names first prevents a short sheet name from capturing part
+        # of a longer one. Only marker-backed names can become citations.
+        name = entries[0][1]["name"]
+        for match in re.finditer(re.escape(name), text, re.IGNORECASE):
+            if not _sheet_context(text, match.start(), match.end()):
+                continue
+            documents_for_name = [document for document, _section in entries]
+            document = documents_for_name[0] if len(documents_for_name) == 1 else _named_sheet_document(text, match.start(), match.end(), documents_for_name)
+            if document is None:
+                continue
+            section = next(section for candidate, section in entries if candidate is document)
+            key = (document.uuid, section["name"])
+            refs.setdefault(key, {"document": document, "section": section, "spans": []})["spans"].append(match.span())
+
+    citations = []
+    for (doc_uuid, sheet_name), ref in refs.items():
+        document, section, spans = ref["document"], ref["section"], ref["spans"]
+        grounding, passage = ground_citation(
+            text, spans, _sheet_grounding_text(section["text"]), _PAGE_REF_RE,
+            title=f"{document.title or ''} {_compact_title(document.title or '')}",
+            claim_resolver=sheet_claim_for_ref,
+        )
+        preview = " ".join(section["text"].split())[:400]
+        if not preview:
+            continue
+        citations.append({
+            "document_uuid": doc_uuid,
+            "document_title": document.title,
+            "document_display_title": _display_title(document, documents),
+            "sheet": sheet_name,
+            "content_preview": (passage or preview)[:240],
+            "source_reference": None,
+            "grounding": grounding,
+        })
+        if len(citations) >= _MAX_DERIVED_CITATIONS:
+            break
+    return citations
 
 
 def derive_document_citations(text: str, documents: list) -> list[dict]:
@@ -369,6 +582,7 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
     """
     if not text or not documents:
         return []
+    sheet_citations = derive_sheet_citations(text, documents)
 
     candidates = {}
     for doc in documents:
@@ -377,8 +591,18 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
         if positions:
             candidates[doc.uuid] = (doc, raw, positions)
     if not candidates:
-        return []
-    named = [(_title_variants(getattr(d, "title", "")), d) for d in documents]
+        return sheet_citations
+    named = []
+    for document in documents:
+        variants = _title_variants(getattr(document, "title", ""))
+        display = _display_title(document, documents)
+        variants += _title_variants(display)
+        if "…" in display:
+            # Models often repeat only the readable tail of a middle-elided
+            # filename. Accept that tail only through the same unique-document
+            # matching used for every other name; collisions remain refusals.
+            variants += _title_variants(display.split("…", 1)[1])
+        named.append((list(dict.fromkeys(variants)), document))
     named = [(v, d) for v, d in named if v]
     only = next(iter(candidates.values()))[0] if len(candidates) == 1 else None
 
@@ -391,7 +615,9 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
             page = int(match.group(1))
         except ValueError:
             continue
-        doc = _cited_document(text, match.span(), named)
+        doc, explicit_identity = _cited_document(text, match.span(), named)
+        if doc is None and explicit_identity:
+            continue
         if doc is None:
             doc = only
         if doc is None:
@@ -444,11 +670,13 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
     # one claim together; each is judged with the others' pages alongside.
     alongside: dict[tuple[str, int], set[tuple[str, int]]] = {}
     for (span_a, key_a), (span_b, key_b) in zip(ordered, ordered[1:]):
-        if key_a != key_b and not re.search(r"[A-Za-z0-9]{3,}", _FILE_NAME_RE.sub(" ", text[span_a[1]:span_b[0]])):
+        between = _MARKDOWN_LINK_RE.sub(lambda match: match.group(1), text[span_a[1]:span_b[0]])
+        between = _FILE_NAME_RE.sub(" ", between)
+        if key_a != key_b and not re.search(r"[A-Za-z0-9]{3,}", between):
             alongside.setdefault(key_a, set()).add(key_b)
             alongside.setdefault(key_b, set()).add(key_a)
 
-    citations: list[dict] = []
+    citations: list[dict] = list(sheet_citations)
     for (doc_uuid, page), spans in refs.items():
         doc, raw, _positions = candidates[doc_uuid]
         found_page = page_text(doc_uuid, page)
@@ -462,15 +690,19 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
             other[0] for other in (page_text(*k) for k in alongside.get((doc_uuid, page), ()))
             if other
         )
-        grounding, passage = ground_citation(text, spans, own_text, _PAGE_REF_RE, joint, title=doc.title or "")
+        grounding, passage = ground_citation(
+            text, spans, own_text, _PAGE_REF_RE, joint,
+            title=f"{doc.title or ''} {_compact_title(doc.title or '')}",
+        )
         citations.append({
             "document_uuid": doc.uuid,
             "document_title": doc.title,
+            "document_display_title": _display_title(doc, documents),
             "page": page,
             "page_approximate": approximate,
             # The passage that supports the claim when one was found;
             # otherwise the top of the page, which only says where to look.
-            "content_preview": (passage or preview)[:240],
+            "content_preview": evidence_preview(own_text, passage or preview, include_context=not approximate),
             "source_reference": None,
             # "found", "not_found" or "unchecked". Only "found" is shown as an
             # ordinary source: the page number came from the model (#998).
@@ -523,6 +755,20 @@ def page_note_for(markers: list[dict] | None, *, annotated: bool, title: str | N
     )
 
 
+def sheet_note_for(markers: list[dict] | None, *, title: str | None = None) -> str:
+    """Canonical citation guidance for marker-backed workbook worksheets."""
+    if not any(isinstance(m, dict) and m.get("kind") == "sheet" for m in (markers or [])):
+        return ""
+    example = f'{title}, sheet "Draft Budget"' if title else 'workbook.xlsx, sheet "Draft Budget"'
+    return (
+        "\n_Worksheet sections begin with `## <name>`. Cite facts using the exact "
+        f"worksheet name, e.g. \"{example}\". Never turn a worksheet into a page. "
+        "When a claim combines facts from different worksheets, split it into separate "
+        "claims and cite each worksheet separately; never attribute another sheet's "
+        "values to one sheet._\n"
+    )
+
+
 def _cite_example(title: str | None, page: str) -> str:
     """The citation the page note asks for. Naming the file is what lets a
     chip be made when several documents are attached (#1058): a bare "p. 3"
@@ -559,15 +805,16 @@ def build_document_segments(
     skipped_no_text: list[str] = []
     errored: list[str] = []
     low_quality: list[str] = []
-
     for doc in documents:
         if doc.raw_text:
+            display_title = _display_title(doc, documents)
             markers = getattr(doc, "text_markers", None)
             body = annotate_pages(doc.raw_text, markers)
-            page_note = page_note_for(markers, annotated=body != doc.raw_text, title=doc.title)
+            page_note = page_note_for(markers, annotated=body != doc.raw_text, title=display_title)
+            sheet_note = sheet_note_for(markers, title=display_title)
             segments.append(DocumentSegment(
-                label=f"doc:{doc.title or doc.uuid}",
-                text=f"\n\n## Document: {doc.title}\n{page_note}{body}",
+                label=f"doc:{display_title}",
+                text=f"\n\n## Document: {display_title}\n{page_note}{sheet_note}{body}",
                 source_uuid=doc.uuid,
             ))
             if document_service.is_extraction_low_quality(doc):
@@ -971,6 +1218,17 @@ def _autocompact_needed(
     anchor when it advances: clearing gets a turn to take effect before
     summarization is considered.
     """
+    from app.services.chat_compaction import TAIL_MIN_MESSAGES
+    # Never fire while the required verbatim tail leaves fewer than two new
+    # exchanges to summarize. That used to produce guaranteed "nothing to
+    # compact" failures and count them toward the circuit breaker.
+    cutoff = (
+        conversation.context_cutoff_index
+        if conversation.context_mode in ("truncated", "compacted")
+        else 0
+    )
+    if len(conversation.messages) - cutoff < TAIL_MIN_MESSAGES + 4:
+        return False
     anchor = conversation.last_context_tokens or 0
     if anchor <= 0 or conversation.last_context_message_count != len(conversation.messages) - 1:
         return False
@@ -2942,6 +3200,7 @@ async def chat_stream(
                 planned_messages=len(compacted.history) + 1,
                 count=lambda text: count_tokens(text, model_name, model_config),
             ),
+            kb_evidence_citations=kb_sources,
         )
         # One click approves one card (support ticket): decide which armed
         # actions this turn may run before the agent sees the message.
@@ -3017,6 +3276,7 @@ async def chat_stream(
         activity_id=activity_id,
     )
     _meter_entered = False
+    candidate_index = 0
     try:
         # Entered inside the try so a trial-budget rejection at scope entry
         # surfaces through the stream's error path instead of aborting the SSE.
@@ -3077,6 +3337,11 @@ async def chat_stream(
                                 "kind": "queue_consumed",
                                 "content": queued_text,
                             }) + "\n"
+                    retry_prompts = [
+                        part.content
+                        for part in node.request.parts
+                        if isinstance(part, RetryPromptPart)
+                    ]
                     yield _activity_chunk("model")
                     tool_preparation = _ToolPreparationProgress()
                     preparing_page = page_requested
@@ -3116,9 +3381,18 @@ async def chat_stream(
                         # Check inside the context, before SDK finalization or
                         # output validators can retry a truncated/refused Page.
                         _check_response_size(stream.response, preparing_page=preparing_page)
-                        response_text = public_chat_text("\n".join(
+                        raw_response_text = "\n".join(
                             part.content for part in stream.response.parts if isinstance(part, TextPart)
-                        ))
+                        )
+                        response_text = public_chat_text(raw_response_text)
+                        candidate_index += 1
+                        trace_chat_output(
+                            "candidate", conversation.uuid, candidate_index,
+                            raw_response_text, response_text,
+                            finish_reason=getattr(stream.response, "finish_reason", None),
+                            retry_pending=bool(retry_prompts),
+                            details={"retry_prompts": retry_prompts},
+                        )
                         if preparing_page and declares_page_too_large(response_text):
                             from app.services.artifacts import PAGE_TOO_LARGE_MESSAGE
                             raise _OutputLimitExceeded(PAGE_TOO_LARGE_MESSAGE)
@@ -3343,6 +3617,11 @@ async def chat_stream(
                         if streamed_tool_results else
                         "I couldn't produce a reply. Please try again."
                     )
+                trace_chat_output(
+                    "accepted", conversation.uuid, candidate_index,
+                    agent_run.result.output, answer,
+                    details={"tool_call_count": len(streamed_tool_calls)},
+                )
                 full_response.append(answer)
                 streamed_segments.append({"kind": "text", "content": answer})
                 yield json.dumps({"kind": "text", "content": answer}) + "\n"
@@ -3420,18 +3699,27 @@ async def chat_stream(
                         cleaned_segments.append(seg)
 
                 # Attached-document answers carry no tool-emitted citations, so
-                # turn the pages the model cited into real chips. Skipped when
-                # the answer already has sources: those came from a KB or web
-                # lookup, and an inline "p. 3" may belong to one of those
-                # passages rather than to the attached file.
-                if not streamed_citations:
+                # turn the pages the model cited into real chips. An accepted
+                # retry can add a page that an earlier candidate's chips did not
+                # include; merge those missing pages instead of skipping final
+                # derivation. KB/web answers keep the old behavior because an
+                # inline "p. 3" may belong to a retrieved passage instead.
+                if not kb_sources:
                     derived = derive_document_citations(assistant_message, documents)
-                    if derived:
-                        streamed_citations.extend(derived)
+                    existing = {
+                        (c.get("document_uuid"), c.get("page"), c.get("sheet"))
+                        for c in streamed_citations
+                    }
+                    missing = [
+                        c for c in derived
+                        if (c.get("document_uuid"), c.get("page"), c.get("sheet")) not in existing
+                    ]
+                    if missing:
+                        streamed_citations.extend(missing)
                         yield json.dumps({
                             "kind": "sources",
                             "content": "",
-                            "sources": derived,
+                            "sources": missing,
                         }) + "\n"
                 # A KB answer's dollar amounts and percentages must come from
                 # what the model was shown: the KB snippets, any attached
@@ -5146,6 +5434,7 @@ async def _render_kb_segment(
             "lead_in": r.get("lead_in"),
             "document_id": meta.get("source_id"),
             "document_title": src,
+            "document_display_title": _semantic_title(src),
             "page": page,
             "page_end": page_end,
             "page_approximate": approximate,
@@ -5154,6 +5443,8 @@ async def _render_kb_segment(
             "score": r.get("score"),
             "similarity": r.get("similarity"),
             "content_preview": (r.get("content") or "")[:240],
+            # Full retrieved passage for output validation; not a chip preview.
+            "evidence_text": r.get("content") or "",
             # Which knowledge base this snippet came from. Only set on a
             # multi-KB turn; the UI shows it beside the filename so a merged
             # answer stays auditable.
@@ -5633,7 +5924,13 @@ def _miscited_sources(
     texts = _cited_source_texts(segments)
     for name, text in kb_tool_texts.items():
         texts[name] = texts.get(name, "") + "\n" + text
-    return unsupported_citations(answer, texts, question)
+    verdict = unsupported_citations(answer, texts, question)
+    if verdict:
+        trace_chat_output(
+            "miscited", "", None, answer, answer,
+            details={"question": question, "source_texts": texts, "verdict": verdict},
+        )
+    return verdict
 
 
 def _replayed_named_tool_outputs(history: list[ModelMessage]) -> list[tuple[str, str]]:
@@ -5835,7 +6132,7 @@ def _get_full_text(documents: list[SmartDocument]) -> str:
     parts = []
     for doc in documents:
         if doc.raw_text:
-            parts.append(f"\n\n## Document: {doc.title}\n{doc.raw_text}")
+            parts.append(f"\n\n## Document: {_display_title(doc, documents)}\n{doc.raw_text}")
     return "".join(parts)
 
 
@@ -5945,7 +6242,7 @@ def _build_open_documents_block(
                 'it reliably and point them to "Retry extraction" on the document.'
             )
         else:
-            lines.append(f'- Document: "{doc.title}" (uuid: {doc.uuid})')
+            lines.append(f'- Document: "{_display_title(doc, documents)}" (uuid: {doc.uuid})')
     for att in file_attachments:
         lines.append(f'- Uploaded file: "{getattr(att, "filename", "file")}"')
     for att in url_attachments:

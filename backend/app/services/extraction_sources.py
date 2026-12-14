@@ -163,9 +163,48 @@ def find_quote_offset(doc_text: str, quote: str,
     if not norm_quote:
         return None
     nidx = norm_doc.find(norm_quote)
-    if nidx == -1:
+    if nidx != -1:
+        return index_map[nidx]
+
+    # Composite field/value lists can legitimately cite ordered, non-contiguous
+    # evidence. For example Equipment: $0 follows the direct/indirect/total
+    # request lines, so it is not adjacent to the other cost categories.
+    # Never apply this fallback to table-shaped quotes: their labels and values
+    # have positional meaning, and matching unrelated fragments can invent a
+    # period or other fact that no single table row states.
+    if "|" in quote or re.search(r"</?\s*(?:table|tr|td|th)\b", quote, re.IGNORECASE):
         return None
-    return index_map[nidx]
+    # Split into complete label/value fragments rather than matching arbitrary
+    # words. Every word of the model quote must belong to one of these pairs.
+    labels = list(re.finditer(
+        r"(?:(?<=^)|(?<=\s))[A-Za-z][A-Za-z0-9 _&/'-]{0,60}:",
+        quote,
+        re.MULTILINE,
+    ))
+    if len(labels) < 2 or labels[0].start() != 0:
+        return None
+    parts = [
+        quote[match.start():(labels[index + 1].start() if index + 1 < len(labels) else len(quote))].strip()
+        for index, match in enumerate(labels)
+    ]
+    if any(not part.partition(":")[2].strip() for part in parts):
+        return None
+    # Accept small gaps only, never reordered evidence or a fabricated collage.
+    offsets: list[int] = []
+    previous = -1
+    for line in parts:
+        norm_line, _ = normalize_with_map(line)
+        if not norm_line:
+            return None
+        line_offset = norm_doc.find(norm_line, previous + 1)
+        if line_offset < 0:
+            return None
+        original_offset = index_map[line_offset]
+        if previous >= 0 and original_offset - previous > 500:
+            return None
+        offsets.append(original_offset)
+        previous = original_offset
+    return offsets[0] if offsets else None
 
 
 def page_marker_for_offset(offset: int, markers: list[dict]) -> Optional[dict]:
@@ -409,8 +448,8 @@ def value_supported_by_quote(
         return None, "empty_value"
     if enum_field:
         return None, "enum_field"
-    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
-        # Lists/dicts/bools have no verbatim form to look for. Counting them
+    if not isinstance(value, (str, int, float)):
+        # Lists/dicts have no verbatim form to look for. Counting them
         # unsupported would load the measurement with a class that carries no
         # hallucination signal.
         return None, "non_scalar_value"
@@ -420,6 +459,19 @@ def value_supported_by_quote(
     norm_quote, _ = normalize_with_map(quote)
     if not norm_value:
         return None, "empty_value"
+
+    if isinstance(value, bool) or norm_value in {"true", "yes", "false", "no"}:
+        affirmative_value = value if isinstance(value, bool) else norm_value in {"true", "yes"}
+        negated = re.search(
+            r"\b(?:not yet attached|not attached|not yet received|not received|missing|absent|not stated|not provided)\b",
+            norm_quote,
+        )
+        if negated:
+            return (not affirmative_value), "negated_literal"
+        affirmative = re.search(r"\b(?:attached|present|received|included|provided)\b", norm_quote)
+        if affirmative:
+            return affirmative_value, "literal"
+        return False, "no_match"
 
     num = _number_with_pct(value_str)
     if _literal_match(norm_value, norm_quote, numeric=num is not None):
@@ -509,6 +561,12 @@ def resolve_entity_sources(
                 supported, method = None, "value_changed_in_refinement"
             else:
                 supported, method = None, "quote_not_located"
+            if field.casefold().endswith("present"):
+                value = entity.get(field)
+                if not isinstance(value, bool) and str(value).strip().casefold() not in {"true", "yes", "false", "no"}:
+                    # A requirement sentence is not an attachment value. Do not
+                    # certify prose as evidence that the attachment is present.
+                    supported, method = None, "non_boolean_presence_value"
             sidecar[field] = {
                 "quote": quote,
                 "page": page_marker.get("value") if page_marker else None,
@@ -519,6 +577,14 @@ def resolve_entity_sources(
                 "value_support_method": method,
                 "support": support_state(offset is not None, supported),
             }
+            # A sponsor requirement is not supplied content. Never present an
+            # unsupported "… Present: yes" value as an extraction result: drop
+            # the value while retaining the located quote as unassessed evidence.
+            if field.casefold().endswith("present") and (supported is False or method == "non_boolean_presence_value"):
+                entity[field] = None
+                sidecar[field]["value_supported"] = None
+                sidecar[field]["value_support_method"] = "unsupported_presence_value_ignored"
+                sidecar[field]["support"] = SUPPORT_UNASSESSED
             # Set only when true, so sidecars for measured pages keep the shape
             # they have always had and existing results stay comparable.
             if page_marker and page_marker.get("approximate"):

@@ -55,6 +55,30 @@ describe('AttachmentList', () => {
     }
   })
 
+  it('uses semantic run-scoped labels only when they are collision-safe', () => {
+    const first = 'chat-07-a1-1797133721578-sponsor-notice.pdf'
+    const second = 'chat-07-a2-1797133721579-sponsor-notice.pdf'
+    render(
+      <AttachmentList
+        knowledgeBases={[
+          { uuid: 'kb-1', title: 'chat-07-a1-1797133721578-ra-review-kb' },
+          { uuid: 'kb-2', title: 'chat-07-a1-1797133721578-ra-review-kb-secondary' },
+          { uuid: 'kb-3', title: 'chat-07-a1-1797133721578-ra-review-kb-tertiary' },
+        ]}
+        selectedDocUuids={['first', 'second']}
+        selectedDocNames={{ first, second }}
+        fileAttachments={[file('upload', 'chat-07-a1-1797133721578-proposal-draft.pdf')]}
+      />,
+    )
+    expect(screen.getByText('ra-review-kb')).toHaveAttribute('title', 'chat-07-a1-1797133721578-ra-review-kb')
+    expect(screen.getByText('ra-review-kb-secondary')).toBeInTheDocument()
+    expect(screen.getByText('ra-review-kb-tertiary')).toBeInTheDocument()
+    expect(screen.getByText('proposal-draft.pdf')).toBeInTheDocument()
+    // Duplicate semantic names keep full identity rather than guessing.
+    expect(screen.getByText(first)).toBeInTheDocument()
+    expect(screen.getByText(second)).toBeInTheDocument()
+  })
+
   it('shows a folder that scopes the chat', () => {
     render(
       <AttachmentList

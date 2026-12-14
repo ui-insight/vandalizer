@@ -277,7 +277,10 @@ def repair_page_citations(answer: str, documents: list, *, attach: bool = True) 
             page = int(m.group(1))
         except ValueError:
             continue
-        doc = _cited_document(answer, m.span(), named) or only
+        found, explicit_identity = _cited_document(answer, m.span(), named)
+        # A name that matches no attachment, or several, says the page is not
+        # the only attachment's: it is not assumed to be.
+        doc = found or (None if explicit_identity else only)
         claim_text = cg._claim_for_ref(answer, m.span(), _PAGE_REF_RE)
         if doc is None or doc.uuid not in indexed:
             # A bare "p. N" with several documents attached names none of

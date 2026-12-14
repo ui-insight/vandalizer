@@ -346,12 +346,12 @@ def to_labels(answer: str, passages: list[dict]) -> str:
     """``answer`` with each [S3] citation of a pre-fetched snippet written as
     ``[Source: <its label>]``, the form the checkers and the repair were
     measured on. A number no passage carries is left as written."""
-    from app.services.kb_answer_grounding import _DIGITS_RE, _SNIPPET_REF_RE
+    from app.services.kb_answer_grounding import _SNIPPET_NUMBER_RE, _SNIPPET_REF_RE
 
     by_ref = {p["ref"]: p["label"] for p in passages if p.get("ref") is not None}
 
     def expand(m: re.Match[str]) -> str:
-        refs = [int(x) for x in _DIGITS_RE.findall(m.group(0))]
+        refs = [int(x) for x in _SNIPPET_NUMBER_RE.findall(m.group(0))]
         if not refs or any(n not in by_ref for n in refs):
             return m.group(0)
         return "[Source: " + "; ".join(dict.fromkeys(by_ref[n] for n in refs)) + "]"

@@ -104,6 +104,22 @@ def test_empty_answer():
     assert inferences_from_silence("") == []
 
 
+def test_explicit_uncertainty_is_not_a_false_silence_warning():
+    answer = (
+        "Because the notice does not define eligibility criteria, "
+        "you cannot assume that non-U.S. citizens are permitted."
+    )
+    assert inferences_from_silence(answer) == []
+
+
+def test_quoted_permission_hypothetical_is_not_an_assistant_conclusion():
+    answer = (
+        "The notice does not say 'if not prohibited, it is allowed'; "
+        "it sets a hard cap and provides no exception or waiver process."
+    )
+    assert inferences_from_silence(answer) == []
+
+
 @pytest.mark.parametrize("rules", [DOCUMENT_CHAT_RULES, KB_CHAT_RULES], ids=["documents", "kb"])
 def test_both_chat_rule_sets_tell_the_model_not_to_read_silence_as_a_rule(rules):
     assert "When the sources don't address something" in rules

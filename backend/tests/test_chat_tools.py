@@ -6,8 +6,9 @@ using mocked dependencies and database queries.
 
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 
 @pytest.fixture(autouse=True)
@@ -977,9 +978,37 @@ class TestRunExtraction:
         ctx = _make_context()
         with patch("app.services.chat_tools.SearchSet") as MockSS:
             MockSS.find_one = AsyncMock(return_value=None)
+            MockSS.find.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await run_extraction(ctx, "nonexistent", ["doc-1"])
 
         assert "error" in result
+
+    @pytest.mark.asyncio
+    async def test_exact_unique_title_resolves_without_a_failed_title_uuid_call(self):
+        from app.services import chat_tools
+
+        ss = MagicMock(uuid="ss-1", title="NIHAwardExtract", verified=True, set_type="extraction")
+        ctx = _make_context()
+        with patch("app.services.chat_tools.SearchSet") as MockSS, \
+             patch("app.services.chat_tools._execute_extraction", AsyncMock(return_value={"status": "ok"})) as execute:
+            MockSS.find_one = AsyncMock(return_value=None)
+            MockSS.find.return_value.limit.return_value.to_list = AsyncMock(return_value=[ss])
+            result = await chat_tools.run_extraction(ctx, "NIHAwardExtract", ["doc-1"])
+
+        assert result == {"status": "ok"}
+        execute.assert_awaited_once_with(ctx, ss, ["doc-1"])
+
+    @pytest.mark.asyncio
+    async def test_duplicate_titles_require_uuid(self):
+        from app.services.chat_tools import run_extraction
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.SearchSet") as MockSS:
+            MockSS.find_one = AsyncMock(return_value=None)
+            MockSS.find.return_value.limit.return_value.to_list = AsyncMock(return_value=[MagicMock(), MagicMock()])
+            result = await run_extraction(ctx, "Duplicate title", ["doc-1"])
+
+        assert "not found" in result["error"]
 
     @pytest.mark.asyncio
     async def test_unauthorized(self):
@@ -1042,6 +1071,35 @@ class TestCreateKnowledgeBase:
 
 
 class TestRunWorkflow:
+    @pytest.mark.asyncio
+    async def test_explicit_prohibition_returns_no_preview_or_run(self):
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        ctx.deps.user_message = "Use NIHAwardExtract only. Do not run a workflow."
+        with patch("app.services.chat_tools.Workflow") as MockWF:
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=False)
+        assert "explicitly asked not to run a workflow" in result["error"]
+        assert "needs_confirmation" not in result
+        MockWF.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_exact_workflow_title_resolves_before_preview(self):
+        from app.services.chat_tools import run_workflow
+
+        wf = MagicMock()
+        wf.name = "Proposal Readiness Review"
+        wf.verified = True
+        wf.input_config = {"trigger_type": "documents"}
+        ctx = _make_context()
+        with patch("app.services.chat_tools.Workflow") as MockWF:
+            MockWF.get.side_effect = TypeError("not an object id")
+            MockWF.find.return_value.limit.return_value.to_list = AsyncMock(return_value=[wf])
+            result = await run_workflow(ctx, wf.name, ["doc-1"], confirmed=False)
+        assert "not found" not in result
+        assert result["needs_confirmation"] is True
+        assert "Proposal Readiness Review" in result["preview"]
+
     @pytest.mark.asyncio
     async def test_preview_without_confirmation(self):
         from app.services.chat_tools import run_workflow
@@ -1579,6 +1637,11 @@ class TestListProjectDocuments:
 
 
 class TestRunPinOnProject:
+    @staticmethod
+    def _with_project_listing(ctx):
+        ctx.messages = [ModelResponse(parts=[ToolCallPart(tool_name="list_project_documents", tool_call_id="list-1", args={})])]
+        return ctx
+
     @pytest.mark.asyncio
     async def test_no_active_project(self):
         from app.services.chat_tools import run_pin_on_project
@@ -1652,6 +1715,66 @@ class TestRunPinOnProject:
         assert "Compliance" in result["preview"]
 
     @pytest.mark.asyncio
+    async def test_preview_honors_project_document_subset(self):
+        from app.services.chat_tools import run_pin_on_project
+
+        ctx = self._with_project_listing(_make_context(active_project_uuid="p1"))
+        pins = [{"pin_type": "extraction", "target_id": "ss-1", "name": "Budget"}]
+        with (
+            patch("app.services.project_service.get_authorized_project",
+                  new_callable=AsyncMock, return_value=_fake_project()),
+            patch("app.services.project_service.can_manage_project",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.project_service.list_pins",
+                  new_callable=AsyncMock, return_value=pins),
+            patch("app.services.project_service.get_project_document_uuids",
+                  new_callable=AsyncMock, return_value=["d1", "d2", "d3"]),
+        ):
+            result = await run_pin_on_project(ctx, "extraction", "ss-1", document_uuids=["d2"])
+        assert result["needs_confirmation"] is True
+        assert result["document_count"] == 1
+        assert result["approval_key"] is not None
+
+    @pytest.mark.asyncio
+    async def test_document_subset_requires_project_listing_first(self):
+        from app.services.chat_tools import run_pin_on_project
+
+        ctx = _make_context(active_project_uuid="p1")
+        pins = [{"pin_type": "extraction", "target_id": "ss-1", "name": "Budget"}]
+        with (
+            patch("app.services.project_service.get_authorized_project",
+                  new_callable=AsyncMock, return_value=_fake_project()),
+            patch("app.services.project_service.can_manage_project",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.project_service.list_pins",
+                  new_callable=AsyncMock, return_value=pins),
+            patch("app.services.project_service.get_project_document_uuids",
+                  new_callable=AsyncMock, return_value=["d1", "d2"]),
+        ):
+            result = await run_pin_on_project(ctx, "extraction", "ss-1", document_uuids=["d1"])
+        assert "list_project_documents" in result["error"]
+        assert "needs_confirmation" not in result
+
+    @pytest.mark.asyncio
+    async def test_document_subset_rejects_non_project_document(self):
+        from app.services.chat_tools import run_pin_on_project
+
+        ctx = self._with_project_listing(_make_context(active_project_uuid="p1"))
+        pins = [{"pin_type": "extraction", "target_id": "ss-1", "name": "Budget"}]
+        with (
+            patch("app.services.project_service.get_authorized_project",
+                  new_callable=AsyncMock, return_value=_fake_project()),
+            patch("app.services.project_service.can_manage_project",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.project_service.list_pins",
+                  new_callable=AsyncMock, return_value=pins),
+            patch("app.services.project_service.get_project_document_uuids",
+                  new_callable=AsyncMock, return_value=["d1", "d2"]),
+        ):
+            result = await run_pin_on_project(ctx, "extraction", "ss-1", document_uuids=["outside"])
+        assert "only documents in this project" in result["error"].lower()
+
+    @pytest.mark.asyncio
     async def test_empty_documents(self):
         from app.services.chat_tools import run_pin_on_project
 
@@ -1697,6 +1820,31 @@ class TestRunPinOnProject:
         mock_exec.assert_awaited_once()
         assert result["entity_count"] == 3
         assert result["project"] == "NIH R01"
+
+    @pytest.mark.asyncio
+    async def test_extraction_execute_uses_same_document_subset(self):
+        from app.services.chat_tools import run_pin_on_project
+
+        ctx = self._with_project_listing(_make_context(active_project_uuid="p1"))
+        pins = [{"pin_type": "extraction", "target_id": "ss-1", "name": "Budget"}]
+        with (
+            patch("app.services.project_service.get_authorized_project",
+                  new_callable=AsyncMock, return_value=_fake_project()),
+            patch("app.services.project_service.can_manage_project",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.project_service.list_pins",
+                  new_callable=AsyncMock, return_value=pins),
+            patch("app.services.project_service.get_project_document_uuids",
+                  new_callable=AsyncMock, return_value=["d1", "d2"]),
+            patch("app.services.access_control.get_authorized_search_set",
+                  new_callable=AsyncMock, return_value=MagicMock(uuid="ss-1")),
+            patch("app.services.chat_tools._execute_extraction",
+                  new_callable=AsyncMock, return_value={"entity_count": 1}) as mock_exec,
+        ):
+            result = await run_pin_on_project(ctx, "extraction", "ss-1", confirmed=True, document_uuids=["d2"])
+
+        mock_exec.assert_awaited_once_with(ctx, ANY, ["d2"])
+        assert result["entity_count"] == 1
 
     @pytest.mark.asyncio
     async def test_workflow_execute_with_truncation_note(self):

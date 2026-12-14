@@ -124,6 +124,12 @@ def _is_already_exists(exc: BaseException) -> bool:
     return "UniqueConstraintError" in text or "already exists" in text
 
 
+def _is_missing_collection_error(exc: BaseException) -> bool:
+    """Only Chroma's collection-absence outcome, never an outage or bad route."""
+    text = str(exc).lower()
+    return "does not exist" in text or "unknown collection" in text
+
+
 def get_chroma_client(persist_directory: str | None = None) -> chromadb.ClientAPI:
     """Create a ChromaDB client — HttpClient if CHROMADB_HOST is set, else PersistentClient.
 
@@ -680,8 +686,10 @@ class DocumentManager:
                 name=collection_name,
                 embedding_function=self.embedding_function,
             )
-        except Exception:
-            return None
+        except Exception as exc:
+            if _is_missing_collection_error(exc):
+                return None
+            raise
 
     def _stamp_kb_revision(self, collection: chromadb.Collection) -> None:
         """Give a KB collection a new :data:`KB_REVISION_KEY` after its chunks

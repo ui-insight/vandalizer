@@ -63,6 +63,25 @@ def test_word_roundtrip_preserves_headings_tables_code_links_and_sources():
     assert doc.tables[0].rows[1].cells[1].text == "1250.50"
 
 
+def test_evidence_markdown_is_formatted_instead_of_exposing_raw_markers():
+    body = ChatExportRequest(format="docx", messages=[{
+        "role": "assistant",
+        "content": "Review: $$200,000 \\times 0.25 = 50,000$$",
+        "tools": [],
+        "evidence": "**FICTIONAL QA MATERIAL** sponsor-notice.pdf · p. 3",
+    }])
+    doc = Document(io.BytesIO(render_chat_export(body)))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "**FICTIONAL QA MATERIAL**" not in text
+    assert "$$" not in text and "\\times" not in text
+    assert "200,000 × 0.25 = 50,000" in text
+    assert any(run.bold and "FICTIONAL QA MATERIAL" in run.text for p in doc.paragraphs for run in p.runs)
+    body.format = "html"
+    html = render_chat_export(body).decode()
+    assert "$$" not in html and "\\times" not in html
+    assert "200,000 × 0.25 = 50,000" in html
+
+
 def test_excel_has_all_tables_numeric_cells_and_literal_formulas_and_identifiers():
     wb = load_workbook(io.BytesIO(render_chat_export(request("xlsx"))))
     assert wb.sheetnames == ["Table 1", "Table 2", "Conversation"]
