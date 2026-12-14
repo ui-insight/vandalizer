@@ -145,7 +145,8 @@ async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: lis
     run_id = str(item.uuid) if item_kind == "search_set" else str(item.id)  # type: ignore[attr-defined]
     try:
         run = await ValidationRun.find({"$and": [
-            NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": run_id, "score": {"$ne": None}},
+            NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": run_id, "score": {"$ne": None},
+                             "source": {"$ne": "optimizer_apply"}},
         ]}).sort("-created_at").first_or_none()
     except Exception as e:  # noqa: BLE001
         # The badge stands; only the run's own figures are missing.
@@ -1768,7 +1769,10 @@ async def get_quality_info(
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
     latest_run = await ValidationRun.find({
-        "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+        # The run that measured it: an optimizer apply's record tested
+        # nothing and names the judge model.
+        "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None},
+                                  "source": {"$ne": "optimizer_apply"}}],
     }).sort("-created_at").first_or_none()
 
     # Active (unacknowledged) quality alerts. A search set's or KB's are
@@ -3213,8 +3217,10 @@ async def _execute_extraction(
                 + ". Its score describes the template as it was measured: say so and recommend re-validating."
             )
     except Exception:
+        # No badge rather than "Unscored": the template may well be validated
+        # (get_quality_info does the same).
         logger.exception("Quality badge failed for extraction set %s", extraction_set_uuid)
-        response["quality"] = _unscored_quality()
+        response.pop("quality", None)
 
     # What is known about the template itself, beside what it just produced:
     # the same pill an approval card carries.

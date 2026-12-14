@@ -618,3 +618,19 @@ async def test_an_unreadable_old_run_still_reads_outdated_by_age(mongo_client):
     status = await item_quality_status("search_set", ss, user_id="u1")
 
     assert status["score"] == 70.0 and status["stale"] is True
+
+
+async def test_the_run_figures_beside_the_badge_are_the_measured_runs(mongo_client):
+    """An optimizer apply's record has no grade and names the judge model."""
+    from app.services.chat_tools import _badge_sidecar
+
+    ss = await SearchSet(title="Applied", uuid="applied", set_type="extraction", status="active", user_id="u1",
+                         created_at=NOW).insert()
+    await ValidationRun(item_kind="search_set", item_id="applied", run_type="extraction", score=88, grade="B",
+                        accuracy=0.9, model="m-1", user_id="u1", created_at=NOW - datetime.timedelta(hours=1)).insert()
+    await ValidationRun(item_kind="search_set", item_id="applied", run_type="extraction", score=93,
+                        model="judge-model", source="optimizer_apply", user_id="u1", created_at=NOW).insert()
+
+    sidecar = await _badge_sidecar("search_set", ss, "u1", [])
+
+    assert sidecar["grade"] == "B" and sidecar["accuracy"] == 0.9

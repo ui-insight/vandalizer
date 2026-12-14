@@ -219,10 +219,25 @@ class TestUnscoredBadge:
 
     @pytest.mark.asyncio
     async def test_a_set_with_no_validation_run_is_unscored(self):
-        result, _ = await _run_chat(EDITOR_RUN)
+        alerts = MagicMock()
+        alerts.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+        with (
+            patch("app.services.chat_tools.QualityAlert", alerts),
+            patch("app.services.quality_service.item_quality_status",
+                  AsyncMock(return_value={"status": "unvalidated", "score": None, "tier": None})),
+        ):
+            result, _ = await _run_chat(EDITOR_RUN)
 
         assert result["quality"]["tier"] == "unscored"
         assert result["quality"]["score"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_badge_that_cannot_be_read_is_not_called_unscored(self):
+        """The template may well be validated: no badge, as get_quality_info."""
+        with patch("app.services.chat_tools._badge_sidecar", AsyncMock(side_effect=RuntimeError("mongo timeout"))):
+            result, _ = await _run_chat(EDITOR_RUN)
+
+        assert "quality" not in result
 
 
 class TestWorkflowUnscored:
