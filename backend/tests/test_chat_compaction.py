@@ -247,6 +247,24 @@ class TestAutocompactTrigger:
         conv = self._conv_with_anchor(100_000)
         assert not _autocompact_needed(conv, "m", "hi", {"context_window": 200_000})
 
+    def test_quiet_until_two_exchanges_exist_beyond_verbatim_tail(self):
+        from app.services.chat_compaction import TAIL_MIN_MESSAGES
+
+        conv = self._conv_with_anchor(185_000, n_messages=TAIL_MIN_MESSAGES)
+        assert not _autocompact_needed(conv, "m", "hi", {"context_window": 200_000})
+        conv = self._conv_with_anchor(185_000, n_messages=TAIL_MIN_MESSAGES + 4)
+        assert _autocompact_needed(conv, "m", "hi", {"context_window": 200_000})
+
+    def test_quiet_when_existing_cutoff_leaves_only_the_verbatim_tail(self):
+        from app.services.chat_compaction import TAIL_MIN_MESSAGES
+
+        conv = self._conv_with_anchor(185_000, n_messages=TAIL_MIN_MESSAGES + 8)
+        conv.context_mode = "compacted"
+        conv.context_cutoff_index = len(conv.messages) - TAIL_MIN_MESSAGES
+        assert not _autocompact_needed(conv, "m", "hi", {"context_window": 200_000})
+        conv.context_cutoff_index = len(conv.messages) - TAIL_MIN_MESSAGES - 4
+        assert _autocompact_needed(conv, "m", "hi", {"context_window": 200_000})
+
     def test_quiet_without_valid_anchor(self):
         conv = self._conv_with_anchor(185_000)
         conv.last_context_message_count = 3  # stale (e.g. microcompact just ran)

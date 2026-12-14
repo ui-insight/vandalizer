@@ -4,11 +4,13 @@ import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
 import type { ProjectOverview } from '../types/project'
 import { openedFromProjects, rememberOpenedFromProjects } from '../lib/projectOrigin'
 
-const mocks = vi.hoisted(() => ({ search: {} as Record<string, string>, navigate: vi.fn(), getProject: vi.fn(), toast: vi.fn(), team: { uuid: 'team-1' }, teamsLoading: false }))
+const mocks = vi.hoisted(() => ({ search: {} as Record<string, string>, navigate: vi.fn(), getProject: vi.fn(), getKnowledgeBase: vi.fn(), resolveTitles: vi.fn(), toast: vi.fn(), team: { uuid: 'team-1' }, teamsLoading: false }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate, useSearch: () => mocks.search }))
 vi.mock('../hooks/useTeams', () => ({ useTeams: () => ({ currentTeam: mocks.team, loading: mocks.teamsLoading }) }))
 vi.mock('./ToastContext', () => ({ useToast: () => ({ toast: mocks.toast }) }))
 vi.mock('../api/projects', () => ({ getProject: mocks.getProject }))
+vi.mock('../api/knowledge', () => ({ getKnowledgeBase: mocks.getKnowledgeBase }))
+vi.mock('../api/documents', () => ({ resolveTitles: mocks.resolveTitles }))
 const project = (uuid: string): ProjectOverview => ({ uuid, title: `Project ${uuid}`, root_folder_uuid: `root-${uuid}`, team_id: 'team-1', role: 'editor' } as ProjectOverview)
 const setup = () => renderHook(() => useWorkspace(), { wrapper: WorkspaceProvider })
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); mocks.search = {}; mocks.teamsLoading = false; mocks.team = { uuid: 'team-1' } })
@@ -136,6 +138,32 @@ describe('Project scope boundaries', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Could not open this project'), 'error'))
     expect(result.current.activeProjectUuid).toBeNull()
   })
+})
+
+it('reports one unavailable setup-link document without leaking metadata or clearing prior scope', async () => {
+  mocks.resolveTitles.mockResolvedValue({ documents: [], folders: [] })
+  const { result, rerender } = setup()
+  act(() => {
+    result.current.setSelectedDocUuids(['existing-document'])
+    result.current.setSelectedDocNames({ 'existing-document': 'Existing safe document' })
+  })
+  mocks.search = { docs: 'private-document-uuid' }
+  rerender()
+  rerender()
+
+  await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(
+    'The item in this chat link isn’t available with your access. Ask the person who sent it to share it, or open Files to choose another document.',
+    'error',
+  ))
+  expect(mocks.resolveTitles).toHaveBeenCalledWith(['private-document-uuid'], [])
+  expect(mocks.resolveTitles).toHaveBeenCalledTimes(1)
+  expect(mocks.toast).toHaveBeenCalledTimes(1)
+  expect(result.current.selectedDocUuids).toEqual(['existing-document'])
+  expect(result.current.selectedDocNames).toEqual({ 'existing-document': 'Existing safe document' })
+  expect(mocks.toast.mock.calls[0][0]).not.toContain('private-document-uuid')
+  expect(mocks.navigate.mock.lastCall![0].search({ docs: 'private-document-uuid' })).toEqual(
+    expect.objectContaining({ docs: undefined }),
+  )
 })
 
 it('opens a page source conversation and consumes its navigation parameter', async () => {

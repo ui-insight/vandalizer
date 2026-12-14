@@ -187,6 +187,211 @@ def require_announced_action(ctx: RunContext["AgenticChatDeps"], output: str) ->
     raise ModelRetry(ANNOUNCE_RETRY_INSTRUCTION)
 
 
+_SAVE_REQUEST = re.compile(r"\b(?:save|store)\b", re.IGNORECASE)
+_SAVE_PREVIEW_PROSE = re.compile(r"\b(?:save|saving|preview)\b", re.IGNORECASE)
+_SAVE_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied)\b", re.IGNORECASE)
+REQUESTED_SAVE_RETRY_INSTRUCTION = (
+    "The user explicitly asked you to save a document, but you only described a preview "
+    "or asked to proceed without calling the tool. Call save_to_folder now with the exact "
+    "requested title, content, extension and destination, using confirmed=false. That stages "
+    "the real approval card without saving. Then state in one sentence what you prepared."
+)
+
+
+def require_requested_save(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """An explicit save request must stage the real card, not handwritten preview prose."""
+    deps = ctx.deps
+    if ctx.partial_output or deps is None or getattr(deps, "requested_save_retry_used", False):
+        return output
+    if not _SAVE_REQUEST.search(getattr(deps, "user_message", "") or ""):
+        return output
+    if "save_to_folder" in _tools_called_this_turn(ctx.messages):
+        return output
+    if not _SAVE_PREVIEW_PROSE.search(output) or _SAVE_ERROR.search(output):
+        return output
+    deps.requested_save_retry_used = True
+    raise ModelRetry(REQUESTED_SAVE_RETRY_INSTRUCTION)
+
+
+_EXTRACTION_REQUEST = re.compile(r"\b(?:use|run|apply)\b[^\n]*(?:extract|extraction)\b", re.IGNORECASE)
+_EXTRACTION_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied|not found|unavailable|no pinned)\b", re.IGNORECASE)
+REQUESTED_EXTRACTION_RETRY_INSTRUCTION = (
+    "The user explicitly asked to use or run an extraction, but you only described it, asked "
+    "to proceed, or guessed a project document UUID. When the active project has the named "
+    "pinned extraction and the user names a document subset, call list_project_documents first, "
+    "then call run_pin_on_project with confirmed=false using only returned UUIDs. Otherwise call "
+    "run_extraction with confirmed=false. Stage the real approval card now instead of asking to "
+    "proceed, then state in one sentence what you prepared."
+)
+
+
+def _project_subset_before_listing(messages: Sequence[ModelMessage] | None) -> bool:
+    """Whether a project subset run was attempted before its UUIDs were listed."""
+    import json
+    from pydantic_ai.messages import ModelRequest, ToolCallPart, UserPromptPart
+
+    listed = False
+    for message in messages or []:
+        if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
+            listed = False
+            continue
+        for part in getattr(message, "parts", ()):
+            if not isinstance(part, ToolCallPart):
+                continue
+            if part.tool_name == "list_project_documents":
+                listed = True
+                continue
+            if part.tool_name != "run_pin_on_project" or listed:
+                continue
+            args = part.args
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = {}
+            if isinstance(args, dict) and args.get("document_uuids") is not None:
+                return True
+    return False
+
+
+def _project_permission_denied(messages: Sequence[ModelMessage] | None) -> bool:
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    denied = False
+    for message in messages or []:
+        if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
+            denied = False
+            continue
+        for part in getattr(message, "parts", ()):
+            if isinstance(part, ToolReturnPart) and part.tool_name == "run_pin_on_project":
+                content = part.content if isinstance(part.content, dict) else {}
+                if "edit access to this project" in str(content.get("error", "")).lower():
+                    denied = True
+    return denied
+
+
+def require_requested_extraction(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """An explicit extraction request must stage the real tool preview."""
+    deps = ctx.deps
+    if not ctx.partial_output and deps is not None and _project_permission_denied(ctx.messages):
+        return (
+            "You have viewer access to this project, so you cannot run its pinned extraction. "
+            "Ask a project owner or editor to run it for you. You can still open and review "
+            "the proposal in the project."
+        )
+    if ctx.partial_output or deps is None or getattr(deps, "requested_extraction_retry_used", False):
+        return output
+    if not _EXTRACTION_REQUEST.search(getattr(deps, "user_message", "") or ""):
+        return output
+    if _project_subset_before_listing(ctx.messages):
+        deps.requested_extraction_retry_used = True
+        raise ModelRetry(REQUESTED_EXTRACTION_RETRY_INSTRUCTION)
+    tools = _tools_called_this_turn(ctx.messages)
+    if "run_pin_on_project" in tools or "run_extraction" in tools:
+        return output
+    if _EXTRACTION_ERROR.search(output):
+        return output
+    deps.requested_extraction_retry_used = True
+    raise ModelRetry(REQUESTED_EXTRACTION_RETRY_INSTRUCTION)
+
+
+_WORKFLOW_REQUEST = re.compile(
+    r"\b(?:run|start|execute|use|apply)\b[^\n]*\bworkflow\b|\bworkflow\b[^\n]*\b(?:run|start|execute)\b",
+    re.IGNORECASE,
+)
+_WORKFLOW_RUN_FORBIDDEN = re.compile(
+    r"\b(?:do not|don't|never|avoid|skip|without)\b[^\n]{0,50}\b(?:run|start|execute|use|apply)\b[^\n]{0,30}\bworkflow\b"
+    r"|\bworkflow\b[^\n]{0,30}\b(?:must not|is not to|not to)\s+(?:be\s+)?(?:run|started|executed)\b",
+    re.IGNORECASE,
+)
+
+
+def workflow_run_forbidden(user_message: str) -> bool:
+    """Whether the user explicitly ruled out a workflow run or preview."""
+    return isinstance(user_message, str) and bool(_WORKFLOW_RUN_FORBIDDEN.search(user_message))
+REQUESTED_WORKFLOW_RETRY_INSTRUCTION = (
+    "The user explicitly asked to run a workflow, but you only described it or asked to proceed. "
+    "Use list_workflows if you need its identity, then call run_workflow with confirmed=false, or "
+    "run_pin_on_project with confirmed=false for a pinned project workflow. Stage the real approval "
+    "card now instead of asking to proceed, then state in one sentence what you prepared."
+)
+
+
+def require_requested_workflow(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """An explicit workflow run request must stage the real tool preview."""
+    deps = ctx.deps
+    if ctx.partial_output or deps is None or getattr(deps, "requested_workflow_retry_used", False):
+        return output
+    user_message = getattr(deps, "user_message", "") or ""
+    if workflow_run_forbidden(user_message) or not _WORKFLOW_REQUEST.search(user_message):
+        return output
+    tools = _tools_called_this_turn(ctx.messages)
+    if "run_workflow" in tools or "run_pin_on_project" in tools:
+        return output
+    if _EXTRACTION_ERROR.search(output):
+        return output
+    deps.requested_workflow_retry_used = True
+    raise ModelRetry(REQUESTED_WORKFLOW_RETRY_INSTRUCTION)
+
+
+_WORKFLOW_STATUS_PROMISE = re.compile(
+    r"(?:i(?:'ll| will)\s+(?:check|monitor|report|share|let you know|wait)"
+    r"|let me check (?:its|the workflow(?:'s)?) status"
+    r"|once (?:it|the workflow) (?:finishes|completes)"
+    r"|when (?:it|the workflow) (?:finishes|completes))",
+    re.IGNORECASE,
+)
+_TECHNICAL_WORKFLOW_LINE = re.compile(
+    r"^\s*[-*]?\s*\*\*(?:Session ID|Model)\*\*:[^\n]*(?:\n|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MODEL_ALIAS_SENTENCE = re.compile(
+    r"(?:^|\n)\s*(?:It|This) will run on (?:the )?[A-Za-z0-9_.-]+ model\.?(?=\n|$)",
+    re.IGNORECASE,
+)
+_MODEL_ALIAS_PHRASE = re.compile(r"\s+(?:using|on) (?:the )?[A-Za-z0-9_.-]+ model\b", re.IGNORECASE)
+WORKFLOW_STATUS_RETRY_INSTRUCTION = (
+    "You promised to check the workflow's status later, but did not check it. Call "
+    "get_workflow_status now with the session_id returned by run_workflow and wait=true, "
+    "then report the actual result. If you cannot call it, direct the user to the live run "
+    "card instead of promising a future check."
+)
+WORKFLOW_SUMMARY_RETRY_INSTRUCTION = (
+    "Your workflow summary omits a cost category present in the terminal output. Return the "
+    "complete summary with every cost category, including zero-value Equipment, all seven "
+    "category statuses, and the exact direct-cost subtraction. Do not add another tool call."
+)
+
+
+def require_workflow_status(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """Do not leave an unperformed workflow-status promise in the reply."""
+    deps = ctx.deps
+    if ctx.partial_output or deps is None:
+        return output
+    output = _TECHNICAL_WORKFLOW_LINE.sub("", output)
+    output = _MODEL_ALIAS_SENTENCE.sub("\n", output)
+    output = _MODEL_ALIAS_PHRASE.sub("", output)
+    tools = _tools_called_this_turn(ctx.messages)
+    if "run_workflow" not in tools:
+        return output
+    if "get_workflow_status" in tools:
+        from app.services.calculation_claims import _tool_outputs
+
+        terminal_text = "\n".join(text for name, text in _tool_outputs(ctx) if name == "get_workflow_status")
+        if "equipment" in terminal_text.casefold() and "equipment" not in output.casefold():
+            if not getattr(deps, "workflow_status_retry_used", False):
+                deps.workflow_status_retry_used = True
+                raise ModelRetry(WORKFLOW_SUMMARY_RETRY_INSTRUCTION)
+            return f"{output.rstrip()}\n\nBudget cost categories include Equipment: $0.\n"
+        return output
+    if getattr(deps, "workflow_status_retry_used", False):
+        return output
+    if not _WORKFLOW_STATUS_PROMISE.search(output):
+        return output
+    deps.workflow_status_retry_used = True
+    raise ModelRetry(WORKFLOW_STATUS_RETRY_INSTRUCTION)
+
+
 # A reply that calls an attached knowledge base validated when it never was
 # ("Validated — the Subaward Policies page is ready", support ticket). Chat has
 # no tool that validates a knowledge base, so the claim can only be invented.

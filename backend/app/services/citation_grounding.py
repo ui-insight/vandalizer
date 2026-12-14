@@ -56,7 +56,9 @@ _NUMBER_WORDS = {
     "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
     "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
 }
-_NUMBER_WORD_RE = re.compile(r"\b(" + "|".join(_NUMBER_WORDS) + r")\b", re.IGNORECASE)
+# Number words count only as determiners ("one application"), not pronouns
+# ("a partner promised one") that would invent a missing numeric anchor.
+_NUMBER_WORD_RE = re.compile(r"\b(" + "|".join(_NUMBER_WORDS) + r")\s+(?=[a-z][a-z'-]*\b)", re.IGNORECASE)
 _QUOTE_RE = re.compile(r"[\"“”]([^\"“”]{12,200})[\"“”]")
 _WORD_RE = re.compile(r"[a-z][a-z'-]{3,}")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[\"'(\[*_A-Z0-9-])|\n+")
@@ -110,6 +112,26 @@ def _content_stems(text: str) -> set[str]:
     }
 
 
+def _quote_present(quote: str, page_n: str) -> bool:
+    """Match a quote, allowing bounded in-order omissions for an ellipsis."""
+    parts = [part.strip(" \t\r\n.,!?;:") for part in re.split(r"\.{3,}|…", _norm(quote)) if part.strip(" \t\r\n.,!?;:")]
+    if not parts:
+        return False
+    if len(parts) == 1:
+        return parts[0] in page_n
+    cursor = 0
+    for index, part in enumerate(parts):
+        found = page_n.find(part, cursor)
+        if found < 0:
+            return False
+        # Ellipses abridge a passage, not an entire document. A large jump or
+        # reordered text is not the quotation the answer presented.
+        if index and found - cursor > 120:
+            return False
+        cursor = found + len(part)
+    return True
+
+
 def _missing_anchors(claim: str, page: str) -> tuple[int, int]:
     """(anchors in the claim, anchors missing from the page)."""
     page_n = _norm(page)
@@ -139,13 +161,24 @@ def _missing_anchors(claim: str, page: str) -> tuple[int, int]:
 
     for m in _QUOTE_RE.finditer(claim):
         total += 1
-        missing += _norm(m.group(1)) not in page_n
+        missing += not _quote_present(m.group(1), page_n)
     return total, missing
+
+
+_INFERENTIAL_CLAIM = re.compile(
+    r"\b(?:only|remain(?:s|ing)?|unchanged|does not|did not|no longer|supersede(?:s|d)?|has not|have not|reflects|differs|exceeds|exceeding|over by|higher than|lower than|suggests|not updated|amended from)\b",
+    re.IGNORECASE,
+)
 
 
 def _judge(claim: str, page: str, title: str = "") -> str:
     anchors, missing = _missing_anchors(claim, page)
     if missing:
+        # A comparison whose other operand is established on another page is
+        # not verifiable from this page alone, but it is not proof the passage
+        # is absent. Keep that distinction honest instead of false not_found.
+        if anchors and _INFERENTIAL_CLAIM.search(claim):
+            return UNCHECKED
         return NOT_FOUND
     if anchors:
         return FOUND
@@ -161,7 +194,12 @@ def _judge(claim: str, page: str, title: str = "") -> str:
         return UNCHECKED
     page_words = _content_stems(page)
     overlap = len(words & page_words) / len(words)
-    return FOUND if overlap >= _MIN_OVERLAP else NOT_FOUND
+    if overlap >= _MIN_OVERLAP:
+        return FOUND
+    # A no-anchor paraphrase/inference cannot be verified lexically. Say so
+    # instead of asserting the passage is absent; direct unsupported claims
+    # (including an invented required signatory) remain NOT_FOUND.
+    return UNCHECKED if _INFERENTIAL_CLAIM.search(claim) else NOT_FOUND
 
 
 def _mask_dots(text: str, page_ref_re: re.Pattern | None = None) -> str:
@@ -184,7 +222,9 @@ def _sentences(text: str, page_ref_re: re.Pattern | None = None) -> list[tuple[i
     masked = _mask_dots(text, page_ref_re)
     spans, start = [], 0
     for m in _SENTENCE_END_RE.finditer(masked):
-        spans.append((start, m.start()))
+        # Include closing quotation/bracket characters in the preceding claim;
+        # dropping them makes a complete quoted phrase look unterminated.
+        spans.append((start, m.end()))
         start = m.end()
     spans.append((start, len(text)))
     return [(s, e) for s, e in spans if text[s:e].strip()]
@@ -194,6 +234,18 @@ def _has_substance(text: str) -> bool:
     """Whether *text* carries something to check: an anchor or two content words."""
     anchors, _missing = _missing_anchors(text, "")
     return anchors > 0 or len(_content_stems(text)) >= _MIN_CONTENT_WORDS
+
+
+_ANAPHORIC_CLAIM = re.compile(
+    r"\b(?:(?:this|that|these|those)\s+(?:date|deadline|amount|rate|figure|total)|both\s+(?:items|facts|values)|these\s+(?:items|facts|values))\b",
+    re.IGNORECASE,
+)
+_ATTRIBUTION_ONLY_CLAIM = re.compile(
+    r"^[\s*_`]*(?:(?:the\s+)?(?:original\s+)?sponsor\s+notice[\s*_`.,;\[\]]*"
+    r"|based on (?:the )?final page \(.*"
+    r"|(?:\d+\.\s*)?identify the (?:limit|proposed amount)[\s*_`.,;\[\]]*)$",
+    re.IGNORECASE,
+)
 
 
 def _claim_for_ref(answer: str, ref: tuple[int, int], page_ref_re: re.Pattern) -> str:
@@ -216,28 +268,80 @@ def _claim_for_ref(answer: str, ref: tuple[int, int], page_ref_re: re.Pattern) -
         after_start = min((s_ for s_, e in refs if s_ >= ref[1]), default=end)
         before = _without_file_names(_strip_page_refs(answer[before_end:ref[0]], page_ref_re))
         after = _without_file_names(_strip_page_refs(answer[ref[1]:after_start], page_ref_re))
+        # In "proposal lists Nov 12 …, which matches the notice's Oct 1
+        # deadline", the comparison belongs to the notice, not the proposal.
+        # Judge each cited page on the fact before that comparative clause.
+        before = re.split(r"\s*,?\s*\bwhich\s+matches\b", before, maxsplit=1, flags=re.IGNORECASE)[0]
+        after = re.split(r"\s*,?\s*\bwhich\s+matches\b", after, maxsplit=1, flags=re.IGNORECASE)[0]
         # A figure, date or quote is what a page has to support, wherever it
         # sits; "The proposal draft (file, p. 1) lists … Nov 12" puts it after.
         for candidate in (before, after):
             if _missing_anchors(candidate, "")[0]:
                 return candidate
+        if i + 1 < len(spans) and re.search(r"\baccording to\b[^:]*:\s*$", sentence, re.IGNORECASE):
+            next_start, next_end = spans[i + 1]
+            following = _without_file_names(_strip_page_refs(answer[next_start:next_end], page_ref_re))
+            if _missing_anchors(following, "")[0]:
+                return following
+        # "This date" and similar references inherit the nearest preceding
+        # substantive claim only when this sentence has no anchor of its own.
+        if i > 0 and _ANAPHORIC_CLAIM.search(sentence):
+            prev_start, prev_end = spans[i - 1]
+            previous = _without_file_names(_strip_page_refs(answer[prev_start:prev_end], page_ref_re))
+            if _has_substance(previous):
+                return previous
         for candidate in (before, after):
+            if _ATTRIBUTION_ONLY_CLAIM.match(candidate.strip()) and not _missing_anchors(candidate, "")[0]:
+                continue
             if _has_substance(candidate):
                 return candidate
         claim = _without_file_names(_strip_page_refs(sentence, page_ref_re))
-        if not re.search(r"[A-Za-z0-9]{2,}", claim) and i > 0:
-            prev_start, prev_end = spans[i - 1]
-            claim = _without_file_names(_strip_page_refs(answer[prev_start:prev_end], page_ref_re))
+        claim = re.split(r"\s*,?\s*\bwhich\s+matches\b", claim, maxsplit=1, flags=re.IGNORECASE)[0]
+        if _ATTRIBUTION_ONLY_CLAIM.match(claim.strip()) and not _missing_anchors(claim, "")[0]:
+            claim = ""
+        if not _has_substance(claim):
+            # Source-only lines inherit the preceding claim. Metadata-first
+            # Document lines instead introduce the quotation on the next line.
+            previous = ""
+            if i > 0:
+                prev_start, prev_end = spans[i - 1]
+                previous = _without_file_names(_strip_page_refs(answer[prev_start:prev_end], page_ref_re))
+            following = ""
+            if i + 1 < len(spans):
+                next_start = spans[i + 1][0]
+                # A numbered heading, a "Source: file, p. N" label, and the
+                # quoted statement are separate sentence spans. Include the
+                # label and the statement it introduces, not just the label.
+                following_end = spans[min(i + 2, len(spans) - 1)][1]
+                following = _without_file_names(_strip_page_refs(answer[next_start:following_end], page_ref_re))
+            introduces_following = (
+                re.search(r"\bdocument\s*:", sentence, re.IGNORECASE)
+                or re.search(r"\baccording to\b[^:]*:\s*$", sentence, re.IGNORECASE)
+                or re.search(r"\bidentify the (?:limit|proposed amount)\b", sentence, re.IGNORECASE)
+                or re.search(r"\bidentify the (?:limit|proposed amount)\b", previous, re.IGNORECASE)
+            )
+            candidates = (following, previous) if introduces_following else (previous, following)
+            for candidate in candidates:
+                if _has_substance(candidate):
+                    return candidate
         return claim
     return ""
 
 
-_FILE_NAME = re.compile(r"[\w.\u2010-\u2015-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b", re.IGNORECASE)
+_FILE_NAME = re.compile(r"[\w.\u2010-\u2015\u2026-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b", re.IGNORECASE)
+_MARKDOWN_LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\n]+)\)")
+_ATTRIBUTION_LABEL = re.compile(r"\b(?:current\s+status|source|document|status)\s*:\s*", re.IGNORECASE)
 
 
 def _without_file_names(text: str) -> str:
-    """A claim without the file names that attribute it: the page doesn't
-    contain "sponsor-notice.pdf", and that must not count against it."""
+    """Remove attribution chrome, not the claim it introduces.
+
+    Markdown destinations and labels such as Source:/Document: identify a
+    source but are not evidence on its page. The visible filename is removed
+    separately below.
+    """
+    text = _MARKDOWN_LINK.sub(lambda match: match.group(1), text)
+    text = _ATTRIBUTION_LABEL.sub(" ", text)
     return _FILE_NAME.sub(" ", text)
 
 
@@ -271,6 +375,44 @@ def _best_passage(claims: list[str], page: str) -> str:
     return best[:_PREVIEW_CHARS]
 
 
+def evidence_preview(page: str, passage: str | None, *, include_context: bool = True, limit: int = 800) -> str:
+    """The supporting sentence and its following evidence, without mid-fact cuts."""
+    normalized = " ".join(page.split())
+    anchor = " ".join((passage or "").split())
+    if include_context and len(normalized) <= limit:
+        return normalized
+    if anchor:
+        return anchor
+    start = normalized.find(anchor) if anchor else -1
+    if start < 0:
+        return normalized[:limit]
+    preview = normalized[start:start + limit]
+    return preview + (" …" if start + limit < len(normalized) else "")
+
+
+def sheet_claim_for_ref(answer: str, ref: tuple[int, int], page_ref_re: re.Pattern) -> str:
+    """Resolve a worksheet heading/reference to its nearby substantive rows."""
+    claim = _claim_for_ref(answer, ref, page_ref_re)
+    if _missing_anchors(claim, "")[0]:
+        return claim
+    spans = _sentences(answer, page_ref_re)
+    for i, (start, end) in enumerate(spans):
+        if not start <= ref[0] < end:
+            continue
+        # A sheet heading can introduce a short list. Look only a few rows,
+        # never indiscriminately through the rest of the answer.
+        for next_start, next_end in spans[i + 1:i + 7]:
+            candidate = _without_file_names(_strip_page_refs(answer[next_start:next_end], page_ref_re))
+            if _missing_anchors(candidate, "")[0]:
+                return candidate
+        for prev_start, prev_end in spans[max(0, i - 3):i][::-1]:
+            candidate = _without_file_names(_strip_page_refs(answer[prev_start:prev_end], page_ref_re))
+            if _missing_anchors(candidate, "")[0]:
+                return candidate
+        return claim
+    return claim
+
+
 def ground_citation(
     answer: str,
     refs: list[tuple[int, int]],
@@ -278,6 +420,7 @@ def ground_citation(
     page_ref_re: re.Pattern,
     joint_text: str = "",
     title: str = "",
+    claim_resolver=_claim_for_ref,
 ) -> tuple[str, str | None]:
     """Whether the page references at *refs* (start, end) are supported by *page_text*.
 
@@ -289,7 +432,7 @@ def ground_citation(
     on $200,000 = 25% (proposal, p. 2) (notice, p. 3)"): the claim is judged
     against them together, as long as this page itself supplies part of it.
     """
-    claims = [c for c in (_claim_for_ref(answer, r, page_ref_re) for r in refs) if c]
+    claims = [c for c in (claim_resolver(answer, r, page_ref_re) for r in refs) if c]
     # A figure the answer calculated from this page's figures, anywhere in the
     # answer ("$253,000" summed in one sentence, divided into in the next), is
     # as good as stated on the page for judging. The preview stays page text.
@@ -298,7 +441,7 @@ def ground_citation(
     verdicts = []
     for claim in claims:
         verdict = _judge(claim, judged_text, title)
-        if verdict == NOT_FOUND and joint_text and _contributes(claim, page_text):
+        if verdict != FOUND and joint_text and _contributes(claim, page_text):
             verdict = _judge(claim, judged_text + "\n" + joint_text, title)
         verdicts.append(verdict)
     if FOUND in verdicts:

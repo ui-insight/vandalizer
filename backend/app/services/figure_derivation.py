@@ -137,7 +137,8 @@ def _candidates(target: Figure, money: list[Figure], pct: list[Figure]) -> list[
         return out
     out += [(total, expr) for total, expr in sums if "+" in expr]
     for a, b in itertools.permutations(ops, 2):
-        out.append((a.value - b.value, f"{a.label} − {b.label}"))
+        if a.value != b.value:
+            out.append((a.value - b.value, f"{a.label} − {b.label}"))
     for p in pct:
         for total, expr in sums:
             wrapped = f"({expr})" if "+" in expr else expr

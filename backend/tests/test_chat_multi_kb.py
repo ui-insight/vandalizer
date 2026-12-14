@@ -65,6 +65,28 @@ class TestMultiKBSegment:
         assert "award.pdf — Awards" in segment.text
 
     @pytest.mark.asyncio
+    async def test_run_scoped_sources_have_semantic_display_labels_and_full_identity(self):
+        title = "chat-07-a1-1797133588935-sponsor-notice.pdf"
+
+        async def fake_retrieve(*_args, **_kwargs):
+            return [_chunk(0, title)]
+
+        with (
+            patch.object(chat_service, "_retrieve_kb_results", new=fake_retrieve),
+            patch(
+                "app.services.knowledge_service.resolve_openable_documents",
+                new_callable=AsyncMock, return_value={},
+            ),
+        ):
+            _segment, sources = await chat_service._build_multi_kb_segment(
+                [("kb-a", "Policies")], "what is the deadline?", "test-model",
+            )
+
+        assert sources[0]["document_title"] == title
+        assert sources[0]["document_display_title"] == "sponsor-notice.pdf"
+        assert sources[0]["cite_label"].startswith("sponsor-notice.pdf")
+
+    @pytest.mark.asyncio
     async def test_caps_the_total_number_of_snippets(self):
         async def fake_retrieve(kb_uuid, *_args, **_kwargs):
             return [_chunk(i, f"{kb_uuid}.pdf") for i in range(8)]

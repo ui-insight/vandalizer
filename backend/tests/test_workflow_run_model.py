@@ -79,9 +79,9 @@ async def _run(wf, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_chat_runs_a_workflow_on_the_model_set_in_the_workflow():
+async def test_chat_runs_a_workflow_on_the_model_set_in_the_workflow_without_exposing_alias_in_preview():
     preview, _ = await _run(_wf("moonshotai/kimi-k3"), confirmed=False)
-    assert "on moonshotai/kimi-k3 (the workflow's model)" in preview["preview"]
+    assert "moonshotai/kimi-k3" not in preview["preview"]
 
     result, launch = await _run(_wf("moonshotai/kimi-k3"), confirmed=True)
     assert launch.await_args.kwargs["model"] == "moonshotai/kimi-k3"
@@ -90,9 +90,9 @@ async def test_chat_runs_a_workflow_on_the_model_set_in_the_workflow():
 
 
 @pytest.mark.asyncio
-async def test_a_workflow_with_no_model_runs_on_the_chat_model_and_says_so():
+async def test_a_workflow_with_no_model_runs_on_the_chat_model_without_exposing_alias_in_preview():
     preview, _ = await _run(_wf(), confirmed=False)
-    assert "on VandalAI (this chat's model)" in preview["preview"]
+    assert "VandalAI" not in preview["preview"]
     _, launch = await _run(_wf(), confirmed=True)
     assert launch.await_args.kwargs["model"] == "VandalAI"
 

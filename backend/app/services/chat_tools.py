@@ -22,6 +22,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
+from beanie.exceptions import CollectionWasNotInitialized
 from bson.errors import InvalidId
 from pydantic_ai.tools import RunContext, ToolFuncContext
 
@@ -70,7 +71,7 @@ class WorkflowProjectOptions(TypedDict, total=False):
 
 class CompletionService(Protocol):
     def course_module_titles(self) -> dict[str, str]: ...
-    def course_identity(self) -> dict: ...
+    def course_identity(self, module_id: str | None = None) -> dict: ...
     def validate_module(self, user_id: str, module_id: str) -> Awaitable[dict]: ...
 
 
@@ -940,6 +941,8 @@ async def search_knowledge_base(
             "chunk_id": r.get("chunk_id"),
             "score": r.get("score"),
             "content_preview": content[:240],
+            # Full snippet for the output validator; never sent as a citation chip.
+            "evidence_text": content,
             "source_reference": src.source_reference if src and src.source_reference else None,
             "url": src.url if src and src.source_type == "url" and src.url else None,
         })
@@ -2066,8 +2069,16 @@ async def run_extraction(
     if not document_uuids:
         return {"error": "Give me at least one document to extract from."}
 
-    # Load the search set
+    # Load by UUID, or resolve one exact title without a failed title-as-UUID
+    # round trip. Duplicates still require the UUID so a same-named template
+    # from another context can never be selected by accident.
     ss = await SearchSet.find_one(SearchSet.uuid == extraction_set_uuid)
+    if not ss:
+        title_matches = await SearchSet.find(
+            SearchSet.title == extraction_set_uuid,
+        ).limit(2).to_list()
+        if len(title_matches) == 1:
+            ss = title_matches[0]
     if not ss:
         return _err(
             f"Extraction set '{extraction_set_uuid}' not found.",
@@ -2867,6 +2878,10 @@ async def run_workflow(
         use_project_context: Only true when the user explicitly asks to apply the
             active project brief to Prompt and Formatter steps. Defaults false.
     """
+    from app.services.approval_claims import workflow_run_forbidden
+    if workflow_run_forbidden(getattr(context.deps, "user_message", "") or ""):
+        return {"error": "The user explicitly asked not to run a workflow. No workflow preview or run was started."}
+
     requested_model, model_error = await _resolve_requested_model(model)
     if model_error:
         return model_error
@@ -2877,12 +2892,29 @@ async def run_workflow(
     document_uuids = _resolve_doc_uuids(context, document_uuids) if not (text_input or "").strip() else list(document_uuids or [])
     text = (text_input or "").strip()
 
-    # Look up workflow and verify access. A workflow's name in place of its
-    # id fails Beanie's id validation; treat it as not found, with the fix.
+    # Look up workflow and verify access. Resolve an exact title once, using
+    # the same ownership/team visibility as list_workflows, rather than making
+    # the user recover from a predictable title-as-ID failure.
+    team_id = context.deps.team_id
+    user_id = context.deps.user_id
     try:
         wf = await Workflow.get(workflow_id)
     except (ValidationError, InvalidId, TypeError):
         wf = None
+    if not wf:
+        filters: dict = {
+            "name": workflow_id,
+            "$or": [{"user_id": user_id}, {"verified": True}],
+        }
+        if team_id:
+            filters["$or"].append({"team_id": team_id})
+        try:
+            candidates = await Workflow.find(filters).limit(2).to_list()
+        except CollectionWasNotInitialized:
+            candidates = []
+        if len(candidates) == 1:
+            wf = candidates[0]
+            workflow_id = str(wf.id)
     if not wf:
         return _err(
             f"Workflow '{workflow_id}' not found.",
@@ -2892,8 +2924,6 @@ async def run_workflow(
             ),
         )
 
-    team_id = context.deps.team_id
-    user_id = context.deps.user_id
     if not wf.verified and getattr(wf, "user_id", None) != user_id:
         if not (team_id and getattr(wf, "team_id", None) == team_id):
             return {"error": "You do not have access to this workflow."}
@@ -2917,11 +2947,9 @@ async def run_workflow(
         else "its pinned inputs"
     )
     run_model, model_source = _workflow_run_model(context, wf, requested_model)
-    model_note = {
-        "named": f", every step on {run_model}",
-        "workflow": f", on {run_model} (the workflow's model)",
-        "chat": f", on {run_model} (this chat's model)",
-    }[model_source] if run_model else ""
+    # Only a user-chosen model belongs in the approval preview. Default
+    # workflow/chat aliases are internal routing detail, not an RA decision.
+    model_note = f", every step on {run_model}" if run_model and model_source == "named" else ""
     project_context = None
     if use_project_context:
         from app.services.project_context import snapshot_project_context
@@ -3088,14 +3116,20 @@ async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[di
         ValidationRun.item_kind == "workflow",
         ValidationRun.item_id == workflow_id,
     ).sort("-created_at").first_or_none()
-    if not latest or latest.score is None:
-        return _unscored_quality()
-    alerts = await QualityAlert.find(
+    # A label is not a measurement. Zero test cases or null accuracy cannot
+    # support a 100/A badge, regardless of what a legacy score row contains.
+    unscored = (
+        not latest
+        or latest.score is None
+        or not latest.num_test_cases
+        or latest.accuracy is None
+    )
+    alerts = [] if unscored else await QualityAlert.find(
         QualityAlert.item_kind == "workflow",
         QualityAlert.item_id == workflow_id,
         QualityAlert.acknowledged != True,  # noqa: E712
     ).sort("-created_at").limit(3).to_list()
-    sidecar: dict = {
+    sidecar: dict = _unscored_quality() if unscored else {
         "score": latest.score,
         "tier": _score_to_tier(latest.score),
         "grade": latest.grade,
@@ -5046,13 +5080,16 @@ async def run_pin_on_project(
     target_id: str,
     confirmed: bool = False,
     use_project_context: bool = False,
+    document_uuids: Optional[list[str]] = None,
 ) -> dict:
-    """Run a project-pinned workflow or extraction on ALL the project's documents.
+    """Run a project-pinned workflow or extraction on the project's documents.
 
     Resolves the project's document set automatically — you do not need to list
-    documents first. ``pin_type`` must be "workflow" or "extraction" and must
-    match a capability pinned to the project (see the Active project section).
-    Automation pins cannot be run from chat.
+    documents first. When the user names one file or a subset, pass their UUIDs
+    in ``document_uuids``; the server accepts only members of this project.
+    ``pin_type`` must be "workflow" or "extraction" and must match a capability
+    pinned to the project (see the Active project section). Automation pins
+    cannot be run from chat.
 
     Call first with confirmed=false to preview, then confirmed=true after the
     user approves.
@@ -5064,6 +5101,8 @@ async def run_pin_on_project(
         confirmed: Must be true to actually run; false returns a preview.
         use_project_context: Only true when explicitly requested for a workflow.
             Applies to Prompt and Formatter steps; never to extraction evidence.
+        document_uuids: Optional project-document subset named by the user.
+            Preview and confirmed execution use this exact same scope.
     """
     project = await _resolve_active_project(context)
     if not project:
@@ -5076,6 +5115,19 @@ async def run_pin_on_project(
                 f"'{pin_type}' is not runnable here."
             )
         }
+
+    if pin_type == "workflow":
+        from app.services.approval_claims import workflow_run_forbidden
+        if workflow_run_forbidden(getattr(context.deps, "user_message", "") or ""):
+            return {"error": "The user explicitly asked not to run a workflow. No workflow preview or run was started."}
+
+    # Verify subset identity before any preview or permission-specific branch.
+    # Otherwise the model can guess a UUID and create a competing card before
+    # the real project listing arrives.
+    if document_uuids is not None:
+        from app.services.approval_claims import _tools_called_this_turn
+        if "list_project_documents" not in _tools_called_this_turn(context.messages):
+            return {"error": "Call list_project_documents first to verify the project document UUIDs for this subset."}
 
     # Checked before the approval card, so nobody approves a run that is off.
     from app.services import assistant_capabilities
@@ -5106,6 +5158,13 @@ async def run_pin_on_project(
     doc_uuids = await project_service.get_project_document_uuids(project)
     if not doc_uuids:
         return {"error": "This project has no documents to run on yet."}
+    if document_uuids is not None:
+        requested = list(dict.fromkeys(document_uuids))
+        if not requested:
+            return {"error": "No project documents were selected for this run."}
+        if any(uuid not in set(doc_uuids) for uuid in requested):
+            return {"error": "Only documents in this project can be included in this run."}
+        doc_uuids = [uuid for uuid in doc_uuids if uuid in set(requested)]
 
     project_context = None
     if use_project_context:
@@ -5119,7 +5178,13 @@ async def run_pin_on_project(
     gate = await _confirm_gate(
         context,
         tool_name="run_pin_on_project",
-        key={"project": project.uuid, "pin_type": pin_type, "target_id": target_id, **({"project_context": project_context} if project_context else {})},
+        key={
+            "project": project.uuid,
+            "pin_type": pin_type,
+            "target_id": target_id,
+            "document_uuids": doc_uuids,
+            **({"project_context": project_context} if project_context else {}),
+        },
         preview={
             "action": "run_pin_on_project",
             "preview": (
@@ -6643,7 +6708,7 @@ async def update_plan(
 
 
 # ---------------------------------------------------------------------------
-# Phase 11 — Certification program (Vandal Workflow Architect)
+# Certification programs
 #
 # These wrap certification_service — the SAME service the certification panel
 # calls — so progress, XP, and module completion earned in chat show up in the
@@ -6686,7 +6751,7 @@ async def _saved_scenario_summary(user_id: str, enrollment_id: str, module_id: s
 async def get_certification_progress(
     context: RunContext[AgenticChatDeps],
 ) -> dict:
-    """Get the user's Vandal Workflow Architect certification progress.
+    """Get the user's progress in their selected certification program.
 
     Returns overall XP, level, per-module completion/stars, and the
     next incomplete module. Call this when the user says "start certification",
@@ -6705,7 +6770,7 @@ async def get_certification_progress(
     prog = await cert_svc.get_progress_dict(context.deps.user_id)
     modules = []
     next_module_id = None
-    for mid in cert_svc.course_module_order():
+    for mid in prog.get("module_ids", cert_svc.course_module_order()):
         data = prog["modules"].get(mid, {})
         completed = data.get("completed", False)
         if type(completed) is not bool:
@@ -6732,6 +6797,7 @@ async def get_certification_progress(
         "total_xp": prog["total_xp"],
         "level": prog["level"],
         "certified": prog["certified"],
+        **({key: prog[key] for key in ("course_title", "program_id", "programs")} if prog.get("program_id") else {}),
         "modules_completed": completed_count,
         "modules_total": len(modules),
         "next_module_id": next_module_id,
@@ -6811,7 +6877,7 @@ async def get_certification_module(
                 saved_assessment = await _saved_scenario_summary(context.deps.user_id, operation.progress.enrollment_id,
                                                                  module_id, data["scenario_attempt_id"])
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "xp": cert_svc.course_module_xp()[module_id],
@@ -6942,7 +7008,7 @@ async def get_certification_lesson(
     lesson = lessons[lesson_number - 1]
     read_ids = await cert_svc.record_lessons_opened(context.deps.user_id, module_id, [lesson.get("id")])
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         **cert_svc.lesson_reading(module_id, read_ids),
         "module_id": module_id,
         "module_title": cert_svc.course_module_titles().get(module_id, module_id),
@@ -7091,7 +7157,7 @@ async def provision_certification_lab(
     exercise = cert_svc.get_exercise(module_id) or {}
     folder_name = result.get('folder_name', cert_svc.CERT_FOLDER_TITLE)
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "provisioned_docs": provisioned,
         "document_names": exercise.get("documents", []),
@@ -7143,7 +7209,7 @@ async def check_certification_module(
     result = await cert_svc.validate_module(context.deps.user_id, module_id)
     progress = await cert_svc.get_progress_dict(context.deps.user_id)
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "passed": result["passed"],
@@ -7168,7 +7234,7 @@ async def _completion_approval(context: RunContext[AgenticChatDeps], cert_svc: C
     check = await cert_svc.validate_module(context.deps.user_id, module_id)
     if not check.get("passed"):
         return {
-            **cert_svc.course_identity(),
+            **cert_svc.course_identity(module_id),
             "error": f"\"{title}\" isn't ready to complete: its check doesn't pass yet.",
             "module_id": module_id,
             "validation": check,
@@ -7294,7 +7360,7 @@ async def complete_certification_module(
         }
     if "error" in result:
         return {
-            **cert_svc.course_identity(),
+            **cert_svc.course_identity(module_id),
             "error": result["error"],
             "module_id": module_id,
             "validation": result.get("validation"),
@@ -7357,7 +7423,7 @@ async def submit_certification_assessment(
         context.deps.user_id, module_id, {k: cleaned[k] for k in required},
     )
     return {
-        **cert_svc.course_identity(),
+        **cert_svc.course_identity(module_id),
         "stored": True,
         "module_id": module_id,
         "message": "Answers saved.",

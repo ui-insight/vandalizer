@@ -7,7 +7,7 @@ import type { ChatMessage } from '../../types/chat'
 import { exportChat } from '../../api/chat'
 import { saveChatArtifact } from '../../api/artifacts'
 import { conversationToCsv, conversationToText, copyMessages, exportMessages } from './conversationExport'
-import { openPrintPage } from '../../lib/printPage'
+import { openPrintPage, readableMathMarkup } from '../../lib/printPage'
 import { announceWorkspaceWrite } from '../../lib/chatWrites'
 
 function download(blob: Blob, filename: string) {
@@ -85,9 +85,15 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
       } else if (format === 'html' || format === 'docx' || format === 'xlsx') {
         download(await exportChat(format, exportMessages(messages, names)), `${scope}.${format}`)
       } else if (format === 'pdf') {
-        const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        const content = exportMessages(messages, names).map(m => `<section><h2>${m.role === 'user' ? 'User' : 'Assistant'}</h2>${DOMPurify.sanitize(marked.parse(m.content, { async: false }), { FORBID_TAGS: ['img', 'style', 'iframe'] })}<pre>${esc([...m.tools, m.evidence].join('\n\n'))}</pre></section>`).join('')
-        openPrintPage(`<html><head><title>Chat export</title><style>body{font:14px/1.5 sans-serif;max-width:900px;margin:auto;padding:24px}section{margin-bottom:24px;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px}</style></head><body>${content}</body></html>`)
+        const render = (text: string) => DOMPurify.sanitize(
+          marked.parse(readableMathMarkup(text), { async: false }),
+          { FORBID_TAGS: ['img', 'style', 'iframe'] },
+        )
+        const content = exportMessages(messages, names).map(m => {
+          const evidence = [...m.tools, m.evidence].filter(Boolean).join('\n\n')
+          return `<section><h2>${m.role === 'user' ? 'User' : 'Assistant'}</h2>${render(m.content)}${evidence ? `<div class="evidence">${render(evidence)}</div>` : ''}</section>`
+        }).join('')
+        openPrintPage(`<html><head><title>Chat export</title><style>body{font:14px/1.5 sans-serif;max-width:900px;margin:auto;padding:24px}section{margin-bottom:24px;overflow-wrap:anywhere}.evidence{white-space:normal;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px}</style></head><body>${content}</body></html>`)
       } else {
         download(new Blob([format === 'csv' ? conversationToCsv(messages, names) : conversationToText(messages, names)], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8' }), `${scope}.${format === 'csv' ? 'csv' : 'txt'}`)
       }

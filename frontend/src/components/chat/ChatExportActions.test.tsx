@@ -90,6 +90,29 @@ describe('shared chat export actions', () => {
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
 
+  it('formats print evidence and math instead of exposing raw Markdown', async () => {
+    const printable: ChatMessage[] = [{
+      role: 'assistant',
+      content: '$$200,000 \\times 0.25 = 50,000$$',
+      citations: [{
+        document_title: 'sponsor-notice.pdf',
+        page: 3,
+        content_preview: '**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA**',
+      }],
+    }]
+    render(<ChatExportActions messages={printable} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export message' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'PDF' }))
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledOnce())
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
+    const html = await blob.text()
+    expect(html).not.toContain('**FICTIONAL QA MATERIAL')
+    expect(html).toContain('<strong>FICTIONAL QA MATERIAL')
+    expect(html).not.toContain('$$')
+    expect(html).not.toContain('\\times')
+    expect(html).toContain('200,000 × 0.25 = 50,000')
+  })
+
   it('exports and copies the full conversation in order', async () => {
     render(<ChatExportActions messages={messages} scope="conversation" />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy conversation' }))

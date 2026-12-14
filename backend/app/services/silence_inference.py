@@ -70,6 +70,21 @@ _SUMMARY = re.compile(r"^\W*(?:conclusion|bottom\s+line|in\s+(?:summary|short|su
 
 
 _CITATION_MARKUP = re.compile(r"【[^】]*】|\[(?:p\.|pp\.|Source:)[^\]]*\]|\((?:see\s+)?[^()]*\bp\.\s*\d[^()]*\)")
+_QUOTED_TEXT = re.compile(r'"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|\'[^\'\n]*\'')
+_UNCERTAINTY_FRAME = re.compile(
+    r"\b(?:can(?:not|'t)|must\s+not|do\s+not|does\s+not)\s+assume\b",
+    re.IGNORECASE,
+)
+
+
+def _draws_conclusion(text: str) -> bool:
+    # Quoted hypotheticals and explicit uncertainty are not the assistant's
+    # own conclusion. "You cannot assume non-citizens are permitted" preserves
+    # the evidence boundary; it must not produce a contradictory warning.
+    if _UNCERTAINTY_FRAME.search(text):
+        return False
+    unquoted = _QUOTED_TEXT.sub(" ", text)
+    return bool(_CONCLUSION.search(unquoted))
 
 
 def _clean(text: str) -> str:
@@ -93,7 +108,7 @@ def inferences_from_silence(answer: str) -> list[str]:
     silent_before = False
     for i, sentence in enumerate(sentences):
         if silent_before and _SUMMARY.search(sentence) and not _SILENCE.search(sentence) \
-                and _CONCLUSION.search(sentence) and sentence not in flagged:
+                and _draws_conclusion(sentence) and sentence not in flagged:
             flagged.append(sentence[:_MAX_CHARS])
             if len(flagged) >= _MAX_FLAGS:
                 break
@@ -102,9 +117,9 @@ def inferences_from_silence(answer: str) -> list[str]:
             continue
         silent_before = True
         conclusion = None
-        if _CONCLUSION.search(_SILENCE.sub(" ", sentence)):
+        if _draws_conclusion(_SILENCE.sub(" ", sentence)):
             conclusion = sentence
-        elif i + 1 < len(sentences) and _LEADS_ON.search(sentences[i + 1]) and _CONCLUSION.search(sentences[i + 1]):
+        elif i + 1 < len(sentences) and _LEADS_ON.search(sentences[i + 1]) and _draws_conclusion(sentences[i + 1]):
             conclusion = f"{sentence} {sentences[i + 1]}"
         if conclusion and conclusion not in flagged:
             flagged.append(conclusion[:_MAX_CHARS])

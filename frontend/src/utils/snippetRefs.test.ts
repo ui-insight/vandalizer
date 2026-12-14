@@ -23,6 +23,21 @@ describe('expandSnippetRefs', () => {
     expect(expandSnippetRefs('Odd [S9].', cites)).toBe('Odd [S9].')
   })
 
+  it('normalizes hybrid labels before expanding them', () => {
+    const hybrid: Citation[] = [{ document_title: 'sponsor-amendment.pdf', ref: 1, cite_label: 'sponsor-amendment.pdf, p. 1' }]
+    expect(expandSnippetRefs('Deadline [S1: sponsor-amendment.pdf, p. 1].', hybrid))
+      .toBe('Deadline [Source: sponsor-amendment.pdf, p. 1].')
+  })
+
+  it('normalizes page locators inside snippet references', () => {
+    const hybrid: Citation[] = [
+      { document_title: 'sponsor-amendment.pdf', ref: 1, cite_label: 'sponsor-amendment.pdf, p. 1' },
+      { document_title: 'sponsor-notice.pdf', ref: 4, cite_label: 'sponsor-notice.pdf, p. 2' },
+    ]
+    expect(expandSnippetRefs('Amended [S1, p. 1] and original [S1, p. 1; S4, p. 2].', hybrid))
+      .toBe('Amended [Source: sponsor-amendment.pdf, p. 1] and original [Source: sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2].')
+  })
+
   it('leaves text alone when there are no numbered snippets', () => {
     expect(expandSnippetRefs('Plain [S1].', [])).toBe('Plain [S1].')
   })

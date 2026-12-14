@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X, FileText, ExternalLink, FolderOpen, BookOpen, Link2, Loader2, Check, Share2, Sparkles } from 'lucide-react'
 import type { FileAttachment, UrlAttachment, SkillSnapshot } from '../../types/chat'
 import type { AttachedKB } from '../../contexts/WorkspaceContext'
+import { collisionSafeSourceTitles } from '../../utils/sourceLabels'
 
 // Documents, folders and knowledge bases all answer the same question — what is
 // this conversation looking at — so they share one chip row. Type is carried by
@@ -54,6 +55,9 @@ export function AttachmentList({
   onRemoveFile, onRemoveUrl, onDeselectDoc, onDeselectFolder, onDetachKB, onShareKB, onShareSetup,
 }: Props) {
   const [expanded, setExpanded] = useState(false)
+  const kbTitles = collisionSafeSourceTitles((knowledgeBases ?? []).map(kb => kb.title))
+  const selectedTitles = collisionSafeSourceTitles((selectedDocUuids ?? []).map(uuid => selectedDocNames?.[uuid] || 'Document'))
+  const fileTitles = collisionSafeSourceTitles((fileAttachments ?? []).map(att => att.filename))
 
   // Scope chips: bounded, always visible.
   const scopeChips = [
@@ -67,7 +71,7 @@ export function AttachmentList({
         {onInspectSkill && <button type="button" onClick={onInspectSkill} className="rounded px-1 underline">Inspect instructions</button>}
       </div>,
     ] : []),
-    ...(knowledgeBases ?? []).map(kb => (
+    ...(knowledgeBases ?? []).map((kb, index) => (
       <div
         key={`kb-${kb.uuid}`}
         className={`${CHIP} font-semibold`}
@@ -79,7 +83,7 @@ export function AttachmentList({
       >
         <BookOpen className="h-3 w-3 shrink-0" />
         <span className={TAG}>KB</span>
-        <span className="break-words">{kb.title}</span>
+        <span className="break-words" title={kb.title}>{kbTitles[index]}</span>
         <span className="text-xs font-normal">
           {knowledgeHealth?.[kb.uuid] ?? 'Source status unavailable'}
         </span>
@@ -131,8 +135,9 @@ export function AttachmentList({
   // Document chips: unbounded, collapsed past DOCS_SHOWN_COLLAPSED.
   const docChips = [
     // File browser selections
-    ...(selectedDocUuids ?? []).map(uuid => {
+    ...(selectedDocUuids ?? []).map((uuid, index) => {
       const name = selectedDocNames?.[uuid] || 'Document'
+      const displayName = selectedTitles[index]
       const processing = processingByUuid?.[uuid]
       return (
         <div
@@ -146,7 +151,7 @@ export function AttachmentList({
           {processing
             ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" style={{ color: 'var(--highlight-color, #eab308)' }} />
             : <FileText className="h-3 w-3 shrink-0" style={{ color: 'var(--highlight-color, #eab308)' }} />}
-          <span className="max-w-full break-words">{name}</span>
+          <span className="max-w-full break-words" title={name}>{displayName}</span>
           {documentErrors?.[uuid] ? <span className="text-xs text-red-700" title={documentErrors[uuid]}>Processing failed · open Files to retry</span> : processing
             ? <span className="text-xs italic text-gray-500">processing…</span>
             // A file whose text is missing is not "Ready", whatever stage it stopped at.
@@ -167,10 +172,10 @@ export function AttachmentList({
       )
     }),
     // Chat file attachments
-    ...(fileAttachments ?? []).map(att => (
+    ...(fileAttachments ?? []).map((att, index) => (
       <div key={att.id} className={`${CHIP} border-gray-200 bg-white`}>
         <FileText className="h-3 w-3 shrink-0 text-gray-500" />
-        <span className="max-w-full break-words">{att.filename}</span>
+        <span className="max-w-full break-words" title={att.filename}>{fileTitles[index]}</span>
         {onRemoveFile && (
           <button
             type="button"

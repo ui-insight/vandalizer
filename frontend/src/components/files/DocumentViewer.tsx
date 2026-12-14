@@ -28,6 +28,7 @@ interface DocumentViewerProps {
   /** The cited page was interpolated from OCR text, not read from the
    *  document's structure — so the viewer must not state it as fact. */
   highlightPageApproximate?: boolean
+  highlightSheet?: string | null
   onClearHighlights?: () => void
   processing?: boolean
   taskStatus?: string | null
@@ -36,6 +37,28 @@ interface DocumentViewerProps {
 
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const HIGHLIGHT_COLOR = '#eab308'
+const PDF_PAGE_GUTTER = 20
+
+/** Fit the whole page inside the scroll viewport, including its vertical margins. */
+export function fitPdfScale(pageWidth: number, viewportWidth: number): number {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || !Number.isFinite(viewportWidth) || viewportWidth <= 0) return 1
+  return Math.min(1, Math.max(0.1, (viewportWidth - PDF_PAGE_GUTTER) / pageWidth))
+}
+
+/** A cited passage gets readable type and panning; ordinary browsing gets an overview. */
+export function initialPdfScale(pageWidth: number, viewportWidth: number, hasHighlights: boolean): number {
+  const fit = fitPdfScale(pageWidth, viewportWidth)
+  return hasHighlights && fit < 0.75 ? 1 : fit
+}
+
+async function widestPdfPage(doc: pdfjsLib.PDFDocumentProxy): Promise<number> {
+  let width = 0
+  for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
+    const page = await doc.getPage(pageNumber)
+    width = Math.max(width, page.getViewport({ scale: 1 }).width)
+  }
+  return width
+}
 
 // Drive pdfjs's text stream with an explicit reader loop. Avoids
 // `for await..of` on a ReadableStream, which throws on Safari versions
@@ -144,8 +167,12 @@ export function highlightMissLabel(
     : `passage not matched — showing page ${page}`
 }
 
-export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highlightPage = null, highlightPageApproximate = false, onClearHighlights, processing, taskStatus, hideHighlightNavBar, unavailableHelp = 'The saved citation preview may describe an earlier version. Return to Chat to continue your conversation.' }: DocumentViewerProps) {
+export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highlightPage = null, highlightPageApproximate = false, highlightSheet = null, onClearHighlights, processing, taskStatus, hideHighlightNavBar, unavailableHelp = 'The saved citation preview may describe an earlier version. Return to Chat to continue your conversation.' }: DocumentViewerProps) {
   const [zoom, setZoom] = useState(2) // index into ZOOM_LEVELS, default 100%
+  const [pdfFitScale, setPdfFitScale] = useState<number | null>(null)
+  const [pdfFitMode, setPdfFitMode] = useState(true)
+  const [pdfPageWidth, setPdfPageWidth] = useState(0)
+  const [pdfViewportWidth, setPdfViewportWidth] = useState(0)
   const [isPdf, setIsPdf] = useState<boolean | null>(null) // null = loading
   const [isSpreadsheet, setIsSpreadsheet] = useState(false)
   const [isDocx, setIsDocx] = useState(false)
@@ -174,6 +201,8 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
   const containerRef = useRef<HTMLDivElement>(null)
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null)
   const renderingRef = useRef(false)
+  const renderGenerationRef = useRef(0)
+  const renderScaleRef = useRef<number | null>(null)
   const [totalHighlights, setTotalHighlights] = useState(0)
   const [currentHighlight, setCurrentHighlight] = useState(0)
   // True when highlight terms were requested but nothing matched — drives
@@ -189,7 +218,10 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
   const [docxMatchCount, setDocxMatchCount] = useState(0)
   const [docxCurrentMatch, setDocxCurrentMatch] = useState(0)
 
-  const zoomLevel = ZOOM_LEVELS[zoom]
+  const zoomLevel = isPdf && pdfFitMode && pdfFitScale !== null ? pdfFitScale : ZOOM_LEVELS[zoom]
+  const pdfHorizontalOverflow = pdfPageWidth > 0 && pdfViewportWidth > 0
+    && pdfPageWidth * zoomLevel + PDF_PAGE_GUTTER > pdfViewportWidth + 1
+  const narrowPdfViewport = pdfViewportWidth > 0 && pdfViewportWidth < 480
   // Two URLs for the same file:
   //  - `inlineUrl` asks the server to serve with `Content-Disposition: inline`
   //    so the browser will render the file (used by PDF.js and "open in tab").
@@ -218,6 +250,10 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
 
   // Page hint only applies to extraction-driven highlights, not the find bar.
   const effectivePage = searchOpen ? null : highlightPage
+  const citationDisplayTerm = effectiveTerms[0] && effectiveTerms[0].length > 96
+    ? `${effectiveTerms[0].slice(0, 93).trimEnd()}…`
+    : effectiveTerms[0]
+  const wrapCitationStatus = narrowPdfViewport || pdfHorizontalOverflow || citationDisplayTerm !== effectiveTerms[0]
 
   // Detect file type, then route to the right loader.
   //
@@ -232,6 +268,10 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     cancelRetryPolling()
     setRetrying(false)
     setIsPdf(null)
+    setPdfFitScale(null)
+    setPdfFitMode(true)
+    setPdfPageWidth(0)
+    setPdfViewportWidth(0)
     setLoadError(null)
     setExtractionError(null)
     setIsSpreadsheet(false)
@@ -402,7 +442,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
       withCredentials: true,
     })
     loadTask.promise
-      .then((doc) => {
+      .then(async (doc) => {
         if (cancelled) {
           // pdfjs 6 removed PDFDocumentProxy.destroy(); tearing down the
           // loading task disposes the document and its worker together, and
@@ -411,7 +451,17 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
           return
         }
         pdfDocRef.current = doc
-        renderAllPages(doc)
+        const pageWidth = await widestPdfPage(doc)
+        if (cancelled) return
+        const viewportWidth = containerRef.current?.parentElement?.clientWidth || window.innerWidth
+        const fitScale = fitPdfScale(pageWidth, viewportWidth)
+        const initialScale = initialPdfScale(pageWidth, viewportWidth, effectiveTerms.length > 0)
+        setPdfPageWidth(pageWidth)
+        setPdfViewportWidth(viewportWidth)
+        setPdfFitScale(fitScale)
+        setPdfFitMode(initialScale === fitScale)
+        setZoom(2)
+        renderAllPages(doc, initialScale)
       })
       .catch(() => {
         if (!cancelled) { setLoadError('The PDF preview could not be loaded. Retry the preview or open the original file.'); setIsPdf(false) }
@@ -441,7 +491,9 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveTerms, effectivePage])
 
-  const renderAllPages = useCallback(async (doc: pdfjsLib.PDFDocumentProxy) => {
+  const renderAllPages = useCallback(async (doc: pdfjsLib.PDFDocumentProxy, scaleOverride?: number) => {
+    const generation = ++renderGenerationRef.current
+    renderScaleRef.current = scaleOverride ?? zoomLevel
     if (renderingRef.current) return
     renderingRef.current = true
 
@@ -451,10 +503,11 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     // Clear existing pages
     container.innerHTML = ''
     const dpr = window.devicePixelRatio || 1
+    const scale = renderScaleRef.current
 
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i)
-      const viewport = page.getViewport({ scale: zoomLevel })
+      const viewport = page.getViewport({ scale })
 
       // Page wrapper
       const wrapper = document.createElement('div')
@@ -499,17 +552,25 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
 
     renderingRef.current = false
 
+    // A zoom/refit requested during this render was queued, not dropped. Run
+    // the latest scale before applying highlights so both use the same pages.
+    if (generation !== renderGenerationRef.current) {
+      await renderAllPages(doc, renderScaleRef.current)
+      return
+    }
+
     // Apply highlights after rendering
     if (effectiveTerms.length > 0) {
-      applyHighlights(doc, effectiveTerms, effectivePage).catch(err => {
+      applyHighlights(doc, effectiveTerms, effectivePage, scale).catch(err => {
         console.error('[DocumentViewer] applyHighlights failed:', err)
       })
     }
   }, [zoomLevel, effectiveTerms, effectivePage])
 
-  const applyHighlights = useCallback(async (doc: pdfjsLib.PDFDocumentProxy, terms: string[], preferPage: number | null = null) => {
+  const applyHighlights = useCallback(async (doc: pdfjsLib.PDFDocumentProxy, terms: string[], preferPage: number | null = null, scaleOverride?: number) => {
     const container = containerRef.current
-    if (!container) return
+    if (!container || renderingRef.current) return
+    const generation = renderGenerationRef.current
 
     // Clear all existing highlights
     container.querySelectorAll('.pdf-highlight').forEach(el => el.remove())
@@ -547,11 +608,13 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
 
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i)
-      const viewport = page.getViewport({ scale: zoomLevel })
+      if (generation !== renderGenerationRef.current) return
+      const viewport = page.getViewport({ scale: scaleOverride ?? zoomLevel })
       // pdfjs's built-in getTextContent() uses `for await..of` on a
       // ReadableStream, which throws on Safari versions that don't implement
       // ReadableStream[Symbol.asyncIterator]. Drive the stream by hand.
       const textItems = await readTextItems(page)
+      if (generation !== renderGenerationRef.current) return
       const wrapper = container.querySelector(`[data-page-num="${i}"]`)
       const overlay = wrapper?.querySelector('.pdf-overlay')
       if (!overlay) continue
@@ -710,6 +773,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
       }
     }
 
+    if (generation !== renderGenerationRef.current) return
     setTotalHighlights(matchCount)
     if (matchCount > 0) {
       setHighlightMiss(false)
@@ -730,6 +794,32 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
       }
     }
   }, [zoomLevel])
+
+  // Split-view resizing, rotation, and Full view change the available width.
+  // Fit mode follows it; manual/readable zoom keeps its scale but updates the
+  // horizontal-panning affordance.
+  useEffect(() => {
+    if (isPdf !== true || typeof ResizeObserver === 'undefined') return
+    const scrollParent = containerRef.current?.parentElement
+    if (!scrollParent) return
+    let cancelled = false
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width || scrollParent.clientWidth
+      setPdfViewportWidth(width)
+      const doc = pdfDocRef.current
+      if (!pdfFitMode || !doc || width <= 0) return
+      void widestPdfPage(doc).then(pageWidth => {
+        if (cancelled) return
+        setPdfPageWidth(pageWidth)
+        setPdfFitScale(fitPdfScale(pageWidth, width))
+      })
+    })
+    observer.observe(scrollParent)
+    return () => {
+      cancelled = true
+      observer.disconnect()
+    }
+  }, [isPdf, pdfFitMode])
 
   const scrollToPage = (pageNum: number) => {
     const container = containerRef.current
@@ -769,9 +859,14 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     const targetRect = target.getBoundingClientRect()
     const parentRect = scrollParent.getBoundingClientRect()
     const scrollTop = scrollParent.scrollTop + (targetRect.top - parentRect.top) - 150
+    const targetLeft = scrollParent.scrollLeft + (targetRect.left - parentRect.left)
+    const scrollLeft = targetRect.width > parentRect.width - 24
+      ? targetLeft - 12
+      : targetLeft - (parentRect.width - targetRect.width) / 2
 
     scrollParent.scrollTo({
       top: Math.max(0, scrollTop),
+      left: Math.max(0, scrollLeft),
       behavior: 'smooth',
     })
   }
@@ -835,16 +930,43 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
   }, [docxMatchCount, scrollDocxMatch])
 
   const zoomIn = useCallback(() => {
-    setZoom(prev => Math.min(prev + 1, ZOOM_LEVELS.length - 1))
-  }, [])
+    setPdfFitMode(false)
+    setZoom(prev => {
+      const current = isPdf && pdfFitMode && pdfFitScale !== null ? pdfFitScale : ZOOM_LEVELS[prev]
+      const next = ZOOM_LEVELS.findIndex(level => level > current + 0.001)
+      return next < 0 ? ZOOM_LEVELS.length - 1 : next
+    })
+  }, [isPdf, pdfFitMode, pdfFitScale])
 
   const zoomOut = useCallback(() => {
-    setZoom(prev => Math.max(prev - 1, 0))
-  }, [])
+    setPdfFitMode(false)
+    setZoom(prev => {
+      const current = isPdf && pdfFitMode && pdfFitScale !== null ? pdfFitScale : ZOOM_LEVELS[prev]
+      for (let index = ZOOM_LEVELS.length - 1; index >= 0; index--) {
+        if (ZOOM_LEVELS[index] < current - 0.001) return index
+      }
+      return 0
+    })
+  }, [isPdf, pdfFitMode, pdfFitScale])
 
   const resetZoom = useCallback(() => {
-    setZoom(2)
-  }, [])
+    if (!isPdf) {
+      setZoom(2)
+      return
+    }
+    const doc = pdfDocRef.current
+    const viewportWidth = containerRef.current?.parentElement?.clientWidth || window.innerWidth
+    if (!doc) {
+      setPdfFitMode(true)
+      return
+    }
+    void widestPdfPage(doc).then(pageWidth => {
+      setPdfPageWidth(pageWidth)
+      setPdfViewportWidth(viewportWidth)
+      setPdfFitScale(fitPdfScale(pageWidth, viewportWidth))
+      setPdfFitMode(true)
+    })
+  }, [isPdf])
 
 
   const btnStyle: React.CSSProperties = {
@@ -932,7 +1054,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
 
   // Spreadsheet viewer for CSV / Excel
   if (isSpreadsheet) {
-    return <SpreadsheetViewer docUuid={docUuid} processing={processing} taskStatus={taskStatus} />
+    return <SpreadsheetViewer docUuid={docUuid} processing={processing} taskStatus={taskStatus} highlightSheet={highlightSheet} highlightTerms={highlightTerms} />
   }
 
   // DOCX rendered markdown viewer
@@ -1222,6 +1344,16 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
         <FullViewButton expanded={fullView.expanded} onOpen={fullView.open} onClose={fullView.close} style={btnStyle} />
       </div>
 
+      {pdfHorizontalOverflow && (
+        <div role="note" style={{
+          padding: 'var(--workspace-space-4) var(--workspace-space-12)',
+          fontSize: 'var(--workspace-font-meta)', color: '#526071', backgroundColor: '#f9fafb',
+          borderBottom: '1px solid var(--workspace-border)', textAlign: 'center', flexShrink: 0,
+        }}>
+          Page wider than view · swipe or scroll sideways to see the rest
+        </div>
+      )}
+
       {searchOpen && (
         <DocumentSearchBar
           query={searchQuery}
@@ -1251,11 +1383,11 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
             left: 0,
             right: 0,
             margin: "0 var(--workspace-space-24)",
-            height: 48,
+            minHeight: 48,
             display: 'flex',
-            alignItems: 'center',
+            alignItems: wrapCitationStatus ? 'flex-start' : 'center',
             gap: 'var(--workspace-space-8)',
-            padding: "0 var(--workspace-space-8)",
+            padding: wrapCitationStatus ? 'var(--workspace-space-8)' : "0 var(--workspace-space-8)",
             borderRadius: 'var(--workspace-radius-large)',
             border: "1px solid var(--workspace-border)",
             backdropFilter: 'blur(12px)',
@@ -1284,19 +1416,22 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
               aria-live="polite"
               style={{
                 flex: 1,
-                textAlign: 'center',
+                textAlign: wrapCitationStatus ? 'left' : 'center',
                 fontSize: 'var(--workspace-font-body)',
+                lineHeight: 1.4,
                 color: '#374151',
-                overflow: 'hidden',
-                whiteSpace: 'nowrap',
-                textOverflow: 'ellipsis',
+                overflow: wrapCitationStatus ? 'auto' : 'hidden',
+                maxHeight: undefined,
+                whiteSpace: wrapCitationStatus ? 'normal' : 'nowrap',
+                overflowWrap: wrapCitationStatus ? 'anywhere' : undefined,
+                textOverflow: wrapCitationStatus ? undefined : 'ellipsis',
               }}
             >
-              <span style={{ fontWeight: 700 }}>
-                &ldquo;{effectiveTerms[0]}&rdquo;
+              <span style={{ fontWeight: 700 }} title={effectiveTerms[0]}>
+                &ldquo;{citationDisplayTerm}&rdquo;
               </span>
               {totalHighlights > 0 ? (
-                <span style={{ marginLeft: 'var(--workspace-space-6)', color: '#6b7280', fontWeight: 400 }}>
+                <span style={{ marginLeft: wrapCitationStatus ? 0 : 'var(--workspace-space-6)', display: wrapCitationStatus ? 'block' : 'inline', color: '#6b7280', fontWeight: 400 }}>
                   {currentHighlight + 1} of {totalHighlights}
                 </span>
               ) : (

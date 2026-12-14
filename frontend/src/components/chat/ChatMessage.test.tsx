@@ -3,6 +3,13 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { ChatMessage } from './ChatMessage'
 import type { ChatMessage as ChatMessageType, Citation } from '../../types/chat'
 
+vi.mock('../../api/workflows', () => ({
+  getWorkflowStatus: vi.fn().mockResolvedValue({
+    status: 'completed', num_steps_completed: 2, num_steps_total: 2,
+    final_output: { output: 'Full workflow output' },
+  }),
+}))
+
 const workspace = {
   setWorkspaceMode: vi.fn(),
   viewDocument: vi.fn(),
@@ -107,6 +114,78 @@ describe('ChatMessage source citations', () => {
     expect(CHUNK.startsWith(highlight.terms[0])).toBe(true)
     // The server-truncated tail word never reaches the viewer.
     expect(highlight.terms[0].endsWith('otherw')).toBe(false)
+  })
+
+  it.each(['Draft Budget', 'Sponsor Rules'])('Open sheet %s carries the worksheet and cell preview', sheet => {
+    render(<ChatMessage message={messageWith({
+      document_uuid: 'workbook-1', document_title: 'proposal-budget.xlsx',
+      page: null, sheet, content_preview: '| Maximum direct-cost request | $180000 |',
+    })} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /proposal-budget.xlsx/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: `Open sheet ${sheet}` }))
+
+    const [uuid, title, highlight, options] = workspace.viewDocument.mock.calls[0]
+    expect(uuid).toBe('workbook-1')
+    expect(title).toBe('proposal-budget.xlsx')
+    expect(highlight.sheet).toBe(sheet)
+    expect(highlight.page).toBeNull()
+    expect(highlight.terms[0]).toContain('180000')
+    expect(options).toEqual({ preserveChatScope: true })
+  })
+
+  it('uses a compact chip label while preserving full identity in Preview and Open', () => {
+    const fullTitle = 'chat-05-a1-1797028385771-sponsor-notice.pdf'
+    const displayTitle = 'chat-05-a1-17969…sponsor-notice.pdf'
+    render(<ChatMessage message={messageWith({
+      document_uuid: 'notice-1', document_title: fullTitle, document_display_title: displayTitle,
+    })} />)
+
+    const chip = screen.getByRole('button', { name: `${displayTitle} · p. 12` })
+    expect(chip).toHaveAttribute('title', expect.stringContaining(fullTitle))
+    fireEvent.click(chip)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Preview' }))
+    expect(screen.getByText(fullTitle, { exact: false })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open the source' }))
+    expect(workspace.viewDocument).toHaveBeenCalledWith(
+      'notice-1', fullTitle, expect.any(Object), { preserveChatScope: true },
+    )
+  })
+
+  it('collapses duplicate document/page chips without losing KB identity', () => {
+    const message = messageWith({ document_uuid: 'notice-1', document_title: 'sponsor-notice.pdf', page: 1, used: true })
+    message.citations = [
+      { ...message.citations![0], chunk_id: 'chunk-a', kb_title: 'Sponsor A' },
+      { ...message.citations![0], chunk_id: 'chunk-b', kb_title: 'Sponsor B' },
+      { ...message.citations![0], chunk_id: 'chunk-c', kb_title: 'Sponsor C' },
+    ]
+    render(<ChatMessage message={message} />)
+
+    const chips = screen.getAllByRole('button', { name: /sponsor-notice.pdf · p. 1/ })
+    expect(chips).toHaveLength(1)
+    expect(chips[0]).toHaveTextContent('3 KBs')
+    fireEvent.click(chips[0])
+    expect(screen.getByRole('menuitem', { name: 'Preview' })).toBeTruthy()
+  })
+
+  it('places the answer before completed receipts and shows workflow output once', async () => {
+    const message: ChatMessageType = {
+      role: 'assistant',
+      content: 'Readiness summary',
+      segments: [
+        { kind: 'tool_call', call: { tool_name: 'run_workflow', tool_call_id: 'run', args: {} } },
+        { kind: 'tool_result', result: { tool_name: 'run_workflow', tool_call_id: 'run', content: { session_id: 'session-1', status: 'running' }, quality: null } },
+        { kind: 'tool_call', call: { tool_name: 'get_workflow_status', tool_call_id: 'status', args: {} } },
+        { kind: 'tool_result', result: { tool_name: 'get_workflow_status', tool_call_id: 'status', content: { status: 'completed', output: 'Full workflow output' }, quality: null } },
+        { kind: 'text', content: 'Readiness summary' },
+      ],
+    }
+    const { container } = render(<ChatMessage message={message} />)
+
+    expect(await screen.findByText('View workflow result')).toBeInTheDocument()
+    expect(screen.getAllByText('View workflow result')).toHaveLength(1)
+    const text = container.textContent || ''
+    expect(text.indexOf('Readiness summary')).toBeLessThan(text.indexOf('workflow · Run accepted'))
   })
 
   it('goes straight to Preview once that document is already open', () => {

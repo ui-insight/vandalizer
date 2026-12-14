@@ -57,6 +57,38 @@ class TestNormalization:
         assert find_quote_offset("", "quote") is None
         assert find_quote_offset("doc", "") is None
 
+    def test_ordered_composite_quote_allows_small_gaps(self):
+        doc = (
+            "Personnel: $120,000\nTravel: $30,000\nSupplies: $20,000\n"
+            "Subaward: $30,000\nDirect-cost total: $200,000\n"
+            "Indirect costs: $50,000\nTotal request: $250,000\nEquipment: $0"
+        )
+        quote = (
+            "Personnel: $120,000 Travel: $30,000 Supplies: $20,000 "
+            "Subaward: $30,000 Equipment: $0"
+        )
+        entities = [{"Cost Categories": quote, SOURCE_KEY: {"Cost Categories": {"quote": quote}}}]
+        resolve_entity_sources(entities, doc, {"uuid": "proposal", "title": "proposal.pdf", "text_markers": MARKERS})
+        src = entities[0][SOURCE_KEY]["Cost Categories"]
+        assert src["verified"] is True
+        assert src["value_supported"] is True
+        assert src["support"] == "supported"
+
+    def test_composite_quote_does_not_allow_reordering(self):
+        doc = "Personnel: $120,000\nTravel: $30,000\nEquipment: $0"
+        quote = "Travel: $30,000 Personnel: $120,000 Equipment: $0"
+        assert find_quote_offset(doc, quote) is None
+
+    def test_noncontiguous_table_text_is_not_composite_field_evidence(self):
+        doc = "| Start Date | End Date |\n|---|---|\n| Sep 1, 2025 | Aug 31, 2027 |"
+        quote = "| Sep 1, 2025 | Aug 31, 2027 |\nEnd Date"
+        assert find_quote_offset(doc, quote) is None
+
+    def test_composite_fallback_rejects_unlabeled_prose(self):
+        doc = "unrelated prose. Personnel: $120,000 Direct-cost total: $200,000 Travel: $30,000 Equipment: $0"
+        quote = "unrelated prose. Personnel: $120,000 Travel: $30,000 Equipment: $0"
+        assert find_quote_offset(doc, quote) is None
+
 
 # ---------------------------------------------------------------------------
 # page_for_offset / resolve_entity_sources
@@ -509,6 +541,56 @@ class TestSameValue:
         src = entities[0][SOURCE_KEY]["People"]
         assert src["value_supported"] is None
         assert src["value_support_method"] == "non_scalar_value"
+
+    def test_negative_sentence_supports_false_presence_value(self):
+        assert value_supported_by_quote(False, "The budget justification is not yet attached.") == (
+            True, "negated_literal",
+        )
+        assert value_supported_by_quote(True, "The budget justification is not yet attached.") == (
+            False, "negated_literal",
+        )
+
+    def test_affirmative_sentence_supports_true_presence_value(self):
+        assert value_supported_by_quote(True, "The budget justification is attached.") == (True, "literal")
+        assert value_supported_by_quote(False, "The budget justification is attached.") == (False, "literal")
+
+    def test_string_boolean_presence_values_use_the_same_evidence_rules(self):
+        assert value_supported_by_quote("false", "The budget justification is not yet attached.") == (
+            True, "negated_literal",
+        )
+        assert value_supported_by_quote("true", "The budget justification is not yet attached.") == (
+            False, "negated_literal",
+        )
+        assert value_supported_by_quote("yes", "Include a budget justification with the application.") == (
+            False, "no_match",
+        )
+
+    def test_requirement_only_presence_value_is_ignored_not_asserted(self):
+        quote = "Include a budget justification with the application."
+        entities = [{
+            "Budget Justification Present": "yes",
+            SOURCE_KEY: {"Budget Justification Present": {"quote": quote}},
+        }]
+        resolve_entity_sources(entities, quote, {})
+        assert entities[0]["Budget Justification Present"] is None
+        src = entities[0][SOURCE_KEY]["Budget Justification Present"]
+        assert src["verified"] is True
+        assert src["value_supported"] is None
+        assert src["value_support_method"] == "unsupported_presence_value_ignored"
+        assert src["support"] == "unassessed"
+
+    def test_requirement_sentence_is_not_attachment_presence(self):
+        quote = "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter."
+        entities = [{
+            "Budget Justification Present": quote,
+            SOURCE_KEY: {"Budget Justification Present": {"quote": quote}},
+        }]
+        resolve_entity_sources(entities, quote, {})
+        assert entities[0]["Budget Justification Present"] is None
+        src = entities[0][SOURCE_KEY]["Budget Justification Present"]
+        assert src["value_supported"] is None
+        assert src["value_support_method"] == "unsupported_presence_value_ignored"
+        assert src["support"] == "unassessed"
 
 
 class TestLiteralMatchBoundaries:

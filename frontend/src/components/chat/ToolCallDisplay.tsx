@@ -12,9 +12,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AutomationSettings } from './AutomationSettings'
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronRight, ClipboardCopy, Download, ExternalLink, FileText, Loader2, Search, BookOpen, Globe, ScanText, Hammer, Workflow } from 'lucide-react'
-import { runModelLabel } from '../../lib/runModel'
 import { QualityBadge } from './QualityBadge'
 import { renderMarkdown } from './markdown'
+import { runModelLabel } from '../../lib/runModel'
 import { describeStepResults, stepResultsText } from './workflowStepResults'
 import { ExpandableValue, formatExtractedValue } from './extractionValue'
 import {
@@ -1151,6 +1151,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const failed = effective === 'failed' || effective === 'error'
   const active = ['running', 'queued', 'pending'].includes(effective)
   const partial = status?.steps_output && Object.keys(status.steps_output).length ? status.steps_output : null
+  const showRunModel = Boolean(status?.models_used?.some(model => model !== 'default-llm-large'))
   return (
     <section className="agent-workflow-progress" aria-label="Workflow run progress">
       <div role="status" aria-atomic="true" className="agent-run-status">
@@ -1158,7 +1159,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
         <span>{fetchFailed ? 'Workflow status unavailable' : labels[effective] || `Workflow status: ${effective}`}{total > 0 && ` · ${done}/${total} steps completed`}</span>
       </div>
       {fetchFailed && <div role="alert" className="agent-run-error">Could not refresh this run. {status ? `Last known state: ${labels[effective] || effective}.` : 'Its current state is not confirmed.'} Checking again does not start another run.</div>}
-      {runModelLabel(status) && <p className="agent-run-model">{runModelLabel(status)}</p>}
+      {showRunModel && runModelLabel(status) && <p className="agent-run-model">{runModelLabel(status)}</p>}
       {status?.current_step_name && <p><strong>{failed ? 'Failed step' : 'Current step'}:</strong> {status.current_step_name}</p>}
       {failed && <p className="agent-run-error">{status?.error || status?.current_step_detail || 'The run reported a failure without further details.'}</p>}
       {effective === 'canceled' && <p>The run was canceled. {partial ? 'Completed results remain available below.' : 'No completed step results were returned.'}</p>}
@@ -1166,8 +1167,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
       {(fetchFailed || effective === 'paused') && <button type="button" className="chat-action-btn" disabled={checking} onClick={() => { setChecking(true); setAttempt(value => value + 1) }}>{checking ? 'Checking workflow status…' : 'Check workflow status'}</button>}
       {workflowId && <button type="button" className="chat-action-btn" onClick={() => openWorkflow(workflowId, sessionId)}>Open this workflow run</button>}
       {partial && effective !== 'completed' && <CompletedStepResults stepsOutput={partial} documents={status?.run_metadata?.documents} />}
-      {effective === 'completed' && <WorkflowOutput content={{ status: 'completed', output: unwrapWorkflowOutput(status?.final_output) }} />}
-      {effective === 'completed' && <WorkflowArtifactAction sessionId={sessionId} />}
+      {effective === 'completed' && <details className="agent-workflow-result"><summary>View workflow result</summary><WorkflowOutput content={{ status: 'completed', output: unwrapWorkflowOutput(status?.final_output) }} /><WorkflowArtifactAction sessionId={sessionId} /></details>}
       {effective === 'completed' && status && status.final_output == null && <p>No final output was returned for this run.</p>}
     </section>
   )
@@ -1345,6 +1345,7 @@ export function ToolStatusLine({
   approvalHistory,
   recovered = false,
   superseded = false,
+  workflowResultAlreadyShown = false,
   names = {},
 }: {
   call?: ToolCallInfo
@@ -1356,6 +1357,8 @@ export function ToolStatusLine({
   recovered?: boolean
   /** This call is awaiting approval, and a later call to the same tool replaced it. */
   superseded?: boolean
+  /** The run card already presents the final output; do not repeat it in status. */
+  workflowResultAlreadyShown?: boolean
   names?: Record<string, string>
 }) {
   const { viewDocument, setHighlightTerms, setWorkspaceMode, setVerificationSession, openWorkflow, openExtraction, openAutomation } = useWorkspace()
@@ -1432,6 +1435,7 @@ export function ToolStatusLine({
 
   const sourceTarget = call ? toolTarget(call, names) : ''
   const activeHint = isActive && !sourceTarget ? getActiveHint(name, args) : ''
+  const idleToolLabel = meta.label.replace(/^(?:Running|Listing|Checking)\s+/i, '')
   const { text: summaryText } = certificationIssue ? { text: certificationIssue } : result
     ? summarizeResult(name, result.content, result.quality ?? null)
     : { text: '' }
@@ -1505,7 +1509,7 @@ export function ToolStatusLine({
         <span className="agent-tool-icon" aria-hidden="true"><ToolIcon size={18} /></span>
         <div className="agent-tool-identity">
           <div className="agent-tool-heading" role="status" aria-atomic="true">
-            <span className="agent-tool-name">{isActive && call ? activeToolLabel(call) : meta.label}</span>
+            <span className="agent-tool-name">{isActive && call ? activeToolLabel(call) : idleToolLabel}</span>
             <span className="sr-only"> · </span>
             <span className="agent-tool-status">{isActive && <Loader2 size={11} className="agent-tool-spin" aria-hidden="true" />}{executionLabel}</span>
           </div>
@@ -1521,9 +1525,9 @@ export function ToolStatusLine({
         <div className="agent-tool-copy"><CopyButton text={toolResultToText(name, result.content)} label="Copy result" /></div>
       )}
 
-      {/* Auto-shown rich content (copy/export buttons are inside each block) */}
+      {/* Rich result bodies are opt-in so the answer leads the conversation. */}
       {result && name === 'run_extraction' && obj?.entities != null && (
-        <ExtractionContent content={obj} actions={kbActions} />
+        <details className="agent-extraction-result"><summary>View extracted fields</summary><ExtractionContent content={obj} actions={kbActions} /></details>
       )}
       {result && name === 'search_knowledge_base' && !isError && (
         <KBPassages content={result.content} actions={kbActions} />
@@ -1531,8 +1535,8 @@ export function ToolStatusLine({
       {result && name === 'calculate' && Array.isArray(obj?.steps) && (
         <CalculationSteps steps={obj.steps as CalculationStep[]} />
       )}
-      {result && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
-        <WorkflowOutput content={obj} />
+      {result && !workflowResultAlreadyShown && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
+        <details className="agent-workflow-result"><summary>View workflow result</summary><WorkflowOutput content={obj} /></details>
       )}
       {result && name === 'run_workflow' && typeof obj?.session_id === 'string' && (
         <WorkflowProgress key={obj.session_id} sessionId={obj.session_id as string} initialStatus={obj?.status as string | undefined} workflowId={typeof args.workflow_id === 'string' ? args.workflow_id : undefined} />
@@ -1627,6 +1631,9 @@ export function ToolCallDisplay({ names = {}, toolCalls, toolResults, isStreamin
   ])
   const recovered = recoveredCallIds([...allCallIds], resultMap)
   const superseded = supersededCallIds([...allCallIds], resultMap)
+  const workflowResultAlreadyShown = [...allCallIds].some(id => (
+    (resultMap.get(id)?.tool_name || toolCalls.find(call => call.tool_call_id === id)?.tool_name) === 'run_workflow'
+  ))
 
   const toggle = (id: string) => {
     setExpandedIds((prev) => {
@@ -1651,7 +1658,7 @@ export function ToolCallDisplay({ names = {}, toolCalls, toolResults, isStreamin
           <div key={callId}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--workspace-space-2)' }}>
               <div style={{ flex: 1 }}>
-                <ToolStatusLine names={names} call={call} result={result} isActive={isActive} onConfirm={onConfirm} approvalHistory={approvalHistory?.[call?.tool_call_id ?? result?.tool_call_id ?? '']} recovered={recovered.has(callId)} superseded={superseded.has(callId)} />
+                <ToolStatusLine names={names} call={call} result={result} isActive={isActive} onConfirm={onConfirm} approvalHistory={approvalHistory?.[call?.tool_call_id ?? result?.tool_call_id ?? '']} recovered={recovered.has(callId)} superseded={superseded.has(callId)} workflowResultAlreadyShown={workflowResultAlreadyShown} />
               </div>
               {expandable && (
                 <button

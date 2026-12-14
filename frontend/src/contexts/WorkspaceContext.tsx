@@ -30,7 +30,7 @@ export interface VerificationCompletion {
 export interface ViewDocumentRequest {
   uuid: string
   title: string
-  highlight?: { terms: string[]; page: number | null; pageApproximate?: boolean }
+  highlight?: { terms: string[]; page: number | null; pageApproximate?: boolean; sheet?: string | null }
   preserveChatScope?: boolean
 }
 
@@ -202,8 +202,9 @@ interface UIStateContextValue {
   // it. Travels with the page for the same reason the page travels with the
   // terms: a stale flag on a new highlight would be worse than none.
   highlightPageApproximate: boolean
+  highlightSheet: string | null
   setHighlightTerms: (
-    terms: string[], page?: number | null, pageApproximate?: boolean,
+    terms: string[], page?: number | null, pageApproximate?: boolean, sheet?: string | null,
   ) => void
   activitySignal: number
   bumpActivitySignal: () => void
@@ -379,6 +380,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // ── Ephemeral React state ───────────────────────────────────────────────
   const [selectedDocUuids, setSelectedDocUuids] = useState<string[]>([])
   const [selectedDocNames, setSelectedDocNames] = useState<Record<string, string>>({})
+  const setupLinkKeyRef = useRef('')
   const [selectedFolderUuids, setSelectedFolderUuids] = useState<string[]>([])
   const [selectedFolderNames, setSelectedFolderNames] = useState<Record<string, string>>({})
   const [railDocked, setRailDocked] = useState(() => getStoredBool('workspace:railDocked', true))
@@ -392,15 +394,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [highlightTerms, _setHighlightTerms] = useState<string[]>([])
   const [highlightPage, setHighlightPage] = useState<number | null>(null)
   const [highlightPageApproximate, setHighlightPageApproximate] = useState(false)
-  // Terms, their page hint and whether that page is an estimate always move
-  // together — a stale value from a previous highlight must never survive a
-  // new set/clear.
+  const [highlightSheet, setHighlightSheet] = useState<string | null>(null)
+  // Terms, their page/sheet hint and whether that page is an estimate always
+  // move together — a stale value from a previous highlight must never survive
+  // a new set/clear.
   const setHighlightTerms = useCallback((
-    terms: string[], page?: number | null, pageApproximate?: boolean,
+    terms: string[], page?: number | null, pageApproximate?: boolean, sheet?: string | null,
   ) => {
     _setHighlightTerms(terms)
     setHighlightPage(page ?? null)
     setHighlightPageApproximate(Boolean(pageApproximate))
+    setHighlightSheet(sheet ?? null)
   }, [])
   const [activitySignal, setActivitySignal] = useState(0)
   const [processingDoc, setProcessingDoc] = useState<{ title: string; status: string | null } | null>(null)
@@ -682,7 +686,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const kbUuids = parseIdList(search.kb).slice(0, MAX_ATTACHED_KBS)
     const docUuids = parseIdList(search.docs)
     const folderUuids = parseIdList(search.folders)
-    if (!kbUuids.length && !docUuids.length && !folderUuids.length) return
+    if (!kbUuids.length && !docUuids.length && !folderUuids.length) {
+      setupLinkKeyRef.current = ''
+      return
+    }
+    const setupKey = `${kbUuids.join(',')}|${docUuids.join(',')}|${folderUuids.join(',')}`
+    if (setupLinkKeyRef.current === setupKey) return
+    setupLinkKeyRef.current = setupKey
     const clearParams = (openChat: boolean) => navigate({
       search: (prev) => ({
         ...emptyWorkspaceSearch(), ...prev, kb: undefined, docs: undefined, folders: undefined,
@@ -704,7 +714,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const attached = kbs.length + titles.documents.length + titles.folders.length
       const requested = kbUuids.length + docUuids.length + folderUuids.length
       if (attached === 0) {
-        if (requested > 1) toast('None of the items in this chat link are shared with you. Ask the person who sent it to share them.', 'error')
+        toast(
+          requested === 1
+            ? 'The item in this chat link isn’t available with your access. Ask the person who sent it to share it, or open Files to choose another document.'
+            : 'None of the items in this chat link are shared with you. Ask the person who sent it to share them, or open Files to choose other documents.',
+          'error',
+        )
         clearParams(false)
         return
       }
@@ -1014,7 +1029,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     railDocked, toggleRailDocked,
     panelSplit, setPanelSplit,
     chatSplitOpen, setChatSplitOpen,
-    highlightTerms, highlightPage, highlightPageApproximate, setHighlightTerms,
+    highlightTerms, highlightPage, highlightPageApproximate, highlightSheet, setHighlightTerms,
     activitySignal, bumpActivitySignal,
     viewDocumentRequest, viewDocument, clearViewDocumentRequest,
     verificationSession, setVerificationSession,
@@ -1025,7 +1040,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     railDocked, toggleRailDocked,
     panelSplit, setPanelSplit,
     chatSplitOpen, setChatSplitOpen,
-    highlightTerms, highlightPage, highlightPageApproximate, setHighlightTerms,
+    highlightTerms, highlightPage, highlightPageApproximate, highlightSheet, setHighlightTerms,
     activitySignal, bumpActivitySignal,
     viewDocumentRequest, viewDocument, clearViewDocumentRequest,
     verificationSession, verificationCompletion,

@@ -6,17 +6,19 @@ import type { Citation } from '../types/chat'
 // citation they stand for. Mirrors expand_snippet_refs in
 // backend/app/services/kb_answer_grounding.py, which does the same to the
 // stored answer.
-const SNIPPET_REF_RE = /\[\s*S\d+(?:\s*[,;]\s*S?\d+)*\s*\]/g
+const SNIPPET_REF_RE = /\[\s*S\d+(?:\s*,\s*p{1,2}\.?\s*~?\s*\d+(?:\s*[–-]\s*\d+)?)?(?:\s*[,;]\s*S?\d+(?:\s*,\s*p{1,2}\.?\s*~?\s*\d+(?:\s*[–-]\s*\d+)?)?)*\s*\]/gi
+const HYBRID_SNIPPET_REF_RE = /\[\s*(S\d+):\s*[^\]]+\]/gi
 
 export function expandSnippetRefs(text: string, citations: Citation[]): string {
   if (!citations.length) return text
   const byRef = new Map<number, Citation>()
   for (const c of citations) if (typeof c.ref === 'number') byRef.set(c.ref, c)
   if (!byRef.size) return text
-  return text.replace(SNIPPET_REF_RE, (match) => {
+  const normalized = text.replace(HYBRID_SNIPPET_REF_RE, (_match, ref) => `[${ref.toUpperCase()}]`)
+  return normalized.replace(SNIPPET_REF_RE, (match) => {
     const labels: string[] = []
-    for (const n of (match.match(/\d+/g) ?? []).map(Number)) {
-      const c = byRef.get(n)
+    for (const token of (match.match(/\bS\d+\b/gi) ?? [])) {
+      const c = byRef.get(Number(token.slice(1)))
       // A number no snippet carries is left as written, not erased.
       if (!c) return match
       labels.push(c.cite_label || c.document_title)

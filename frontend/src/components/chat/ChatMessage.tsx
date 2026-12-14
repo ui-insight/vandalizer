@@ -18,6 +18,42 @@ import type { ReactNode } from 'react'
 import { formatPageLocator } from '../../utils/pageLocator'
 import { citationAnchor } from '../../utils/textMatch'
 import { isUsedCitation } from '../../utils/snippetRefs'
+import { semanticSourceTitle } from '../../utils/sourceLabels'
+
+type IndexedCitation = { c: Citation; i: number }
+
+/** Collapse only visual duplicates; the complete citation list is untouched. */
+function collapseCitationChips(items: IndexedCitation[]): IndexedCitation[] {
+  const groups = new Map<string, { item: IndexedCitation; kbTitles: Set<string> }>()
+  for (const item of items) {
+    const c = item.c
+    const key = [
+      c.document_uuid ?? c.document_id ?? item.i,
+      c.page ?? '',
+      c.page_end ?? '',
+      c.page_approximate ? 'approx' : 'exact',
+      c.sheet ?? '',
+      c.grounding ?? '',
+    ].join('|')
+    const existing = groups.get(key)
+    if (existing) {
+      if (c.kb_title) existing.kbTitles.add(c.kb_title)
+      if (!existing.item.c.content_preview && c.content_preview) {
+        existing.item.c.content_preview = c.content_preview
+      }
+      continue
+    }
+    const kbTitles = new Set<string>(c.kb_title ? [c.kb_title] : [])
+    groups.set(key, { item: { ...item, c: { ...c } }, kbTitles })
+  }
+  return [...groups.values()].map(({ item, kbTitles }) => {
+    const titles = [...kbTitles]
+    if (titles.length > 1) {
+      item.c.kb_title = `${titles.length} KBs`
+    }
+    return item
+  })
+}
 
 function CitationMenuItem({ icon, label, onClick }: {
   icon: ReactNode
@@ -228,6 +264,7 @@ export function ChatMessage({
       // Same reason as the extraction path: the chip says "p. ~N" for an
       // interpolated page, so the viewer's fallback must not drop the hedge.
       pageApproximate: citation.page_approximate ?? false,
+      sheet: citation.sheet ?? null,
     }, { preserveChatScope: true })
   }
 
@@ -308,6 +345,20 @@ export function ChatMessage({
     return supersededCallIds(order, resultMap)
   }, [segments, resultMap, suppressedConfirmCallIds])
 
+  const presentationSegments = useMemo(() => {
+    if (!segments) return segments
+    const primary: StreamSegment[] = []
+    const passiveReceipts: StreamSegment[] = []
+    for (const seg of segments) {
+      const result = seg.kind === 'tool_call' ? resultMap.get(seg.call.tool_call_id) : null
+      const needsConfirmation = result && (result.content as Record<string, unknown> | undefined)?.needs_confirmation === true
+      if (seg.kind === 'tool_call' && result && !needsConfirmation) passiveReceipts.push(seg)
+      else primary.push(seg)
+    }
+    return [...primary, ...passiveReceipts]
+  }, [segments, resultMap])
+  const workflowResultAlreadyShown = presentationSegments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
+
   return (
     <div
       className={isUser ? 'chat-user-message' : Array.from(resultMap.values()).some(result => result.tool_name.includes('certification')) ? 'cert-chat-message' : undefined}
@@ -339,9 +390,9 @@ export function ChatMessage({
           )}
 
           {/* Interleaved segment rendering (streaming + persisted) */}
-          {segments && segments.length > 0 ? (
+          {presentationSegments && presentationSegments.length > 0 ? (
             <div ref={contentRef} onClick={handleActionClick}>
-              {segments.map((seg, i) => {
+              {presentationSegments.map((seg, i) => {
                 if (seg.kind === 'text') {
                   const cleaned = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
                   if (!cleaned.trim()) return null
@@ -376,7 +427,7 @@ export function ChatMessage({
                   const isActive = !result && (isStreamingProp || activeCallIds.has(seg.call.tool_call_id))
                   return (
                     <div key={i} style={{ margin: "var(--workspace-space-4) 0" }}>
-                      <ToolStatusLine names={exportNames} call={seg.call} result={result} isActive={isActive} onConfirm={onSendMessage} approvalHistory={approvalHistory?.[seg.call.tool_call_id]} recovered={recoveredIds.has(seg.call.tool_call_id)} superseded={supersededIds.has(seg.call.tool_call_id)} />
+                      <ToolStatusLine names={exportNames} call={seg.call} result={result} isActive={isActive} onConfirm={onSendMessage} approvalHistory={approvalHistory?.[seg.call.tool_call_id]} recovered={recoveredIds.has(seg.call.tool_call_id)} superseded={supersededIds.has(seg.call.tool_call_id)} workflowResultAlreadyShown={workflowResultAlreadyShown} />
                     </div>
                   )
                 }
@@ -385,7 +436,7 @@ export function ChatMessage({
               })}
               {/* Show any active tool calls that haven't appeared in segments yet */}
               {activeToolCalls && activeToolCalls.filter(
-                (c) => !segments.some((s) => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
+                (c) => !presentationSegments.some((s) => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
               ).map((c) => (
                 <div key={c.tool_call_id} style={{ margin: "var(--workspace-space-4) 0" }}>
                   <ToolStatusLine names={exportNames} call={c} isActive />
@@ -526,14 +577,15 @@ export function ChatMessage({
             // sources made "the KB doesn't cover this" look sourced (support
             // ticket). They stay one click away for anyone checking.
             const indexed = citations.map((c, i) => ({ c, i }))
-            const used = indexed.filter(({ c }) => isUsedCitation(c))
-            const unused = indexed.filter(({ c }) => !isUsedCitation(c))
+            const used = collapseCitationChips(indexed.filter(({ c }) => isUsedCitation(c)))
+            const unused = collapseCitationChips(indexed.filter(({ c }) => !isUsedCitation(c)))
             const renderChip = (c: Citation, i: number, muted: boolean) => {
                     const locator = formatPageLocator(c.page, c.page_approximate, c.page_end) ?? (c.sheet || null)
-                    const base = locator ? `${c.document_title} · ${locator}` : c.document_title
+                    const displayTitle = c.document_display_title || c.document_title
+                    const base = locator ? `${displayTitle} · ${locator}` : displayTitle
                     // With several knowledge bases attached, the filename
                     // alone doesn't say which one a claim came from.
-                    const labelled = c.kb_title ? `${base} · ${c.kb_title}` : base
+                    const labelled = c.kb_title ? `${base} · ${semanticSourceTitle(c.kb_title)}` : base
                     // A page number the model wrote, not a retrieved passage:
                     // never dress it as a source unless the cited sentence
                     // was found on that page (#998).
@@ -581,7 +633,7 @@ export function ChatMessage({
                       >
                         <button
                           type="button"
-                          title={preview}
+                          title={`${c.document_title}${preview ? `\n\n${preview}` : ''}`}
                           ref={node => { if (node) citationButtons.current.set(i, node); else citationButtons.current.delete(i) }}
                           aria-haspopup={offersOpen ? 'menu' : undefined}
                           aria-expanded={offersOpen ? menuOpen : isOpen}
@@ -631,7 +683,7 @@ export function ChatMessage({
                             />
                             <CitationMenuItem
                               icon={<FileText size={12} />}
-                              label={typeof c.page === 'number' ? `Open at ${formatPageLocator(c.page, c.page_approximate, c.page_end)}` : 'Open document'}
+                              label={c.sheet ? `Open sheet ${c.sheet}` : typeof c.page === 'number' ? `Open at ${formatPageLocator(c.page, c.page_approximate, c.page_end)}` : 'Open document'}
                               onClick={() => openCitedDocument(c)}
                             />
                           </div>
