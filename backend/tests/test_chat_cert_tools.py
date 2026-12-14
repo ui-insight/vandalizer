@@ -60,14 +60,14 @@ def _progress(modules=None, **overrides):
 async def test_progress_service_contract(state, legacy_streak):
     from app.services import certification_service as cert_svc
 
-    required = cert_svc.PROGRAMS["essentials"].module_ids
+    required = cert_svc.PROGRAMS["architect"].module_ids
     completed_ids = {
         "new": (),
         "active": required[:2],
         "certified": required,
     }[state]
     stored = SimpleNamespace(**_progress(
-        enrollment_id=None, course_version=None, selected_program="essentials",
+        enrollment_id=None, course_version=None, selected_program="architect",
         modules={mid: {"completed": True, "stars": 3, "xp_earned": cert_svc.MODULE_XP[mid] + 75} for mid in completed_ids},
         total_xp=sum(cert_svc.MODULE_XP[mid] + 75 for mid in completed_ids),
         level="novice" if state == "new" else "apprentice",
@@ -84,7 +84,7 @@ async def test_progress_service_contract(state, legacy_streak):
     get_record.assert_awaited_once_with("user1")
     assert result["modules_completed"] == len(completed_ids)
     assert result["modules_total"] == len(required)
-    assert result["course_title"] == "Vandalizer Essentials"
+    assert result["course_title"] == "Workflow Architect"
     assert result["next_module_id"] == (
         required[len(completed_ids)] if state != "certified" else None
     )

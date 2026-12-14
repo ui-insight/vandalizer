@@ -12,7 +12,7 @@ from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.user import User
 from app.models.certification import CertificationProgramId, ProgramCredential
-from app.services.certification_programs import program_credentials_for_user
+from app.services.certification_programs import current_credential_id, program_credentials_for_user
 from app.services.certification_versions.writes import save_progress
 from app.routers.certification_connected import router as connected_router
 from app.routers.certification_advanced import router as advanced_router
@@ -192,7 +192,7 @@ async def download_preserved_certificate(credential_id: str, user: User = Depend
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if record is not None:
         return _credential_response(record)
-    program = (await program_credentials_for_user(user.user_id)).get(credential_id)
+    program = (await program_credentials_for_user(user.user_id)).get(current_credential_id(credential_id))
     if program is None:
         raise HTTPException(status_code=404, detail='This credential is unavailable')
     return _program_credential_response(user, credential_id, *program)
@@ -231,10 +231,10 @@ async def get_progress(user: User = Depends(get_current_user)) -> dict:
 
 @router.put('/program/{program_id}', response_model=None)
 @course_operation(write=True, http=True)
-async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user)) -> dict:
-    if current_operation():
-        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
+async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user), enrollment_id: str | None = None) -> dict:
     prog = await svc.get_progress(user.user_id)
+    if not svc.programs_apply(prog):
+        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
     if prog.selected_program != program_id:
         prog.selected_program = program_id
         await save_progress(prog)

@@ -103,5 +103,5 @@ async def test_core_graduates_from_its_own_work_sample_without_builder_credit(re
                 json={'consent': 'complete_selected_saved_outcomes', 'scenario_attempt_id': saved.json()['attempt_id']})
             assert complete.status_code == 200 and complete.json()['xp_earned'] == module['xp'], complete.text
     credential = await CredentialRepository().for_enrollment(user.user_id, learner.uuid)
-    assert credential.credential_title == 'Vandalizer Core (QA staging)'
+    assert credential.credential_title == 'Vandalizer 5 Essentials (QA staging)'
     assert len(credential.outcomes) == 9

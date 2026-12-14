@@ -137,7 +137,7 @@ def test_certification_guidance_describes_the_current_program_and_defers_to_the_
     from app.services.llm_service import VANDALIZER_CONTEXT
 
     help_body = next(t for t in HELP_TOPICS if t["id"] == "certification")["body"]
-    for title in ("Vandalizer Essentials", "Vandalizer Architect"):
+    for title in ("AI Literacy", "Workflow Architect"):
         assert f"**{title}**" in help_body
         assert title in VANDALIZER_CONTEXT
     assert "appear in the Certification panel once they are published" in help_body
