@@ -362,7 +362,7 @@ def _page_text(doc: SmartDocument, page: Optional[int]) -> tuple[Optional[str], 
     return raw[lo:hi], page
 
 
-async def _readable_document(document_uuid: str, user: User, project: Project) -> Optional[SmartDocument]:
+async def _readable_document(document_uuid: str, user: User, project: Optional[Project]) -> Optional[SmartDocument]:
     """The cited document, if this user may read it (project files included)."""
     from app.services import access_control
 
@@ -470,7 +470,7 @@ def _whole_rows(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-async def _check_source(raw: dict, user: User, project: Project) -> tuple[Optional[ObligationSource], str | None]:
+async def _check_source(raw: dict, user: User, project: Optional[Project]) -> tuple[Optional[ObligationSource], str | None]:
 
     if not isinstance(raw, dict):
         return None, "a source must be an object with document_uuid, page and quote"
@@ -499,7 +499,7 @@ async def _check_source(raw: dict, user: User, project: Project) -> tuple[Option
     ), None
 
 
-async def check_proposal(item: dict, user: User, project: Project) -> tuple[Optional[dict], str | None]:
+async def check_proposal(item: dict, user: User, project: Optional[Project]) -> tuple[Optional[dict], str | None]:
     """A proposed obligation, checked against its sources.
 
     Returns ``(clean_item, None)`` or ``(None, reason)``. ``clean_item`` holds
@@ -844,8 +844,12 @@ async def save_checked(project: Project, user: User, clean: dict) -> Obligation:
     return ob
 
 
-async def propose(project: Project, user: User, items: list[dict]) -> dict:
-    """Check proposed obligations without saving: what would be added, replaced or rejected."""
+async def propose(project: Optional[Project], user: User, items: list[dict]) -> dict:
+    """Check proposed obligations without saving: what would be added, replaced or rejected.
+
+    With no project (a trial run, before its project exists) every check
+    runs except the comparison with an inbox: nothing is already in it.
+    """
     accepted: list[dict] = []
     rejected: list[dict] = []
     if len(items or []) > _MAX_ITEMS:
@@ -866,6 +870,9 @@ async def propose(project: Project, user: User, items: list[dict]) -> dict:
             row = {**clean, **occurrence}
             if any(a["clean"] == row for a in accepted):
                 rejected.append({"title": row["title"], "reason": "already in this project's inbox or proposal"})
+                continue
+            if project is None:
+                accepted.append({"clean": row, "replaces": None})
                 continue
             existing = await find_existing(project.uuid, row)
             if existing is not None:

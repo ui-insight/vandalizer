@@ -8,6 +8,7 @@ import { Loader2, BookOpen, X, ArrowDown, Upload, Zap, Sparkles, FolderKanban } 
 import { useQueryClient, useQueries } from '@tanstack/react-query'
 import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
+import { useFollowCardResizes } from './announceResize'
 import { ChatInput } from './ChatInput'
 import { AttachmentList } from './AttachmentList'
 import { ChatSkillDialog } from './ChatSkillDialog'
@@ -345,20 +346,33 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     setShowScrollDown(distFromBottom > 80)
   }, [])
 
+  // A card can grow after it renders (a chat-started run's report arrives
+  // when its status loads), which the scroll checks below don't see.
+  //
+  // Reopening a conversation jumps to its newest message, then each earlier
+  // run card loads its report above it. Until the reader scrolls, clicks,
+  // taps or types in the conversation (or sends a message), the view stays
+  // pinned to the newest message; after that a card's growth only re-checks
+  // the scroll-down arrow, like any other incoming content.
+  const newestPin = useFollowCardResizes(scrollContainerRef, setShowScrollDown)
+
   // Hiding a panel can clamp its scroll position as its dimensions collapse.
   // Restore the last visible reading position when returning from a source or editor.
+  // While the view is pinned to the newest message, that is where it returns:
+  // reports that loaded while the chat was hidden grew it, and the old
+  // position would put the reader back above them (code review).
   useLayoutEffect(() => {
     const el = scrollContainerRef.current
     if (!el || el.offsetParent === null) return
-    const top = readingPosition.current
+    const target = () => newestPin.held() ? el.scrollHeight : readingPosition.current
     restoringReadingPosition.current = true
-    el.scrollTo({ top, behavior: 'instant' })
+    el.scrollTo({ top: target(), behavior: 'instant' })
     const frame = requestAnimationFrame(() => {
-      el.scrollTo({ top, behavior: 'instant' })
+      el.scrollTo({ top: target(), behavior: 'instant' })
       restoringReadingPosition.current = false
     })
     return () => { cancelAnimationFrame(frame); restoringReadingPosition.current = false }
-  }, [workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId])
+  }, [workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, newestPin])
 
   // Incoming content never auto-scrolls the view — it accumulates below the
   // fold and the scroll-down arrow appears, so reading isn't interrupted.
@@ -371,13 +385,15 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   }, [messages, streamingContent, thinkingContent, segments])
 
+
   const prevConvoRef = useRef(conversationUuid)
   useEffect(() => {
     if (conversationUuid !== prevConvoRef.current) {
       prevConvoRef.current = conversationUuid
+      newestPin.release()
       setShowScrollDown(false)
     }
-  }, [conversationUuid])
+  }, [conversationUuid, newestPin])
 
   // Mirror the active conversation into workspace context so ActivityRail
   // can clear the chat when the user deletes the currently-open activity.
@@ -386,18 +402,23 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     return () => setCurrentConversationUuid(null)
   }, [conversationUuid, setCurrentConversationUuid])
 
+  // The messages a reopened conversation's history brought (the same array
+  // useChat sets): they are not a message the user just sent, even when the
+  // last one is theirs (an interrupted reply), whenever React renders them.
+  const historyMessages = useRef<unknown[] | null>(null)
   const prevMsgCount = useRef(messages.length)
   useEffect(() => {
-    if (messages.length > prevMsgCount.current) {
+    if (messages.length > prevMsgCount.current && messages !== historyMessages.current) {
       const lastMsg = messages[messages.length - 1]
       if (lastMsg?.role === 'user') {
+        newestPin.release()
         setShowScrollDown(false)
         const el = scrollContainerRef.current
         if (el) el.scrollTop = el.scrollHeight
       }
     }
     prevMsgCount.current = messages.length
-  }, [messages])
+  }, [messages, newestPin])
 
   const scrollToBottom = useCallback(() => {
     setShowScrollDown(false)
@@ -432,6 +453,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       draftAttach.current = null
       loadHistory(conversationToLoad).then((data) => {
         if (data) {
+          historyMessages.current = data.messages
           // Re-attach what the conversation was asked against (support
           // ticket): without it a follow-up went out with no document context.
           setFileAttachments(data.file_attachments ?? [])
@@ -458,16 +480,21 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             )
           }
         }
+        // Earlier runs' reports may still be loading: stay at the newest
+        // message as they arrive, until the reader takes over. Armed now, so
+        // a scroll or a switch of conversation in the next 50ms cancels it.
+        const pinToNewest = data ? newestPin.arm() : null
         setTimeout(() => {
           const el = scrollContainerRef.current
           if (el) el.scrollTop = el.scrollHeight
+          if (lastLoadedConvo.current === conversationToLoad) pinToNewest?.()
         }, 50)
       }).catch(() => {
         // loadHistory sets its own error state; swallow here so a failed
         // history fetch doesn't surface as an unhandled promise rejection.
       })
     }
-  }, [conversationToLoad, conversationUuid, loadHistory, setSelectedDocUuids, setSelectedDocNames, setSelectedFolderUuids, setSelectedFolderNames, replaceKBs, toast, applyDraftAttach, reapplyRestoredAttachments])
+  }, [conversationToLoad, conversationUuid, loadHistory, setSelectedDocUuids, setSelectedDocNames, setSelectedFolderUuids, setSelectedFolderNames, replaceKBs, toast, applyDraftAttach, reapplyRestoredAttachments, newestPin])
 
   const pendingHandled = useRef<PendingChatMessage | null>(null)
   useEffect(() => {

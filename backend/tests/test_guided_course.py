@@ -27,7 +27,7 @@ def course():
 
 def _prog(read=(), module=None, unlocked=False, position=None):
     return SimpleNamespace(
-        id="p1", unlocked=unlocked, learning_position=position, selected_program="essentials",
+        id="p1", unlocked=unlocked, learning_position=position, selected_program="architect",
         lessons_read={"foundations": list(read)}, modules={"foundations": module or {}},
     )
 
@@ -113,7 +113,9 @@ async def test_the_step_follows_the_saved_position_then_course_order(course):
     assert step["module_id"] == "foundations"
     assert step["gate"]["next_lesson"] == 3  # the saved lesson 2 counts as reached
 
+    # No saved place: the first module of the selected program.
     prog.learning_position = None
+    prog.selected_program = "ai_literacy"
     with patch.object(svc, "get_progress", AsyncMock(return_value=prog)):
         assert (await svc.guided_step("u1"))["module_id"] == "ai_literacy"
 

@@ -19,7 +19,7 @@ VERSION = 'legacy-2026-10-02.1'
 # Exercises rewritten as plain steps for the current course. Their
 # "Original exercise guidance and limits" notice describes the original
 # course's internal checks, so it is no longer shown with them.
-PLAIN_EXERCISES = {'batch_processing'}
+PLAIN_EXERCISES = {'batch_processing', 'ai_literacy', 'foundations', 'process_mapping'}
 
 
 def test_corrections_are_bound_to_real_frozen_lessons_and_share_one_export():

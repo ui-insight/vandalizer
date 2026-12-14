@@ -33,7 +33,7 @@ export function JourneyMap({
     <div className="space-y-6">
       {/* Duration claims require learner evidence; explain resume instead. */}
       <p className="text-xs leading-relaxed text-gray-600">
-        {modules.length} modules. Work at your own pace.
+        {modules.length === 1 ? '1 module' : `${modules.length} modules`}. Work at your own pace.
         {progress?.enrollment_id ? ' Use Save this place in a lesson to resume on any device.' : ' Your reading place is saved in this browser.'}
       </p>
       {groups.map((tier, tierIdx) => {

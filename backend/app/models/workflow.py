@@ -176,6 +176,13 @@ class WorkflowResult(Document):
     # must use, including steps that name their own (chat's "run it on model
     # X" for comparing models). Read back by the resume task like ``model``.
     model_forced: bool = False
+    # True for a trial run: one started in a catalog evaluation chat, where
+    # someone is trying a catalog workflow on a sample or their own document.
+    # It passes its Approval Gates instead of pausing (the review would go to
+    # the catalog workflow's owner, so the person trying it could not move
+    # on), and its workspace steps show what they would create instead of
+    # creating it. Read back by the worker like ``model_forced``.
+    trial_run: bool = False
     # The models the run's model-using steps actually ran on, in step order,
     # recorded when the engine is built (after step overrides, optimizer
     # swaps and a forced model). What the run views show as "Model".

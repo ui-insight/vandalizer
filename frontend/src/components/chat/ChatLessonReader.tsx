@@ -93,7 +93,10 @@ export function ChatLessonReader({ content, readOnly = false }: { content: Recor
       diagram={selected ? selected.diagram : typeof content.diagram === 'string' ? content.diagram : undefined}
       knowledgeCheck={selected ? selected.knowledgeCheck : content.knowledge_check as KnowledgeCheckData | undefined}
       checkPrompt={content.lesson_check as { question: string; options: string[] } | undefined}
-      requiredCheck={!readOnly && (selected ? gate.required && !!selected.knowledgeCheck : content.check_required === true)
+      requiredCheck={!readOnly && (selected ? gate.required && !!selected.knowledgeCheck
+        // Not matched to the loaded course: only the question is known, so the
+        // server grades it, required or not. Otherwise there is no check to show.
+        : content.check_required === true || (!content.knowledge_check && !!content.lesson_check))
         ? { passed: selected ? gate.isRead(index) : false, onAnswer: choice => gate.answer(String(selected?.id ?? content.lesson_id), choice) }
         : undefined} />
     {available && selected ? <nav aria-label="Chat lesson navigation" className="mt-4 min-w-0 space-y-3">

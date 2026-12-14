@@ -106,11 +106,17 @@ async def test_legacy_credit_and_dates_are_preserved_without_claiming_historical
     assert enrollment.provenance == 'legacy_version_unknown'
     assert enrollment.progress_id == str(progress.id)
     assert enrollment.state == 'completed'
-    assert await repo.progress.find_one({'_id': progress.id}) == before
+    # Nothing earned is rewritten. Completing AI Literacy is its own program
+    # now, so that certificate is saved with the record as it is bound.
+    after = await repo.progress.find_one({'_id': progress.id})
+    assert after.pop('program_credentials') == {'ai_literacy': {
+        'course_title': 'AI Literacy', 'module_count': 1, 'level': 'novice', 'certified_at': '2024-01-01T00:00:00+00:00'}}
+    assert after == {key: value for key, value in before.items() if key != 'program_credentials'}
     loaded = await repo.read_progress('legacy', enrollment.uuid)
     assert loaded.total_xp == 125
     assert loaded.modules['ai_literacy']['completed_at'] == '2024-01-01'
-    assert await repo.progress.find_one({'_id': progress.id}) == before
+    # Reading it back writes nothing more.
+    assert await repo.progress.find_one({'_id': progress.id}) == {**after, 'program_credentials': loaded.model_dump(mode='json')['program_credentials']}
 
 
 async def test_duplicate_legacy_records_require_reconciliation(repo):
@@ -663,8 +669,8 @@ async def test_admin_metadata_batches_queries_and_verifies_each_course_once(repo
             assert item['can_unlock'] is False
             assert 'reconciliation_error' in item
         elif progress.user_id == 'unversioned':
-            assert item['course_title'] == 'Vandalizer Essentials'
-            assert item['module_ids'] == ['ai_literacy', 'foundations', 'process_mapping']
+            assert item['course_title'] == 'AI Literacy'
+            assert item['module_ids'] == ['ai_literacy']
         else:
             assert item['is_active'] is True
             assert item['can_unlock'] is True
