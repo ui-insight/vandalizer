@@ -1965,11 +1965,24 @@ def badge_outdated(status: dict) -> bool:
                 or status.get("model_changed") or status.get("test_cases_changed"))
 
 
-async def kb_quality_status(kb_uuid: str) -> dict:
+async def _kb_pending_review(ids: list[str]) -> bool:
+    """Whether monitoring flagged a score drop on a KB's record, under its
+    uuid or its ObjectId. Best-effort: a failed lookup reports no flag."""
+    try:
+        return await VerifiedItemMetadata.find(
+            {"item_kind": "knowledge_base", "item_id": {"$in": ids}, "regression_pending_review": True},
+        ).count() > 0
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Review flag lookup failed for knowledge base %s: %s", ids, e)
+        return False
+
+
+async def kb_quality_status(kb_uuid: str, object_id: str | None = None) -> dict:
     """What a knowledge base's quality panel shows: its newest scored run
     (smoke tests skipped) and that run's tier. A run's snapshot can lack the
     tier (it is set after the snapshot is saved, and monthly checks store
-    only the raw score): it is then read with the configured cut-offs."""
+    only the raw score): it is then read with the configured cut-offs.
+    ``regression_pending_review`` is read from its record by either ID."""
     latest = (await get_latest_validations([("knowledge_base", kb_uuid)], scored_only=True)).get(
         ("knowledge_base", kb_uuid))
     if not latest or latest.get("score") is None:
@@ -1986,4 +1999,5 @@ async def kb_quality_status(kb_uuid: str) -> dict:
         "last_validated_at": latest.get("created_at"),
         # The panel's count: the history row carries num_queries_judged only.
         "num_test_cases": latest.get("num_queries_judged"),
+        "regression_pending_review": await _kb_pending_review([i for i in (kb_uuid, object_id) if i]),
     }

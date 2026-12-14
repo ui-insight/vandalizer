@@ -320,6 +320,19 @@ def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str
     return (scored + untested)[:MAX_RESULTS]
 
 
+async def _quality_config() -> dict:
+    """The configured quality settings (tier cut-offs among them), or the
+    defaults when they can't be read: a tier name must never fail the
+    extraction or validation it labels."""
+    from app.models.system_config import DEFAULT_QUALITY_CONFIG, SystemConfig
+
+    try:
+        return (await SystemConfig.get_config()).get_quality_config()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Quality settings could not be read; using the defaults: %s", e)
+        return DEFAULT_QUALITY_CONFIG
+
+
 async def _extraction_set_staleness(
     ss: "SearchSet",
     latest_run: ValidationRun | None,
@@ -1676,7 +1689,10 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 ss = await SearchSet.find_one(SearchSet.uuid == item_id)
                 if ss is None and is_object_id:
                     ss = await SearchSet.get(PydanticObjectId(item_id))
-                if ss is not None and not await _catalog_visible(context, item_kind, ss):
+                # Only an extraction template, as list_extraction_sets lists.
+                if ss is not None and (
+                    ss.set_type not in ("extraction", None) or not await _catalog_visible(context, item_kind, ss)
+                ):
                     ss = None
             return _QualityItem(ss.title, ss.uuid, str(ss.id), ss) if ss else None
         if item_kind == "workflow":
@@ -1698,6 +1714,10 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 project_kbs = {p.kb_uuid for p in await project_service.list_projects(user) if p.kb_uuid}
                 if item_id in project_kbs:
                     kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_id)
+                elif is_object_id and project_kbs:
+                    # Asked about by ObjectId, as search_library names it.
+                    by_id = await KnowledgeBase.get(PydanticObjectId(item_id))
+                    kb = by_id if by_id is not None and by_id.uuid in project_kbs else None
             # Its runs are recorded under the uuid, its catalog alerts under
             # the ObjectId: both are read.
             return _QualityItem(kb.title, kb.uuid, str(kb.id)) if kb else None
@@ -1760,7 +1780,7 @@ async def get_quality_info(
 
     try:
         if item_kind == "knowledge_base":
-            badge = await kb_quality_status(item_uuid)
+            badge = await kb_quality_status(item_uuid, item.object_id)
         else:
             badge = await item_quality_status(item_kind, item.doc, user_id=context.deps.user_id)  # type: ignore[arg-type]
     except Exception as e:  # noqa: BLE001
@@ -1826,10 +1846,11 @@ async def get_quality_info(
         # must not take down the main quality answer.
         try:
             model_scores: dict = {}
-            all_runs = await ValidationRun.find(
-                ValidationRun.item_kind == item_kind,
-                ValidationRun.item_id == item_uuid,
-            ).to_list()
+            # Smoke tests and unscored runs are left out, as for the score
+            # above: a smoke run's figure pulled a model's average down.
+            all_runs = await ValidationRun.find({
+                "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+            }).to_list()
             for r in all_runs:
                 if getattr(r, "source", None) == "demo_seed":
                     continue
@@ -4999,11 +5020,9 @@ async def run_validation(
 
     score = latest.score if latest else None
     # The configured cut-offs the item's quality badge uses.
-    from app.models.system_config import SystemConfig
     from app.services.quality_service import compute_quality_tier
 
-    tier = (compute_quality_tier(score, (await SystemConfig.get_config()).get_quality_config())
-            if score is not None else None)
+    tier = compute_quality_tier(score, await _quality_config()) if score is not None else None
     response: dict = {
         "extraction_set": ss.title,
         "extraction_set_uuid": extraction_set_uuid,

@@ -518,6 +518,17 @@ def _badge(**kw):
 
 
 class TestGetQualityInfo:
+    @pytest.fixture(autouse=True)
+    def _default_quality_settings(self):
+        """The default tier cut-offs and no catalog review flag, without a database."""
+        from app.models.system_config import DEFAULT_QUALITY_CONFIG
+        from app.services import chat_tools
+
+        with (
+            patch.object(chat_tools, "_quality_config", AsyncMock(return_value=DEFAULT_QUALITY_CONFIG)),
+        ):
+            yield
+
     @pytest.mark.asyncio
     async def test_returns_validation_data(self):
         from app.services.chat_tools import get_quality_info

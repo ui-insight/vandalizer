@@ -14,6 +14,18 @@ import pytest
 
 from app.services import chat_tools
 
+# Before the fixture below stands in for it.
+_real_quality_config = chat_tools._quality_config
+
+
+@pytest.fixture(autouse=True)
+def _default_quality_settings():
+    """The default tier cut-offs and no catalog review flag, without a database."""
+    from app.models.system_config import DEFAULT_QUALITY_CONFIG
+
+    with patch.object(chat_tools, "_quality_config", AsyncMock(return_value=DEFAULT_QUALITY_CONFIG)):
+        yield
+
 
 def _ctx(**overrides):
     ctx = MagicMock()
@@ -194,9 +206,103 @@ class TestQualityInfoModelComparison:
             result = await chat_tools.get_quality_info(_ctx(), "knowledge_base", "kb-1")
 
         comparison = result["model_comparison"]
+        # The comparison reads scored, non-smoke-test runs, as the score does.
+        comparison_query = MockVR.find.call_args_list[-1].args[0]
+        from app.services.quality_service import NOT_SMOKE_TEST
+        assert NOT_SMOKE_TEST in comparison_query["$and"]
+        assert {"item_kind": "knowledge_base", "item_id": "kb-1", "score": {"$ne": None}} in comparison_query["$and"]
         assert [c["model"] for c in comparison] == ["gpt-x-large", "local-llama", "(unattributed)"]
         assert comparison[0]["avg_score"] == 85.0
         assert comparison[0]["run_count"] == 2
         # The demo run's 92 is nowhere: unattributed avg is the real 60.
         assert comparison[2]["avg_score"] == 60.0
         assert comparison[2]["run_count"] == 1
+
+
+class TestQualityInfoMatchesListings:
+    """get_quality_info names the tier and the review flag as the listings do."""
+
+    @staticmethod
+    def _latest(score):
+        latest = MagicMock()
+        latest.score = score
+        latest.accuracy = latest.consistency = 0.9
+        latest.grade = None
+        latest.num_test_cases = latest.num_runs = 3
+        latest.model = "gpt-x"
+        latest.created_at = None
+        latest.score_breakdown = None
+        return latest
+
+    async def _quality_info(self, score, *, quality_config=None, pending=False, flag_lookup=None):
+        """get_quality_info for a KB, its badge read by quality_service with
+        only the database stood in for."""
+        from app.models.system_config import DEFAULT_QUALITY_CONFIG
+
+        find_chain = MagicMock()
+        find_chain.sort.return_value.first_or_none = AsyncMock(return_value=self._latest(score))
+        find_chain.to_list = AsyncMock(return_value=[])
+        alert_chain = MagicMock()
+        alert_chain.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+        run = {"score": score, "result_snapshot": {}, "created_at": None, "num_queries_judged": 3}
+        config = MagicMock(get_quality_config=MagicMock(return_value=quality_config or DEFAULT_QUALITY_CONFIG))
+        flags = MagicMock()
+        flags.find.return_value.count = flag_lookup or AsyncMock(return_value=1 if pending else 0)
+        with (
+            patch.object(chat_tools, "ValidationRun") as MockVR,
+            patch.object(chat_tools, "QualityAlert") as MockQA,
+            patch("app.services.optimization_summary.latest_optimization_summary", new_callable=AsyncMock, return_value=None),
+            patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", "65f0c0ffee0000000000abcd"))),
+            patch("app.services.quality_service.get_latest_validations",
+                  AsyncMock(return_value={("knowledge_base", "kb-1"): run})),
+            patch("app.services.quality_service.SystemConfig.get_config", AsyncMock(return_value=config)),
+            patch("app.services.quality_service.VerifiedItemMetadata", flags),
+        ):
+            MockVR.find.return_value = find_chain
+            MockQA.find.return_value = alert_chain
+            result = await chat_tools.get_quality_info(_ctx(), "knowledge_base", "kb-1")
+        return result, flags
+
+    @pytest.mark.asyncio
+    async def test_tier_uses_the_configured_cut_offs(self):
+        # The default "good" cut-off is 70: a 72 was "fair" here and "good" in a listing.
+        result, _ = await self._quality_info(72.0)
+        assert result["quality_tier"] == "good"
+        assert result["quality"]["tier"] == "good"
+        raised = {"quality_tiers": {"excellent": {"min_score": 95}, "good": {"min_score": 80}, "fair": {"min_score": 60}}}
+        result, _ = await self._quality_info(92.0, quality_config=raised)
+        assert result["quality_tier"] == "good"
+        assert result["quality"]["tier"] == "good"
+        result, _ = await self._quality_info(40.0, quality_config=raised)
+        assert result["quality_tier"] == "poor"
+
+    @pytest.mark.asyncio
+    async def test_flags_a_score_drop_awaiting_review_by_either_id(self):
+        result, flags = await self._quality_info(92.0, pending=True)
+        assert result["needs_review"] is True
+        assert result["quality"]["needs_review"] is True  # the badge reads it here
+        assert flags.find.call_args.args[0]["item_id"] == {"$in": ["kb-1", "65f0c0ffee0000000000abcd"]}
+        result, _ = await self._quality_info(92.0, pending=False)
+        assert "needs_review" not in result
+
+
+class TestQualityLookupsNeverFailTheAnswer:
+    """Code review: the tier and review-flag lookups read the database, and a
+    failure there must not turn a finished extraction or a score into an error."""
+
+    @pytest.mark.asyncio
+    async def test_settings_that_cannot_be_read_give_the_default_cut_offs(self):
+        from app.models.system_config import DEFAULT_QUALITY_CONFIG
+
+        failing = MagicMock()
+        failing.get_config = AsyncMock(side_effect=RuntimeError("mongo timeout"))
+        with patch("app.models.system_config.SystemConfig", failing):
+            assert await _real_quality_config() == DEFAULT_QUALITY_CONFIG
+
+    @pytest.mark.asyncio
+    async def test_a_failed_review_flag_lookup_keeps_the_score(self):
+        result, _ = await TestQualityInfoMatchesListings()._quality_info(
+            92.0, flag_lookup=AsyncMock(side_effect=RuntimeError("mongo timeout")))
+        assert result["score"] == 92.0
+        assert result["quality_tier"] == "excellent"
+        assert "needs_review" not in result

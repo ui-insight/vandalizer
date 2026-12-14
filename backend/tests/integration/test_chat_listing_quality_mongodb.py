@@ -13,6 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from types import SimpleNamespace
+
+from app.models.knowledge import KnowledgeBase
 from app.models.quality_alert import QualityAlert
 from app.models.search_set import SearchSet
 from app.models.validation_run import SMOKE_TEST_SOURCE, ValidationRun
@@ -445,3 +448,43 @@ async def test_a_record_without_a_case_count_is_not_reported_as_zero(mongo_clien
     q = await _listing_qualities("workflow", ["wf-seed"])
 
     assert "num_test_cases" not in q["wf-seed"]
+
+
+async def test_a_project_kb_is_found_by_its_object_id(mongo_client):
+    """Code review: search_library names a KB by ObjectId, and a project's own
+    KB was found only by uuid."""
+    kb = await KnowledgeBase(uuid="kb-project", title="Award KB", user_id="u9", team_id="t9").insert()
+    other = await KnowledgeBase(uuid="kb-other", title="Not mine", user_id="u9", team_id="t9").insert()
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-project", run_type="knowledge_base", score=84.0,
+                        user_id="u9", created_at=T0).insert()
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    with patch("app.services.project_service.list_projects", AsyncMock(return_value=[SimpleNamespace(kb_uuid="kb-project")])):
+        by_uuid = await get_quality_info(ctx, "knowledge_base", "kb-project")
+        by_id = await get_quality_info(ctx, "knowledge_base", str(kb.id))
+        refused = await get_quality_info(ctx, "knowledge_base", str(other.id))
+    assert by_uuid["score"] == by_id["score"] == 84.0
+    assert by_id["item_title"] == "Award KB"
+    assert "error" in refused and "score" not in refused
+
+
+async def test_quality_info_answers_only_for_a_listed_kind_of_template(mongo_client):
+    """Code review: a verified prompt-type search set from another team, which
+    list_extraction_sets never shows, was answered for."""
+    prompt = await SearchSet(title="Their prompt", uuid="their-prompt", set_type="prompt", status="active",
+                             user_id="u9", team_id="t9", verified=True, created_at=T0).insert()
+    template = await SearchSet(title="Their template", uuid="their-template", set_type="extraction", status="active",
+                               user_id="u9", team_id="t9", verified=True, created_at=T0).insert()
+    for ss in (prompt, template):
+        await _run("search_set", ss.uuid, 88, 0)
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["org-b"])):
+        listed = {t["title"] for t in await list_extraction_sets(ctx)}
+        refused = await get_quality_info(ctx, "search_set", prompt.uuid)
+        answered = await get_quality_info(ctx, "search_set", template.uuid)
+    assert "Their prompt" not in listed and "Their template" in listed
+    assert "error" in refused and "score" not in refused
+    assert answered["score"] == 88
