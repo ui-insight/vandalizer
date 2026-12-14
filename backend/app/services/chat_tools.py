@@ -145,6 +145,10 @@ def _unscored_quality() -> dict:
 # reads before keeping MAX_RESULTS: enough that a scored item is not lost
 # behind newer untested ones, bounded so the listing stays a cheap query.
 _QUALITY_SCAN_LIMIT = 500
+# A listing without a quality filter shows the newest MAX_RESULTS; it reads a
+# few times that many so catalog items hidden by organization take no one's
+# place, without reading the whole quality scan.
+_DEFAULT_SCAN_LIMIT_FACTOR = 5
 _QUALITY_FILTERS = ("scored", "untested")
 
 
@@ -191,10 +195,24 @@ async def _catalog_hidden_ids(context: RunContext[AgenticChatDeps], item_kind: s
 
         ancestry = await organization_service.get_user_org_ancestry(deps.user)
         scoped_out = {r.item_id for r in rows if not access_control._org_scope_allows(r.organization_ids, ancestry)}
-        return {
+        hidden = {
             str(d["_id"]) for d in catalog_only
             if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
         }
+        if not hidden:
+            return hidden
+        # The app also lets in an administrator, and anyone who can see a
+        # library the item is filed in (get_authorized_* admits both): those
+        # items are listed, since get_quality_info answers for them.
+        if getattr(deps.user, "is_admin", False):
+            return set()
+        if team_access is not None:
+            for object_id in list(hidden):
+                if await access_control.has_library_backed_object_access(
+                    item_kind, object_id, deps.user, team_access, user_org_ancestry=ancestry,
+                ):
+                    hidden.discard(object_id)
+        return hidden
     except Exception as e:  # noqa: BLE001
         logger.warning("Catalog organization check failed for %s listing: %s", item_kind, e)
         return {str(d["_id"]) for d in catalog_only}
@@ -363,10 +381,16 @@ def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str
 
 
 async def _quality_config() -> dict:
-    """The configured quality settings (tier cut-offs among them)."""
-    from app.models.system_config import SystemConfig
+    """The configured quality settings (tier cut-offs among them), or the
+    defaults when they can't be read: a tier name must never fail the
+    extraction or validation it labels."""
+    from app.models.system_config import DEFAULT_QUALITY_CONFIG, SystemConfig
 
-    return (await SystemConfig.get_config()).get_quality_config()
+    try:
+        return (await SystemConfig.get_config()).get_quality_config()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Quality settings could not be read; using the defaults: %s", e)
+        return DEFAULT_QUALITY_CONFIG
 
 
 async def _score_to_tier(score: float | None) -> str | None:
@@ -1613,7 +1637,8 @@ async def list_extraction_sets(
     # get_quality_info, it helps the agent recommend trusted templates; the
     # anti-inflation strip only applies to per-result badges.
     docs = await _scan_accessible(
-        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS], _QUALITY_SCAN_LIMIT,
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS],
+        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS * _DEFAULT_SCAN_LIMIT_FACTOR,
     )
     docs = await _visible_listing(context, "search_set", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
@@ -1688,7 +1713,8 @@ async def list_workflows(
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
     docs = await _scan_accessible(
-        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS, _QUALITY_SCAN_LIMIT,
+        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS,
+        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS * _DEFAULT_SCAN_LIMIT_FACTOR,
     )
     docs = await _visible_listing(context, "workflow", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["_id"]) for d in docs]
@@ -1781,6 +1807,10 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 project_kbs = {p.kb_uuid for p in await project_service.list_projects(user) if p.kb_uuid}
                 if item_id in project_kbs:
                     kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_id)
+                elif is_object_id and project_kbs:
+                    # Asked about by ObjectId, as search_library names it.
+                    by_id = await KnowledgeBase.get(PydanticObjectId(item_id))
+                    kb = by_id if by_id is not None and by_id.uuid in project_kbs else None
             # Its runs are recorded under the uuid, its catalog alerts under
             # the ObjectId: both are read.
             return _QualityItem(kb.title, kb.uuid, str(kb.id)) if kb else None
@@ -1851,8 +1881,12 @@ async def get_quality_info(
         # Named as the listings name them, so the quality-check card reads
         # the same tier and review flag as the item's row in a listing.
         result["quality_tier"] = await _score_to_tier(latest_run.score)
-        if await _pending_review(item_kind, [item_uuid, item.object_id]):
-            result["needs_review"] = True
+        try:
+            if await _pending_review(item_kind, [item_uuid, item.object_id]):
+                result["needs_review"] = True
+        except Exception as e:  # noqa: BLE001
+            # Best-effort like the other enrichment lookups: the score stands.
+            logger.warning("Review flag lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
         # Per-model comparison over this item's measured history — answers
         # "which model does best on THIS template" without leaving chat.

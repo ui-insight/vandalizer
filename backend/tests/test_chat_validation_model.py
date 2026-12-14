@@ -14,6 +14,9 @@ import pytest
 
 from app.services import chat_tools
 
+# Before the fixture below stands in for it.
+_real_quality_config = chat_tools._quality_config
+
 
 @pytest.fixture(autouse=True)
 def _default_quality_settings():
@@ -270,4 +273,40 @@ class TestQualityInfoMatchesListings:
         assert result["quality"]["needs_review"] is True  # the badge reads it here
         pending_review.assert_awaited_once_with("knowledge_base", ["kb-1", "65f0c0ffee0000000000abcd"])
         result, _ = await self._quality_info(92.0, pending=False)
+        assert "needs_review" not in result
+
+
+class TestQualityLookupsNeverFailTheAnswer:
+    """Code review: the tier and review-flag lookups read the database, and a
+    failure there must not turn a finished extraction or a score into an error."""
+
+    @pytest.mark.asyncio
+    async def test_settings_that_cannot_be_read_give_the_default_cut_offs(self):
+        from app.models.system_config import DEFAULT_QUALITY_CONFIG
+
+        failing = MagicMock()
+        failing.get_config = AsyncMock(side_effect=RuntimeError("mongo timeout"))
+        with patch("app.models.system_config.SystemConfig", failing):
+            assert await _real_quality_config() == DEFAULT_QUALITY_CONFIG
+
+    @pytest.mark.asyncio
+    async def test_a_failed_review_flag_lookup_keeps_the_score(self):
+        latest = TestQualityInfoMatchesListings._latest(92.0)
+        find_chain = MagicMock()
+        find_chain.sort.return_value.first_or_none = AsyncMock(return_value=latest)
+        find_chain.to_list = AsyncMock(return_value=[])
+        alert_chain = MagicMock()
+        alert_chain.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+        with (
+            patch.object(chat_tools, "ValidationRun") as MockVR,
+            patch.object(chat_tools, "QualityAlert") as MockQA,
+            patch("app.services.optimization_summary.latest_optimization_summary", new_callable=AsyncMock, return_value=None),
+            patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", None))),
+            patch.object(chat_tools, "_pending_review", AsyncMock(side_effect=RuntimeError("mongo timeout"))),
+        ):
+            MockVR.find.return_value = find_chain
+            MockQA.find.return_value = alert_chain
+            result = await chat_tools.get_quality_info(_ctx(), "knowledge_base", "kb-1")
+        assert result["score"] == 92.0
+        assert result["quality_tier"] == "excellent"
         assert "needs_review" not in result
