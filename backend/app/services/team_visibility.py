@@ -11,9 +11,11 @@ Items that existed before this rule keep the old one, so nothing anyone uses
 today disappears. Which items those are is decided from data no later code
 can change:
 
-* the **cutoff**, a time recorded once, by the first process that runs this
-  code (web or Celery, from ``init_db``), in the ``app_migrations``
-  collection, and never changed afterwards; and
+* the **cutoff**, the time the first process running this code started
+  (web or Celery, recorded from ``init_db``), in the ``app_migrations``
+  collection. Later processes never move it, except one that started before
+  it was written (its first write failed), which moves it back to its own
+  start; and
 * the time in the item's own ``_id``: a Mongo ObjectId records when it was
   made, and a clone, copy or import gets a new one.
 
@@ -57,9 +59,29 @@ logger = logging.getLogger(__name__)
 MIGRATIONS_COLLECTION = "app_migrations"
 CUTOFF_ID = "team_visibility_cutoff"
 
-# The cutoff never changes once recorded, so a process keeps it after the
-# first read.
+# The cutoff only ever moves earlier, and only in the rare case below, so a
+# process keeps it after the first read.
 _cutoff: datetime.datetime | None = None
+
+# When this process began running this code (``note_process_start``, called
+# first thing by ``init_db``). Whole seconds, rounded down.
+_process_started: datetime.datetime | None = None
+
+
+def _now_seconds() -> datetime.datetime:
+    return datetime.datetime.now(tz=datetime.timezone.utc).replace(microsecond=0)
+
+
+def note_process_start() -> datetime.datetime:
+    """Remember when this process started, the first time it is called.
+
+    Nothing can create an item before ``init_db`` runs, so this is no later
+    than anything this process makes.
+    """
+    global _process_started
+    if _process_started is None:
+        _process_started = _now_seconds()
+    return _process_started
 
 
 def _utc(value: datetime.datetime) -> datetime.datetime:
@@ -69,9 +91,14 @@ def _utc(value: datetime.datetime) -> datetime.datetime:
 async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
     """Record the cutoff if no process has yet, and return the stored one.
 
-    ``$setOnInsert`` writes it only when the record does not exist, so every
-    later call, from any process, reads the first value back unchanged. Two
-    processes racing to create it both end up with the one that won.
+    The value written is when this process started, not when the write
+    happens: if recording fails at startup and succeeds later, items this
+    process made in between must still count as new. ``$min`` keeps the
+    earliest start any process records, so the record only moves earlier,
+    and only for a process that started before it was written (that gap);
+    every process started afterwards leaves it as it is. Earlier is the
+    strict side: it can only make an item new, never legacy. Two processes
+    racing to create it both end up with the earlier value.
     """
     global _cutoff
     if _cutoff is not None:
@@ -79,9 +106,9 @@ async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
     coll = db[MIGRATIONS_COLLECTION]
     # Whole seconds, as an ObjectId records them: an item made in the same
     # second as the cutoff then counts as new, the strict side.
-    now = datetime.datetime.now(tz=datetime.timezone.utc).replace(microsecond=0)
+    started = min(note_process_start(), _now_seconds())
     try:
-        await coll.update_one({"_id": CUTOFF_ID}, {"$setOnInsert": {"cutoff": now}}, upsert=True)
+        await coll.update_one({"_id": CUTOFF_ID}, {"$min": {"cutoff": started}}, upsert=True)
     except DuplicateKeyError:
         pass  # another process created it at the same moment; read theirs
     record = await coll.find_one({"_id": CUTOFF_ID})

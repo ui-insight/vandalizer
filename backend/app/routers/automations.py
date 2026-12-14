@@ -601,12 +601,16 @@ async def update_automation(automation_id: str, req: UpdateAutomationRequest, us
     )
     action_type = req.action_type if req.action_type is not None else current.action_type
     action_id = None if clear_action_id else (req.action_id if req.action_id is not None else current.action_id)
-    await _validate_action_target(action_type, action_id, user)
-    # It runs on its owner's access (_authorize_target_for_owner), so a
-    # co-manager cannot point it at something the owner cannot open.
-    owner = await _automation_owner(current, user)
-    if owner is not user:
-        await _validate_action_target(action_type, action_id, owner)
+    # Check the target only when this edit changes it, so an automation whose
+    # target its owner can no longer open (or whose owner is gone) can still
+    # be renamed or switched off; running it is refused instead.
+    if (action_type, action_id) != (current.action_type, current.action_id):
+        await _validate_action_target(action_type, action_id, user)
+        # It runs on its owner's access (_authorize_target_for_owner), so a
+        # co-manager cannot point it at something the owner cannot open.
+        if current.user_id != user.user_id:
+            owner = await _automation_owner(current, user)
+            await _validate_action_target(action_type, action_id, owner)
 
     # The editor saves a changed schedule without restating trigger_type, so
     # the effective type decides whether this config is a schedule.
@@ -676,6 +680,9 @@ async def run_automation_now(
             return recovered
     if not auto.action_id:
         raise HTTPException(status_code=400, detail="This automation has no action target selected yet.")
+    # Before anything is reserved: a refusal is a plain 404, not a launch
+    # whose outcome is unknown.
+    await _authorize_target_for_owner(auto, user)
 
     if chosen:
         chosen = await _authorize_existing_documents(chosen, user)
@@ -801,6 +808,10 @@ async def trigger_automation(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=f"Invalid callback_url: {e}")
 
+    # Before any input is stored: a refused trigger must not leave documents,
+    # files or processing tasks behind.
+    await _authorize_target_for_owner(auto, user)
+
     settings = Settings()
     team_id = str(user.current_team) if user.current_team else None
     existing_doc_uuids: list[str] = []
@@ -897,7 +908,8 @@ async def _dispatch_action(
             status_code=400,
             detail="This automation has no action target selected yet.",
         )
-    await _authorize_target_for_owner(auto, user)
+    # Callers authorize the target for the automation's owner first
+    # (_authorize_target_for_owner), before reserving or preparing anything.
     if auto.action_type in WORKFLOW_ACTION_TYPES:
         # Resolve document UUIDs to ObjectIds for the trigger event
         doc_records = await SmartDocument.find(
@@ -961,7 +973,6 @@ async def _dispatch_action(
         }
 
     elif auto.action_type == "extraction":
-        # Authorized for the automation's owner above.
 
         # Create tracking event for extractions
         trigger_ctx: dict = {}

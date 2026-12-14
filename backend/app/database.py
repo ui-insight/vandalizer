@@ -282,10 +282,13 @@ async def _ensure_team_visibility_cutoff(db: AsyncIOMotorDatabase) -> None:
     and Celery alike, so no item is created before the cutoff exists and
     every process reads the same one (``team_visibility``). It is cached per
     process after the first call. A failure is logged and retried on first
-    use; meanwhile no item counts as legacy, which hides rather than exposes.
+    use; meanwhile no item counts as legacy, which hides rather than exposes,
+    and the later write records this process's start, not the time of the
+    retry, so what it made in between still counts as new.
     """
-    from app.services.team_visibility import ensure_cutoff
+    from app.services.team_visibility import ensure_cutoff, note_process_start
 
+    note_process_start()
     try:
         await ensure_cutoff(db)
     except Exception:

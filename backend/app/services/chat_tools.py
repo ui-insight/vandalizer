@@ -3813,11 +3813,12 @@ async def run_workflow(
             ),
         )
 
-    team_id = context.deps.team_id
+    # The app's own view rule, as for extraction sets: a teammate's workflow
+    # counts once it is shared to the team library, or when it is legacy;
+    # the team stamp alone used to be enough here (#1164).
+    if not await _can_view_workflow(context, wf):
+        return {"error": "You do not have access to this workflow."}
     user_id = context.deps.user_id
-    if not wf.verified and getattr(wf, "user_id", None) != user_id:
-        if not (team_id and getattr(wf, "team_id", None) == team_id):
-            return {"error": "You do not have access to this workflow."}
 
     input_cfg = getattr(wf, "input_config", None) or {}
     trigger_type = input_cfg.get("trigger_type") or "documents"
@@ -5347,6 +5348,15 @@ async def _can_view_extraction_set(context: RunContext[AgenticChatDeps], ss: Sea
     return await access_control.get_authorized_search_set(ss.uuid, context.deps.user) is not None
 
 
+async def _can_view_workflow(context: RunContext[AgenticChatDeps], wf: Workflow) -> bool:
+    """Open or run: verified, its creator, or ``access_control.get_authorized_workflow``."""
+    if wf.verified or wf.user_id == context.deps.user_id:
+        return True
+    from app.services import access_control
+
+    return await access_control.get_authorized_workflow(str(wf.id), context.deps.user) is not None
+
+
 async def _can_manage_extraction_set(context: RunContext[AgenticChatDeps], ss: SearchSet) -> bool:
     """The creator or an owner/admin of the set's team, as the editor enforces."""
     if ss.user_id == context.deps.user_id:
@@ -5360,8 +5370,10 @@ async def _can_manage_extraction_set(context: RunContext[AgenticChatDeps], ss: S
 async def _get_optimizable_item(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str | None) -> tuple[KnowledgeBase | SearchSet | Workflow | None, str | None, dict | None]:
     """Resolve + manage-level authorize the parent item of an optimization.
 
-    Returns (item, title, error_dict_or_None). Manage level = owner or same
-    team — verified-only visibility is NOT enough to retune someone's config.
+    Returns (item, title, error_dict_or_None). Manage level: for extraction
+    sets and workflows their creator or a team owner/admin; for a knowledge
+    base its owner or, once shared, its team. Verified-only visibility is
+    NOT enough to retune someone's config.
     """
     if not item_uuid:
         return None, None, {"error": "The optimization run has no original item identity."}
@@ -5390,10 +5402,12 @@ async def _get_optimizable_item(context: RunContext[AgenticChatDeps], item_kind:
         wf = await Workflow.get(item_uuid)
         if not wf:
             return None, None, {"error": f"Workflow '{item_uuid}' not found."}
-        if getattr(wf, "user_id", None) != user_id and not (
-            team_id and getattr(wf, "team_id", None) == team_id
-        ):
-            return None, None, {"error": "You need manage access to this workflow to optimize it."}
+        # Manage: its creator or an owner/admin of its team, as the editor
+        # enforces. Any teammate used to pass (#1164).
+        from app.services import access_control
+
+        if await access_control.get_authorized_workflow(str(wf.id), context.deps.user, manage=True) is None:
+            return None, None, {"error": "Only this workflow's creator or a team admin can optimize it. Duplicate it to tune your own copy."}
         return wf, wf.name, None
 
     return None, None, {

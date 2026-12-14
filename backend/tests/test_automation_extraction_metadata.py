@@ -49,7 +49,7 @@ def test_metadata_reaches_the_engine_as_a_list_with_descriptions():
     db = MagicMock()
     db.automation.find_one.return_value = {"_id": ObjectId(), "name": "watch", "user_id": "owner"}
     db.search_set_item.find.return_value = items
-    db.search_set.find_one.return_value = {"uuid": "ss-1"}
+    db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "owner"}  # the owner's own set
     db.smart_document.count_documents.return_value = 0
     db.smart_document.find_one.return_value = {"uuid": "d1", "raw_text": "text"}
     db.extraction_trigger_event.find_one.return_value = {"trigger_context": {"trigger_type": "folder_watch"}}

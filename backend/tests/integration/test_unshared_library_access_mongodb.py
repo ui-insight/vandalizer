@@ -417,3 +417,328 @@ async def test_a_shared_workflows_linked_extraction_is_readable_through_it(mongo
     assert await linked(ss.uuid, u["mate"], str(unrelated.id)) is None
     assert await linked(ss.uuid, u["mate"], str(wf.id)) is None  # the unshared original
     assert await access_control.get_authorized_search_set(ss.uuid, u["mate"], manage=True) is None
+
+
+# ---------------------------------------------------------------------------
+# Second review
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def http():
+    """The real routers over HTTP, as whoever ``as_user`` names."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.dependencies import get_api_key_user, get_current_user
+    from app.rate_limit import limiter
+    from app.routers import automations, extractions, workflows
+
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.include_router(extractions.router, prefix="/api/extractions")
+    app.include_router(workflows.router, prefix="/api/workflows")
+    app.include_router(automations.router, prefix="/api/automations")
+    current: dict[str, User] = {}
+    app.dependency_overrides[get_current_user] = lambda: current["user"]
+    app.dependency_overrides[get_api_key_user] = lambda: current["user"]
+
+    def as_user(user: User) -> AsyncClient:
+        current["user"] = user
+        return client
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield as_user
+
+
+async def _strangers_set():
+    other_team, _ = await _team_with({"stranger": "member"})
+    return await search_set_service.create_search_set(
+        "Their budget", "stranger", "extraction", team_id=str(other_team.id),
+    )
+
+
+async def test_a_step_cannot_link_an_item_its_author_cannot_open(mongo_client, cutoff, http):
+    """Finding 1(b): add_task and update_task check what a step links."""
+    team_id, u = await _setup()
+    theirs = await _strangers_set()
+    mine = await search_set_service.create_search_set("Mine", "mate", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Harvest", "mate", team_id=team_id)
+    step = await workflow_service.add_step(str(wf.id), "Extract", u["mate"])
+
+    for key, task in (("search_set_uuid", "Extraction"), ("saved_prompt_uuid", "Prompt"), ("saved_formatter_uuid", "Formatter")):
+        resp = await http(u["mate"]).post(
+            f"/api/workflows/steps/{step['id']}/tasks", json={"name": task, "data": {key: theirs.uuid}},
+        )
+        assert resp.status_code == 403, (key, resp.text)
+    assert await WorkflowStepTask.find_all().count() == 0
+
+    resp = await http(u["mate"]).post(
+        f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Extraction", "data": {"search_set_uuid": mine.uuid}},
+    )
+    assert resp.status_code == 200, resp.text
+    task_id = resp.json()["id"]
+    resp = await http(u["mate"]).patch(
+        f"/api/workflows/tasks/{task_id}", json={"data": {"search_set_uuid": theirs.uuid}},
+    )
+    assert resp.status_code == 403
+    assert (await WorkflowStepTask.get(task_id)).data == {"search_set_uuid": mine.uuid}
+
+
+async def test_a_link_already_on_a_step_does_not_block_editing_it(mongo_client, cutoff, http):
+    """A link its author made, which a later editor can't open, stays editable."""
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    await _with_extraction_step(wf, ss.uuid)
+    task = await WorkflowStepTask.find_one(WorkflowStepTask.name == "Extraction")
+    # The team admin may edit the workflow; the unchanged link is kept.
+    resp = await http(u["lead"]).patch(
+        f"/api/workflows/tasks/{task.id}", json={"data": {"search_set_uuid": ss.uuid, "model": "x"}},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_planted_link_does_not_open_another_teams_extraction(mongo_client, cutoff, http):
+    """Finding 1(a): a step written straight into the database (or by older
+    code) naming another team's extraction opens nothing, not for the
+    workflow's author and not for the teammates it is shared with."""
+    team_id, u = await _setup()
+    theirs = await _strangers_set()
+    wf = await workflow_service.create_workflow("Harvest", "mate", team_id=team_id)
+    await _with_extraction_step(wf, theirs.uuid)
+    team_lib = await library_service.get_or_create_team_library("mate", team_id)
+    await library_service.add_item(str(team_lib.id), u["mate"], str(wf.id), "workflow")
+
+    linked = access_control.get_search_set_linked_by_workflow
+    for who in ("mate", "author", "lead"):
+        assert await linked(theirs.uuid, u[who], str(wf.id)) is None, who
+        client = http(u[who])
+        for path in (f"/api/extractions/search-sets/{theirs.uuid}", f"/api/extractions/search-sets/{theirs.uuid}/items"):
+            resp = await client.get(path, params={"workflow_id": str(wf.id)})
+            assert resp.status_code == 404, (who, path, resp.text)
+        resp = await client.post("/api/workflows/steps/test", json={
+            "task_name": "Extraction", "task_data": {"search_set_uuid": theirs.uuid},
+            "document_uuids": [], "workflow_id": str(wf.id),
+        })
+        assert resp.status_code == 404, (who, resp.text)
+
+
+async def test_a_shared_workflows_link_works_over_http_for_a_teammate(mongo_client, cutoff, http):
+    """The legitimate case still works end to end."""
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    await _with_extraction_step(wf, ss.uuid)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+
+    resp = await http(u["mate"]).get(f"/api/extractions/search-sets/{ss.uuid}/items", params={"workflow_id": str(wf.id)})
+    assert resp.status_code == 200, resp.text
+    resp = await http(u["mate"]).get(f"/api/extractions/search-sets/{ss.uuid}")
+    assert resp.status_code == 404  # not without the workflow
+
+
+async def test_chat_runs_and_optimizes_workflows_on_the_app_rules(mongo_client, cutoff):
+    """Findings 2 and 3: chat's run and optimize tools."""
+    team_id, u = await _setup()
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+
+    result = await chat_tools.run_workflow(_ctx(u["mate"], team_id), str(wf.id), ["doc-1"])
+    assert result == {"error": "You do not have access to this workflow."}
+    assert await chat_tools._can_view_workflow(_ctx(u["lead"], team_id), wf)
+
+    # Shared: a teammate may run it but not retune it.
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+    assert await chat_tools._can_view_workflow(_ctx(u["mate"], team_id), wf)
+    _, _, refused = await chat_tools._get_optimizable_item(_ctx(u["mate"], team_id), "workflow", str(wf.id))
+    assert refused and "creator or a team admin" in refused["error"]
+    for who in ("author", "lead"):
+        item, _, error = await chat_tools._get_optimizable_item(_ctx(u[who], team_id), "workflow", str(wf.id))
+        assert error is None and item.id == wf.id, who
+
+
+async def test_a_legacy_workflow_still_runs_for_the_team_in_chat(mongo_client, cutoff):
+    team_id, u = await _setup()
+    wf = Workflow(id=_before(cutoff), name="Old intake", user_id="author", team_id=team_id)
+    await wf.insert()
+    assert await chat_tools._can_view_workflow(_ctx(u["mate"], team_id), wf)
+
+
+async def _owned_automation(owner: str, team_id: str, action_type: str, action_id: str, **extra) -> Automation:
+    auto = Automation(
+        name="Nightly", user_id=owner, team_id=team_id, shared_with_team=True,
+        action_type=action_type, action_id=action_id, trigger_type="api", enabled=True, **extra,
+    )
+    await auto.insert()
+    return auto
+
+
+async def test_an_automation_whose_target_was_lost_can_still_be_renamed_and_disabled(mongo_client, cutoff, http):
+    """Finding 4."""
+    team_id, u = await _setup()
+    theirs = await _strangers_set()
+    auto = await _owned_automation("author", team_id, "extraction", theirs.uuid)
+
+    resp = await http(u["author"]).patch(f"/api/automations/{auto.id}", json={"name": "Old nightly", "enabled": False})
+    assert resp.status_code == 200, resp.text
+    saved = await Automation.get(auto.id)
+    assert saved.name == "Old nightly" and saved.enabled is False
+
+    # Pointing it at something else they can't open is still refused.
+    other = await _strangers_set()
+    resp = await http(u["author"]).patch(f"/api/automations/{auto.id}", json={"action_id": other.uuid})
+    assert resp.status_code == 404
+
+
+async def test_a_team_admin_can_edit_an_automation_whose_owner_is_gone(mongo_client, cutoff, http):
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    auto = await _owned_automation("author", team_id, "extraction", ss.uuid)
+    await u["author"].delete()
+
+    resp = await http(u["lead"]).patch(f"/api/automations/{auto.id}", json={"enabled": False})
+    assert resp.status_code == 200, resp.text
+    # A new target still has to be one the (missing) owner could open.
+    mine = await search_set_service.create_search_set("Lead's", "lead", "extraction", team_id=team_id)
+    resp = await http(u["lead"]).patch(f"/api/automations/{auto.id}", json={"action_id": mine.uuid})
+    assert resp.status_code == 404
+
+
+async def test_run_now_refuses_a_lost_target_before_reserving_a_launch(mongo_client, cutoff, http):
+    """Finding 5: a plain 404, and no launch receipt left reserved."""
+    from app.models.automation_launch import AutomationLaunch
+    from app.models.document import SmartDocument
+
+    team_id, u = await _setup()
+    theirs = await _strangers_set()
+    auto = await _owned_automation("author", team_id, "extraction", theirs.uuid)
+    doc = SmartDocument(uuid="doc-1", title="a.pdf", user_id="author", team_id=team_id,
+                        raw_text="x", downloadpath="", path="", extension="pdf", folder="0")
+    await doc.insert()
+
+    resp = await http(u["author"]).post(f"/api/automations/{auto.id}/run-now", json={
+        "document_uuids": ["doc-1"], "request_id": str(uuid.uuid4()),
+    })
+    assert resp.status_code == 404, resp.text
+    assert await AutomationLaunch.find_all().count() == 0
+
+
+async def test_a_refused_api_trigger_stores_no_input(mongo_client, cutoff, http):
+    """Finding 6: no temporary document, file or processing task is left."""
+    from app.models.document import SmartDocument
+
+    team_id, u = await _setup()
+    theirs = await _strangers_set()
+    auto = await _owned_automation("author", team_id, "extraction", theirs.uuid)
+
+    resp = await http(u["author"]).post(
+        f"/api/automations/{auto.id}/trigger",
+        data={"text": "Please extract this"},
+        files=[("files", ("a.txt", b"hello", "text/plain"))],
+    )
+    assert resp.status_code == 404, resp.text
+    assert await SmartDocument.find_all().count() == 0
+
+
+async def test_a_teammates_unshared_item_does_not_take_its_name(mongo_client, cutoff):
+    """Finding 7: name conflicts span only what the person can see."""
+    from app.services import name_conflicts
+
+    team_id, u = await _setup()
+    await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+
+    assert not await name_conflicts.search_set_title_taken("budget fields", "extraction", "mate", team_id)
+    assert not await name_conflicts.workflow_name_taken("intake", "mate", team_id)
+    assert await name_conflicts.describe_workflow_name_conflict("Intake", "mate", team_id) is None
+    # Their own names stay unique for them.
+    assert await name_conflicts.search_set_title_taken("budget fields", "extraction", "author", team_id)
+    assert await name_conflicts.workflow_name_taken("intake", "author", team_id)
+
+
+async def test_a_shared_or_legacy_teammate_item_still_takes_its_name(mongo_client, cutoff):
+    from app.services import name_conflicts
+
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(ss.id), "search_set")
+    await Workflow(id=_before(cutoff), name="Old intake", user_id="author", team_id=team_id).insert()
+
+    assert await name_conflicts.search_set_title_taken("Budget fields", "extraction", "mate", team_id)
+    assert await name_conflicts.workflow_name_taken("old intake", "mate", team_id)
+
+
+async def test_the_passive_owner_check_follows_the_app_rules(mongo_client, cutoff):
+    """Finding 8, the rule itself: own, legacy and shared targets run; one
+    the owner lost does not; a missing owner runs nothing."""
+    from app.services.automation_service import owner_can_open_target
+
+    team_id, u = await _setup()
+    own = await search_set_service.create_search_set("Own", "author", "extraction", team_id=team_id)
+    mates = await search_set_service.create_search_set("Mate's", "mate", "extraction", team_id=team_id)
+    legacy = Workflow(id=_before(cutoff), name="Old intake", user_id="mate", team_id=team_id)
+    await legacy.insert()
+    theirs = await _strangers_set()
+
+    assert await owner_can_open_target("author", "extraction", own.uuid)
+    assert await owner_can_open_target("author", "workflow", str(legacy.id))
+    assert not await owner_can_open_target("author", "extraction", mates.uuid)
+    assert not await owner_can_open_target("author", "extraction", theirs.uuid)
+    assert not await owner_can_open_target("ghost", "extraction", own.uuid)
+
+    team_lib = await library_service.get_or_create_team_library("mate", team_id)
+    await library_service.add_item(str(team_lib.id), u["mate"], str(mates.id), "search_set")
+    assert await owner_can_open_target("author", "extraction", mates.uuid)
+
+
+async def test_a_scheduled_extraction_the_owner_lost_is_skipped_and_reported(mongo_client, cutoff, sync_mongo):
+    """Finding 8, the worker path on real data. The access answer is the real
+    rule's, computed first; the worker's sync wrapper starts its own event
+    loop, which a test already inside one can't."""
+    from unittest.mock import patch
+
+    from app.models.notification import Notification
+    from app.services.automation_service import owner_can_open_target
+    from app.tasks.passive_tasks import process_extraction_outputs
+
+    team_id, u = await _setup()
+    mates = await search_set_service.create_search_set("Mate's", "mate", "extraction", team_id=team_id)
+    auto = await _owned_automation("author", team_id, "extraction", mates.uuid, )
+    event = sync_mongo.extraction_trigger_event.insert_one({
+        "automation_id": str(auto.id), "search_set_uuid": mates.uuid, "status": "queued",
+        "document_uuids": ["doc-1"], "trigger_context": {"trigger_type": "schedule"},
+    })
+    allowed = await owner_can_open_target("author", "extraction", mates.uuid)
+    assert allowed is False
+
+    with patch("app.tasks.passive_tasks.get_sync_db", return_value=sync_mongo), \
+         patch("app.services.automation_service.owner_can_open_target_sync", return_value=allowed):
+        out = process_extraction_outputs.run(
+            str(auto.id), mates.uuid, ["doc-1"], "author", extraction_event_id=str(event.inserted_id),
+        )
+
+    assert "can no longer open the extraction" in out["error"]
+    stored = sync_mongo.extraction_trigger_event.find_one({"_id": event.inserted_id})
+    assert stored["status"] == "failed" and "can no longer open" in stored["error"]
+    bell = await Notification.find(Notification.user_id == "author").to_list()
+    assert [n.kind for n in bell] == ["automation_failed"]
+
+
+async def test_a_late_cutoff_record_on_real_mongo_keeps_the_earliest_start(mongo_client, cutoff, monkeypatch):
+    """Finding 9 against Mongo's own $min: a process that started before the
+    record was written moves it back; one started later leaves it."""
+    db = SearchSet.get_motor_collection().database
+    coll = db[team_visibility.MIGRATIONS_COLLECTION]
+    stored = (await coll.find_one({"_id": team_visibility.CUTOFF_ID}))["cutoff"]
+    try:
+        for offset, expected_offset in ((datetime.timedelta(hours=1), 0), (-datetime.timedelta(minutes=10), -10)):
+            monkeypatch.setattr(team_visibility, "_cutoff", None)
+            monkeypatch.setattr(team_visibility, "_process_started", cutoff + offset)
+            got = await team_visibility.ensure_cutoff(db)
+            assert got == cutoff + datetime.timedelta(minutes=expected_offset)
+    finally:
+        await coll.update_one({"_id": team_visibility.CUTOFF_ID}, {"$set": {"cutoff": stored}})
+        monkeypatch.setattr(team_visibility, "_cutoff", cutoff)

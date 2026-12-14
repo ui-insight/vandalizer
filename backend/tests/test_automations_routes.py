@@ -139,7 +139,9 @@ class TestAutomationTriggerAuth:
 
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Document not found: foreign-doc"
-        mock_get_search_set.assert_not_awaited()
+        # Only the target check, which now comes before any input is
+        # handled (#1164); the extraction itself never ran.
+        assert mock_get_search_set.await_count == 1
 
     @pytest.mark.asyncio
     async def test_trigger_authorizes_existing_documents_before_extraction(self, client):

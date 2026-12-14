@@ -49,6 +49,50 @@ def _find_automation(db: Database[dict], automation_id: str | None) -> dict | No
         return None
 
 
+def _owner_created_target(db: Database[dict], owner_user_id: str | None, action_type: str, target_id: str) -> bool:
+    """The common case, answered without starting the async access check:
+    an automation over its owner's own workflow or extraction."""
+    if not owner_user_id:
+        return False
+    try:
+        if action_type == "extraction":
+            target = db.search_set.find_one({"uuid": target_id}, {"user_id": 1})
+        else:
+            target = db.workflow.find_one({"_id": ObjectId(target_id)}, {"user_id": 1})
+    except Exception:
+        return False
+    return target is not None and target.get("user_id") == owner_user_id
+
+
+def _owner_lost_target(
+    db: Database[dict], automation_doc: dict | None, action_type: str, target_id: str,
+) -> str | None:
+    """The refusal message when an automation's owner can no longer open what it runs.
+
+    None when the run may go ahead: there is no automation (the workflow's
+    own watch, which runs as its creator), or the owner can still open the
+    target. A check that can't be completed refuses, as access checks do.
+    """
+    if not automation_doc:
+        return None
+    if _owner_created_target(db, automation_doc.get("user_id"), action_type, target_id):
+        return None
+    from app.services.automation_service import (
+        TARGET_ACCESS_LOST_MESSAGE,
+        owner_can_open_target_sync,
+    )
+
+    try:
+        allowed = owner_can_open_target_sync(automation_doc.get("user_id"), action_type, target_id)
+    except Exception:
+        logger.exception("Could not check automation %s's access to its target", automation_doc.get("_id"))
+        allowed = False
+    if allowed:
+        return None
+    kind = "extraction" if action_type == "extraction" else "workflow"
+    return TARGET_ACCESS_LOST_MESSAGE.format(kind=kind)
+
+
 # ---------------------------------------------------------------------------
 # Beat task: process pending triggers (every 60s)
 # ---------------------------------------------------------------------------
@@ -512,6 +556,22 @@ def execute_workflow_passive(self: Task, trigger_event_id: str) -> dict:
             {"$set": {"status": "failed", "error": "Workflow not found"}},
         )
         return {"error": "Workflow not found"}
+
+    # An automation runs on its owner's access, as Run now does: a workflow
+    # the owner can no longer open is skipped, not run on a schedule that
+    # outlived their access (#1164).
+    automation_doc = _find_automation(db, (event.get("trigger_context") or {}).get("automation_id"))
+    refused = _owner_lost_target(db, automation_doc, "workflow", str(workflow["_id"]))
+    if refused:
+        from app.services.failure_notifications import notify_automation_failed
+
+        db.workflow_trigger_event.update_one(
+            {"_id": event["_id"]},
+            {"$set": {"status": "failed", "error": refused,
+                      "completed_at": datetime.now(timezone.utc)}},
+        )
+        notify_automation_failed(db, automation=automation_doc, error=refused)
+        return {"error": refused}
 
     sys_config = db.system_config.find_one() or {}
     # Bound before the try so the failure handler can reference it even when the
@@ -1186,6 +1246,22 @@ def process_extraction_outputs(
                           "completed_at": datetime.now(timezone.utc)}},
             )
         return {"error": "Automation not found"}
+
+    # A run that extracts here (schedule, folder watch) runs on the owner's
+    # access, as Run now does; an extraction they can no longer open is
+    # skipped (#1164). Results handed in were extracted by an authorized
+    # request.
+    if results is None:
+        refused = _owner_lost_target(db, auto, "extraction", search_set_uuid)
+        if refused:
+            if extraction_event_id:
+                db.extraction_trigger_event.update_one(
+                    {"_id": ObjectId(extraction_event_id)},
+                    {"$set": {"status": "failed", "error": refused,
+                              "completed_at": datetime.now(timezone.utc)}},
+                )
+            notify_automation_failed(db, automation=auto, error=refused)
+            return {"error": refused}
 
     # Mark extraction event as running
     ext_started_at = datetime.now(timezone.utc)

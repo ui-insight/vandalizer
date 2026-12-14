@@ -138,6 +138,48 @@ def _authed(user, auto):
     )
 
 
+@pytest.fixture(autouse=True)
+def _target_authorized(request):
+    """The owner's target check runs before anything is reserved (#1164);
+    these tests are about what follows it."""
+    if "target_refused" in request.fixturenames:
+        yield
+        return
+    with patch("app.routers.automations._authorize_target_for_owner", new=AsyncMock()):
+        yield
+
+
+@pytest.fixture
+def target_refused():
+    from fastapi import HTTPException
+
+    with patch(
+        "app.routers.automations._authorize_target_for_owner",
+        new=AsyncMock(side_effect=HTTPException(status_code=404, detail="Linked workflow not found")),
+    ) as refused:
+        yield refused
+
+
+@pytest.mark.asyncio
+async def test_a_refused_target_is_a_404_before_any_launch_is_reserved(client, target_refused):
+    user, auto = _user(), _auto(folder_id="F1")
+    cookies, headers = _auth()
+    p_tok, p_user, p_load = _authed(user, auto)
+    with p_tok, p_user as MockUser, p_load, \
+         patch("app.routers.automations.automation_launch.recover", new=AsyncMock(return_value=None)), \
+         patch("app.routers.automations.automation_launch.reserve", new=AsyncMock()) as reserve, \
+         patch("app.routers.automations._dispatch_action", new=AsyncMock()) as dispatch:
+        MockUser.find_one = AsyncMock(return_value=user)
+        result = await client.post(
+            "/api/automations/auto-1/run-now",
+            json={"request_id": "00000000-0000-4000-8000-000000000009"}, cookies=cookies, headers=headers,
+        )
+    assert result.status_code == 404
+    target_refused.assert_awaited_once()
+    reserve.assert_not_awaited()
+    dispatch.assert_not_awaited()
+
+
 class TestRunNowRoute:
     @pytest.mark.asyncio
     async def test_requires_login(self, client):

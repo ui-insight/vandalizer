@@ -1021,7 +1021,7 @@ class TestRunWorkflow:
     @pytest.mark.parametrize("owner, verified, runs", [
         ("catalog", True, False),
         ("user1", True, True),   # their own
-        ("teammate", False, True),  # a teammate's: not a catalog item
+        ("teammate", False, True),  # a teammate's shared one: not a catalog item
     ])
     async def test_an_evaluation_chat_whose_evaluation_is_gone_refuses_only_a_catalog_workflow(self, owner, verified, runs):
         from app.services.chat_tools import run_workflow
@@ -1031,6 +1031,7 @@ class TestRunWorkflow:
         wf = MagicMock(verified=verified, user_id=owner, team_id="team1", id="wf-1", steps=[])
         wf.name = "New Subaward Intake"
         with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=wf)), \
              patch("app.services.catalog_evaluation_service.evaluation_for_conversation", AsyncMock(return_value=None)), \
              patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock, return_value="s-1") as launch:
             MockWF.get = AsyncMock(return_value=wf)
@@ -1040,6 +1041,22 @@ class TestRunWorkflow:
         else:
             launch.assert_not_called()
             assert "no longer available" in result["error"] and "Try again" not in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_teammates_unshared_workflow_is_refused_despite_the_team_stamp(self):
+        """The team stamp alone used to be enough to run it (#1164)."""
+        from app.services.chat_tools import run_workflow
+
+        ctx = _make_context()
+        wf = MagicMock(verified=False, user_id="teammate", team_id=ctx.deps.team_id, id="wf-1", steps=[])
+        with patch("app.services.chat_tools.Workflow") as MockWF, \
+             patch("app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None)) as authorize, \
+             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as launch:
+            MockWF.get = AsyncMock(return_value=wf)
+            result = await run_workflow(ctx, "wf-1", ["doc-1"], confirmed=True)
+        assert result == {"error": "You do not have access to this workflow."}
+        authorize.assert_awaited_once()
+        launch.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_trial_is_not_remembered_as_their_routine(self):

@@ -638,6 +638,8 @@ class TestExecuteWorkflowPassiveRecordsItsAutomation:
             "_id": wf_id, "user_id": "u1", "steps": [],
             "input_config": {"fixed_documents": [{"uuid": "gone", "title": "Gone.pdf"}]},
         }
+        # The automation's owner is the workflow's creator, so it may run it.
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": "u1", "name": "Nightly"}
         db.system_config.find_one.return_value = {}
         db.smart_document.find.return_value = []
         db.smart_document.find_one.return_value = None
@@ -860,3 +862,98 @@ class TestExecuteWorkflowPassiveOversizeInput:
         assert len(run.errors) == 1
         assert any(s.get("status") == "pending" for s in run.event_sets)
         run.check.assert_not_called()
+
+
+class TestPassiveRunsFollowTheAutomationOwnersAccess:
+    """A schedule or folder watch whose owner can no longer open what it runs
+    is skipped with a recorded failure and a bell, not run (#1164)."""
+
+    def _workflow_db(self, owner: str):
+        event_id, wf_id, auto_id = ObjectId(), ObjectId(), ObjectId()
+        db = MagicMock()
+        db.workflow_trigger_event.find_one.return_value = {
+            "_id": event_id, "workflow": wf_id, "status": "queued", "documents": [], "trigger_type": "schedule",
+            "trigger_context": {"automation_id": str(auto_id)},
+        }
+        db.workflow_trigger_event.update_one.return_value.modified_count = 1
+        db.workflow.find_one.return_value = {"_id": wf_id, "user_id": "someone-else", "steps": []}
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": owner, "name": "Nightly"}
+        return db, event_id
+
+    @patch("app.services.failure_notifications.notify_automation_failed")
+    @patch("app.services.automation_service.owner_can_open_target_sync", return_value=False)
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_workflow_the_owner_lost_is_skipped_and_reported(self, mock_get_db, check, notify):
+        from app.tasks.passive_tasks import execute_workflow_passive
+
+        db, event_id = self._workflow_db("owner")
+        mock_get_db.return_value = db
+
+        out = execute_workflow_passive(str(event_id))
+
+        assert "can no longer open the workflow" in out["error"]
+        check.assert_called_once()
+        assert check.call_args[0][:2] == ("owner", "workflow")
+        db.workflow_result.insert_one.assert_not_called()
+        failed = db.workflow_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed" and "can no longer open" in failed["error"]
+        notify.assert_called_once()
+        assert notify.call_args.kwargs["automation"]["user_id"] == "owner"
+
+    @patch("app.services.automation_service.owner_can_open_target_sync", side_effect=RuntimeError("mongo down"))
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_check_that_cannot_complete_refuses(self, mock_get_db, _check):
+        from app.tasks.passive_tasks import execute_workflow_passive
+
+        db, event_id = self._workflow_db("owner")
+        mock_get_db.return_value = db
+        assert "error" in execute_workflow_passive(str(event_id))
+        db.workflow_result.insert_one.assert_not_called()
+
+    @patch("app.services.automation_service.owner_can_open_target_sync")
+    def test_the_owners_own_target_skips_the_access_check(self, check):
+        from app.tasks.passive_tasks import _owner_lost_target
+
+        db = MagicMock()
+        db.workflow.find_one.return_value = {"user_id": "owner"}
+        assert _owner_lost_target(db, {"user_id": "owner"}, "workflow", str(ObjectId())) is None
+        check.assert_not_called()
+
+    def test_a_run_with_no_automation_is_not_checked(self):
+        from app.tasks.passive_tasks import _owner_lost_target
+
+        assert _owner_lost_target(MagicMock(), None, "workflow", str(ObjectId())) is None
+
+    @patch("app.services.failure_notifications.notify_automation_failed")
+    @patch("app.services.automation_service.owner_can_open_target_sync", return_value=False)
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_an_extraction_the_owner_lost_is_skipped_and_reported(self, mock_get_db, check, notify):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        auto_id, event_id = ObjectId(), ObjectId()
+        db = MagicMock()
+        mock_get_db.return_value = db
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": "owner", "name": "Watch"}
+        db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "someone-else"}
+
+        out = process_extraction_outputs.run(
+            str(auto_id), "ss-1", ["doc-1"], "owner", extraction_event_id=str(event_id),
+        )
+
+        assert "can no longer open the extraction" in out["error"]
+        assert check.call_args[0] == ("owner", "extraction", "ss-1")
+        db.search_set_item.find.assert_not_called()
+        failed = db.extraction_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed"
+        notify.assert_called_once()
+
+    @patch("app.services.automation_service.owner_can_open_target_sync")
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_results_handed_in_by_an_authorized_request_are_not_rechecked(self, mock_get_db, check):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = MagicMock()
+        mock_get_db.return_value = db
+        db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "API", "output_config": {}}
+        process_extraction_outputs.run(str(ObjectId()), "ss-1", ["doc-1"], "owner", results=[{"a": 1}])
+        check.assert_not_called()

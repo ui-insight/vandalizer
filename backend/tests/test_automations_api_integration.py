@@ -295,6 +295,13 @@ class TestTriggerAuth:
 class TestTriggerInputValidation:
     """Validate the three input modes: files, document_uuids, text."""
 
+    @pytest.fixture(autouse=True)
+    def _target_authorized(self):
+        # The owner's target check runs before inputs (#1164); these tests
+        # are about the inputs.
+        with patch("app.routers.automations._authorize_target_for_owner", new_callable=AsyncMock):
+            yield
+
     @pytest.mark.asyncio
     async def test_no_input_returns_400(self, client):
         """Trigger with empty body (no files, no doc UUIDs, no text)."""

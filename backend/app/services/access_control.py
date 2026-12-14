@@ -1087,13 +1087,22 @@ async def get_search_set_linked_by_workflow(
     and test what its steps use, or the editor and Test step fail on a
     workflow that runs (#1164). This never grants manage, and only for an
     item the workflow actually links.
-    """
-    from app.models.search_set import SearchSet
 
+    A step's link is only as good as its author's access: anyone can write
+    any uuid into a step of their own workflow, so the item must be one the
+    workflow's creator can open. Otherwise a workflow would be a key to
+    every other team's extractions. (``workflow_service.ensure_linked_items_readable``
+    also refuses such links when a step is saved.)
+    """
     ss = await get_authorized_search_set(search_set_uuid, user, allow_admin=True)
     if ss is not None or not workflow_id:
         return ss
     wf = await get_authorized_workflow(workflow_id, user, allow_admin=True)
-    if wf is None or not await workflow_links_search_set(wf, search_set_uuid):
+    if wf is None or wf.user_id == user.user_id:
+        return None  # no workflow, or their own: their own access already said no
+    if not await workflow_links_search_set(wf, search_set_uuid):
         return None
-    return await SearchSet.find_one(SearchSet.uuid == search_set_uuid)
+    owner = await User.find_one(User.user_id == wf.user_id)
+    if owner is None:
+        return None
+    return await get_authorized_search_set(search_set_uuid, owner)

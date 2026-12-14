@@ -349,6 +349,33 @@ async def ensure_step_document_readable(
             raise FixedDocumentAccessError(STEP_DOCUMENT_ACCESS_MESSAGE)
 
 
+LINKED_ITEM_ACCESS_MESSAGE = "You don't have access to the Library item this step is set to use."
+
+
+async def ensure_linked_items_readable(
+    task_data: dict | None, user: User, *, already: dict | None = None,
+) -> None:
+    """Refuse task settings that link an extraction, prompt or formatter *user* cannot open.
+
+    Whoever can open a workflow may read what its steps link
+    (``access_control.get_search_set_linked_by_workflow``), so a link must be
+    one its author could make: otherwise writing another team's uuid into a
+    step of your own workflow would open it to you and everyone you share
+    with (#1164). A link the settings already had (*already*) is left alone,
+    as for documents.
+    """
+    from app.services.access_control import LINKED_SEARCH_SET_KEYS, get_authorized_search_set
+
+    data = task_data if isinstance(task_data, dict) else {}
+    kept = already if isinstance(already, dict) else {}
+    for key in LINKED_SEARCH_SET_KEYS:
+        uuid = data.get(key)
+        if not uuid or not isinstance(uuid, str) or uuid == kept.get(key):
+            continue
+        if await get_authorized_search_set(uuid, user, allow_admin=True) is None:
+            raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
+
+
 async def ensure_definition_documents_readable(
     definition: dict | None, user: User, *, already_input_config: dict | None = None,
     already_step_documents: set[str] | None = None,
@@ -730,6 +757,7 @@ async def add_task(step_id: str, name: str, user: User, data: dict = {}) -> dict
         return None
 
     await ensure_step_document_readable(data, user)
+    await ensure_linked_items_readable(data, user)
     await step_knowledge_access.ensure_task_kb_readable(name, data, user)
     task = WorkflowStepTask(name=name, data=data)
     await task.insert()
@@ -757,6 +785,7 @@ async def update_task(task_id: str, user: User, name: str | None = None, data: d
 
     if data is not None:
         await ensure_step_document_readable(data, user, already=task.data)
+        await ensure_linked_items_readable(data, user, already=task.data)
     if name is not None or data is not None:
         # Either change can point the task at a knowledge base: new settings,
         # or a new task type that reads settings already there.
