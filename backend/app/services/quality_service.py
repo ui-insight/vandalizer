@@ -1666,6 +1666,7 @@ def _run_to_dict(r: ValidationRun) -> dict:
         "result_snapshot": r.result_snapshot,
         "extraction_config": r.extraction_config,
         "definition_hash": getattr(r, "definition_hash", None),
+        "config_hash": getattr(r, "config_hash", None),
         "user_id": r.user_id,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         # Surfaced trust signals (None when missing — older runs).
@@ -1714,38 +1715,33 @@ def _quality_item_id(item_kind: str, item: Workflow | SearchSet) -> str:
     return str(getattr(item, "uuid", None)) if item_kind == "search_set" else str(item.id)
 
 
-def _without_run_model(config: dict | None) -> dict:
-    """A recorded or current extraction config without the model keys a
-    validation with a chosen model overlays (extraction_validation_service
-    ._force_model_config). A model change is drift, reported on its own."""
-    import copy as _copy
-
-    out = _copy.deepcopy(config) if isinstance(config, dict) else {}
-    out.pop("model", None)
-    two_pass = out.get("two_pass")
-    if isinstance(two_pass, dict):
-        for key in ("pass_1", "pass_2"):
-            part = two_pass.get(key)
-            if isinstance(part, dict):
-                part.pop("model", None)
-                if not part:
-                    two_pass.pop(key)
-        if not two_pass:
-            out.pop("two_pass")
-    return out
-
-
 async def search_set_changes(
-    ss: SearchSet, run_config: dict | None, snapshot: dict | None, current_keys: set[str] | None = None,
+    ss: SearchSet, run_config: dict | None, snapshot: dict | None,
+    current_keys: set[str] | None = None, run_model: str | None = None, run_config_hash: str | None = None,
 ) -> list[str]:
     """What changed in an extraction set since a validation run measured it:
-    its effective extraction settings (chosen-model keys aside), or its
-    fields. Exception-safe: any error reports no change."""
+    its effective extraction settings, or its fields. A run made with a
+    chosen model recorded the settings with that model written over them
+    (extraction_validation_service._force_model_config): that is how it was
+    tested, not an edit, so the current settings with the same model
+    written over them count as unchanged. Any other model difference, a
+    pinned model edited included, is a change. A run's ``config_hash`` is
+    what it recorded when it has one (older runs may hold the hash without
+    the settings); otherwise its settings are compared. Exception-safe: any
+    error reports no change."""
     from app.services.search_set_service import effective_extraction_config
 
     reasons: list[str] = []
     try:
-        if _without_run_model(effective_extraction_config(ss)) != _without_run_model(run_config):
+        from app.services.extraction_validation_service import _force_model_config
+
+        current = effective_extraction_config(ss) or {}
+        candidates = [current, *([_force_model_config(current or None, run_model)] if run_model else [])]
+        if run_config_hash:
+            unchanged = any(c and compute_config_hash(c) == run_config_hash for c in candidates)
+        else:
+            unchanged = (run_config or {}) in candidates
+        if not unchanged:
             reasons.append("extraction settings changed since the last validation run")
         validated_fields: set[str] = set()
         for tc in (snapshot or {}).get("test_cases", []) or []:
@@ -1773,7 +1769,8 @@ async def _item_changes(item_kind: str, item: Workflow | SearchSet, latest: dict
     """What changed in the item since its latest run measured it."""
     if item_kind == "search_set":
         return await search_set_changes(item, latest.get("extraction_config"),
-                                        latest.get("result_snapshot"))
+                                        latest.get("result_snapshot"), run_model=latest.get("model"),
+                                        run_config_hash=latest.get("config_hash"))
     # A workflow run records the definition it scored as definition_hash (no
     # extraction_config: hashing that compared every run with {}). A run
     # from before the hash was stamped tells nothing.

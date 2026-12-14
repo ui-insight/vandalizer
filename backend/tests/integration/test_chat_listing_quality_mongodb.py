@@ -268,16 +268,16 @@ def _owner_context():
 
 
 @pytest.mark.parametrize("case", ["recorded_over_runs", "catalog_row_only", "below_fair", "config_changed", "flagged", "old",
-                                  "chosen_model", "fresh", "edited_after"])
+                                  "chosen_model", "pinned_model_edited", "fresh", "edited_after"])
 async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
     ss = await SearchSet(title="NSF Award Extraction", uuid=f"agree-{case}", set_type="extraction", status="active",
                          user_id="u1", extraction_config={"mode": "one_pass"}, created_at=NOW).insert()
     recent = NOW - datetime.timedelta(days=2)
 
-    async def run(score, at, config=None):
+    async def run(score, at, config=None, model=None):
         await ValidationRun(item_kind="search_set", item_id=ss.uuid, run_type="extraction", score=score, user_id="u1",
                             num_test_cases=6, extraction_config=config if config is not None else {"mode": "one_pass"},
-                            created_at=at).insert()
+                            model=model, created_at=at).insert()
 
     if case == "recorded_over_runs":
         # The card shows the recorded score; the newest run differs.
@@ -299,9 +299,19 @@ async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
     elif case == "old":
         await run(91, NOW - datetime.timedelta(days=30))
     elif case == "chosen_model":
-        # Validated with a chosen model, which the run's config records.
-        await run(91, recent, config={"mode": "one_pass", "model": "m-2",
-                                      "two_pass": {"pass_1": {"model": "m-2"}, "pass_2": {"model": "m-2"}}})
+        # A template pinned to m-1, validated with m-2 chosen: the run
+        # records its settings with m-2 written over them, as validation
+        # does. Not an edit, but measured on another model than new runs use.
+        from app.services.extraction_validation_service import _force_model_config
+
+        ss.extraction_config = {"mode": "one_pass", "model": "m-1"}
+        await ss.save()
+        await run(91, recent, model="m-2", config=_force_model_config(dict(ss.extraction_config), "m-2"))
+    elif case == "pinned_model_edited":
+        # Validated normally on its pinned model, which was then changed.
+        ss.extraction_config = {"mode": "one_pass", "model": "m-b"}
+        await ss.save()
+        await run(91, recent, model="m-a", config={"mode": "one_pass", "model": "m-a"})
     elif case == "fresh":
         await run(91, recent)
     elif case == "edited_after":
@@ -316,10 +326,17 @@ async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
     _assert_agree(card, listed, info)
     expected = {"recorded_over_runs": (88.0, False), "catalog_row_only": (93.0, False), "below_fair": (30, False),
                 "config_changed": (91, True), "flagged": (94.0, False), "old": (91, True),
-                "chosen_model": (91, False), "fresh": (91, False), "edited_after": (91.0, True)}[case]
+                "chosen_model": (91, True), "pinned_model_edited": (91, True), "fresh": (91, False),
+                "edited_after": (91.0, True)}[case]
     assert (card["score"], bool(listed.get("outdated"))) == expected
     if case == "recorded_over_runs":
         assert info["latest_run_score"] == 40
+    if case == "chosen_model":
+        # The settings are as tested; the model it was tested on is not what
+        # new runs use, and that is what makes it outdated.
+        assert card["change_reasons"] == [] and card["model_changed"] is True
+    if case == "pinned_model_edited":
+        assert card["change_reasons"] == ["extraction settings changed since the last validation run"]
 
 
 @pytest.mark.parametrize("case", ["recorded", "smoke_test_newer", "untested", "fresh", "definition_changed", "no_hash"])

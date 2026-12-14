@@ -332,7 +332,10 @@ async def _extraction_set_staleness(
         return False, []
     from app.services.quality_service import search_set_changes
 
-    reasons = await search_set_changes(ss, latest_run.extraction_config, latest_run.result_snapshot, current_keys)
+    reasons = await search_set_changes(
+        ss, latest_run.extraction_config, latest_run.result_snapshot, current_keys, run_model=latest_run.model,
+        run_config_hash=latest_run.config_hash,
+    )
     return bool(reasons), reasons
 
 
@@ -1761,14 +1764,22 @@ async def get_quality_info(
         else:
             badge = await item_quality_status(item_kind, item.doc, user_id=context.deps.user_id)  # type: ignore[arg-type]
     except Exception as e:  # noqa: BLE001
+        # The rest of the answer stands: the newest run's own figures, its
+        # alerts and history. Only what the badge would add is unknown.
         logger.warning("Quality badge lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-        return {**result, "error": "This item's quality could not be read right now. Try again in a moment."}
+        badge = {"score": latest_run.score if latest_run else None, "tier": None,
+                 "last_validated_at": latest_run.created_at.isoformat() if latest_run and latest_run.created_at else None,
+                 "num_test_cases": latest_run.num_test_cases if latest_run else None, "_unread": True}
+        result["note_badge_unread"] = (
+            "Its quality badge could not be read right now, so this reports the newest validation run's own "
+            "score, with no tier and no outdated or review flags. Say so if you report it."
+        )
     outdated = badge_outdated(badge)
     if badge.get("score") is not None:
         result["score"] = badge["score"]
         # A measured score below the fair cut-off has no tier name: the badge
-        # reads "Needs improvement".
-        result["quality_tier"] = badge.get("tier") or "poor"
+        # reads "Needs improvement". Unknown when the badge couldn't be read.
+        result["quality_tier"] = "unknown" if badge.get("_unread") else badge.get("tier") or "poor"
         result["last_validated_at"] = badge.get("last_validated_at")
         if badge.get("num_test_cases"):
             result["num_test_cases"] = badge["num_test_cases"]
@@ -1925,8 +1936,9 @@ async def get_quality_info(
             logger.warning("Plan staleness lookup failed for workflow %s: %s", item_uuid, e)
 
     # Emit quality sidecar — streaming layer strips this and sends to frontend
-    if result.get("score") is not None:
-        # The badge the chat card shows: the item's own quality badge.
+    if result.get("score") is not None and not badge.get("_unread"):
+        # The badge the chat card shows: the item's own quality badge. None
+        # when it couldn't be read: a score with no tier reads "Needs improvement".
         result["quality"] = {
             "score": result["score"],
             "tier": badge.get("tier"),

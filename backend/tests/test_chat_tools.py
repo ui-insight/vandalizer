@@ -576,6 +576,30 @@ class TestGetQualityInfo:
         assert result["quality"] == {**result["quality"], "score": 93.0, "tier": None, "outdated": True, "needs_review": True}
 
     @pytest.mark.asyncio
+    async def test_an_unreadable_badge_still_reports_the_run(self):
+        """A badge lookup that fails must not cost the run figures and alerts."""
+        from app.services.chat_tools import get_quality_info
+
+        run = MagicMock(score=71.0, accuracy=0.7, consistency=0.8, grade="C", num_test_cases=4, num_runs=2,
+                        created_at=None, score_breakdown=None)
+        alert = MagicMock(alert_type="regression", severity="warning", message="Score dropped", created_at=None)
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             patch("app.services.quality_service.item_quality_status", AsyncMock(side_effect=RuntimeError("bad row"))):
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=run)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[alert])
+            result = await get_quality_info(ctx, "search_set", "ss-1")
+
+        assert "error" not in result
+        assert result["score"] == 71.0 and result["quality_tier"] == "unknown"
+        assert result["accuracy"] == 0.7 and result["active_alerts"][0]["message"] == "Score dropped"
+        assert "note_badge_unread" in result
+        # No chat badge: a score with no tier would read "Needs improvement".
+        assert "quality" not in result
+
+    @pytest.mark.asyncio
     async def test_an_author_rating_is_reported_as_one(self):
         from app.services.chat_tools import get_quality_info
 
