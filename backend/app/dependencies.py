@@ -19,6 +19,9 @@ MGMT_SCOPES: frozenset[str] = frozenset({
     "teams:read",
     "workflows:read",
     "documents:read",
+    # Send files with a run or query (multipart). Needed in addition to the
+    # run/query scope; files land in the key's "API uploads" folder.
+    "documents:upload",
     "activity:read",
     "audit:read",
     "config:read",

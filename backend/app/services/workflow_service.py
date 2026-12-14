@@ -574,12 +574,17 @@ async def run_workflow(
     user: User | None = None,
     share_token: str | None = None,
     inline_inputs: list[dict] | None = None,
+    await_document_uuids: list[str] | None = None,
 ) -> str:
     """Start workflow execution. Returns session_id for polling.
 
     ``inline_inputs`` is content sent with the request instead of uploaded
     (already normalized by ``workflow_inputs.normalize_inline_inputs``). It is
     stored on the run and fed to the steps alongside the documents' text.
+
+    ``await_document_uuids`` are documents just uploaded with the request
+    (services/mgmt_uploads.py): the run is recorded now and starts once their
+    text extraction finishes, or fails with the reason it could not.
     """
     if user is not None:
         wf = await get_authorized_workflow(workflow_id, user, share_token=share_token)
@@ -626,6 +631,7 @@ async def run_workflow(
     if inline_inputs:
         trigger_step_data["inline_inputs"] = inline_inputs
 
+    awaited = [u for u in document_uuids if u in set(await_document_uuids or ())]
     result = WorkflowResult(
         workflow=wf.id,
         session_id=session_id,
@@ -635,20 +641,40 @@ async def run_workflow(
         model=model,
         celery_task_id=celery_task_id,
     )
+    if awaited:
+        from app.services.mgmt_uploads import WAIT_STEP_NAME
+
+        result.current_step_name = WAIT_STEP_NAME
     await result.insert()
+
+    execution_kwargs = {
+        "workflow_result_id": str(result.id),
+        "workflow_id": str(wf.id),
+        # Document ids only: inline inputs can be megabytes, so the
+        # worker reads them from the run's input_context instead of the
+        # broker message.
+        "trigger_step_data": {"doc_uuids": document_uuids},
+        "model": model,
+        "activity_id": activity_id,
+    }
+    if awaited:
+        from app.services.mgmt_uploads import dispatch_after_extraction
+
+        dispatch_after_extraction(
+            kind="workflow",
+            record_id=str(result.id),
+            document_uuids=awaited,
+            task_name="tasks.workflow_next.execution",
+            task_kwargs=execution_kwargs,
+            task_id=celery_task_id,
+            queue="workflows",
+            activity_id=activity_id,
+        )
+        return session_id
 
     celery_app.send_task(
         "tasks.workflow_next.execution",
-        kwargs={
-            "workflow_result_id": str(result.id),
-            "workflow_id": str(wf.id),
-            # Document ids only: inline inputs can be megabytes, so the
-            # worker reads them from the run's input_context instead of the
-            # broker message.
-            "trigger_step_data": {"doc_uuids": document_uuids},
-            "model": model,
-            "activity_id": activity_id,
-        },
+        kwargs=execution_kwargs,
         queue="workflows",
         task_id=celery_task_id,
     )
@@ -819,10 +845,13 @@ async def run_workflow_batch(
     activity_id: str | None = None,
     user: User | None = None,
     share_token: str | None = None,
+    await_document_uuids: list[str] | None = None,
 ) -> str:
     """Start a batched workflow execution — one run per document.
 
     Returns a ``batch_id`` that can be polled via ``get_batch_status``.
+    A run whose document is in ``await_document_uuids`` (just uploaded) starts
+    once that document's text is read, as in ``run_workflow``.
     """
     if user is not None:
         wf = await get_authorized_workflow(workflow_id, user, share_token=share_token)
@@ -882,19 +911,39 @@ async def run_workflow_batch(
             model=model,
             celery_task_id=celery_task_id,
         )
+        awaited = doc_uuid in set(await_document_uuids or ())
+        if awaited:
+            from app.services.mgmt_uploads import WAIT_STEP_NAME
+
+            result.current_step_name = WAIT_STEP_NAME
         await result.insert()
 
         trigger_step_data = {"doc_uuids": [doc_uuid]}
+        execution_kwargs = {
+            "workflow_result_id": str(result.id),
+            "workflow_id": str(wf.id),
+            "trigger_step_data": trigger_step_data,
+            "model": model,
+            "activity_id": activity_id,
+        }
+        if awaited:
+            from app.services.mgmt_uploads import dispatch_after_extraction
+
+            dispatch_after_extraction(
+                kind="workflow",
+                record_id=str(result.id),
+                document_uuids=[doc_uuid],
+                task_name="tasks.workflow_next.execution",
+                task_kwargs=execution_kwargs,
+                task_id=celery_task_id,
+                queue="workflows",
+                activity_id=activity_id,
+            )
+            continue
 
         celery_app.send_task(
             "tasks.workflow_next.execution",
-            kwargs={
-                "workflow_result_id": str(result.id),
-                "workflow_id": str(wf.id),
-                "trigger_step_data": trigger_step_data,
-                "model": model,
-                "activity_id": activity_id,
-            },
+            kwargs=execution_kwargs,
             queue="workflows",
             task_id=celery_task_id,
         )

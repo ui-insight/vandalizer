@@ -1052,6 +1052,7 @@ export const MGMT_SCOPE_OPTIONS = [
   'teams:read',
   'workflows:read',
   'documents:read',
+  'documents:upload',
   'activity:read',
   'audit:read',
   'config:read',

@@ -16,7 +16,9 @@ from uuid import uuid4
 from beanie import Document
 from pydantic import Field
 
-KnowledgeQueryStatus = Literal["queued", "running", "completed", "failed"]
+# "waiting_for_documents": files sent with the query are still being read
+# (services/mgmt_uploads.py); it moves to "queued" once they are.
+KnowledgeQueryStatus = Literal["waiting_for_documents", "queued", "running", "completed", "failed"]
 
 
 class KnowledgeQuery(Document):

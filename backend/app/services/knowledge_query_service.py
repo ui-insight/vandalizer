@@ -34,19 +34,8 @@ class KBQueryRejected(ValueError):
     """The request cannot be answered as sent (empty question, bad k, ...)."""
 
 
-async def submit_kb_query(
-    kb_uuid: str,
-    user: User,
-    *,
-    question: str,
-    inline_inputs: list[dict] | None = None,
-    document_uuids: list[str] | None = None,
-    model: str | None = None,
-    k: int = 8,
-    api_key_id: str | None = None,
-) -> KnowledgeQuery:
-    """Validate, record and queue one query. Raises InlineInputError,
-    KBQueryRejected or KBQueryNotFound for a request that cannot run."""
+def check_query_request(question: str | None, k: int) -> str:
+    """The stripped question, or KBQueryRejected for one that cannot be asked."""
     question = (question or "").strip()
     if not question:
         raise KBQueryRejected("The question is empty.")
@@ -57,6 +46,28 @@ async def submit_kb_query(
         )
     if not 1 <= k <= MAX_K:
         raise KBQueryRejected(f"k must be between 1 and {MAX_K}.")
+    return question
+
+
+async def submit_kb_query(
+    kb_uuid: str,
+    user: User,
+    *,
+    question: str,
+    inline_inputs: list[dict] | None = None,
+    document_uuids: list[str] | None = None,
+    model: str | None = None,
+    k: int = 8,
+    api_key_id: str | None = None,
+    await_document_uuids: list[str] | None = None,
+) -> KnowledgeQuery:
+    """Validate, record and queue one query. Raises InlineInputError,
+    KBQueryRejected or KBQueryNotFound for a request that cannot run.
+
+    Context documents in ``await_document_uuids`` were just uploaded with the
+    request (services/mgmt_uploads.py): the query waits, with status
+    "waiting_for_documents", until their text is read."""
+    question = check_query_request(question, k)
 
     kb = await get_authorized_knowledge_base(kb_uuid, user)
     if not kb:
@@ -79,6 +90,7 @@ async def submit_kb_query(
             authorized_docs.append(doc.uuid)
 
     celery_task_id = str(uuid_mod.uuid4())
+    awaited = [u for u in authorized_docs if u in set(await_document_uuids or ())]
     query = KnowledgeQuery(
         kb_uuid=kb.uuid,
         user_id=user.user_id,
@@ -89,8 +101,23 @@ async def submit_kb_query(
         model=model or await get_user_model_name(user.user_id),
         k=k,
         celery_task_id=celery_task_id,
+        status="waiting_for_documents" if awaited else "queued",
     )
     await query.insert()
+
+    if awaited:
+        from app.services.mgmt_uploads import dispatch_after_extraction
+
+        dispatch_after_extraction(
+            kind="kb_query",
+            record_id=query.uuid,
+            document_uuids=awaited,
+            task_name="tasks.kb.answer_query",
+            task_kwargs={"query_uuid": query.uuid},
+            task_id=celery_task_id,
+            queue="workflows",
+        )
+        return query
 
     celery_app.send_task(
         "tasks.kb.answer_query",

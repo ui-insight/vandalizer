@@ -1,0 +1,357 @@
+"""Tier 2: files sent with management API runs and queries, on real MongoDB (#1231).
+
+The HTTP request, the upload (file_service.upload_document), the per-key
+folder, the hourly limits and the run/query records all hit a real database.
+Celery is not running: the text-extraction pipeline the upload dispatches is
+stubbed, extraction finishing is simulated by writing the document the way
+the extraction task does, and the waiter task is called in-process against
+the same database with its outbound send_task captured.
+"""
+
+import json
+import os
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from celery.exceptions import Retry
+
+pytestmark = [
+    pytest.mark.skipif(
+        not os.environ.get("INTEGRATION_MONGODB"),
+        reason="Set INTEGRATION_MONGODB=1 to run MongoDB integration tests",
+    ),
+    pytest.mark.integration_tier2,
+    pytest.mark.asyncio(loop_scope="session"),
+]
+
+ISSUER = "mgmt-upload-admin"
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+@pytest.fixture
+async def env(mongo_client, tmp_path):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.config import Settings
+    from app.rate_limit import limiter
+    from app.services import storage
+
+    settings = Settings(
+        jwt_secret_key="test-secret-key",
+        environment="development",
+        upload_dir=str(tmp_path),
+        mgmt_upload_max_files_per_hour=3,
+        mgmt_upload_max_mb_per_hour=50,
+    )
+    limiter.reset()
+    storage.reset_storage()
+    with (
+        patch("app.main.init_db", new_callable=AsyncMock),
+        patch("app.dependencies.get_settings", return_value=settings),
+        patch("app.tasks.upload_tasks.dispatch_upload_tasks", return_value="extract-task") as extract,
+        patch("app.services.mgmt_uploads.celery_app") as celery,
+        patch("app.services.workflow_service.celery_app") as wf_celery,
+        patch("app.services.knowledge_query_service.celery_app") as kb_celery,
+    ):
+        storage._storage = storage.LocalStorage(str(tmp_path))
+        from app.main import app
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            yield {
+                "client": ac, "settings": settings, "extract": extract, "celery": celery,
+                "wf_celery": wf_celery, "kb_celery": kb_celery,
+            }
+    storage.reset_storage()
+    limiter.reset()
+
+
+async def _seed(scopes=("workflows:run", "documents:upload", "knowledge:query"), user_id=ISSUER):
+    from app.models.api_key import ApiKey
+    from app.models.user import User
+    from app.models.workflow import Workflow, WorkflowStep, WorkflowStepTask
+    from app.utils.security import generate_mgmt_api_key
+
+    if not await User.find_one(User.user_id == user_id):
+        await User(user_id=user_id, email=f"{user_id}@example.edu", name="Admin", is_admin=True).insert()
+    token, prefix, key_hash = generate_mgmt_api_key()
+    key = ApiKey(key_hash=key_hash, prefix=prefix, name="budget-bot", created_by=user_id, scopes=list(scopes))
+    await key.insert()
+
+    task = WorkflowStepTask(name="Prompt", data={"prompt": "Summarize"})
+    await task.insert()
+    step = WorkflowStep(name="Summarize", tasks=[task.id])
+    await step.insert()
+    wf = Workflow(name="Budget review", user_id=user_id, steps=[step.id])
+    await wf.insert()
+    return token, key, wf
+
+
+def _files(*names, data=PDF):
+    return [("files", (n, data, "application/pdf")) for n in names]
+
+
+def _run_waiter(sync_mongo, kwargs):
+    from app.tasks import mgmt_upload_tasks as t
+
+    task = t.await_uploaded_documents
+    with (
+        patch.object(t, "_get_db", return_value=sync_mongo),
+        patch.object(t, "celery_app") as celery,
+        patch("app.services.failure_notifications.notify_workflow_failed"),
+    ):
+        task.push_request(retries=0)
+        try:
+            out = task.run(**kwargs)
+        except Retry:
+            out = "retry"
+        finally:
+            task.pop_request()
+    return out, celery
+
+
+def _finish_extraction(sync_mongo, uuid, *, text="Total: $1,234", error=None):
+    update = {"processing": False, "task_status": "complete", "raw_text": text}
+    if error:
+        update = {"processing": False, "task_status": "error", "raw_text": "", "error_message": error}
+    sync_mongo.smart_document.update_one({"uuid": uuid}, {"$set": update})
+
+
+class TestWorkflowRunWithFiles:
+    async def test_upload_wait_then_run(self, env, sync_mongo):
+        from app.models.api_key import ApiKey
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.models.document import SmartDocument
+        from app.models.folder import SmartFolder
+        from app.models.workflow import WorkflowResult
+        from app.services.mgmt_uploads import AWAIT_TASK, WAIT_STEP_NAME
+
+        token, key, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token},
+            files=_files("budget.pdf"),
+            data={"body": json.dumps({"model": "test-model"})},
+        )
+        assert resp.status_code == 200, resp.text
+        out = resp.json()
+        assert out["status"] == "waiting_for_documents"
+        [up] = out["uploaded_documents"]
+        assert up["title"] == "budget.pdf" and up["reused"] is False
+
+        # Stored through the in-app upload path, in the key's folder in the
+        # issuer's personal space, with text extraction dispatched.
+        doc = await SmartDocument.find_one(SmartDocument.uuid == up["uuid"])
+        assert doc.user_id == ISSUER and doc.team_id is None and doc.processing
+        env["extract"].assert_called_once()
+        key = await ApiKey.get(key.id)
+        folder = await SmartFolder.find_one(SmartFolder.uuid == key.upload_folder_uuid)
+        assert doc.folder == folder.uuid
+        assert folder.user_id == ISSUER and folder.team_id is None and folder.parent_id == "0"
+        assert folder.title == "API uploads (budget-bot)"
+        [usage] = await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).to_list()
+        assert usage.files == 1 and usage.bytes == len(PDF)
+
+        # The run is recorded but not started; the waiter is queued instead.
+        result = await WorkflowResult.find_one(WorkflowResult.session_id == out["session_id"])
+        assert result.status == "queued" and result.current_step_name == WAIT_STEP_NAME
+        env["wf_celery"].send_task.assert_not_called()
+        name, = env["celery"].send_task.call_args.args
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        assert name == AWAIT_TASK
+        assert waiter_kwargs["document_uuids"] == [up["uuid"]]
+        assert waiter_kwargs["dispatch"]["task_id"] == result.celery_task_id
+
+        status = await env["client"].get(
+            f"/api/mgmt/v1/workflows/runs/{out['session_id']}", headers={"X-API-Key": token},
+        )
+        assert status.json()["status"] == "waiting_for_documents"
+
+        # Still extracting: the waiter checks again later.
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == "retry"
+        celery.send_task.assert_not_called()
+        row = sync_mongo.workflow_result.find_one({"_id": result.id})
+        assert row["current_step_detail"] == "0 of 1 uploaded file(s) read"
+
+        # Extraction done: the run starts under the id the record holds.
+        _finish_extraction(sync_mongo, up["uuid"])
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+        args, kwargs = celery.send_task.call_args
+        assert args == ("tasks.workflow_next.execution",)
+        assert kwargs["task_id"] == result.celery_task_id
+        assert kwargs["kwargs"]["trigger_step_data"] == {"doc_uuids": [up["uuid"]]}
+        status = await env["client"].get(
+            f"/api/mgmt/v1/workflows/runs/{out['session_id']}", headers={"X-API-Key": token},
+        )
+        assert status.json()["status"] == "queued"
+
+    async def test_extraction_failure_fails_the_run(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("scan.pdf"),
+        )
+        out = resp.json()
+        [up] = out["uploaded_documents"]
+        _finish_extraction(sync_mongo, up["uuid"], error="No text found and OCR is not configured.")
+        got, celery = _run_waiter(sync_mongo, env["celery"].send_task.call_args.kwargs["kwargs"])
+        assert got == {"status": "failed"}
+        celery.send_task.assert_not_called()
+
+        status = (await env["client"].get(
+            f"/api/mgmt/v1/workflows/runs/{out['session_id']}", headers={"X-API-Key": token},
+        )).json()
+        assert status["status"] == "error"
+        assert "scan.pdf" in status["error"] and "OCR is not configured" in status["error"]
+        assert status["error_payload"]["code"] == "uploaded_documents_unreadable"
+        activity = sync_mongo.activity_event.find_one({"workflow_session_id": out["session_id"]})
+        assert activity["status"] == "failed"
+
+    async def test_same_key_same_folder_and_same_file_reused(self, env, sync_mongo):
+        from app.models.folder import SmartFolder
+
+        token, _, wf = await _seed()
+        first = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        second = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        assert second["uploaded_documents"][0]["uuid"] == first["uploaded_documents"][0]["uuid"]
+        assert second["uploaded_documents"][0]["reused"] is True
+        assert await SmartFolder.find(SmartFolder.user_id == ISSUER).count() == 1
+
+        # A revised file under the same name is stored beside the old one.
+        third = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf", data=PDF + b"% v2\n"),
+        )).json()
+        new = third["uploaded_documents"][0]
+        assert new["uuid"] != first["uploaded_documents"][0]["uuid"]
+        assert new["title"].startswith("budget-") and new["title"].endswith(".pdf")
+        assert await SmartFolder.find(SmartFolder.user_id == ISSUER).count() == 1
+
+    async def test_each_key_gets_its_own_folder(self, env, sync_mongo):
+        from app.models.folder import SmartFolder
+
+        token_a, _, wf = await _seed()
+        token_b, _, _ = await _seed()
+        for token in (token_a, token_b):
+            resp = await env["client"].post(
+                f"/api/mgmt/v1/workflows/{wf.id}/run",
+                headers={"X-API-Key": token}, files=_files("budget.pdf"),
+            )
+            assert resp.status_code == 200
+        assert await SmartFolder.find(SmartFolder.user_id == ISSUER).count() == 2
+
+    async def test_hourly_file_limit(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.models.document import SmartDocument
+
+        token, key, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("a.pdf", "b.pdf", "c.pdf"),
+        )
+        assert resp.status_code == 200
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("d.pdf"),
+        )
+        assert resp.status_code == 429
+        assert "too many files" in resp.json()["detail"]
+        assert int(resp.headers["retry-after"]) > 0
+        assert await SmartDocument.find(SmartDocument.title == "d.pdf").count() == 0
+        # The refused request left no usage behind.
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 1
+
+    async def test_bad_type_stores_nothing(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.models.document import SmartDocument
+
+        token, _, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token},
+            files=[*_files("ok.pdf"), ("files", ("tool.exe", b"MZ", "application/octet-stream"))],
+        )
+        assert resp.status_code == 400
+        assert "tool.exe" in resp.json()["detail"]
+        assert await SmartDocument.find(SmartDocument.user_id == ISSUER).count() == 0
+        assert await ApiUploadUsage.find_all().count() == 0
+
+    async def test_no_upload_scope(self, env, sync_mongo):
+        from app.models.document import SmartDocument
+
+        token, _, wf = await _seed(scopes=("workflows:run",))
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )
+        assert resp.status_code == 403
+        assert await SmartDocument.find_all().count() == 0
+
+    async def test_another_issuers_key_cannot_read_the_run(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        other_token, _, _ = await _seed(user_id="someone-else")
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        resp = await env["client"].get(
+            f"/api/mgmt/v1/workflows/runs/{out['session_id']}", headers={"X-API-Key": other_token},
+        )
+        assert resp.status_code == 404
+
+
+class TestKnowledgeQueryWithFiles:
+    async def test_upload_wait_then_query(self, env, sync_mongo):
+        from app.models.knowledge import KnowledgeBase
+
+        token, _, _ = await _seed()
+        kb = KnowledgeBase(uuid="kb-upload-1", title="Travel policy", user_id=ISSUER, status="ready")
+        await kb.insert()
+        resp = await env["client"].post(
+            "/api/mgmt/v1/knowledge-bases/kb-upload-1/query",
+            headers={"X-API-Key": token},
+            files=_files("budget.pdf"),
+            data={"body": json.dumps({"question": "Is the travel line within policy?"})},
+        )
+        assert resp.status_code == 200, resp.text
+        out = resp.json()
+        assert out["status"] == "waiting_for_documents"
+        [up] = out["uploaded_documents"]
+        row = sync_mongo.knowledge_query.find_one({"uuid": out["query_id"]})
+        assert row["document_uuids"] == [up["uuid"]]
+        env["kb_celery"].send_task.assert_not_called()
+
+        polled = (await env["client"].get(
+            f"/api/mgmt/v1/knowledge-bases/queries/{out['query_id']}", headers={"X-API-Key": token},
+        )).json()
+        assert polled["status"] == "waiting_for_documents"
+
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, up["uuid"])
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+        assert celery.send_task.call_args.args == ("tasks.kb.answer_query",)
+        assert celery.send_task.call_args.kwargs["kwargs"] == {"query_uuid": out["query_id"]}
+        assert sync_mongo.knowledge_query.find_one({"uuid": out["query_id"]})["status"] == "queued"
+
+    async def test_json_query_unchanged(self, env, sync_mongo):
+        from app.models.knowledge import KnowledgeBase
+
+        token, _, _ = await _seed(scopes=("knowledge:query",))
+        await KnowledgeBase(uuid="kb-upload-2", title="KB", user_id=ISSUER, status="ready").insert()
+        resp = await env["client"].post(
+            "/api/mgmt/v1/knowledge-bases/kb-upload-2/query",
+            headers={"X-API-Key": token},
+            json={"question": "What is the per diem?"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "queued"
+        assert "uploaded_documents" not in resp.json()
+        env["kb_celery"].send_task.assert_called_once()

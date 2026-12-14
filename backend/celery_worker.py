@@ -26,6 +26,7 @@ from app.tasks import workflow_optimization_tasks  # noqa: F401  — tasks.workf
 from app.tasks import quality_tasks  # noqa: F401  — tasks.workflow_next.quality_*
 from app.tasks import kb_validation_tasks  # noqa: F401  — tasks.kb.*
 from app.tasks import knowledge_query_tasks  # noqa: F401  — tasks.kb.answer_query
+from app.tasks import mgmt_upload_tasks  # noqa: F401  — tasks.workflow.await_uploaded_documents
 from app.tasks import m365_tasks  # noqa: F401  — tasks.passive.ingest_*, triage, renew, digest
 from app.tasks import passive_tasks  # noqa: F401  — tasks.passive.process_*, execute_*, cleanup
 from app.tasks import classification_tasks  # noqa: F401  — tasks.document.classify

@@ -58,6 +58,32 @@ async def _differs_from_stored(
     return stored != uploaded
 
 
+def check_upload_allowed(
+    filename: str,
+    raw_extension: str,
+    size_bytes: int,
+    settings: Settings,
+    *,
+    estimated: bool = False,
+) -> None:
+    """The type and size rules every upload must pass. Raises ValueError.
+
+    ``upload_document`` applies them; callers that receive a file another way
+    (the management API's multipart uploads) call this first, so a file that
+    would be refused is refused before it is read into memory.
+    """
+    extension = raw_extension.lower().lstrip(".")
+    if not is_allowed_file(secure_filename(filename)):
+        raise ValueError(f"File type '{extension}' is not allowed.")
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    if size_bytes > max_bytes:
+        raise ValueError(
+            f"File too large: {'estimated ' if estimated else ''}"
+            f"{size_bytes / (1024 * 1024):.1f}MB "
+            f"exceeds {settings.max_upload_size_mb}MB limit."
+        )
+
+
 async def upload_document(
     blob: str,
     filename: str,
@@ -71,17 +97,9 @@ async def upload_document(
     extension = raw_extension.lower().lstrip(".")
     user_id = user.user_id
 
-    if not is_allowed_file(safe_name):
-        raise ValueError(f"File type '{extension}' is not allowed.")
-
     # Pre-decode size estimate (base64 expands ~4/3x) — cheap check before DB queries
+    check_upload_allowed(filename, raw_extension, len(blob) * 3 // 4, settings, estimated=True)
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    estimated_size = len(blob) * 3 // 4
-    if estimated_size > max_bytes:
-        raise ValueError(
-            f"File too large: estimated {estimated_size / (1024 * 1024):.1f}MB "
-            f"exceeds {settings.max_upload_size_mb}MB limit."
-        )
 
     target_folder = folder
     parent_folder: SmartFolder | None = None

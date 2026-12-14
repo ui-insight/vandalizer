@@ -27,6 +27,9 @@ class ApiKey(Document):
     revoked_at: Optional[datetime.datetime] = None
     last_used_at: Optional[datetime.datetime] = None
     last_used_ip: Optional[str] = None
+    # The issuer's personal folder that files sent with this key's runs and
+    # queries are stored in (services/mgmt_uploads.py). Set on first upload.
+    upload_folder_uuid: Optional[str] = None
 
     class Settings:
         name = "api_key"

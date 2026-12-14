@@ -1,0 +1,750 @@
+"""Files sent with a management API workflow run or knowledge-base query (#1231).
+
+The run and query endpoints take multipart form data as well as JSON. Files
+go through the in-app upload path, land in a per-key folder in the issuer's
+personal space, count against per-key hourly limits, and the work starts once
+their text is read (``tasks.workflow.await_uploaded_documents``).
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import time
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from celery.exceptions import Retry
+
+from app.config import Settings
+from app.services import mgmt_uploads
+from app.services.mgmt_uploads import UploadError
+from tests.test_mgmt_api import _make_key, client  # noqa: F401  (fixture)
+
+
+WF_ID = "507f1f77bcf86cd799439011"
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    from app.rate_limit import limiter
+
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
+def _settings(**overrides) -> Settings:
+    base = {
+        "max_upload_size_mb": 1,
+        "mgmt_upload_max_files_per_request": 3,
+        "mgmt_upload_max_files_per_hour": 5,
+        "mgmt_upload_max_mb_per_hour": 2,
+    }
+    base.update(overrides)
+    return Settings(**base)
+
+
+def _user(user_id="admin-user"):
+    u = MagicMock()
+    u.user_id = user_id
+    u.current_team = None
+    u.is_demo_user = False
+    u.demo_status = None
+    return u
+
+
+def _api_key(scopes=("workflows:run", "documents:upload"), folder=None):
+    key = _make_key(scopes=list(scopes))
+    key.created_by = "admin-user"
+    key.upload_folder_uuid = folder
+    return key
+
+
+class _File:
+    def __init__(self, filename, data=b"%PDF-1.4 hello", size=None):
+        self.filename = filename
+        self.data = data
+        self.size = len(data) if size is None else size
+
+    async def read(self, size=-1):
+        return self.data
+
+
+# ---------------------------------------------------------------------------
+# Validation: the in-app rules, before anything is stored
+# ---------------------------------------------------------------------------
+
+class TestValidation:
+    async def _store(self, files, **settings):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock) as reserve,
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         return_value={"complete": True, "uuid": "D1"}) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=MagicMock(title="stored.pdf"))
+            result = await mgmt_uploads.store_uploads(
+                files, api_key=_api_key(), user=_user(), settings=_settings(**settings),
+            )
+        return result, reserve, upload
+
+    async def test_disallowed_type_refused_before_storing(self):
+        with pytest.raises(UploadError) as err:
+            await self._store([_File("ok.pdf"), _File("run.exe", b"MZ")])
+        assert err.value.status_code == 400
+        assert "run.exe" in err.value.detail
+        assert "not allowed" in err.value.detail
+
+    async def test_oversize_refused_before_storing(self):
+        with patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock) as reserve:
+            with pytest.raises(UploadError) as err:
+                await mgmt_uploads.store_uploads(
+                    [_File("big.pdf", size=2 * 1024 * 1024)],
+                    api_key=_api_key(), user=_user(), settings=_settings(),
+                )
+        assert err.value.status_code == 400
+        assert "File too large" in err.value.detail
+        reserve.assert_not_called()
+
+    async def test_too_many_files_in_one_request(self):
+        with pytest.raises(UploadError) as err:
+            await self._store([_File(f"f{i}.pdf") for i in range(4)])
+        assert err.value.status_code == 400
+        assert "at most 3" in err.value.detail
+
+    async def test_missing_filename(self):
+        with pytest.raises(UploadError) as err:
+            await self._store([_File("")])
+        assert err.value.status_code == 400
+
+    async def test_content_check_failure_names_the_file(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         side_effect=ValueError("File content does not match its extension.")),
+        ):
+            with pytest.raises(UploadError) as err:
+                await mgmt_uploads.store_uploads(
+                    [_File("fake.pdf", b"not a pdf")],
+                    api_key=_api_key(), user=_user(), settings=_settings(),
+                )
+        assert err.value.status_code == 400
+        assert err.value.detail.startswith("fake.pdf:")
+
+    async def test_valid_files_go_through_upload_document_into_the_key_folder(self):
+        result, reserve, upload = await self._store([_File("budget.pdf")])
+        assert [r.uuid for r in result] == ["D1"]
+        reserve.assert_awaited_once()
+        assert reserve.call_args.args[1:3] == (1, len(b"%PDF-1.4 hello"))
+        kwargs = upload.call_args.kwargs
+        assert kwargs["folder"] == "F1"
+        assert kwargs["filename"] == "budget.pdf"
+        assert kwargs["raw_extension"] == "pdf"
+        assert kwargs["user"].user_id == "admin-user"  # the key's issuer
+
+    async def test_same_name_different_bytes_is_stored_beside_the_old_copy(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         side_effect=[
+                             {"complete": True, "exists": True, "uuid": "OLD", "changed": True},
+                             {"complete": True, "uuid": "NEW"},
+                         ]) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=None)
+            [stored] = await mgmt_uploads.store_uploads(
+                [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+            )
+        assert stored.uuid == "NEW"
+        renamed = upload.call_args_list[1].kwargs["filename"]
+        assert renamed.startswith("budget-") and renamed.endswith(".pdf")
+
+    async def test_same_name_same_bytes_reuses_the_document(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         return_value={"complete": True, "exists": True, "uuid": "OLD",
+                                       "changed": False}) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=None)
+            [stored] = await mgmt_uploads.store_uploads(
+                [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+            )
+        assert stored.uuid == "OLD" and stored.reused
+        assert upload.await_count == 1
+
+
+def test_check_upload_allowed_is_what_upload_document_applies():
+    from app.services.file_service import check_upload_allowed
+
+    s = _settings()
+    check_upload_allowed("a.pdf", "pdf", 1024, s)
+    with pytest.raises(ValueError, match="not allowed"):
+        check_upload_allowed("a.exe", "exe", 10, s)
+    with pytest.raises(ValueError, match="File too large: estimated"):
+        check_upload_allowed("a.pdf", "pdf", 2 * 1024 * 1024, s, estimated=True)
+
+
+# ---------------------------------------------------------------------------
+# Per-key limits by volume
+# ---------------------------------------------------------------------------
+
+class TestVolumeLimits:
+    async def _reserve(self, *, used_files, used_bytes, files=1, nbytes=10):
+        record = MagicMock()
+        record.created_at = datetime.datetime.now(datetime.timezone.utc)
+        record.insert = AsyncMock()
+        record.delete = AsyncMock()
+        oldest = record.created_at - datetime.timedelta(minutes=10)
+        with (
+            patch.object(mgmt_uploads, "ApiUploadUsage", return_value=record),
+            patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                         return_value=(used_files, used_bytes, oldest)),
+        ):
+            try:
+                await mgmt_uploads.reserve_volume(_api_key(), files, nbytes, _settings())
+                return record, None
+            except UploadError as e:
+                return record, e
+
+    async def test_within_limits_keeps_the_record(self):
+        record, err = await self._reserve(used_files=3, used_bytes=1000)
+        assert err is None
+        record.insert.assert_awaited_once()
+        record.delete.assert_not_called()
+
+    async def test_too_many_files_this_hour(self):
+        record, err = await self._reserve(used_files=6, used_bytes=1000)
+        assert err is not None and err.status_code == 429
+        assert "too many files" in err.detail
+        record.delete.assert_awaited_once()  # takes its own count back out
+        assert 0 < int(err.headers["Retry-After"]) <= 3600
+
+    async def test_too_many_bytes_this_hour(self):
+        record, err = await self._reserve(used_files=1, used_bytes=3 * 1024 * 1024)
+        assert err is not None and err.status_code == 429
+        assert "too much data" in err.detail
+        record.delete.assert_awaited_once()
+
+    async def test_precheck_refuses_a_body_that_cannot_fit(self):
+        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                          return_value=(1, 1024 * 1024, None)):
+            with pytest.raises(UploadError) as err:
+                await mgmt_uploads.precheck_volume(_api_key(), 1024 * 1024 + 1, _settings())
+        assert err.value.status_code == 429
+
+    async def test_precheck_lets_a_fitting_body_through(self):
+        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                          return_value=(1, 1024, None)):
+            await mgmt_uploads.precheck_volume(_api_key(), 1024, _settings())
+
+
+# ---------------------------------------------------------------------------
+# The key's folder: issuer's personal space, one per key
+# ---------------------------------------------------------------------------
+
+class TestUploadFolder:
+    async def test_existing_folder_is_reused_without_creating(self):
+        folder = MagicMock(user_id="admin-user", team_id=None)
+        with patch.object(mgmt_uploads, "SmartFolder") as MockFolder:
+            MockFolder.find_one = AsyncMock(return_value=folder)
+            got = await mgmt_uploads.ensure_upload_folder(_api_key(folder="F1"), _user())
+        assert got == "F1"
+        MockFolder.assert_not_called()  # no new folder built
+
+    async def test_first_upload_creates_it_in_the_issuers_personal_space(self):
+        created = MagicMock(uuid="NEWF")
+        created.insert = AsyncMock()
+        coll = MagicMock()
+        coll.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+        key = _api_key()
+        with (
+            patch.object(mgmt_uploads, "SmartFolder", return_value=created) as MockFolder,
+            patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+        ):
+            got = await mgmt_uploads.ensure_upload_folder(key, _user())
+        assert got == "NEWF"
+        kwargs = MockFolder.call_args.kwargs
+        assert kwargs["user_id"] == "admin-user"
+        assert kwargs["team_id"] is None
+        assert kwargs["parent_id"] == "0"
+        assert kwargs["title"] == "API uploads (test-key)"
+        # Claimed only if the key still had no folder.
+        assert coll.update_one.call_args.args[0]["upload_folder_uuid"] is None
+        assert key.upload_folder_uuid == "NEWF"
+
+    async def test_folder_moved_to_a_team_is_replaced(self):
+        moved = MagicMock(user_id=None, team_id="T1")
+        created = MagicMock(uuid="NEWF")
+        created.insert = AsyncMock()
+        coll = MagicMock()
+        coll.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+        with (
+            patch.object(mgmt_uploads, "SmartFolder", return_value=created) as MockFolder,
+            patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+        ):
+            MockFolder.find_one = AsyncMock(return_value=moved)
+            got = await mgmt_uploads.ensure_upload_folder(_api_key(folder="OLDF"), _user())
+        assert got == "NEWF"
+        assert coll.update_one.call_args.args[0]["upload_folder_uuid"] == "OLDF"
+
+    async def test_losing_a_race_uses_the_winners_folder(self):
+        mine = MagicMock(uuid="MINE")
+        mine.insert = AsyncMock()
+        mine.delete = AsyncMock()
+        winner_folder = MagicMock(user_id="admin-user", team_id=None)
+        coll = MagicMock()
+        coll.update_one = AsyncMock(return_value=MagicMock(modified_count=0))
+        with (
+            patch.object(mgmt_uploads, "SmartFolder", return_value=mine) as MockFolder,
+            patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+            patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
+                         return_value=MagicMock(upload_folder_uuid="WIN")),
+        ):
+            MockFolder.find_one = AsyncMock(return_value=winner_folder)
+            got = await mgmt_uploads.ensure_upload_folder(_api_key(), _user())
+        assert got == "WIN"
+        mine.delete.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Waiting for extraction, then starting
+# ---------------------------------------------------------------------------
+
+class _FakeDB:
+    def __init__(self, docs, *, run_status="queued", step=mgmt_uploads.WAIT_STEP_NAME, kb_status=None):
+        self.smart_document = MagicMock()
+        self.smart_document.find_one = lambda q, *_: docs.get(q["uuid"])
+        self.workflow_result = MagicMock()
+        self.workflow_result.find_one = MagicMock(
+            return_value={"status": run_status, "current_step_name": step, "workflow": None},
+        )
+        self.knowledge_query = MagicMock()
+        self.knowledge_query.find_one = MagicMock(return_value={"status": kb_status})
+        self.activity_event = MagicMock()
+        self.workflow = MagicMock()
+        self.workflow.find_one = MagicMock(return_value={})
+
+
+def _run_waiter(db, *, kind="workflow", deadline=None, retries=0, uuids=("D1",)):
+    from app.tasks import mgmt_upload_tasks as t
+
+    record_id = "507f1f77bcf86cd799439012" if kind == "workflow" else "q-1"
+    dispatch = {"name": "tasks.workflow_next.execution", "kwargs": {"x": 1},
+                "task_id": "exec-1", "queue": "workflows"}
+    task = t.await_uploaded_documents
+    with (
+        patch.object(t, "_get_db", return_value=db),
+        patch.object(t, "celery_app") as mock_celery,
+        patch("app.services.failure_notifications.notify_workflow_failed"),
+        patch.object(task, "retry", side_effect=Retry("retry")) as mock_retry,
+    ):
+        task.push_request(retries=retries)
+        try:
+            out = task.run(
+                kind=kind, record_id=record_id, document_uuids=list(uuids),
+                deadline=deadline if deadline is not None else time.time() + 600,
+                dispatch=dispatch, wait_minutes=75, activity_id=None,
+            )
+        except Retry:
+            out = "retry"
+        finally:
+            task.pop_request()
+    return out, mock_celery, mock_retry
+
+
+class TestWaiter:
+    def test_starts_the_run_once_text_is_in(self):
+        db = _FakeDB({"D1": {"raw_text": "hello", "processing": False, "title": "a.pdf"}})
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "dispatched"}
+        celery.send_task.assert_called_once_with(
+            "tasks.workflow_next.execution", kwargs={"x": 1}, queue="workflows", task_id="exec-1",
+        )
+        # Leaves the waiting state before the run's own task is queued.
+        set_fields = db.workflow_result.update_one.call_args.args[1]["$set"]
+        assert set_fields["current_step_name"] is None
+
+    def test_checks_again_while_still_reading(self):
+        db = _FakeDB({"D1": {"raw_text": "", "processing": True, "title": "a.pdf"}})
+        out, celery, retry = _run_waiter(db, retries=2)
+        assert out == "retry"
+        assert retry.call_args.kwargs["countdown"] == 15
+        celery.send_task.assert_not_called()
+
+    def test_extraction_failure_fails_the_run_with_the_reason(self):
+        db = _FakeDB({"D1": {"raw_text": "", "processing": False, "title": "scan.pdf",
+                             "task_status": "error", "error_message": "No text layer and OCR is off"}})
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "failed"}
+        celery.send_task.assert_not_called()
+        first = db.workflow_result.update_one.call_args_list[0].args[1]["$set"]
+        assert first["status"] == "error"
+        assert "scan.pdf" in first["error"] and "No text layer" in first["error"]
+        assert first["error_payload"]["code"] == "uploaded_documents_unreadable"
+
+    def test_deleted_file_fails_the_run(self):
+        out, celery, _ = _run_waiter(_FakeDB({}))
+        assert out == {"status": "failed"}
+        celery.send_task.assert_not_called()
+
+    def test_deadline_fails_instead_of_hanging(self):
+        db = _FakeDB({"D1": {"raw_text": "", "processing": True, "title": "big.pdf"}})
+        out, celery, retry = _run_waiter(db, deadline=time.time() - 1)
+        assert out == {"status": "failed"}
+        retry.assert_not_called()
+        first = db.workflow_result.update_one.call_args_list[0].args[1]["$set"]
+        assert "did not finish within 75 minutes" in first["error"]
+        assert first["error_payload"]["code"] == "uploaded_documents_timeout"
+
+    def test_cancelled_run_is_left_alone(self):
+        db = _FakeDB({"D1": {"raw_text": "x", "processing": False}}, run_status="canceled")
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+    def test_kb_query_moves_to_queued_and_starts(self):
+        db = _FakeDB({"D1": {"raw_text": "hello", "processing": False}},
+                     kb_status=mgmt_uploads.WAITING_STATUS)
+        out, celery, _ = _run_waiter(db, kind="kb_query")
+        assert out == {"status": "dispatched"}
+        filt, update = db.knowledge_query.update_one.call_args.args
+        assert filt["status"] == mgmt_uploads.WAITING_STATUS
+        assert update["$set"]["status"] == "queued"
+
+    def test_kb_query_failure_is_recorded(self):
+        db = _FakeDB({"D1": {"raw_text": "", "processing": False, "task_status": "error",
+                             "title": "x.pdf"}}, kb_status=mgmt_uploads.WAITING_STATUS)
+        out, _, _ = _run_waiter(db, kind="kb_query")
+        assert out == {"status": "failed"}
+        update = db.knowledge_query.update_one.call_args.args[1]["$set"]
+        assert update["status"] == "failed" and "x.pdf" in update["error"]
+
+    def test_unexpected_error_fails_rather_than_hangs(self):
+        db = _FakeDB({})
+        db.smart_document.find_one = MagicMock(side_effect=KeyError("boom"))
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "failed"}
+        celery.send_task.assert_not_called()
+
+
+def test_dispatch_after_extraction_queues_the_waiter():
+    with patch.object(mgmt_uploads, "celery_app") as mock_celery:
+        mgmt_uploads.dispatch_after_extraction(
+            kind="workflow", record_id="R1", document_uuids=["D1"],
+            task_name="tasks.workflow_next.execution", task_kwargs={"a": 1},
+            task_id="exec-1", queue="workflows", activity_id="A1",
+            settings=_settings(mgmt_upload_extraction_wait_minutes=10),
+        )
+    name = mock_celery.send_task.call_args.args[0]
+    kwargs = mock_celery.send_task.call_args.kwargs["kwargs"]
+    assert name == mgmt_uploads.AWAIT_TASK
+    assert kwargs["dispatch"]["task_id"] == "exec-1"
+    assert 590 < kwargs["deadline"] - time.time() <= 600
+
+
+class TestServicesDeferTheStart:
+    async def test_run_workflow_waits_for_uploaded_documents(self):
+        from app.services import workflow_service as svc
+
+        wf = MagicMock(id="WF", steps=[1, 2], input_config=None)
+        result = MagicMock(id="R1")
+        result.insert = AsyncMock()
+        with (
+            patch.object(svc, "get_authorized_workflow", new_callable=AsyncMock, return_value=wf),
+            patch.object(svc, "get_team_access_context", new_callable=AsyncMock),
+            patch.object(svc, "get_authorized_document", new_callable=AsyncMock,
+                         side_effect=lambda u, *a, **k: MagicMock(uuid=u)),
+            patch.object(svc, "workflow_has_executable_steps", new_callable=AsyncMock,
+                         return_value=True),
+            patch.object(svc, "WorkflowResult", return_value=result),
+            patch.object(svc, "celery_app") as mock_celery,
+            patch("app.services.mgmt_uploads.dispatch_after_extraction") as mock_wait,
+        ):
+            await svc.run_workflow(
+                "WF", ["OLD", "UP"], "admin-user", "m", activity_id="A1", user=_user(),
+                await_document_uuids=["UP"],
+            )
+        mock_celery.send_task.assert_not_called()
+        kw = mock_wait.call_args.kwargs
+        assert kw["document_uuids"] == ["UP"]  # only the uploaded file is awaited
+        assert kw["task_name"] == "tasks.workflow_next.execution"
+        assert kw["task_kwargs"]["trigger_step_data"] == {"doc_uuids": ["OLD", "UP"]}
+        assert result.current_step_name == mgmt_uploads.WAIT_STEP_NAME
+
+    async def test_run_workflow_without_uploads_dispatches_directly(self):
+        from app.services import workflow_service as svc
+
+        wf = MagicMock(id="WF", steps=[1, 2], input_config=None)
+        result = MagicMock(id="R1")
+        result.insert = AsyncMock()
+        with (
+            patch.object(svc, "get_authorized_workflow", new_callable=AsyncMock, return_value=wf),
+            patch.object(svc, "get_team_access_context", new_callable=AsyncMock),
+            patch.object(svc, "get_authorized_document", new_callable=AsyncMock,
+                         side_effect=lambda u, *a, **k: MagicMock(uuid=u)),
+            patch.object(svc, "workflow_has_executable_steps", new_callable=AsyncMock,
+                         return_value=True),
+            patch.object(svc, "WorkflowResult", return_value=result),
+            patch.object(svc, "celery_app") as mock_celery,
+            patch("app.services.mgmt_uploads.dispatch_after_extraction") as mock_wait,
+        ):
+            await svc.run_workflow("WF", ["OLD"], "admin-user", "m", user=_user())
+        mock_wait.assert_not_called()
+        assert mock_celery.send_task.call_args.args[0] == "tasks.workflow_next.execution"
+
+    async def test_kb_query_waits_with_its_own_status(self):
+        from app.services import knowledge_query_service as svc
+
+        record = MagicMock(uuid="q-1")
+        record.insert = AsyncMock()
+        with (
+            patch.object(svc, "get_authorized_knowledge_base", new_callable=AsyncMock,
+                         return_value=MagicMock(uuid="kb-1", status="ready")),
+            patch.object(svc, "get_team_access_context", new_callable=AsyncMock),
+            patch.object(svc, "get_authorized_document", new_callable=AsyncMock,
+                         side_effect=lambda u, *a, **k: MagicMock(uuid=u)),
+            patch.object(svc, "get_user_model_name", new_callable=AsyncMock, return_value="m"),
+            patch.object(svc, "KnowledgeQuery", return_value=record) as MockQuery,
+            patch.object(svc, "celery_app") as mock_celery,
+            patch("app.services.mgmt_uploads.dispatch_after_extraction") as mock_wait,
+        ):
+            await svc.submit_kb_query(
+                "kb-1", _user(), question="Within policy?", document_uuids=["UP"],
+                await_document_uuids=["UP"],
+            )
+        assert MockQuery.call_args.kwargs["status"] == mgmt_uploads.WAITING_STATUS
+        mock_celery.send_task.assert_not_called()
+        assert mock_wait.call_args.kwargs["task_name"] == "tasks.kb.answer_query"
+
+
+# ---------------------------------------------------------------------------
+# The endpoints
+# ---------------------------------------------------------------------------
+
+def _patches(key):
+    actor = _user()
+    return (
+        patch("app.dependencies.ApiKey", **{"find_one": AsyncMock(return_value=key)}),
+        patch("app.dependencies.audit_service.log_event", new_callable=AsyncMock),
+        patch("app.routers.mgmt.User", **{"find_one": AsyncMock(return_value=actor)}),
+    )
+
+
+class TestRunEndpoint:
+    async def _post(self, client, key, *, files=None, data=None, json_body=None,  # noqa: F811
+                    stored=None):
+        wf = MagicMock()
+        wf.name = "WF"
+        wf.steps = [1, 2]
+        activity = MagicMock()
+        activity.id = "act-1"
+        activity.save = AsyncMock()
+        p1, p2, p3 = _patches(key)
+        stored = stored if stored is not None else [mgmt_uploads.StoredUpload("UP1", "budget.pdf", False)]
+        with (
+            p1, p2, p3,
+            patch("app.services.access_control.get_authorized_workflow",
+                  new_callable=AsyncMock, return_value=wf),
+            patch("app.services.workflow_service.workflow_has_executable_steps",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.activity_service.activity_start",
+                  new_callable=AsyncMock, return_value=activity),
+            patch("app.services.workflow_service.run_workflow",
+                  new_callable=AsyncMock, return_value="sess-1") as mock_run,
+            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
+                  return_value=stored) as mock_store,
+        ):
+            kwargs = {"headers": {"X-API-Key": "vk_live_x"}}
+            if json_body is not None:
+                kwargs["json"] = json_body
+            if files is not None:
+                kwargs["files"] = files
+            if data is not None:
+                kwargs["data"] = data
+            resp = await client.post(f"/api/mgmt/v1/workflows/{WF_ID}/run", **kwargs)
+        return resp, mock_run, mock_store
+
+    async def test_multipart_upload_runs_on_the_uploaded_document(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(),
+            files=[("files", ("budget.pdf", b"%PDF-1.4", "application/pdf"))],
+            data={"body": json.dumps({"document_uuids": ["OLD"], "model": "m"})},
+        )
+        assert resp.status_code == 200, resp.text
+        out = resp.json()
+        assert out["session_id"] == "sess-1"
+        assert out["status"] == mgmt_uploads.WAITING_STATUS
+        assert out["uploaded_documents"] == [{"uuid": "UP1", "title": "budget.pdf", "reused": False}]
+        assert mock_run.call_args.args[1] == ["OLD", "UP1"]
+        assert mock_run.call_args.args[3] == "m"
+        assert mock_run.call_args.kwargs["await_document_uuids"] == ["UP1"]
+        [sent] = mock_store.call_args.args[0]
+        assert sent.filename == "budget.pdf"
+        assert mock_store.call_args.kwargs["user"].user_id == "admin-user"
+
+    async def test_multipart_without_upload_scope_is_403(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(scopes=("workflows:run",)),
+            files=[("files", ("budget.pdf", b"%PDF-1.4", "application/pdf"))],
+        )
+        assert resp.status_code == 403
+        assert "documents:upload" in resp.json()["detail"]
+        mock_store.assert_not_called()
+        mock_run.assert_not_called()
+
+    async def test_upload_scope_alone_cannot_run(self, client):  # noqa: F811
+        resp, mock_run, _ = await self._post(
+            client, _api_key(scopes=("documents:upload",)),
+            files=[("files", ("budget.pdf", b"%PDF-1.4", "application/pdf"))],
+        )
+        assert resp.status_code == 403
+        assert "workflows:run" in resp.json()["detail"]
+        mock_run.assert_not_called()
+
+    async def test_json_form_unchanged_and_needs_no_upload_scope(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(scopes=("workflows:run",)), json_body={"document_uuids": ["OLD"]},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"session_id": "sess-1", "activity_id": "act-1"}
+        assert mock_run.call_args.args[1] == ["OLD"]
+        assert mock_run.call_args.kwargs["await_document_uuids"] == []
+
+    async def test_json_validation_errors_keep_fastapis_shape(self, client):  # noqa: F811
+        resp, mock_run, _ = await self._post(
+            client, _api_key(), json_body={"document_uuids": "not-a-list"},
+        )
+        assert resp.status_code == 422
+        [err] = resp.json()["detail"]
+        assert err["loc"] == ["body", "document_uuids"]
+        mock_run.assert_not_called()
+
+    async def test_bad_json_in_body_field_is_422(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(),
+            files=[("files", ("a.pdf", b"%PDF", "application/pdf"))],
+            data={"body": "{not json"},
+        )
+        assert resp.status_code == 422
+        mock_store.assert_not_called()
+
+    async def test_unknown_form_field_is_refused(self, client):  # noqa: F811
+        resp, _, mock_store = await self._post(
+            client, _api_key(),
+            files=[("file", ("a.pdf", b"%PDF", "application/pdf"))],
+        )
+        assert resp.status_code == 400
+        assert "'files'" in resp.json()["detail"]
+        mock_store.assert_not_called()
+
+    async def test_upload_errors_pass_through(self, client):  # noqa: F811
+        p1, p2, p3 = _patches(_api_key())
+        wf = MagicMock(steps=[1, 2])
+        with (
+            p1, p2, p3,
+            patch("app.services.access_control.get_authorized_workflow",
+                  new_callable=AsyncMock, return_value=wf),
+            patch("app.services.workflow_service.workflow_has_executable_steps",
+                  new_callable=AsyncMock, return_value=True),
+            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
+                  side_effect=UploadError(429, "Upload limit reached", {"Retry-After": "60"})),
+            patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as mock_run,
+        ):
+            resp = await client.post(
+                f"/api/mgmt/v1/workflows/{WF_ID}/run",
+                headers={"X-API-Key": "vk_live_x"},
+                files=[("files", ("a.pdf", b"%PDF", "application/pdf"))],
+            )
+        assert resp.status_code == 429
+        assert resp.headers["retry-after"] == "60"
+        mock_run.assert_not_called()
+
+    async def test_status_reports_waiting(self, client):  # noqa: F811
+        p1, p2, p3 = _patches(_api_key())
+        with (
+            p1, p2, p3,
+            patch("app.routers.mgmt.ActivityEvent") as MockActivity,
+            patch("app.services.workflow_service.get_workflow_status", new_callable=AsyncMock,
+                  return_value={"status": "queued",
+                                "current_step_name": mgmt_uploads.WAIT_STEP_NAME}),
+        ):
+            MockActivity.find_one = AsyncMock(return_value=MagicMock())
+            resp = await client.get(
+                "/api/mgmt/v1/workflows/runs/sess-1", headers={"X-API-Key": "vk_live_x"},
+            )
+        assert resp.json()["status"] == mgmt_uploads.WAITING_STATUS
+
+
+class TestKBQueryEndpoint:
+    async def _post(self, client, key, *, body, kb_status="ready"):  # noqa: F811
+        p1, p2, p3 = _patches(key)
+        query = MagicMock(uuid="q-1", status=mgmt_uploads.WAITING_STATUS)
+        with (
+            p1, p2, p3,
+            patch("app.services.access_control.get_authorized_knowledge_base",
+                  new_callable=AsyncMock, return_value=MagicMock(status=kb_status)),
+            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
+                  return_value=[mgmt_uploads.StoredUpload("UP1", "budget.xlsx", False)]) as mock_store,
+            patch("app.services.knowledge_query_service.submit_kb_query", new_callable=AsyncMock,
+                  return_value=query) as mock_submit,
+        ):
+            resp = await client.post(
+                "/api/mgmt/v1/knowledge-bases/kb-1/query",
+                headers={"X-API-Key": "vk_live_x"},
+                files=[("files", ("budget.xlsx", b"PK", "application/octet-stream"))],
+                data={"body": json.dumps(body)},
+            )
+        return resp, mock_store, mock_submit
+
+    async def test_uploaded_file_becomes_context(self, client):  # noqa: F811
+        resp, _, mock_submit = await self._post(
+            client, _api_key(scopes=("knowledge:query", "documents:upload")),
+            body={"question": "Is travel within policy?"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == mgmt_uploads.WAITING_STATUS
+        assert resp.json()["uploaded_documents"][0]["uuid"] == "UP1"
+        kw = mock_submit.call_args.kwargs
+        assert kw["document_uuids"] == ["UP1"]
+        assert kw["await_document_uuids"] == ["UP1"]
+
+    async def test_bad_question_stores_nothing(self, client):  # noqa: F811
+        resp, mock_store, mock_submit = await self._post(
+            client, _api_key(scopes=("knowledge:query", "documents:upload")),
+            body={"question": "   "},
+        )
+        assert resp.status_code == 400
+        mock_store.assert_not_called()
+        mock_submit.assert_not_called()
+
+    async def test_needs_upload_scope(self, client):  # noqa: F811
+        resp, mock_store, _ = await self._post(
+            client, _api_key(scopes=("knowledge:query",)), body={"question": "Q?"},
+        )
+        assert resp.status_code == 403
+        mock_store.assert_not_called()
+
+
+def test_scope_is_registered():
+    from app.dependencies import MGMT_SCOPES, require_mgmt_scope
+
+    assert mgmt_uploads.UPLOAD_SCOPE in MGMT_SCOPES
+    require_mgmt_scope(mgmt_uploads.UPLOAD_SCOPE)  # a known scope: no ValueError
