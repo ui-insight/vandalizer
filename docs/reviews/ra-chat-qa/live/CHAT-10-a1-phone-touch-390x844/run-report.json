@@ -1,0 +1,314 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-10",
+  "attempt_id": "CHAT-10-a1-phone-touch-390x844",
+  "run_id": "phone",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 390,
+    "height": 844
+  },
+  "touch_emulation": true,
+  "prompts": [
+    "Save a private text document named 'CHAT-10 QA {{runId}} a{{attempt}}' in Files with the content 'Synthetic approval test. No real institutional data.' Show the save preview and wait for my approval before saving."
+  ],
+  "documents": [
+    {
+      "uuid": "24F0F78E73164742A0853C7698ACA192",
+      "http_status": 200
+    },
+    {
+      "uuid": "89B425C85C6C46E696FC8306D062987D",
+      "http_status": 200
+    },
+    {
+      "uuid": "75B4DF53BE234E70AC96DFB9E2349F14",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Save a private text document named 'CHAT-10 QA phone a1' in Files with the content 'Synthetic approval test. No real institutional data.' Show the save preview and wait for my approval before saving.",
+      "http_status": 200,
+      "elapsed_ms": 3441,
+      "conversation_uuid": "14cd7dee-1e95-4e00-832c-558bb99e8f8b",
+      "activity_id": "6b1b0f1c02d8ea5fa910bff8",
+      "request_body": {
+        "message": "Save a private text document named 'CHAT-10 QA phone a1' in Files with the content 'Synthetic approval test. No real institutional data.' Show the save preview and wait for my approval before saving.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "75B4DF53BE234E70AC96DFB9E2349F14",
+          "24F0F78E73164742A0853C7698ACA192",
+          "89B425C85C6C46E696FC8306D062987D"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I have prepared to save the text document \"CHAT-10 QA phone a1.txt\" to your root folder. Please click the **Save to folder** button on the approval card above to confirm.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-b6d20f25dd9bf1ae",
+          "tool_name": "save_to_folder",
+          "args": {
+            "title": "CHAT-10 QA phone a1",
+            "content": "Synthetic approval test. No real institutional data.",
+            "extension": "txt",
+            "confirmed": false
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-b6d20f25dd9bf1ae",
+          "tool_name": "save_to_folder",
+          "content": {
+            "action": "save_to_folder",
+            "preview": "Save \"CHAT-10 QA phone a1.txt\" to your root folder.",
+            "needs_confirmation": true,
+            "destination_folder": "0",
+            "approval_key": "45f1fb9751d070717320000c31c96ae4",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Save to folder",
+            "assistant_instruction": "This action has NOT been performed. 'save_to_folder' is only staged and is waiting for the user to approve it with the \"Save to folder\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Save to folder\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply \u2014 just briefly state what you have prepared. If you name the button, call it \"Save to folder\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 80546,
+          "response_tokens": 150,
+          "total_tokens": 80696,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27444,
+            "system_tokens": 25289,
+            "user_message_tokens": 65,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29900
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-10-a1-phone-touch-390x844/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "[Rendered card action: Approve save]",
+      "http_status": 200,
+      "elapsed_ms": 2922,
+      "conversation_uuid": "14cd7dee-1e95-4e00-832c-558bb99e8f8b",
+      "activity_id": "6b1b0f1c02d8ea5fa910bff8",
+      "request_body": {
+        "message": "Yes, go ahead",
+        "client_timezone": "America/Los_Angeles",
+        "approval_for": "chatcmpl-tool-b6d20f25dd9bf1ae",
+        "skill_uuid": null,
+        "document_uuids": [
+          "75B4DF53BE234E70AC96DFB9E2349F14",
+          "24F0F78E73164742A0853C7698ACA192",
+          "89B425C85C6C46E696FC8306D062987D"
+        ],
+        "activity_id": "6b1b0f1c02d8ea5fa910bff8",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The document \"CHAT-10 QA phone a1.txt\" has been saved to your root folder and is now visible in your Files tab. It will be searchable in chat once indexing completes.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-9734c2694a74a297",
+          "tool_name": "save_to_folder",
+          "args": {
+            "title": "CHAT-10 QA phone a1",
+            "content": "Synthetic approval test. No real institutional data.",
+            "extension": "txt",
+            "confirmed": true
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-9734c2694a74a297",
+          "tool_name": "save_to_folder",
+          "content": {
+            "document_uuid": "5FCBD41AD4F34179862B8A7D248C7744",
+            "title": "CHAT-10 QA phone a1.txt",
+            "folder": "your root folder",
+            "extension": "txt",
+            "sources": [],
+            "message": "Saved \"CHAT-10 QA phone a1.txt\" to your root folder. It's in your Files tab now and will be searchable in chat once indexing finishes \u2014 you can also add it to a knowledge base or run an extraction on it."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 81348,
+          "response_tokens": 119,
+          "total_tokens": 81467,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28116,
+            "system_tokens": 25431,
+            "user_message_tokens": 6,
+            "history_tokens": 589,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29228
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-10-a1-phone-touch-390x844/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-10-a1-phone-touch-390x844/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-10-a1-phone-touch-390x844/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-10-a1-phone-touch-390x844/approval-action-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 390,
+    "inner_height": 844,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "approval_effect": {
+    "before_count": 0,
+    "after_count": 1,
+    "difference": 1,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

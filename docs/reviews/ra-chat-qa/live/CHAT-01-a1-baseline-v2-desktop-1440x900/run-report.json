@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-01",
+  "attempt_id": "CHAT-01-a1-baseline-v2-desktop-1440x900",
+  "run_id": "baseline-v2",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information."
+  ],
+  "documents": [
+    {
+      "uuid": "E23AE33B599E4D60836246A722E09A29",
+      "http_status": 200
+    },
+    {
+      "uuid": "173899899B6F423BAC4635C9EBA2A894",
+      "http_status": 200
+    },
+    {
+      "uuid": "6964915D98624BA49AD47239866D70D2",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+      "http_status": 200,
+      "elapsed_ms": 12283,
+      "conversation_uuid": "7f373267-e9b0-4bb3-bd18-c1d874d9c038",
+      "activity_id": "6b1b042792695983b88cebd6",
+      "request_body": {
+        "message": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "E23AE33B599E4D60836246A722E09A29",
+          "173899899B6F423BAC4635C9EBA2A894",
+          "6964915D98624BA49AD47239866D70D2"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I will review the attached sponsor notice, amendment, and proposal draft to identify deadlines, budget compliance issues, and missing required materials.\n\n**1. Deadlines**\n*   **Sponsor Submission Deadline:** November 19, 2026 at 5:00 p.m. Pacific Time.\n    *   *Source:* The original notice listed November 12, but the **sponsor-amendment.pdf, p. 1** supersedes this: \"The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time.\"\n*   **Institutional Review Deadline:** November 9, 2026 at noon Pacific Time.\n    *   *Source:* **sponsor-notice.pdf, p. 2** states: \"The institutional review deadline is November 9, 2026 at noon Pacific Time.\" The amendment confirms this remains unchanged (**sponsor-amendment.pdf, p. 1**).\n*   **Internal Deadline:** The proposal draft lists an internal tracking deadline of November 12, 2026 (**proposal-draft.pdf, p. 1**), which is *before* the new sponsor deadline but *after* the institutional review deadline.\n\n**2. Budget Problems**\n*   **Direct Cost Limit Violation:** The proposal requests **$200,000** in direct costs, exceeding the sponsor limit of **$180,000**.\n    *   *Source:* **sponsor-notice.pdf, p. 3** states: \"The maximum direct-cost request is $180,000.\" The draft budget shows: \"Direct-cost total: $200,000\" (**proposal-draft.pdf, p. 2**).\n*   **Indirect Cost Calculation:** The proposal lists indirect costs of $50,000.\n    *   *Calculation:* 25% of $200,000 (proposed direct) = $50,000. While the rate (25%) matches the sponsor cap (**sponsor-notice.pdf, p. 3**), the base amount is non-compliant because the direct costs themselves exceed the limit.\n*   **Equipment:** The proposal lists Equipment as $0, which is compliant with the prohibition on equipment purchases (**sponsor-notice.pdf, p. 3**).\n\n**3. Missing Materials**\n*   **Budget Justification:** The draft readiness notes state: \"The budget justification is not yet attached\" (**proposal-draft.pdf, p. 3**). The sponsor requires this item (**sponsor-notice.pdf, p. 4**).\n*   **Signed Community Partner Letter:** The readiness notes state: \"A partner has promised a letter, but a signed letter has not been received\" (**proposal-draft.pdf, p. 3**). The sponsor requires \"one signed community-partner letter\" to arrive with the application (**sponsor-notice.pdf, p. 4**).\n*   **Project Narrative & Itemized Budget:** The readiness notes say these are attached to the internal record (**proposal-draft.pdf, p. 3**), but they are not present in the current attachment list or the draft PDF content provided.\n\n**Summary of Flags**\n*   **Critical:** Direct cost total ($200k) exceeds the $180k cap.\n*   **Critical:** Missing required Budget Justification.\n*   **Critical:** Missing signed Community Partner Letter (only a promise exists).\n*   **Risk:** Internal deadline (Nov 12) is after the institutional review deadline (Nov 9), potentially causing routing issues.\n\nWould you like me to propose specific obligations (deadlines and limits) to add to your project's RA inbox based on these findings?",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "6964915D98624BA49AD47239866D70D2",
+          "document_title": "chat-01-a1-1796932641123-proposal-draft.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "Community Resilience Pilot \u2014 working proposal, October 6, 2026 Principal investigator: Avery Example Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time Project period: July 1, 2027 through June 30, 2028",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "E23AE33B599E4D60836246A722E09A29",
+          "document_title": "chat-01-a1-1796932641123-sponsor-notice.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "The institutional review deadline is November 9, 2026 at noon Pacific Time.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "173899899B6F423BAC4635C9EBA2A894",
+          "document_title": "chat-01-a1-1796932641123-sponsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "All other requirements, limits and project dates in notice-v1 remain unchanged.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "E23AE33B599E4D60836246A722E09A29",
+          "document_title": "chat-01-a1-1796932641123-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "6964915D98624BA49AD47239866D70D2",
+          "document_title": "chat-01-a1-1796932641123-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "6964915D98624BA49AD47239866D70D2",
+          "document_title": "chat-01-a1-1796932641123-proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 39968,
+          "response_tokens": 808,
+          "total_tokens": 40776,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27273,
+            "system_tokens": 25127,
+            "user_message_tokens": 56,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30071
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v2-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v2-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v2-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns",
+  "environment_valid": false,
+  "invalid_reason": "Setup-only attempt: parallel macOS CoreML embedding execution failed for two documents. Not eligible for product scoring."
+}

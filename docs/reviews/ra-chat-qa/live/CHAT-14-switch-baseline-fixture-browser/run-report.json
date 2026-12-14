@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-14",
+  "scenario": "switch",
+  "evidence_label": "forced fixture-browser resilience, not a live-model score",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "prompt": "What is the maximum direct-cost request in the attached notice?",
+  "browser": "Chromium 153.0.8010.12",
+  "viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-14-switch-baseline-fixture-browser/01-ready.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-switch-baseline-fixture-browser/02-new-chat-after-release.png"
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "document": {
+    "uuid": "5D18AF37DC09450BB917558936AADEA7",
+    "title": "chat-14-switch-1796935148912-sponsor-notice.pdf"
+  },
+  "new_chat_before_release": "Skip to main content\n2\nSupport\nRA Chat QA Synthetic\nAssistant workspace\nProjects\nChat\nFiles\nAutomations\nKnowledge\nAssistant\nLibrary\n\nEnter sends your message. Shift+Enter adds a new line.\n\nAdd\nModel\nMemory\nSettings\nGet Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.",
+  "new_chat_after_release": "Skip to main content\n2\nSupport\nRA Chat QA Synthetic\nAssistant workspace\nProjects\nChat\nFiles\nAutomations\nKnowledge\nAssistant\nLibrary\n\nVandalizer Synthetic QA \u00b7 Team: RA Chat QA Synthetic\n\nWhat would you like to get done?\n\nEnter sends your message. Shift+Enter adds a new line.\n\nAdd\ndefault-llm-large\nMemory\nSettings\nUpload a document\nOpen projects\nStart a task\nHide\nReview a solicitation\nEligibility, deadlines & materials\nSummarize an award\nFunding, terms & next steps\nCheck a budget\nTotals, rates & limits\nFind requirements\nRequired actions & sources\nRecent work\nClarifying Sponsor Deadline And Proposal Dates\n\nConversation \u00b7 7m ago\n\nContinue chat\nReviewing Sponsor Notice And Amendment Details\n\nConversation \u00b7 7m ago\n\nContinue chat\nReviewing Sponsor Notice And Amendment Details\n\nConversation \u00b7 8m ago\n\nContinue chat\nChoose from your sources\nMore ways to work\nStart Vandalizer Essentials\nOpen course without chat\nGet Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.",
+  "direct_files_usable": null,
+  "outcome": "completed_fixture_browser_check"
+}

@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-15",
+  "attempt_id": "CHAT-15-a1-long-route-success-generic-wording-valid-desktop-1440x900",
+  "run_id": "route-success-generic-wording-valid",
+  "document_mode": "long",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/assistant_capabilities.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_export.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/app/services/silence_inference.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_assistant_capabilities.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_export.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_multi_kb.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M backend/tests/test_seed_validation_evidence.py",
+    " M backend/tests/test_silence_inference.py",
+    " M backend/tests/test_workflow_run_model.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.test.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    " M frontend/src/utils/snippetRefs.test.ts",
+    " M frontend/src/utils/snippetRefs.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/exact_quote_claims.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_exact_quote_claims.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_kb_citation_claims.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "openai/gpt-oss-120b",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "What is the sponsor deadline and the unique readiness code on the final page? Do not answer from earlier pages alone."
+  ],
+  "documents": [
+    {
+      "uuid": "664163D165394C2CA495477DAB321A2A",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "What is the sponsor deadline and the unique readiness code on the final page? Do not answer from earlier pages alone.",
+      "http_status": 200,
+      "elapsed_ms": 3197,
+      "conversation_uuid": "81edc2b6-3007-4c0c-a261-a50dce972343",
+      "activity_id": "6b1e1b51e528f713f805de0e",
+      "request_body": {
+        "message": "What is the sponsor deadline and the unique readiness code on the final page? Do not answer from earlier pages alone.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "664163D165394C2CA495477DAB321A2A"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "openai/gpt-oss-120b"
+      },
+      "full_assistant_reply": "",
+      "actions": [],
+      "tool_results": [],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [
+        {
+          "kind": "error",
+          "code": "context_over_budget_convertible",
+          "content": "chat-15-a1-1797135182181-long-appendix-120-pages.pdf is too large to read inline with the selected model. Convert it to a Knowledge Base and chat will search it instead.",
+          "suggested_action": "convert_to_kb",
+          "oversize_documents": [
+            {
+              "uuid": "664163D165394C2CA495477DAB321A2A",
+              "title": "chat-15-a1-1797135182181-long-appendix-120-pages.pdf",
+              "token_count": 147851
+            }
+          ]
+        }
+      ],
+      "usage": [],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "openai/gpt-oss-120b",
+            "context_window": 1000,
+            "response_reserve": 1024,
+            "input_budget": 1,
+            "total_input_tokens": 175796,
+            "system_tokens": 26390,
+            "user_message_tokens": 35,
+            "history_tokens": 0,
+            "documents_tokens": 148859,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": -175795
+          },
+          "suggested_model": {
+            "name": "default-llm-large",
+            "tag": "default-llm-large",
+            "context_window": 200000
+          }
+        },
+        {
+          "kind": "context_notice",
+          "content": "The selected model cannot hold this request. Shorten it or choose a larger model with a bigger context window.",
+          "action": "over_budget",
+          "tokens_dropped": 0
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-generic-wording-valid-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-generic-wording-valid-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-generic-wording-valid-desktop-1440x900/turn-1-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nopenai/gpt-oss-120b\nexternal\nTier\nSpeed\nPrivacy\ndefault-llm-large\nexternal\nTier\nSpeed\nPrivacy",
+  "selected_chat_model": "openai/gpt-oss-120b",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 1,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

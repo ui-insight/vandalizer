@@ -1,0 +1,133 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-08-a1-1796935813156-sponsor-amendment.pdf
+Ready
+chat-08-a1-1796935813156-proposal-draft.pdf
+Ready
+chat-08-a1-1796935813156-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.
+
+Running extraction · Retried
+
+Didn't work the first time; the Assistant tried again below.
+Listing extraction templates
+·
+Completed
+
+NIHAwardExtract
+
+Found 1 template
+
+Running extraction
+·
+Completed
+
+chat-08-a1-1796935813156-proposal-draft.pdf
+
+"NIHAwardExtract": 1 entity, 58 fields
+
+Not evaluated
+No measured evaluation available
+Federal Award Date
+not found
+Recipient Name
+not found
+Recipient Address
+not found
+Congressional District of Recipient
+not found
+Payment System Identifier
+not found
+Employer Identification Number
+not found
+Data Universal Numbering System
+not found
+Recipient Unique Entity Identifier
+not found
++50 more fields
+12 of 12 values traced to a source passage
+
+Here are all 58 fields from the NIHAwardExtract template applied to the proposal draft, including empty fields:
+
+Field	Value	Source
+Federal Award Date	(empty)	Not in document
+Recipient Name	(empty)	Not in document
+Recipient Address	(empty)	Not in document
+Congressional District of Recipient	(empty)	Not in document
+Payment System Identifier	(empty)	Not in document
+Employer Identification Number	(empty)	Not in document
+Data Universal Numbering System	(empty)	Not in document
+Recipient Unique Entity Identifier	(empty)	Not in document
+Principal Investigator Email	(empty)	Not in document
+Principal Investigator Phone	(empty)	Not in document
+Authorized Official	(empty)	Not in document
+Award Number	(empty)	Not in document
+Unique Federal Award Identification Number	(empty)	Not in document
+Statutory Authority	(empty)	Not in document
+Federal Award Project Title	Community Resilience Pilot	proposal-draft.pdf, p. 1
+Assistance Listing Number	(empty)	Not in document
+Assistance Listing Program Title	(empty)	Not in document
+Award Action Type	(empty)	Not in document
+Is the Award R D	(empty)	Not in document
+Awarding Agency Contact Name	(empty)	Not in document
+Awarding Agency Contact Email	(empty)	Not in document
+Awarding Agency Contact Phone	(empty)	Not in document
+Program Official Contact Name	(empty)	Not in document
+Program Official Title	(empty)	Not in document
+Program Official Email	(empty)	Not in document
+Program Official Phone	(empty)	Not in document
+Budget Period Start Date	(empty)	Not in document
+Budget Period End Date	(empty)	Not in document
+Total Amount of Federal Funds Obligated	(empty)	Not in document
+Direct Cost Amount	$200,000	proposal-draft.pdf, p. 2
+Indirect Cost Amount	$50,000	proposal-draft.pdf, p. 2
+Total Amount of Federal Funds Obligated This Budget Period	(empty)	Not in document
+Total Approved Cost Sharing or Matching	(empty)	Not in document
+Total Federal and Non-Federal Approved This Budget Period	(empty)	Not in document
+Project Period Start Date	July 1, 2027	proposal-draft.pdf, p. 1
+Project Period End Date	June 30, 2028	proposal-draft.pdf, p. 1
+Total Amount of the Federal Award Including Approved Cost	$250,000	proposal-draft.pdf, p. 2
+Grants Management Officer	(empty)	Not in document
+Remarks	(empty)	Not in document
+Salaries and Wages	(empty)	Not in document
+Fringe Benefits	(empty)	Not in document
+Personnel Costs Subtotal	(empty)	Not in document
+Consultant Services	(empty)	Not in document
+Travel	$30,000	proposal-draft.pdf, p. 2
+Subawards Consortium Contractual Costs	$30,000	proposal-draft.pdf, p. 2
+Federal Direct Costs	$200,000	proposal-draft.pdf, p. 2
+Federal Facilities and Administrative Costs	(empty)	Not in document
+Approved Budget	(empty)	Not in document
+Total Federal Funds Authorized	(empty)	Not in document
+Total Federal Award Amount	$250,000	proposal-draft.pdf, p. 2
+Amount of This Action Federal Share	(empty)	Not in document
+Document Number	proposal-draft	proposal-draft.pdf, p. 1
+PMS Account Type	(empty)	Not in document
+Fiscal Year	(empty)	Not in document
+Project Director or Principal Investigator	Avery Example	proposal-draft.pdf, p. 1
+Authorized Carryover	(empty)	Not in document
+Offset	(empty)	Not in document
+Authorized Treatment of Program Income	(empty)	Not in document
+
+Summary: 12 of 58 fields were populated from the document; 46 fields are empty because the proposal draft doesn't contain those values.
+
+Want me to save this extraction result as a document in your Files?
+
+Sources:
+chat-08-a1-1796935813156-proposal-draft.pdf · p. 2
+chat-08-a1-1796935813156-proposal-draft.pdf · p. 1

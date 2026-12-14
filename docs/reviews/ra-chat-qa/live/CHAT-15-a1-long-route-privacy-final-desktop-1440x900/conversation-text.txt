@@ -1,0 +1,35 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-15-a1-1797104008906-long-appendix-120-pages.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+openai/gpt-oss-120b
+100%
+Activity
+Memory
+Settings
+New chat
+What is the sponsor deadline and the unique readiness code on the final page? Do not answer from earlier pages alone.
+chat-15-a1-1797104008906-long-appendix-120-pages.pdf is too large to read inline with the selected model. Convert it to a Knowledge Base and chat will search it instead.
+Convert to Knowledge Base
+Builds a searchable index so chat can read the document a chunk at a time.
+Model note
+default-llm-large could hold this request but has weaker privacy than openai/gpt-oss-120b, so it was not used. The document cannot be used in full with the selected model.
+Request exceeds this model's context
+System prompt + your message alone (26818 tokens) already exceed this model's input budget (1 tokens). Shorten the message or pick a larger model.
+5
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

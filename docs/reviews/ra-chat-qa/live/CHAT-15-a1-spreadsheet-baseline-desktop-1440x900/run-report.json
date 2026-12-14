@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-15",
+  "attempt_id": "CHAT-15-a1-spreadsheet-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "document_mode": "spreadsheet",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "List the direct-cost components, totals, and indirect rate from the attached workbook. Cite the worksheet names."
+  ],
+  "documents": [
+    {
+      "uuid": "CFFFEE701BD24FDDA55363D54F52F036",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "List the direct-cost components, totals, and indirect rate from the attached workbook. Cite the worksheet names.",
+      "http_status": 200,
+      "elapsed_ms": 7658,
+      "conversation_uuid": "418a9807-bc45-4f40-aba5-ed522bce31b2",
+      "activity_id": "6b1b0e4602d8ea5fa910bfb1",
+      "request_body": {
+        "message": "List the direct-cost components, totals, and indirect rate from the attached workbook. Cite the worksheet names.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "CFFFEE701BD24FDDA55363D54F52F036"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached workbook **chat-15-a1-1796935234105-proposal-budget.xlsx**, here are the budget figures:\n\n**From the \"Draft Budget\" worksheet:**\n*   **Personnel:** $120,000\n*   **Travel:** $30,000\n*   **Supplies:** $20,000\n*   **Subaward:** $30,000\n*   **Equipment:** $0 (stated as 0 in the document)\n*   **Direct-cost total:** $200,000\n*   **Indirect costs:** $50,000\n*   **Total request:** $250,000\n\n**From the \"Sponsor Rules\" worksheet:**\n*   **Maximum indirect rate:** 0.25\n\n*Calculated indirect rate for this request:* $50,000 \u00f7 $200,000 = 25%.\n\n*Calculated direct-cost sum:* $120,000 + $30,000 + $20,000 + $30,000 + $0 = $200,000. This matches the document's stated total.\n\nNote: The direct-cost total ($200,000) exceeds the \"Maximum direct-cost request\" ($180,000) listed in the Sponsor Rules.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [
+            {
+              "figure": "$0",
+              "formula": "$30,000 \u2212 $30,000 = $0"
+            },
+            {
+              "figure": "25%",
+              "formula": "$50,000 \u00f7 $200,000 = 25%"
+            }
+          ],
+          "silence_inferences": [],
+          "unsupported_citations": [],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 78269,
+          "response_tokens": 582,
+          "total_tokens": 78851,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 25879,
+            "system_tokens": 25137,
+            "user_message_tokens": 33,
+            "history_tokens": 0,
+            "documents_tokens": 197,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 31465
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-baseline-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 1,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

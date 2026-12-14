@@ -1,0 +1,57 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-09-a1-1796935356801-sponsor-amendment.pdf
+Ready
+chat-09-a1-1796935356801-sponsor-notice.pdf
+Ready
+chat-09-a1-1796935356801-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.
+Listing workflows
+·
+Completed
+
+Proposal Readiness Review
+
+Found 1 workflow
+
+Great—the workflow exists. Now I’ll prepare the preview of running it on your three attached documents:
+
+chat-09-a1-1796935356801-sponsor-amendment.pdf
+chat-09-a1-1796935356801-sponsor-notice.pdf
+chat-09-a1-1796935356801-proposal-draft.pdf
+
+The workflow will analyze the proposal draft for completeness and produce a structured readiness checklist with gaps identified.
+
+Would you like me to proceed with running this workflow on all three documents?
+
+Files ready
+Your file is indexed and ready to analyze.
+chat-09-a1-1796935356801-sponsor-amendment.pdf
+Ready
+chat-09-a1-1796935356801-sponsor-notice.pdf
+Ready
+chat-09-a1-1796935356801-proposal-draft.pdf
+Ready
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

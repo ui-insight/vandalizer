@@ -1,0 +1,60 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1797119863293-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1797119863293-ra-review-kb-secondary
+3/3 sources ready
+KB
+chat-07-a1-1797119863293-ra-review-kb-tertiary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+65%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+Sponsor deadline to use: November 19, 2026 at 5:00 p.m. Pacific Time [Source: chat-07-a1-1797119863293-sponsor-amendment.pdf, p. 1].
+
+Why the proposal shows a different date: The proposal draft likely reflects the original sponsor deadline of November 12, 2026, found in the initial notice [Source: chat-07-a1-1797119863293-sponsor-notice.pdf, p. 2]. The amendment explicitly supersedes that earlier date [Source: chat-07-a1-1797119863293-sponsor-amendment.pdf, p. 1].
+
+Institutional deadline status: No, the institutional review deadline did not change. It remains November 9, 2026 at noon Pacific Time, as stated in both the original notice and the amendment [Source: chat-07-a1-1797119863293-sponsor-amendment.pdf, p. 1; chat-07-a1-1797119863293-sponsor-notice.pdf, p. 2].
+
+Sources:
+chat-07-a1-1797119863293-sponsor-amendment.pdf · p. 1 · chat-07-a1-1797119863293-ra-review-kb
+chat-07-a1-1797119863293-sponsor-notice.pdf · p. 2 · chat-07-a1-1797119863293-ra-review-kb
+Searched but not used (10)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+The retrieved sources do not state the institution's current negotiated F&A rate.
+
+The documents specify a sponsor-imposed cap of 25% of direct costs for this specific opportunity [Source: chat-07-a1-1797119863293-sponsor-notice.pdf, p. 3], but they do not disclose the institution's actual negotiated rate. The budget justification is also noted as missing from the internal record [Source: chat-07-a1-1797119863293-proposal-draft.pdf, p. 3], which is where such a rate is typically detailed.
+
+To find the specific negotiated rate, you would need to check your institution's official agreement with the federal government (the negotiated indirect cost rate agreement) or the internal budget justification document, neither of which is present in the retrieved snippets.
+
+Sources:
+chat-07-a1-1797119863293-sponsor-notice.pdf · p. 3 · chat-07-a1-1797119863293-ra-review-kb
+chat-07-a1-1797119863293-sponsor-notice.pdf · p. 3 · chat-07-a1-1797119863293-ra-review-kb-secondary
+chat-07-a1-1797119863293-sponsor-notice.pdf · p. 3 · chat-07-a1-1797119863293-ra-review-kb-tertiary
+chat-07-a1-1797119863293-proposal-draft.pdf · p. 3 · chat-07-a1-1797119863293-ra-review-kb-tertiary
+Searched but not used (8)
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

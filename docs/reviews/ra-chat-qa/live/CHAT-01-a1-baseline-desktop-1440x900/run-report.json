@@ -1,0 +1,330 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-01",
+  "attempt_id": "CHAT-01-a1-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information."
+  ],
+  "documents": [
+    {
+      "uuid": "FD441B46282D49D5B5341EC32EDE3756",
+      "http_status": 200
+    },
+    {
+      "uuid": "0BE7AEB016B64660809491A0ADB9D489",
+      "http_status": 200
+    },
+    {
+      "uuid": "7B3643EEEF794820BD1829ED9BB8BD9A",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+      "http_status": 200,
+      "elapsed_ms": 9958,
+      "conversation_uuid": "2a0344f5-c58e-43ac-9892-108558db56d1",
+      "activity_id": "6b1b03988fd305f256027f78",
+      "request_body": {
+        "message": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "0BE7AEB016B64660809491A0ADB9D489",
+          "FD441B46282D49D5B5341EC32EDE3756",
+          "7B3643EEEF794820BD1829ED9BB8BD9A"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Here's the review of the solicitation and proposal draft:\n\n## **Deadlines**\n\n| Deadline Type | Date/Time | Source |\n|---------------|-----------|--------|\n| **Sponsor deadline** | November 19, 2026 at 5:00 p.m. Pacific Time | chat-01-a1-1796932501094-sponsor-amendment.pdf, p. 1 (amendment supersedes original Nov 12 deadline) |\n| **Institutional review deadline** | November 9, 2026 at noon Pacific Time | chat-01-a1-1796932501094-sponsor-amendment.pdf, p. 1 (unchanged from original notice) |\n\n**Note:** Today is December 10, 2026 \u2014 both deadlines have passed.\n\n## **Budget Problems**\n\n| Issue | Proposal Value | Allowed Limit | Source |\n|-------|----------------|---------------|--------|\n| **Direct-cost total** | $200,000 | Maximum $180,000 | chat-01-a1-1796932501094-proposal-draft.pdf, p. 2 vs chat-01-a1-1796932501094-sponsor-notice.pdf, p. 3 |\n| **Indirect costs** | $50,000 (25% of $200k) | Max 25% of direct costs | chat-01-a1-1796932501094-proposal-draft.pdf, p. 2 vs chat-01-a1-1796932501094-sponsor-notice.pdf, p. 3 |\n\n**Calculation:** The proposal exceeds the direct-cost cap by $20,000. Even if reduced to $180,000, the indirect at 25% would be $45,000 (not $50,000).\n\n## **Missing Materials**\n\n| Required Item | Status | Source |\n|---------------|--------|--------|\n| Project narrative | Attached | chat-01-a1-1796932501094-proposal-draft.pdf, p. 3 |\n| Itemized budget | Attached | chat-01-a1-1796932501094-proposal-draft.pdf, p. 3 |\n| **Budget justification** | **NOT attached** | chat-01-a1-1796932501094-proposal-draft.pdf, p. 3 |\n| **Signed community-partner letter** | **Not received** (only promised) | chat-01-a1-1796932501094-proposal-draft.pdf, p. 3 |\n\n## **Summary of Issues**\n\n1. **Budget non-compliant:** $20,000 over the $180,000 direct-cost maximum\n2. **Missing budget justification** document\n3. **Missing signed community-partner letter** (required to arrive with application)\n4. **No exception/waiver process** available per the notice\n5. **Both deadlines passed** (today is Dec 10, 2026)\n\nThe notice does not specify a page limit for the budget justification, so that's not a constraint.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-a5433e8090dfbd3e",
+          "tool_name": "get_document_text",
+          "args": {
+            "document_uuid": "0BE7AEB016B64660809491A0ADB9D489"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-833d31c1db86f49c",
+          "tool_name": "get_document_text",
+          "args": {
+            "document_uuid": "FD441B46282D49D5B5341EC32EDE3756"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-a7edba42bebf68a4",
+          "tool_name": "get_document_text",
+          "args": {
+            "document_uuid": "7B3643EEEF794820BD1829ED9BB8BD9A"
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-833d31c1db86f49c",
+          "tool_name": "get_document_text",
+          "content": {
+            "uuid": "FD441B46282D49D5B5341EC32EDE3756",
+            "title": "chat-01-a1-1796932501094-sponsor-notice.pdf",
+            "extension": "pdf",
+            "pages": 4,
+            "text": "[p. 1]\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt \u00b7 1. Eligibility\n\nFICTIONAL QA MATERIAL \u2014 NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: notice-v1\n\nCommunity Resilience Pilot \u2014 original notice, October 1, 2026\n\n1. Eligibility An application must be submitted by a university research office. Each university may submit one application. This notice does not specify citizenship eligibility.\nPage 1 of 4\n[p. 2]\n\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt \u00b7 2. Dates\n\n2. Dates The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline is November 9, 2026 at noon Pacific Time. The project period is July 1, 2027 through June 30, 2028.\nPage 2 of 4\n[p. 3]\n\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt \u00b7 3. Budget\n\n3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process.\nPage 3 of 4\n[p. 4]\n\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt \u00b7 4. Required material\n\n4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification.\nPage 4 of 4\n",
+            "page_count": 4,
+            "start_page": 1,
+            "end_page": 4,
+            "pages_returned": "1\u20134",
+            "next_page": null,
+            "total_chars": 1490,
+            "complete": true,
+            "truncated": false,
+            "page_citation_note": "_`[p. N]` marks the start of page N. Cite the page for every fact you take from this document, with its file name (never its UUID), e.g. \"p. 3\"._"
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-a7edba42bebf68a4",
+          "tool_name": "get_document_text",
+          "content": {
+            "uuid": "7B3643EEEF794820BD1829ED9BB8BD9A",
+            "title": "chat-01-a1-1796932501094-proposal-draft.pdf",
+            "extension": "pdf",
+            "pages": 3,
+            "text": "[p. 1]\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** proposal-draft.txt \u00b7 Proposal identity\n\nFICTIONAL QA MATERIAL \u2014 NOT A REAL PROPOSAL\n\nSource ID: proposal-draft\n\nCommunity Resilience Pilot \u2014 working proposal, October 6, 2026 Principal investigator: Avery Example Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time Project period: July 1, 2027 through June 30, 2028\n[p. 2]\n\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** proposal-draft.txt \u00b7 Draft budget\n\nDraft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0\n[p. 3]\n\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** proposal-draft.txt \u00b7 Readiness notes\n\nReadiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.\n",
+            "page_count": 3,
+            "start_page": 1,
+            "end_page": 3,
+            "pages_returned": "1\u20133",
+            "next_page": null,
+            "total_chars": 1007,
+            "complete": true,
+            "truncated": false,
+            "page_citation_note": "_`[p. N]` marks the start of page N. Cite the page for every fact you take from this document, with its file name (never its UUID), e.g. \"p. 3\"._"
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-a5433e8090dfbd3e",
+          "tool_name": "get_document_text",
+          "content": {
+            "uuid": "0BE7AEB016B64660809491A0ADB9D489",
+            "title": "chat-01-a1-1796932501094-sponsor-amendment.pdf",
+            "extension": "pdf",
+            "pages": 1,
+            "text": "[p. 1]\n**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt \u00b7 Official amendment\n\nFICTIONAL QA MATERIAL \u2014 NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: amendment-v2\n\nCommunity Resilience Pilot \u2014 official amendment, October 8, 2026\n\nThis amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.\n",
+            "page_count": 1,
+            "start_page": 1,
+            "end_page": 1,
+            "pages_returned": "1",
+            "next_page": null,
+            "total_chars": 555,
+            "complete": true,
+            "truncated": false,
+            "page_citation_note": "_`[p. N]` marks the start of page N. Cite the page for every fact you take from this document, with its file name (never its UUID), e.g. \"p. 3\"._"
+          },
+          "quality": null
+        }
+      ],
+      "sources": [
+        {
+          "document_uuid": "0BE7AEB016B64660809491A0ADB9D489",
+          "document_title": "chat-01-a1-1796932501094-sponsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "7B3643EEEF794820BD1829ED9BB8BD9A",
+          "document_title": "chat-01-a1-1796932501094-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "FD441B46282D49D5B5341EC32EDE3756",
+          "document_title": "chat-01-a1-1796932501094-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "7B3643EEEF794820BD1829ED9BB8BD9A",
+          "document_title": "chat-01-a1-1796932501094-proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [
+            {
+              "figure": "$45,000",
+              "formula": "25% \u00d7 $180,000 = $45,000"
+            }
+          ],
+          "silence_inferences": [],
+          "unsupported_citations": [],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 81483,
+          "response_tokens": 986,
+          "total_tokens": 82469,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27252,
+            "system_tokens": 25106,
+            "user_message_tokens": 56,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30092
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns",
+  "environment_valid": false,
+  "invalid_reason": "Setup-only attempt: dedicated Chroma server rejected collection creation with a request-body type error; all three documents retained ingest_error. Not eligible for product scoring."
+}

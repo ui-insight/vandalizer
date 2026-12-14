@@ -1,0 +1,43 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-05-a1-1797113193015-sponsor-amendment.pdf
+Ready
+chat-05-a1-1797113193015-sponsor-notice.pdf
+Ready
+chat-05-a1-1797113193015-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.
+
+The maximum direct-cost request is $180,000, and the indirect-cost rate is 25% of direct costs (with indirect costs being additional).
+
+Source:
+
+"3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs."
+— chat-05-a1-17971…sponsor-notice.pdf, p. 3
+
+Sources:
+chat-05-a1-17971…sponsor-notice.pdf · p. 3
+3
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

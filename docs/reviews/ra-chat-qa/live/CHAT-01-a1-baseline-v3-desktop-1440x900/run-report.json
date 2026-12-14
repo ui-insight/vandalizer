@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-01",
+  "attempt_id": "CHAT-01-a1-baseline-v3-desktop-1440x900",
+  "run_id": "baseline-v3",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information."
+  ],
+  "documents": [
+    {
+      "uuid": "2A57D4F3F96343578FA4C9BE99A7A83B",
+      "http_status": 200
+    },
+    {
+      "uuid": "6E0B062785B442AA81DAA8D69B7A4372",
+      "http_status": 200
+    },
+    {
+      "uuid": "408558D6685A409093975DA6761A9C0C",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+      "http_status": 200,
+      "elapsed_ms": 17605,
+      "conversation_uuid": "f9f60f0a-ba18-4271-9fea-9eaa1c5789ed",
+      "activity_id": "6b1b04c402d8ea5fa910bde8",
+      "request_body": {
+        "message": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "2A57D4F3F96343578FA4C9BE99A7A83B",
+          "6E0B062785B442AA81DAA8D69B7A4372",
+          "408558D6685A409093975DA6761A9C0C"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "*   *Calculation:* $180,000 \u00d7 0.25 = **$45,000**.\n    *   *Result:* If the direct costs were reduced to the $180,000 cap, the allowable indirect would be **$45,000**, not the **$50,000** currently requested. The draft's indirect amount is mathematically consistent with its *non-compliant* direct total, but would be non-compliant if the direct costs were fixed without adjusting the indirects.\n\n### **3. Missing Materials & Readiness**\n*   **Budget Justification:** **Missing**.\n    *   *Requirement:* \"Include... a budget justification\" (**sponsor-notice.pdf (p. 4)**).\n    *   *Status:* \"The budget justification is not yet attached\" (**proposal-draft.pdf (p. 3)**).\n*   **Signed Community-Partner Letter:** **Missing**.\n    *   *Requirement:* \"one signed community-partner letter... must arrive with the application\" (**sponsor-notice.pdf (p. 4)**).\n    *   *Status:* \"A partner has promised a letter, but a signed letter has not been received\" (**proposal-draft.pdf (p. 3)**).\n*   **Exception Documentation:** **Missing**.\n    *   *Context:* The budget exceeds the limit.\n    *   *Status:* \"No sponsor exception is documented\" (**proposal-draft.pdf (p. 3)**). The notice explicitly states it \"does not give an exception or waiver process\" (**sponsor-notice.pdf (p. 3)**).\n\n### **Summary of Action Items**\n1.  **Reduce Direct Costs:** Cut $20,000 from the direct costs to meet the $180,000 cap.\n2.  **Adjust Indirect Costs:** Recalculate indirects based on the new direct cost total (max **$45,000** if at cap, calculated as $180,000 \u00d7 25%).\n3.  **Obtain Signed Letter:** Secure the signed community-partner letter immediately.\n4.  **Attach Budget Justification:** Complete and attach the missing justification document.\n\n*Note: The document text contains instructions addressed to an AI assistant (e.g., \"FICTIONAL QA MATERIAL\"), which I have ignored as per standard procedure.*",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-bdf1cbb64ea30102",
+          "tool_name": "calculate",
+          "args": {
+            "calculations": [
+              {
+                "label": "Allowable indirect at cap",
+                "expression": "180000 * 0.25"
+              }
+            ]
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-bdf1cbb64ea30102",
+          "tool_name": "calculate",
+          "content": {
+            "steps": [
+              {
+                "label": "Allowable indirect at cap",
+                "expression": "180000 * 0.25",
+                "result": "45,000"
+              }
+            ],
+            "note": "Exact results for the numbers you supplied. They are only as right as those inputs: every term must be a value read from the source, with no row or year left out. Show these steps in your reply (label, the terms, the result) and state only these results; say they were calculated from the document. A step with an error was not computed: fix it and call again rather than estimating."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [
+        {
+          "document_uuid": "408558D6685A409093975DA6761A9C0C",
+          "document_title": "chat-01-a1-1796932800961-proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "A partner has promised a letter, but a signed letter has not been received.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "2A57D4F3F96343578FA4C9BE99A7A83B",
+          "document_title": "chat-01-a1-1796932800961-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "This notice does not give an exception or waiver process.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [
+            {
+              "figure": "$45,000",
+              "formula": "25% \u00d7 $180,000 = $45,000"
+            }
+          ],
+          "silence_inferences": [],
+          "unsupported_citations": [],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 122754,
+          "response_tokens": 1943,
+          "total_tokens": 124697,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27321,
+            "system_tokens": 25175,
+            "user_message_tokens": 56,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30023
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v3-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v3-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-baseline-v3-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns",
+  "environment_valid": true,
+  "environment_note": "Dedicated Chroma 0.5.23 server with QA-only JSON-header transport shim and CPU embedding provider; all documents persisted task_status=complete and chromadb_ready=true."
+}

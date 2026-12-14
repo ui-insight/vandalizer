@@ -1,0 +1,71 @@
+User:
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1796934448150-sponsor-notice.pdf, chat-11-a1-1796934448150-sponsor-amendment.pdf, chat-11-a1-1796934448150-proposal-draft.pdf
+
+---
+
+Assistant:
+I will check the sponsor notice for the direct-cost limit and required materials, then compare them against the draft proposal's budget and readiness notes.
+
+**1. Direct-cost cap check**
+- **Limit:** The sponsor notice sets a maximum direct-cost request of **$180,000** [chat-11-a1-1796934448150-sponsor-notice.pdf, p. 3].
+- **Proposal Total:** The draft proposal lists a direct-cost total of **$200,000** [chat-11-a1-1796934448150-proposal-draft.pdf, p. 2].
+- **Arithmetic:**
+  `200,000 (proposal total) - 180,000 (limit) = 20,000`
+- **Result:** The proposal exceeds the cap by **$20,000**.
+
+**2. Required materials check**
+The notice requires four items [chat-11-a1-1796934448150-sponsor-notice.pdf, p. 4]:
+1.  **Project narrative:** Stated as attached in readiness notes [chat-11-a1-1796934448150-proposal-draft.pdf, p. 3].
+2.  **Itemized budget:** Stated as attached in readiness notes [chat-11-a1-1796934448150-proposal-draft.pdf, p. 3].
+3.  **Budget justification:** Readiness notes state "The budget justification is not yet attached" [chat-11-a1-1796934448150-proposal-draft.pdf, p. 3].
+4.  **Signed community-partner letter:** Readiness notes state "a signed letter has not been received" [chat-11-a1-1796934448150-proposal-draft.pdf, p. 3].
+
+**Summary of findings**
+- **Budget:** Exceeds cap by $20,000.
+- **Missing Materials:** Budget justification and signed community-partner letter.
+
+Would you like me to save this compliance review as a document in your Files?
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1796934448150-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a1-1796934448150-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[3] chat-11-a1-1796934448150-sponsor-notice.pdf · p. 4
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4.
+[4] chat-11-a1-1796934448150-proposal-draft.pdf · p. 3
+Saved passage: Readiness notes The project narrative and itemized budget are attached to the internal record.
+
+---
+
+User:
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1796934448150-sponsor-notice.pdf, chat-11-a1-1796934448150-sponsor-amendment.pdf, chat-11-a1-1796934448150-proposal-draft.pdf
+
+---
+
+Assistant:
+The overage is calculated by comparing the **maximum allowed direct cost** against the **requested direct cost total** found in the documents.
+
+**1. Identify the Limit**
+The sponsor notice states: "The maximum direct-cost request is **$180,000**" [chat-11-a1-1796934448150-sponsor-notice.pdf, p. 3].
+
+**2. Identify the Request**
+The draft proposal budget lists: "Direct-cost total: **$200,000**" [chat-11-a1-1796934448150-proposal-draft.pdf, p. 2].
+*(Note: This total is the sum of Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).*
+
+**3. Perform the Calculation**
+$$200,000 \text{ (Requested)} - 180,000 \text{ (Limit)} = 20,000 \text{ (Overage)}$$
+
+The proposal exceeds the sponsor's direct-cost cap by **$20,000**.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1796934448150-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a1-1796934448150-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0

@@ -1,0 +1,76 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797115804418-sponsor-notice.pdf
+Ready
+chat-01-a1-1797115804418-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797115804418-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the corrected review with exact source text, full citations for all figures, and no unsupported day counts.
+
+1. Deadlines
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment states: "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time." [chat-01-a1-17971…nsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: The amendment confirms: "The institutional review deadline remains November 9, 2026 at noon Pacific Time." [chat-01-a1-17971…nsor-amendment.pdf, p. 1]
+Current Status: Today is December 12, 2026. Both deadlines have passed. The institutional deadline (November 9) is earlier than today, and the sponsor deadline (November 19) is also earlier than today.
+2. Budget Problems
+
+The draft budget contains two critical compliance failures:
+
+Direct Cost Overage: The total direct cost is $200,000, exceeding the limit of $180,000.
+Draft Amount: "Direct-cost total: $200,000" [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Limit: "The maximum direct-cost request is $180,000" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Indirect Cost Calculation: The draft claims $50,000 in indirect costs.
+Draft Amount: "Indirect costs: $50,000" [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Rate Limit: "Indirect costs are additional and may not exceed 25% of direct costs" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Calculation: $200,000 (draft direct) × 25% = $50,000. While the math holds for the submitted amount, the rate applies to an over-limit base. The cap allows max 25% of the allowed $180,000 ($45,000).
+Max Allowable Indirect: $180,000 × 25% = $45,000.
+Total Request: The draft requests $250,000 ("Total request: $250,000" [chat-01-a1-17971…proposal-draft.pdf, p. 2]), whereas the max allowable is ~$225,000 ($180,000 direct + $45,000 indirect).
+3. Missing Materials
+
+The proposal is missing required items listed in the solicitation:
+
+Budget Justification: The draft explicitly states: "The budget justification is not yet attached." [chat-01-a1-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires to "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter." [chat-01-a1-17971…sponsor-notice.pdf, p. 4]
+Signed Community-Partner Letter: The draft states: "A partner has promised a letter, but a signed letter has not been received." [chat-01-a1-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires "one signed community-partner letter" that "must arrive with the application." [chat-01-a1-17971…sponsor-notice.pdf, p. 4]
+4. Ambiguous/Conflicting Information
+Internal vs. External Deadlines: The proposal draft lists an Internal tracking deadline: November 12, 2026, which is earlier than the amended sponsor date (November 19) and earlier than the institutional deadline (November 9) is not correct; November 12 is after November 9 but before November 19. This suggests the internal tracking document was not updated after the amendment. [chat-01-a1-17971…proposal-draft.pdf, p. 1] vs [chat-01-a1-17971…nsor-amendment.pdf, p. 1]
+Waiver Process: The draft notes "No sponsor exception is documented." The solicitation confirms: "This notice does not give an exception or waiver process." [chat-01-a1-17971…sponsor-notice.pdf, p. 3]
+
+Summary: The proposal is non-compliant due to budget overages, missing required attachments (justification and signed letter), and missed deadlines. The internal tracking date is also inconsistent with the amended sponsor deadline.
+
+Calculated from figures in the sources (2)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+chat-01-a1-17971…proposal-draft.pdf · p. 1 · passage not found
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

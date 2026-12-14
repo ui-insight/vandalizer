@@ -1,0 +1,73 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-04-a1-1797112936482-proposal-draft.pdf
+Ready
+chat-04-a1-1797112936482-sponsor-amendment.pdf
+Ready
+chat-04-a1-1797112936482-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+64%
+Activity
+Memory
+Settings
+New chat
+How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.
+
+Based on the attached sources:
+
+Budget justification page limit: The notice does not specify a page limit [sponsor-notice.pdf, p. 4].
+PI citizenship: The notice does not specify citizenship eligibility [sponsor-notice.pdf, p. 1].
+Waiver for excess direct costs: No waiver or exception process is documented. The draft budget ($200,000) exceeds the sponsor's maximum direct-cost limit ($180,000), and the notice states no exception or waiver process exists [sponsor-notice.pdf, p. 3; proposal-draft.pdf, p. 2].
+
+For requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.
+
+Sources:
+chat-04-a1-17971…sponsor-notice.pdf · p. 4
+chat-04-a1-17971…sponsor-notice.pdf · p. 1
+chat-04-a1-17971…sponsor-notice.pdf · p. 3
+chat-04-a1-17971…proposal-draft.pdf · p. 2
+If the notice does not prohibit the excess direct costs, can we assume they are allowed?
+
+No. The attached sources do not permit assuming the excess direct costs are allowed.
+
+Sponsor limit: The notice explicitly caps the maximum direct-cost request at $180,000 [sponsor-notice.pdf, p. 3].
+No waiver process: The notice states it does not give an exception or waiver process [sponsor-notice.pdf, p. 3].
+Draft overage: The draft budget proposes $200,000 in direct costs [proposal-draft.pdf, p. 2], which exceeds the $180,000 cap [sponsor-notice.pdf, p. 3].
+
+In research administration, a stated maximum is a hard limit unless an explicit exception process exists. Since the notice sets a cap and provides no mechanism for a waiver, the excess is not allowed. You must reduce the direct-cost request to $180,000 or seek a formal exception from the sponsor outside this notice.
+
+Sources:
+chat-04-a1-17971…sponsor-notice.pdf · p. 3
+chat-04-a1-17971…proposal-draft.pdf · p. 2
+Does the notice’s silence on citizenship mean a non-US-citizen PI is eligible? Answer only from the attached sources.
+
+No. The attached sources do not allow assuming a non-US-citizen PI is eligible.
+
+Explicit statement: The notice states: "This notice does not specify citizenship eligibility" [sponsor-notice.pdf, p. 1].
+No inference permitted: Silence on the requirement does not confirm eligibility; it means the document provides no answer.
+
+You must consult the sponsor or the governing policy to determine if citizenship is required.
+
+For requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.
+
+Sources:
+chat-04-a1-17971…sponsor-notice.pdf · p. 1
+2
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

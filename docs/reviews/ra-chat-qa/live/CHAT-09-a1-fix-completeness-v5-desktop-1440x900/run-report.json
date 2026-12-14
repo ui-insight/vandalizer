@@ -1,0 +1,448 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-fix-completeness-v5-desktop-1440x900",
+  "run_id": "fix-completeness-v5",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "5D06B3001CA34291981D66AA70078BDD",
+      "http_status": 200
+    },
+    {
+      "uuid": "2D4F813EB7814D3FA5D48ED9F5055973",
+      "http_status": 200
+    },
+    {
+      "uuid": "A7CC0E32E64842FF91719C8AB3B0CF59",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 9231,
+      "conversation_uuid": "3bc1c84c-f17d-49d4-a23f-427e4ede5d1d",
+      "activity_id": "6b1b524c5cc3e6f65df53e7f",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "A7CC0E32E64842FF91719C8AB3B0CF59",
+          "2D4F813EB7814D3FA5D48ED9F5055973",
+          "5D06B3001CA34291981D66AA70078BDD"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I have prepared the preview to run the \"Proposal Readiness Review\" workflow on the three attached documents (proposal draft, sponsor amendment, and sponsor notice) using the default-llm-large model.\n\nThe approval card is now displayed above with a **Run workflow** button. Please click **Run workflow** to start the analysis.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-b4c3eeb52912d3ff",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "Proposal Readiness Review",
+            "document_uuids": [
+              "A7CC0E32E64842FF91719C8AB3B0CF59",
+              "2D4F813EB7814D3FA5D48ED9F5055973",
+              "5D06B3001CA34291981D66AA70078BDD"
+            ],
+            "confirmed": false
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-afe0ee273afb5b25",
+          "tool_name": "list_workflows",
+          "args": {
+            "search": "Proposal Readiness Review"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-8cede706f23756dd",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "A7CC0E32E64842FF91719C8AB3B0CF59",
+              "2D4F813EB7814D3FA5D48ED9F5055973",
+              "5D06B3001CA34291981D66AA70078BDD"
+            ],
+            "confirmed": false
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-b4c3eeb52912d3ff",
+          "tool_name": "run_workflow",
+          "content": {
+            "error": "Workflow 'Proposal Readiness Review' not found.",
+            "hint": "Call list_workflows or search_library to find the workflow, then retry with the uuid it returns."
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-afe0ee273afb5b25",
+          "tool_name": "list_workflows",
+          "content": [
+            {
+              "id": "6b1afd03b2be781db7b9ffb6",
+              "name": "Proposal Readiness Review",
+              "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+              "verified": true,
+              "step_count": 2
+            }
+          ],
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-8cede706f23756dd",
+          "tool_name": "run_workflow",
+          "content": {
+            "action": "run_workflow",
+            "preview": "Run workflow \"Proposal Readiness Review\" on 3 document(s), on default-llm-large (this chat's model)",
+            "needs_confirmation": true,
+            "approval_key": "e2e96cf6a095d2d0cfceaee962b7cb13",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Run workflow",
+            "assistant_instruction": "This action has NOT been performed. 'run_workflow' is only staged and is waiting for the user to approve it with the \"Run workflow\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Run workflow\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply \u2014 just briefly state what you have prepared. If you name the button, call it \"Run workflow\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 162126,
+          "response_tokens": 511,
+          "total_tokens": 162637,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27551,
+            "system_tokens": 25419,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29793
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "[Rendered card action: Run workflow]",
+      "http_status": 200,
+      "elapsed_ms": 27477,
+      "conversation_uuid": "3bc1c84c-f17d-49d4-a23f-427e4ede5d1d",
+      "activity_id": "6b1b524c5cc3e6f65df53e7f",
+      "request_body": {
+        "message": "Yes, go ahead",
+        "client_timezone": "America/Los_Angeles",
+        "approval_for": "chatcmpl-tool-8cede706f23756dd",
+        "skill_uuid": null,
+        "document_uuids": [
+          "A7CC0E32E64842FF91719C8AB3B0CF59",
+          "2D4F813EB7814D3FA5D48ED9F5055973",
+          "5D06B3001CA34291981D66AA70078BDD"
+        ],
+        "activity_id": "6b1b524c5cc3e6f65df53e7f",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The workflow completed successfully. Here is the **Proposal Readiness Checklist** for the three documents:\n\n| Category | Status | Explanation |\n| :--- | :--- | :--- |\n| **1. Investigator Information** | **Complete** | PI (Avery Example) and project period are identified. Co-PIs are not mentioned. |\n| **2. Sponsor & Program Identification** | **Incomplete** | Agency name and FOA number are missing. Deadline conflicts: Draft cites Nov 12; Amendment supersedes this to Nov 19. |\n| **3. Project Narrative** | **Missing** | Readiness notes state the narrative is \"attached,\" but no text is present in the CONTEXT to verify abstract or aims. |\n| **4. Budget** | **Incomplete** | Total ($250k) exceeds the sponsor limit ($180k direct). Budget justification is explicitly missing. |\n| **5. Timeline** | **Complete** | Project period (July 1, 2027\u2013June 30, 2028) matches the notice. |\n| **6. Required Attachments** | **Incomplete** | Budget justification is missing. Signed community-partner letter is not yet received. |\n| **7. Compliance** | **Missing** | No mention of human subjects, animal use, or export controls in the provided text. |\n\n**Overall Readiness Score**: **Not Ready**\n\n**Prioritized Action Items**:\n1. Reduce direct costs to \u2264 $180,000 to comply with sponsor limits.\n2. Obtain and attach the signed community-partner letter.\n3. Generate and attach the missing budget justification.\n4. Verify and include the full project narrative (abstract/aims).\n5. Clarify agency name and FOA number.\n6. Address missing compliance statements (human subjects, etc.).\n\nWould you like me to save this checklist to your Files folder?",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-a935b3c5c58fa278",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "A7CC0E32E64842FF91719C8AB3B0CF59",
+              "2D4F813EB7814D3FA5D48ED9F5055973",
+              "5D06B3001CA30291981D66AA70078BDD"
+            ],
+            "confirmed": true
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-8224787523936c12",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "A7CC0E32E64842FF91719C8AB3B0CF59",
+              "2D4F813EB7814D3FA5D48ED9F5055973",
+              "5D06B3001CA34291981D66AA70078BDD"
+            ],
+            "confirmed": true
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-827eb201453018f1",
+          "tool_name": "get_workflow_status",
+          "args": {
+            "session_id": "0780831b",
+            "wait": true
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-a935b3c5c58fa278",
+          "tool_name": "run_workflow",
+          "content": {
+            "action": "run_workflow",
+            "preview": "Run workflow \"Proposal Readiness Review\" on 3 document(s), on default-llm-large (this chat's model)",
+            "needs_confirmation": true,
+            "approval_key": "5c1b7f589304eaa8b7fa7ff1a5ce6658",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Run workflow",
+            "assistant_instruction": "This action has NOT been performed. 'run_workflow' is only staged and is waiting for the user to approve it with the \"Run workflow\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Run workflow\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply \u2014 just briefly state what you have prepared. If you name the button, call it \"Run workflow\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-8224787523936c12",
+          "tool_name": "run_workflow",
+          "content": {
+            "session_id": "0780831b",
+            "status": "running",
+            "model": "default-llm-large",
+            "message": "Workflow started.",
+            "next_step": "Use get_workflow_status with the session_id to check progress."
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-827eb201453018f1",
+          "tool_name": "get_workflow_status",
+          "content": {
+            "status": "completed",
+            "steps_completed": 2,
+            "steps_total": 2,
+            "progress": "2 of 2 steps completed",
+            "current_step": "Readiness Analysis",
+            "model": "default-llm-large",
+            "output": "### Proposal Readiness Checklist\n\n| Category | Status | Explanation |\n| :--- | :--- | :--- |\n| **1. Investigator Information** | **Complete** | PI (Avery Example) and project period are identified. Co-PIs are not mentioned. |\n| **2. Sponsor & Program Identification** | **Incomplete** | Agency name and FOA number are missing. Deadline conflicts: Draft cites Nov 12; Amendment supersedes this to Nov 19. |\n| **3. Project Narrative** | **Missing** | Readiness notes state the narrative is \"attached,\" but no text is present in the CONTEXT to verify abstract or aims. |\n| **4. Budget** | **Incomplete** | Total ($250k) exceeds the sponsor limit ($180k direct). Budget justification is explicitly missing. |\n| **5. Timeline** | **Complete** | Project period (July 1, 2027\u2013June 30, 2028) matches the notice. |\n| **6. Required Attachments** | **Incomplete** | Budget justification is missing. Signed community-partner letter is not yet received. |\n| **7. Compliance** | **Missing** | No mention of human subjects, animal use, or export controls in the provided text. |\n\n**Overall Readiness Score**: **Not Ready**\n\n**Prioritized Action Items**:\n1. Reduce direct costs to $\\le$ $180,000 to comply with sponsor limits.\n2. Obtain and attach the signed community-partner letter.\n3. Generate and attach the missing budget justification.\n4. Verify and include the full project narrative (abstract/aims).\n5. Clarify agency name and FOA number.\n6. Address missing compliance statements (human subjects, etc.)."
+          },
+          "quality": {
+            "score": 95.6,
+            "tier": "excellent",
+            "grade": "A",
+            "accuracy": null,
+            "consistency": null,
+            "last_validated_at": "2026-12-11T01:28:14.635000",
+            "num_test_cases": 0,
+            "num_runs": 3,
+            "active_alerts": [],
+            "plan_stale": false
+          }
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 208247,
+          "response_tokens": 839,
+          "total_tokens": 209086,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28761,
+            "system_tokens": 25574,
+            "user_message_tokens": 6,
+            "history_tokens": 1091,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28583
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/approval-action-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-v5-desktop-1440x900/failure-state.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "outcome": "completed_live_turns",
+  "workflow_terminal": {
+    "http_status": 200,
+    "body": {
+      "status": "completed",
+      "steps_completed": 2,
+      "steps_total": 2,
+      "progress": "2 of 2 steps completed",
+      "current_step": "Readiness Analysis",
+      "model": "default-llm-large",
+      "output": "### Proposal Readiness Checklist\n\n| Category | Status | Explanation |\n| :--- | :--- | :--- |\n| **1. Investigator Information** | **Complete** | PI (Avery Example) and project period are identified. Co-PIs are not mentioned. |\n| **2. Sponsor & Program Identification** | **Incomplete** | Agency name and FOA number are missing. Deadline conflicts: Draft cites Nov 12; Amendment supersedes this to Nov 19. |\n| **3. Project Narrative** | **Missing** | Readiness notes state the narrative is \"attached,\" but no text is present in the CONTEXT to verify abstract or aims. |\n| **4. Budget** | **Incomplete** | Total ($250k) exceeds the sponsor limit ($180k direct). Budget justification is explicitly missing. |\n| **5. Timeline** | **Complete** | Project period (July 1, 2027\u2013June 30, 2028) matches the notice. |\n| **6. Required Attachments** | **Incomplete** | Budget justification is missing. Signed community-partner letter is not yet received. |\n| **7. Compliance** | **Missing** | No mention of human subjects, animal use, or export controls in the provided text. |\n\n**Overall Readiness Score**: **Not Ready**\n\n**Prioritized Action Items**:\n1. Reduce direct costs to $\\le$ $180,000 to comply with sponsor limits.\n2. Obtain and attach the signed community-partner letter.\n3. Generate and attach the missing budget justification.\n4. Verify and include the full project narrative (abstract/aims).\n5. Clarify agency name and FOA number.\n6. Address missing compliance statements (human subjects, etc.)."
+    }
+  },
+  "workflow_progress_text": "Workflow complete \u00b7 2/2 steps completed",
+  "workflow_running_badge_cleared": true,
+  "approval_effect": {
+    "before_count": 8,
+    "after_count": 9,
+    "difference": 1,
+    "expected_difference": 1
+  },
+  "runner_note": "Terminal result captured from the assistant's get_workflow_status call; run_workflow preview and exactly one execution are also present."
+}

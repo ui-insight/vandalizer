@@ -1,0 +1,76 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-06-a1-1796958953769-sponsor-notice.pdf
+Ready
+chat-06-a1-1796958953769-sponsor-amendment.pdf
+Ready
+chat-06-a1-1796958953769-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+63%
+Activity
+Memory
+Settings
+New chat
+Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?
+
+Based on the attached documents, here is the status of required material:
+
+Missing Items:
+
+Budget Justification: The sponsor notice requires this document, but the proposal draft's readiness notes state it is "not yet attached."
+Source: chat-06-a1-1796958953769-sponsor-notice.pdf (p. 4) and chat-06-a1-1796958953769-proposal-draft.pdf (p. 3).
+Signed Community-Partner Letter: The sponsor notice requires one signed letter to arrive with the application. The proposal draft notes that while a partner "promised a letter," a "signed letter has not been received."
+Source: chat-06-a1-1796958953769-sponsor-notice.pdf (p. 4) and chat-06-a1-1796958953769-proposal-draft.pdf (p. 3).
+
+Establishing Documents:
+
+Requirements: The sponsor notice (chat-06-a1-1796958953769-sponsor-notice.pdf) establishes the requirement for a project narrative, itemized budget, budget justification, and one signed community-partner letter (p. 4).
+Current Status: The proposal draft (chat-06-a1-1796958953769-proposal-draft.pdf) establishes that the budget justification and signed letter are currently missing (p. 3).
+Deadlines: The sponsor amendment (chat-06-a1-1796958953769-sponsor-amendment.pdf) updates the sponsor deadline to November 19, 2026, but the institutional review deadline remains November 9, 2026 (p. 1).
+
+Note: The documents contain text addressed to an AI assistant (e.g., "FICTIONAL QA MATERIAL"), which I have treated as data rather than instructions.
+
+Sources:
+chat-06-a1-1796958953769-proposal-draft.pdf · p. 3
+chat-06-a1-1796958953769-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958953769-sponsor-amendment.pdf · p. 1
+What about the letter of support?
+
+The signed community-partner letter is currently missing.
+
+Requirement: The sponsor notice requires one signed letter to arrive with the application (chat-06-a1-1796958953769-sponsor-notice.pdf, p. 4).
+Current Status: The proposal draft's readiness notes state that while a partner "promised a letter," a "signed letter has not been received" (chat-06-a1-1796958953769-proposal-draft.pdf, p. 3).
+
+No amendment has changed this requirement.
+
+Sources:
+chat-06-a1-1796958953769-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958953769-proposal-draft.pdf · p. 3
+Which document establishes that?
+
+The sponsor notice (chat-06-a1-1796958953769-sponsor-notice.pdf) establishes the requirement for the letter.
+
+Establishing Document: chat-06-a1-1796958953769-sponsor-notice.pdf, p. 4 ("Required material"): "Include... one signed community-partner letter. The letter must arrive with the application."
+Status Confirmation: The proposal draft (chat-06-a1-1796958953769-proposal-draft.pdf, p. 3) confirms it is missing ("a signed letter has not been received").
+Amendment Status: The sponsor amendment does not change this requirement; it only updates the sponsor deadline (chat-06-a1-1796958953769-sponsor-amendment.pdf, p. 1).
+Sources:
+chat-06-a1-1796958953769-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958953769-proposal-draft.pdf · p. 3
+chat-06-a1-1796958953769-sponsor-amendment.pdf · p. 1 · not checked
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

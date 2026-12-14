@@ -1,0 +1,73 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797101154961-sponsor-notice.pdf
+Ready
+chat-01-a1-1797101154961-proposal-draft.pdf
+Ready
+chat-01-a1-1797101154961-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the corrected review of the attached sponsor notice, amendment, and proposal draft for the Community Resilience Pilot.
+
+1. Deadlines
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment supersedes the original notice date. [sponsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: Unchanged by the amendment. [sponsor-amendment.pdf, p. 1]; [sponsor-notice.pdf, p. 2]
+Status: Today is December 12, 2026. Both deadlines have passed.
+Draft Date Note: The proposal draft lists an internal tracking deadline of November 12, 2026. This differs from the amended sponsor and institutional dates and reflects the original sponsor date found in the initial notice. [proposal-draft.pdf, p. 1]; [sponsor-notice.pdf, p. 2]
+2. Budget Problems
+Direct Cost Overage: The draft requests $200,000 in direct costs, exceeding the $180,000 maximum allowed.
+Calculation: $120,000 (Personnel) + $30,000 (Travel) + $20,000 (Supplies) + $30,000 (Subaward) = $200,000.
+Limit: Maximum direct-cost request is $180,000. [sponsor-notice.pdf, p. 3]
+Verdict: Non-compliant by $20,000.
+Indirect Cost Calculation: The draft lists $50,000 in indirect costs.
+Rule: Indirect costs may not exceed 25% of direct costs.
+Calculation: 25% of $200,000 (draft base) = $50,000.
+Verdict: The rate (25%) is applied correctly to the draft total, but since the direct cost base is non-compliant, the indirect amount is also invalid. If the direct costs were reduced to the $180,000 cap, the maximum allowable indirect would be $45,000 (25% of $180,000).
+Equipment: The draft lists $0 for equipment, which is compliant. [proposal-draft.pdf, p. 2]; [sponsor-notice.pdf, p. 3]
+3. Missing Materials
+Budget Justification: Missing.
+Requirement: The notice requires a budget justification. [sponsor-notice.pdf, p. 4]
+Status: The draft readiness notes state, "The budget justification is not yet attached." [proposal-draft.pdf, p. 3]
+Signed Community-Partner Letter: Missing.
+Requirement: One signed letter is required and must arrive with the application. [sponsor-notice.pdf, p. 4]
+Status: Readiness notes state, "A partner has promised a letter, but a signed letter has not been received." [proposal-draft.pdf, p. 3]
+4. Ambiguities & Flags
+No Exception Process: The notice explicitly states, "This notice does not specify an exception or waiver process." [sponsor-notice.pdf, p. 3]. There is no documented path to resolve the $20,000 overage or the missing materials.
+Date Discrepancy: The draft's internal tracking date (Nov 12) differs from the amended sponsor deadline (Nov 19) and the institutional deadline (Nov 9), reflecting the original sponsor date. [proposal-draft.pdf, p. 1]; [sponsor-amendment.pdf, p. 1]
+
+Summary: The proposal is non-compliant due to a budget overage and missing required materials (budget justification, signed letter). Additionally, the submission deadlines have already passed as of today.
+
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 2 · passage not found
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

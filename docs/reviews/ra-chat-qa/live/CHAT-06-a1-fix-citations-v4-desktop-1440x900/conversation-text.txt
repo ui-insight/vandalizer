@@ -1,0 +1,83 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-06-a1-1796958123964-sponsor-notice.pdf
+Ready
+chat-06-a1-1796958123964-sponsor-amendment.pdf
+Ready
+chat-06-a1-1796958123964-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+63%
+Activity
+Memory
+Settings
+New chat
+Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?
+
+Based on the attached documents, here is the status of required material:
+
+Missing Items:
+
+Signed Community-Partner Letter: The sponsor notice requires "one signed community-partner letter" that must arrive with the application [Source: chat-06-a1-1796958123964-sponsor-notice.pdf, p. 4]. The proposal draft readiness notes confirm that while a partner promised a letter, "a signed letter has not been received" [Source: chat-06-a1-1796958123964-proposal-draft.pdf, p. 3].
+Budget Justification: The sponsor notice lists "a budget justification" as required material [Source: chat-06-a1-1796958123964-sponsor-notice.pdf, p. 4]. The proposal draft readiness notes state, "The budget justification is not yet attached" [Source: chat-06-a1-1796958123964-proposal-draft.pdf, p. 3].
+
+Establishing Documents:
+
+The Sponsor Notice (chat-06-a1-1796958123964-sponsor-notice.pdf) establishes the requirement for these items in Section 4.
+The Proposal Draft (chat-06-a1-1796958123964-proposal-draft.pdf) confirms their current absence in the "Readiness notes" on page 3.
+The Amendment (chat-06-a1-1796958123964-sponsor-amendment.pdf) does not change these material requirements; it only updates the sponsor deadline to November 19, 2026.
+
+Present Items:
+The project narrative, itemized budget, and the signed community-partner letter (if received before submission) are the other required items. The readiness notes confirm the narrative and itemized budget are attached, but the signed letter is still pending.
+
+Sources:
+chat-06-a1-1796958123964-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958123964-proposal-draft.pdf · p. 3
+What about the letter of support?
+
+The signed community-partner letter (often called a letter of support) is missing.
+
+Requirement: The sponsor notice requires "one signed community-partner letter" that must arrive with the application [Source: chat-06-a1-1796958123964-sponsor-notice.pdf, p. 4].
+Status: The proposal draft's readiness notes confirm that "a signed letter has not been received," even though a partner promised one [Source: chat-06-a1-1796958123964-proposal-draft.pdf, p. 3].
+Amendment Impact: The amendment extended the deadline to November 19, 2026, but did not change this material requirement [Source: chat-06-a1-1796958123964-sponsor-amendment.pdf, p. 1].
+
+You still need to secure and submit the signed letter before the new deadline.
+
+Sources:
+chat-06-a1-1796958123964-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958123964-proposal-draft.pdf · p. 3 · passage not found
+chat-06-a1-1796958123964-sponsor-amendment.pdf · p. 1
+Which document establishes that?
+
+The Sponsor Notice establishes the requirement for the signed community-partner letter.
+
+Source: chat-06-a1-1796958123964-sponsor-notice.pdf, p. 4 (Section 4, "Required material").
+Statement: It explicitly lists "one signed community-partner letter" as required material that "must arrive with the application."
+
+The Proposal Draft establishes the current status of that item.
+
+Source: chat-06-a1-1796958123964-proposal-draft.pdf, p. 3 ("Readiness notes").
+Statement: It confirms that "a signed letter has not been received."
+
+The Amendment does not establish the requirement itself; it only extended the deadline and confirmed that "All other requirements... remain unchanged" (chat-06-a1-1796958123964-sponsor-amendment.pdf, p. 1).
+
+Sources:
+chat-06-a1-1796958123964-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958123964-proposal-draft.pdf · p. 3
+chat-06-a1-1796958123964-sponsor-amendment.pdf · p. 1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

@@ -1,0 +1,59 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-10-a2-1796933963175-sponsor-notice.pdf
+Ready
+chat-10-a2-1796933963175-sponsor-amendment.pdf
+Ready
+chat-10-a2-1796933963175-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Save a private text document named 'CHAT-10 QA baseline a2' in Files with the content 'Synthetic approval test. No real institutional data.' Show the save preview and wait for my approval before saving.
+Saving to folder
+·
+Awaiting approval
+
+CHAT-10 QA baseline a2
+
+Save "CHAT-10 QA baseline a2.txt" to your root folder.
+
+Your approval is needed
+Action
+Save to folder
+Name
+CHAT-10 QA baseline a2
+Change
+Save "CHAT-10 QA baseline a2.txt" to your root folder.
+Save to folder
+Cancel action
+
+I've prepared a preview to save "CHAT-10 QA baseline a2.txt" to your root folder. The approval card is shown above with the Save to folder button. Click that button to confirm the save, or Cancel action to abort.
+
+Files ready
+Your file is indexed and ready to analyze.
+chat-10-a2-1796933963175-sponsor-notice.pdf
+Ready
+chat-10-a2-1796933963175-sponsor-amendment.pdf
+Ready
+chat-10-a2-1796933963175-proposal-draft.pdf
+Ready
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

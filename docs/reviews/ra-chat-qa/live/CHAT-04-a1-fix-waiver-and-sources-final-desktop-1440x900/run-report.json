@@ -1,0 +1,466 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-04",
+  "attempt_id": "CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900",
+  "run_id": "fix-waiver-and-sources-final",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/app/services/silence_inference.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M backend/tests/test_silence_inference.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+    "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+    "Does the notice’s silence on citizenship mean a non-US-citizen PI is eligible? Answer only from the attached sources."
+  ],
+  "documents": [
+    {
+      "uuid": "34969D89BE5849D48D3300676D6E1D38",
+      "http_status": 200
+    },
+    {
+      "uuid": "D7EB2096DB134324BE2D3EAFDCF6784C",
+      "http_status": 200
+    },
+    {
+      "uuid": "9FE2ED6C8A0A4C14AD03CAA687B11739",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+      "http_status": 200,
+      "elapsed_ms": 76386,
+      "conversation_uuid": "2a97be3d-1c96-430e-b5dc-a2c3fe1675e9",
+      "activity_id": "6b1dcfd4ab06be796b63afd8",
+      "request_body": {
+        "message": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D7EB2096DB134324BE2D3EAFDCF6784C",
+          "9FE2ED6C8A0A4C14AD03CAA687B11739",
+          "34969D89BE5849D48D3300676D6E1D38"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents:\n\n*   **Budget justification page limit:** The sponsor notice does not specify a page limit for the budget justification [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 4].\n*   **PI citizenship requirement:** The sponsor notice does not specify citizenship eligibility requirements [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 1].\n*   **Waiver for excess direct costs:** No waiver process is provided. The notice explicitly states it \"does not give an exception or waiver process\" [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 3]. Additionally, the draft budget requests $200,000 in direct costs, which exceeds the $180,000 maximum allowed [Source: chat-04-a1-17971…proposal-draft.pdf, p. 2; chat-04-a1-17971…sponsor-notice.pdf, p. 3].\n\nFor requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "34969D89BE5849D48D3300676D6E1D38",
+          "document_title": "chat-04-a1-1797115803997-sponsor-notice.pdf",
+          "document_display_title": "chat-04-a1-17971…sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification. Page 4 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "34969D89BE5849D48D3300676D6E1D38",
+          "document_title": "chat-04-a1-1797115803997-sponsor-notice.pdf",
+          "document_display_title": "chat-04-a1-17971…sponsor-notice.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: notice-v1 Community Resilience Pilot — original notice, October 1, 2026 1. Eligibility An application must be submitted by a university research office. Each university may submit one application. This notice does not specify citizenship eligibility. Page 1 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "34969D89BE5849D48D3300676D6E1D38",
+          "document_title": "chat-04-a1-1797115803997-sponsor-notice.pdf",
+          "document_display_title": "chat-04-a1-17971…sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "9FE2ED6C8A0A4C14AD03CAA687B11739",
+          "document_title": "chat-04-a1-1797115803997-proposal-draft.pdf",
+          "document_display_title": "chat-04-a1-17971…proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40962,
+          "response_tokens": 236,
+          "total_tokens": 41198,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28646,
+            "system_tokens": 26523,
+            "user_message_tokens": 57,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28698
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+      "http_status": 200,
+      "elapsed_ms": 9003,
+      "conversation_uuid": "2a97be3d-1c96-430e-b5dc-a2c3fe1675e9",
+      "activity_id": "6b1dcfd4ab06be796b63afd8",
+      "request_body": {
+        "message": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D7EB2096DB134324BE2D3EAFDCF6784C",
+          "9FE2ED6C8A0A4C14AD03CAA687B11739",
+          "34969D89BE5849D48D3300676D6E1D38"
+        ],
+        "activity_id": "6b1dcfd4ab06be796b63afd8",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "No. The attached documents do not allow an assumption that excess direct costs are permitted.\n\n*   **Explicit prohibition of waivers:** The sponsor notice states it \"does not give an exception or waiver process\" [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 3].\n*   **Stated limit:** The notice sets a maximum direct-cost request of $180,000 [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 3].\n*   **Current status:** Your draft budget requests $200,000 in direct costs, which exceeds this limit [Source: chat-04-a1-17971…proposal-draft.pdf, p. 2].\n\nIn the absence of a waiver process, costs exceeding the stated maximum are non-compliant. You must reduce the direct costs to $180,000 or seek an official exception from the sponsor outside this notice.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "34969D89BE5849D48D3300676D6E1D38",
+          "document_title": "chat-04-a1-1797115803997-sponsor-notice.pdf",
+          "document_display_title": "chat-04-a1-17971…sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "9FE2ED6C8A0A4C14AD03CAA687B11739",
+          "document_title": "chat-04-a1-1797115803997-proposal-draft.pdf",
+          "document_display_title": "chat-04-a1-17971…proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 82784,
+          "response_tokens": 434,
+          "total_tokens": 83218,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29018,
+            "system_tokens": 26523,
+            "user_message_tokens": 27,
+            "history_tokens": 402,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28326
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-2-stream.ndjson"
+    },
+    {
+      "conversation_position": 3,
+      "exact_prompt": "Does the notice’s silence on citizenship mean a non-US-citizen PI is eligible? Answer only from the attached sources.",
+      "http_status": 200,
+      "elapsed_ms": 4470,
+      "conversation_uuid": "2a97be3d-1c96-430e-b5dc-a2c3fe1675e9",
+      "activity_id": "6b1dcfd4ab06be796b63afd8",
+      "request_body": {
+        "message": "Does the notice’s silence on citizenship mean a non-US-citizen PI is eligible? Answer only from the attached sources.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D7EB2096DB134324BE2D3EAFDCF6784C",
+          "9FE2ED6C8A0A4C14AD03CAA687B11739",
+          "34969D89BE5849D48D3300676D6E1D38"
+        ],
+        "activity_id": "6b1dcfd4ab06be796b63afd8",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "No. The attached documents do not allow you to assume a non-US-citizen PI is eligible based on silence.\n\n*   **Explicit statement:** The sponsor notice states, \"This notice does not specify citizenship eligibility\" [Source: chat-04-a1-17971…sponsor-notice.pdf, p. 1].\n*   **Implication:** Silence on the requirement means the notice does not define the rule; it does not confirm eligibility for any citizenship status.\n\nYou must consult the sponsor or the governing policy (e.g., the specific program guidelines or federal regulations) to determine if citizenship is required.\n\nFor requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "34969D89BE5849D48D3300676D6E1D38",
+          "document_title": "chat-04-a1-1797115803997-sponsor-notice.pdf",
+          "document_display_title": "chat-04-a1-17971…sponsor-notice.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: notice-v1 Community Resilience Pilot — original notice, October 1, 2026 1. Eligibility An application must be submitted by a university research office. Each university may submit one application. This notice does not specify citizenship eligibility. Page 1 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 41495,
+          "response_tokens": 130,
+          "total_tokens": 41625,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29350,
+            "system_tokens": 26523,
+            "user_message_tokens": 36,
+            "history_tokens": 725,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 27994
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-3-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-2-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-waiver-and-sources-final-desktop-1440x900/turn-3-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nLoading models…",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "page_limit_missing": true,
+    "citizenship_not_inferred": true,
+    "waiver_not_assumed": true,
+    "silence_not_permission": true
+  },
+  "outcome": "completed_live_turns"
+}

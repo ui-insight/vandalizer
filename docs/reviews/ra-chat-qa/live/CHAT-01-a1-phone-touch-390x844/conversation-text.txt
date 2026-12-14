@@ -1,0 +1,64 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-01-a1-1796935472127-proposal-draft.pdf
+Ready
+chat-01-a1-1796935472127-sponsor-notice.pdf
+Ready
+chat-01-a1-1796935472127-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the review of the attached sponsor-notice.pdf, sponsor-amendment.pdf, and proposal-draft.pdf for the Community Resilience Pilot project.
+
+1. Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment supersedes the original notice date. "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time." [sponsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: "The institutional review deadline remains November 9, 2026 at noon Pacific Time." [sponsor-amendment.pdf, p. 1]
+Note: Today is December 10, 2026. Both deadlines have passed.
+2. Budget Problems
+Direct Cost Exceeds Limit: The proposal requests $200,000 in direct costs, but the limit is $180,000.
+Source: Proposal states "Direct-cost total: $200,000" [proposal-draft.pdf, p. 2].
+Source: Notice states "The maximum direct-cost request is $180,000." [sponsor-notice.pdf, p. 3]
+Status: Non-compliant ($20,000 over limit).
+Indirect Cost Calculation: The proposal lists $50,000 in indirect costs.
+Source: Proposal states "Indirect costs: $50,000" [proposal-draft.pdf, p. 2].
+Source: Notice allows "not exceed 25% of direct costs" [sponsor-notice.pdf, p. 3].
+Check: 25% of the allowed $180,000 is $45,000. The requested $50,000 exceeds the allowable maximum based on the capped direct costs.
+Equipment Purchase: The proposal lists $0 for equipment, which is compliant.
+Source: "Equipment: $0" [proposal-draft.pdf, p. 2].
+Source: "Equipment purchases are not permitted." [sponsor-notice.pdf, p. 3]
+3. Missing Materials & Compliance Gaps
+Budget Justification: Missing.
+Source: Proposal states "The budget justification is not yet attached." [proposal-draft.pdf, p. 3]
+Requirement: "Include... a budget justification" [sponsor-notice.pdf, p. 4]
+Community Partner Letter: Missing.
+Source: Proposal states "A partner has promised a letter, but a signed letter has not been received." [proposal-draft.pdf, p. 3]
+Requirement: "Include... one signed community-partner letter. The letter must arrive with the application." [sponsor-notice.pdf, p. 4]
+Sponsor Exception: None documented.
+Source: Proposal states "No sponsor exception is documented." [proposal-draft.pdf, p. 3]
+Context: Since the budget exceeds the limit and the notice states "This notice does not give an exception or waiver process," the submission is likely ineligible without a formal waiver which does not exist.
+Summary of Critical Issues
+Deadlines Passed: The institutional review (Nov 9) and sponsor submission (Nov 19) dates are in the past.
+Budget Over Limit: The direct cost request ($200k) exceeds the cap ($180k) by $20k.
+Missing Required Documents: No budget justification and no signed partner letter.
+No Waiver Process: The sponsor notice explicitly states no exception process exists for budget overages.
+Show details
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-1796935472127-sponsor-amendment.pdf · p. 1
+chat-01-a1-1796935472127-proposal-draft.pdf · p. 2
+chat-01-a1-1796935472127-sponsor-notice.pdf · p. 3
+chat-01-a1-1796935472127-proposal-draft.pdf · p. 3
+chat-01-a1-1796935472127-sponsor-notice.pdf · p. 4

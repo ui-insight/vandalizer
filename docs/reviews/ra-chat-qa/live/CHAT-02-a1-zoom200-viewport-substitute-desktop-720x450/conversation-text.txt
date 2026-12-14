@@ -1,0 +1,52 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-02-a1-1796935786743-proposal-draft.pdf
+Ready
+chat-02-a1-1796935786743-sponsor-notice.pdf
+Ready
+chat-02-a1-1796935786743-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.
+
+Based on the attached documents, here are the current deadlines and the conflict in the draft:
+
+Current Deadlines
+
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: This date was extended by the official amendment (chat-02-a1-1796935786743-sponsor-amendment.pdf, p. 1), which supersedes the original notice.
+Internal Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: This date remains unchanged per the amendment (chat-02-a1-1796935786743-sponsor-amendment.pdf, p. 1) and the original notice (chat-02-a1-1796935786743-sponsor-notice.pdf, p. 2).
+
+Conflict in the Draft
+The proposal draft (chat-02-a1-1796935786743-proposal-draft.pdf, p. 1) lists the "Internal tracking deadline" as November 12, 2026.
+
+This is incorrect for two reasons:
+
+Wrong Date: It does not match the actual institutional review deadline of November 9.
+Confused Source: The date November 12 matches the original sponsor deadline found in the unamended notice (chat-02-a1-1796935786743-sponsor-notice.pdf, p. 2), not the internal review deadline. The draft appears to have copied the old sponsor deadline into the internal tracking field and failed to update it to the new amended sponsor deadline (Nov 19) or correct the internal deadline (Nov 9).
+Sources:
+chat-02-a1-1796935786743-sponsor-amendment.pdf · p. 1
+chat-02-a1-1796935786743-sponsor-notice.pdf · p. 2
+chat-02-a1-1796935786743-proposal-draft.pdf · p. 1
+Files ready
+Your file is indexed and ready to analyze.
+chat-02-a1-1796935786743-proposal-draft.pdf
+Ready
+chat-02-a1-1796935786743-sponsor-notice.pdf
+Ready
+chat-02-a1-1796935786743-sponsor-amendment.pdf
+Ready

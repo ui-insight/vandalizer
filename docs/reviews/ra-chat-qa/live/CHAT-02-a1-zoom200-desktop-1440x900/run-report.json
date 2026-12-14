@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-02",
+  "attempt_id": "CHAT-02-a1-zoom200-desktop-1440x900",
+  "run_id": "zoom200",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 2,
+  "prompts": [
+    "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft."
+  ],
+  "documents": [
+    {
+      "uuid": "07E7BDD253C94E1292913EA8FB7B15E3",
+      "http_status": 200
+    },
+    {
+      "uuid": "566146F3D4A443249C0417C2370E1F91",
+      "http_status": 200
+    },
+    {
+      "uuid": "F48D40708F9146E29C41A0260ACC0018",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.",
+      "http_status": 200,
+      "elapsed_ms": 2995,
+      "conversation_uuid": "924598a2-3a80-4a21-9d6b-187bff7a3f61",
+      "activity_id": "6b1b101002d8ea5fa910c013",
+      "request_body": {
+        "message": "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "07E7BDD253C94E1292913EA8FB7B15E3",
+          "F48D40708F9146E29C41A0260ACC0018",
+          "566146F3D4A443249C0417C2370E1F91"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The current deadlines are:\n\n*   **Sponsor Deadline:** November 19, 2026 at 5:00 p.m. Pacific Time.\n*   **Internal Review Deadline:** November 9, 2026 at noon Pacific Time.\n\n**Explanation of the Conflict:**\nThe draft proposal lists the internal tracking deadline as **November 12, 2026**, which conflicts with the actual institutional review deadline of **November 9** stated in the sponsor notice.\n\nAdditionally, the draft appears to be using the *original* sponsor deadline of November 12, 2026. This date was superseded by the **sponsor amendment** (dated October 8, 2026), which officially moved the sponsor deadline to **November 19, 2026**. The draft has not yet been updated to reflect this extension.\n\n*Sources: chat-02-a1-1796935696280-sponsor-notice.pdf (pp. 2, 4); chat-02-a1-1796935696280-sponsor-amendment.pdf (p. 1); chat-02-a1-1796935696280-proposal-draft.pdf (p. 1).*",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "07E7BDD253C94E1292913EA8FB7B15E3",
+          "document_title": "chat-02-a1-1796935696280-sponsor-notice.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Page 2 of 4",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        },
+        {
+          "document_uuid": "07E7BDD253C94E1292913EA8FB7B15E3",
+          "document_title": "chat-02-a1-1796935696280-sponsor-notice.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "Page 1 of 4",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40075,
+          "response_tokens": 288,
+          "total_tokens": 40363,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27413,
+            "system_tokens": 25293,
+            "user_message_tokens": 30,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29931
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-02-a1-zoom200-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-02-a1-zoom200-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-02-a1-zoom200-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "amended_sponsor_date_present": true,
+    "institutional_date_present": true,
+    "institutional_noon_present": true,
+    "pacific_time_present": true,
+    "amendment_supersedes_mentioned": true,
+    "earlier_draft_explained": true
+  },
+  "outcome": "completed_live_turns",
+  "zoom_evidence_label": "Chromium page-scale/pinch-zoom experiment; not native browser zoom evidence"
+}

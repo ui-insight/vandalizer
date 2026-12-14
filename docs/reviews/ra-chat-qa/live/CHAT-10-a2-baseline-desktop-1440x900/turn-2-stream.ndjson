@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28087, "system_tokens": 25382, "user_message_tokens": 6, "history_tokens": 609, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29257}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 40452, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "warning", "percent_until_compact": 9, "estimate_source": "usage_anchor", "history_tokens": 609}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-966217daaa1d741c"}}
+{"kind": "tool_call", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-966217daaa1d741c", "args": {"title": "CHAT-10 QA baseline a2", "content": "Synthetic approval test. No real institutional data.", "extension": "txt", "confirmed": true}}
+{"kind": "tool_result", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-966217daaa1d741c", "content": {"document_uuid": "EFE50FBC64FE42CD8E4FBFBA7C8740AD", "title": "CHAT-10 QA baseline a2.txt", "folder": "your root folder", "extension": "txt", "sources": [], "message": "Saved \"CHAT-10 QA baseline a2.txt\" to your root folder. It's in your Files tab now and will be searchable in chat once indexing finishes \u2014 you can also add it to a knowledge base or run an extraction on it."}, "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "Saved \"CHAT-10 QA baseline a2.txt\" to your root folder. It's now in your Files tab and will be searchable once indexing finishes."}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 81251, "response_tokens": 112, "total_tokens": 81363, "cache_read_tokens": 0, "cache_write_tokens": 0}

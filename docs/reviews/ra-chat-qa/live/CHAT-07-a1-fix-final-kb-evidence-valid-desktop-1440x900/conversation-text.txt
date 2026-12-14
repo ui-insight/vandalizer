@@ -1,0 +1,50 @@
+Skip to main content
+4
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1797133370136-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1797133370136-ra-review-kb-secondary
+3/3 sources ready
+KB
+chat-07-a1-1797133370136-ra-review-kb-tertiary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+65%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+Use the new sponsor deadline of November 19, 2026 at 5:00 p.m. Pacific Time [sponsor-amendment.pdf, p. 1].
+
+No, the institutional deadline did not change. It remains November 9, 2026 at noon Pacific Time in both the original notice and the amendment [sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2].
+The cited passages do not establish why the proposal draft shows another date.
+
+Sources:
+chat-07-a1-1797133370136-sponsor-amendment.pdf · p. 1 · 3 KBs
+chat-07-a1-1797133370136-sponsor-notice.pdf · p. 2 · 3 KBs
+Searched but not used (2)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+To find your institution's negotiated rate, you would need to consult your institution's official indirect cost agreement or the DHHS Cost Allocation Services database, as this information is not in the retrieved project files.
+
+Searched but not used (4)
+2
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

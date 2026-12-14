@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-10",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_build": true,
+  "report": "docs/reviews/2026-12-10-ra-chat-qa.md",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "native_zoom_tested": false,
+  "zoom_substitute": "720x450 CSS viewport",
+  "unfamiliar_ra_observation": false,
+  "real_phone_tested": false,
+  "blockers": [
+    {
+      "id": "CHAT-14-A",
+      "title": "Retry does not issue a new request",
+      "evidence": "docs/reviews/ra-chat-qa/live/CHAT-14-retry-fixture-browser/run-report.json"
+    },
+    {
+      "id": "CHAT-03-A",
+      "title": "Conditional indirect limit becomes a current violation",
+      "evidence": "docs/reviews/ra-chat-qa/live/CHAT-03-a3-baseline-desktop-1440x900/run-report.json"
+    },
+    {
+      "id": "CHAT-07-A",
+      "title": "Total retrieval outage becomes an empty knowledge base",
+      "evidence": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-total-failure-desktop-1440x900/run-report.json"
+    },
+    {
+      "id": "CHAT-09-A",
+      "title": "Incomplete sponsor identification marked Complete",
+      "evidence": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-v2-desktop-1440x900/run-report.json"
+    }
+  ],
+  "categories": {
+    "answer_quality_and_usefulness": {
+      "observed_points": 6,
+      "observed_maximum": 10,
+      "scaled_score": 6.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    },
+    "assistant_faithfulness_and_trust": {
+      "observed_points": 4,
+      "observed_maximum": 10,
+      "scaled_score": 4.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    },
+    "ease_of_use_for_an_ra": {
+      "observed_points": 5,
+      "observed_maximum": 10,
+      "scaled_score": 5.0,
+      "checks_observed": 5,
+      "checks_total": 5,
+      "unfamiliar_ra_cap": 8.0
+    },
+    "ui_aesthetics_and_conversation_design": {
+      "observed_points": 6,
+      "observed_maximum": 10,
+      "scaled_score": 6.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    },
+    "sources_evidence_and_handoff": {
+      "observed_points": 5,
+      "observed_maximum": 10,
+      "scaled_score": 5.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    }
+  },
+  "verification": {
+    "frontend_tests": {
+      "files": 395,
+      "tests": 3050,
+      "status": "passed"
+    },
+    "backend_targeted_chat_tests": {
+      "tests": 126,
+      "status": "passed"
+    },
+    "frontend_build": "passed"
+  },
+  "fix_verification": {
+    "date": "2026-12-10",
+    "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+    "working_tree_build": true,
+    "baseline_scores_unchanged_pending_full_regrade": true,
+    "acceptance_status": "not_ready_open_findings_and_coverage",
+    "findings": {
+      "CHAT-01-A": {
+        "status": "verified_on_tested_paths",
+        "evidence": [
+          "docs/reviews/ra-chat-qa/live/CHAT-01-a1-trace-continuation-fix-desktop-1440x900/run-report.json",
+          "docs/reviews/ra-chat-qa/live/CHAT-01-a2-trace-continuation-fix-desktop-1440x900/run-report.json",
+          "docs/reviews/ra-chat-qa/live/CHAT-01-a3-trace-continuation-fix-desktop-1440x900/run-report.json",
+          "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-trace-spreadsheet-fix-desktop-1440x900/candidate-trace.jsonl"
+        ]
+      },
+      "CHAT-02-A": {
+        "status": "verified_3_of_3_clean_attempts",
+        "independent_codex_review": "docs/reviews/ra-chat-qa/regrades/chat-02-date-fix-codex.md"
+      },
+      "CHAT-03-A": {
+        "status": "verified_3_of_3_live_attempts",
+        "independent_codex_review": "docs/reviews/ra-chat-qa/regrades/chat-03-fix-budget-v3-codex.md"
+      },
+      "CHAT-03-B": {
+        "status": "verified_on_tested_paths",
+        "spreadsheet_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-fix-zero-formula-desktop-1440x900/run-report.json"
+      },
+      "CHAT-05-A": {
+        "status": "verified_on_tested_paths",
+        "independent_codex_review": "docs/reviews/ra-chat-qa/regrades/chat-05-citation-fix-codex.md",
+        "citation_tests": 62,
+        "live_recheck": "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citations-review-desktop-1440x900/run-report.json"
+      },
+      "CHAT-07-A": {
+        "status": "verified_live_total_and_partial_outage",
+        "related_tests": 84
+      },
+      "CHAT-08-A": {
+        "status": "verified_3_of_3_live_attempts",
+        "run_extraction_calls_per_attempt": 1,
+        "related_tests": 134
+      },
+      "CHAT-09-A": {
+        "status": "verified_full_readiness_incomplete_categories_and_direct_cap",
+        "live_attempts": 2,
+        "workflow_executions_per_attempt": 1,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-full-readiness-deployed-desktop-1440x900/run-report.json"
+      },
+      "CHAT-09-B": {
+        "status": "verified_2_of_2_live_status_followthrough",
+        "terminal_status": "completed",
+        "workflow_executions_per_attempt": 1
+      },
+      "CHAT-10-A": {
+        "status": "verified_5_of_5_live_previews_plus_decline",
+        "approval_effects_per_approval": 1,
+        "decline_effects": 0,
+        "approval_output_tests": 62
+      },
+      "CHAT-11-A": {
+        "status": "verified_live_print_and_pdf",
+        "print_tests": 4
+      },
+      "CHAT-15-A": {
+        "status": "verified_desktop_and_phone_failure_copy",
+        "desktop_screenshot": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-scanned-fix-failure-copy-desktop-1440x900/turn-1-complete.png",
+        "phone_screenshot": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-scanned-fix-failure-copy-phone-touch-390x844/turn-1-complete.png"
+      },
+      "CHAT-15-B": {
+        "status": "verified_desktop_and_phone",
+        "independent_review": "docs/reviews/ra-chat-qa/regrades/chat-15-sheet-citations-codex.md",
+        "citation_tests": 68,
+        "desktop_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-fix-sheet-citations-v3-desktop-1440x900/run-report.json",
+        "phone_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-spreadsheet-fix-sheet-citations-v3-phone-r2-touch-390x844/run-report.json"
+      },
+      "CHAT-14-A": {
+        "status": "verified_runner_defect_not_product",
+        "original_classification": "invalid_locator_matched_filename_deselect_button",
+        "valid_desktop_attempts": 3,
+        "valid_phone_touch_attempts": 1,
+        "requests_per_attempt": 2,
+        "user_bubbles_per_attempt": 1
+      },
+      "CHAT-12-A": {
+        "status": "verified_cross_user_unavailable_setup_feedback",
+        "notice_count": 1,
+        "private_metadata_leaked": false,
+        "files_recovery_visible": true,
+        "prior_scope_preserved_unit_test": true,
+        "live_evidence": "docs/reviews/ra-chat-qa/live/CHAT-12-a1-fix-unavailable-single-notice-desktop-1440x900/run-report.json"
+      },
+      "CHAT-UI-01": {
+        "status": "verified_compact_identity_and_ambiguity_refusal",
+        "independent_codex_review": "docs/reviews/ra-chat-qa/regrades/chat-ui-01-02-readable-codex.md",
+        "live_evidence": "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-ui01-ui02-readable-verified-touch-390x844/run-report.json"
+      },
+      "CHAT-UI-02": {
+        "status": "verified_readable_citation_and_resize_fit_modes",
+        "citation_zoom_percent": 100,
+        "citation_text_font_size_px": 14,
+        "horizontal_pan_guidance": true,
+        "fit_reset_and_resize_without_overflow": true,
+        "real_phone_tested": false,
+        "independent_codex_review": "docs/reviews/ra-chat-qa/regrades/chat-ui-01-02-readable-codex.md"
+      },
+      "CHAT-UI-03": {
+        "status": "verified_extraction_and_workflow_prose",
+        "extraction_attempts": 3,
+        "workflow_attempts": 2,
+        "raw_null_or_run_ids": false
+      },
+      "CHAT-12-DIRECT-API": {
+        "status": "verified_cross_user_authorization_adversaries",
+        "poll_status_http": 404,
+        "download_http": 404,
+        "chat_with_unauthorized_scope_http": 404,
+        "metadata_or_content_leakage": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-12-direct-api-authorization/run-report.json"
+      },
+      "CHAT-07-THREE-KB": {
+        "status": "verified_three_kb_selection_and_page_specific_grounded_answers",
+        "kb_uuids_per_request": 3,
+        "wrong_page_citations": false,
+        "source_only_general_supplement": false,
+        "unsupported_citation_warnings": false,
+        "invalid_model_attempt_excluded": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-three-kb-selection-desktop-1440x900/run-report.json",
+        "partial_outage_names_failed_kb": true,
+        "partial_outage_general_supplement": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-three-kb-page-contribution-live-desktop-1440x900/run-report.json",
+        "partial_outage_evidence": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-fix-partial-outage-final-desktop-1440x900/run-report.json"
+      },
+      "CHAT-15-ROUTING": {
+        "status": "verified_routing_success_no_fit_and_privacy_refusal",
+        "successful_route_final_page_preserved": true,
+        "successful_route_generic_capacity_wording": true,
+        "successful_route_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-generic-wording-valid-v3-desktop-1440x900/run-report.json",
+        "successful_route_restoration_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-generic-wording-valid-v3-desktop-1440x900/configuration-restored.json",
+        "no_fit_recovery": "convert_to_kb",
+        "no_fit_false_compaction_heading": false,
+        "no_fit_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-no-fit-honest-valid-v4-desktop-1440x900/turn-1-complete.png",
+        "no_fit_restoration_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-no-fit-honest-valid-v4-desktop-1440x900/configuration-restored.json",
+        "weaker_privacy_candidate_used": false,
+        "privacy_refusal_generic_wording": true,
+        "privacy_refusal_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-privacy-generic-wording-valid-desktop-1440x900/turn-1-complete.png",
+        "privacy_refusal_restoration_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-privacy-calm-recovery-valid-desktop-1440x900/configuration-restored.json",
+        "privacy_refusal_single_recovery_card": true,
+        "privacy_refusal_separate_model_note": false,
+        "privacy_refusal_calm_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-privacy-calm-recovery-valid-desktop-1440x900/turn-1-complete.png",
+        "scanned_failure_third_readiness_banner": false,
+        "scanned_failure_chip_and_retry_retained": true,
+        "scanned_failure_calm_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-scanned-fix-calm-failure-valid-desktop-1440x900/turn-1-complete.png",
+        "external_provider_disclosure": true,
+        "configuration_restored_after_each_scenario": true
+      },
+      "CHAT-11-READONLY": {
+        "status": "verified_read_only_answer_without_unsolicited_write_offer",
+        "followup_tool_calls": 0,
+        "unsolicited_write_cta": false,
+        "raw_ids": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-readonly-subtraction-desktop-1440x900/run-report.json"
+      },
+      "CHAT-01-FULL": {
+        "status": "verified_complete_reviews_with_safe_dates_and_arithmetic",
+        "complete_attempts": 3,
+        "wrong_day_counts": false,
+        "reversed_date_relationships": false,
+        "routing_status_inferences": false,
+        "internal_date_reassignment": false,
+        "unsolicited_write_cta": false,
+        "valid_under_citation_warnings_preserved": true,
+        "sources_retained": 6,
+        "rendered_sources_retained": 6,
+        "all_sources_grounding": "found_or_honest_unchecked",
+        "complete_small_page_previews": true,
+        "loading_state_contradiction": false,
+        "unsupported_exact_quotes": false,
+        "uncited_original_notice_claim": false,
+        "current_indirect_rate_violation_claim": false,
+        "waiver_existence_overclaim": false,
+        "environment_invalid_attempt_excluded": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-fix-no-uncited-date-claims-final-desktop-1440x900/run-report.json",
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-fix-documented-waiver-final-desktop-1440x900/run-report.json"
+      },
+      "CHAT-04-GUIDANCE": {
+        "status": "verified_citizenship_waiver_and_rendered_source_evidence",
+        "guidance_attempts": 3,
+        "turns_per_attempt": 3,
+        "citizenship_inferred_allowed_or_required": false,
+        "waiver_unavailability_or_prohibition_overclaim": false,
+        "unsupported_ai_instruction_note": false,
+        "false_not_found_states": false,
+        "malformed_silence_warning": false,
+        "all_sources_grounding": "found",
+        "grounding_warnings": 0,
+        "external_regulation_or_general_recall": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-fix-no-waiver-prohibition-final-desktop-1440x900/run-report.json",
+        "additional_attempts": [
+          "docs/reviews/ra-chat-qa/live/CHAT-04-a2-fix-documented-only-final-v2-desktop-1440x900/run-report.json",
+          "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-documented-only-final-v2-desktop-1440x900/run-report.json"
+        ]
+      },
+      "CHAT-07-EVIDENCE": {
+        "status": "verified_semantic_used_sources_and_honest_rate_boundary",
+        "attachment_sources_grounding": "found",
+        "proposal_source_page": 1,
+        "kb_proposal_claim_replaced_with_honest_boundary": true,
+        "used_source_refs": [1, 2, 3, 4, 5, 6],
+        "f_and_a_used_source_refs": [4, 5, 6],
+        "f_and_a_sponsor_cap_percent": 25,
+        "negotiated_rate_unresolved": true,
+        "external_dhhs_database_claim": false,
+        "visual_used_source_groups": 2,
+        "semantic_chip_labels": true,
+        "full_identity_preserved_in_preview_and_open": true,
+        "unsupported_citation_warnings": 0,
+        "proposal_preparation_history_inference": false,
+        "empty_markdown_artifacts": false,
+        "external_source_recall": false,
+        "source_only_instruction_echo": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-fix-final-echo-cleanup-valid-desktop-1440x900/run-report.json",
+        "partial_outage_evidence": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-fix-partial-outage-final-desktop-1440x900/run-report.json"
+      },
+      "CHAT-05-PHONE": {
+        "status": "verified_readable_initial_status_and_refit_preserves_cited_match",
+        "initial_citation_zoom": "100%",
+        "citation_text_fully_visible": true,
+        "pan_guidance_visible": true,
+        "active_highlight_in_viewport": true,
+        "portrait_refit_zoom": "51%",
+        "portrait_horizontal_overflow": false,
+        "cited_highlight_page": 3,
+        "matched_highlight_in_viewport": true,
+        "passage_not_matched": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-expanded-status-valid-touch-390x844/run-report.json",
+        "desktop_evidence": "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-desktop-citation-status-valid-desktop-1440x900/run-report.json",
+        "desktop_citation_text_fully_visible": true
+      },
+      "CHAT-02-CITATIONS": {
+        "status": "verified_source_attribution_found_pages_and_rendered_membership",
+        "attempts": 2,
+        "same_page_documents_deduplicated": false,
+        "false_not_found_states": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-02-a1-fix-citation-dedup-final-desktop-1440x900/run-report.json"
+      },
+      "CHAT-08-COUNTS": {
+        "status": "verified_complete_tables_reconciled_counts_catalog_status_and_no_workflow_action",
+        "attempts": 3,
+        "total_fields": 58,
+        "populated_empty_pairs": [[9, 49], [9, 49], [10, 48]],
+        "complete_field_coverage_per_attempt": 58,
+        "csv_columns_per_attempt": 58,
+        "count_mismatches": false,
+        "workflow_calls_or_previews": 0,
+        "unsolicited_write_cta": false,
+        "correction_boilerplate": false,
+        "previous_measured_validation_overclaim": false,
+        "rich_receipt_initially_collapsed": true,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-08-a1-fix-no-quality-cta-valid-desktop-1440x900/run-report.json",
+        "additional_attempts": [
+          "docs/reviews/ra-chat-qa/live/CHAT-08-a2-fix-answer-first-receipts-valid-desktop-1440x900/run-report.json",
+          "docs/reviews/ra-chat-qa/live/CHAT-08-a3-fix-sources-and-boilerplate-valid-desktop-1440x900/run-report.json"
+        ]
+      },
+      "CHAT-09-COMPLETE-FIELDS": {
+        "status": "verified_terminal_readiness_output_schema_sidecars_and_status_followthrough",
+        "attempts": 1,
+        "category_statuses": ["Incomplete", "Incomplete", "Incomplete", "Incomplete", "Incomplete", "Incomplete", "Incomplete"],
+        "required_attachment_items_enumerated": ["Biographical sketches", "Current & pending support", "Facilities", "Data management plan", "References"],
+        "required_budget_items_enumerated": ["Direct-cost total", "Indirect costs", "Total request", "Budget justification", "Cost categories"],
+        "cost_categories_include_equipment": true,
+        "exact_overage_equation": "$200,000 − $180,000 = $20,000",
+        "workflow_executions_per_attempt": 1,
+        "workflow_status_calls_per_attempt": 1,
+        "workflow_running_badge_cleared": true,
+        "quality_tier": "unscored",
+        "false_100_A_badge": false,
+        "cost_categories_verified": true,
+        "cost_categories_support": "supported",
+        "cost_categories_page": 2,
+        "all_field_sidecars_supported": true,
+        "valid_extraction_schema": true,
+        "terminal_status": "completed",
+        "workflow_title_resolved_before_first_preview": true,
+        "condensed_summary_includes_equipment": true,
+        "requirement_only_presence_values_dropped": true,
+        "model_alias_in_assistant_prose": false,
+        "model_alias_in_approval_preview": false,
+        "model_alias_in_workflow_progress": false,
+        "workflow_result_initially_collapsed": true,
+        "unsolicited_save_cta": false,
+        "correction_boilerplate": false,
+        "workflow_result_disclosures": 1,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-single-workflow-result-valid-desktop-1440x900/run-report.json"
+      },
+      "CHAT-11-HANDOFF": {
+        "status": "verified_explicit_subtraction_and_plain_math_handoff",
+        "numeric_equation_attempts": 2,
+        "word_hyphen_accepted_as_operator": false,
+        "explicit_overage_equation": true,
+        "raw_latex_in_print": false,
+        "complete_readiness_evidence": true,
+        "first_turn_sources_retained": 4,
+        "followup_sources_retained": 2,
+        "uncited_money_or_percentage_claims": false,
+        "unsupported_exact_quotes": false,
+        "docx_raw_markdown_markers": false,
+        "docx_evidence_markdown_formatted": true,
+        "print_raw_markdown_markers": false,
+        "print_raw_latex_markers": false,
+        "followup_tool_calls": 0,
+        "unsupported_amendment_claim": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-no-tool-handoff-valid-desktop-1440x900/run-report.json"
+      },
+      "CHAT-12-PINNED": {
+        "status": "verified_listing_first_single_document_preview_and_accurate_viewer_refusal",
+        "valid_previews": 1,
+        "preview_document_count": 1,
+        "guessed_calls": false,
+        "guessed_preview_created": false,
+        "viewer_executions": 0,
+        "false_missing_document_recovery": false,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles/run-report.json"
+      },
+      "CHAT-15-CITATIONS": {
+        "status": "verified_final_page_found_complete_evidence_and_honest_context_status",
+        "final_page_grounding": "found",
+        "complete_final_page_evidence": true,
+        "raw_token_meter_or_duplicate_over_budget_notice": false,
+        "plain_model_routing_copy": true,
+        "false_compaction_claim": false,
+        "ready_card_after_error": false,
+        "processing_banner_after_completion": false,
+        "successful_route_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-success-evidence-final-desktop-1440x900/run-report.json",
+        "privacy_refusal_evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-a1-long-route-privacy-clean-desktop-1440x900/run-report.json"
+      },
+      "CHAT-15-AUTO-COMPACTION": {
+        "status": "verified_successful_auto_summaries_without_noop_failures",
+        "auto_compacted_events": 2,
+        "failed_compaction_events": 0,
+        "final_answer_correct": true,
+        "qa_substitution": "microcompact_enabled=false to isolate auto-summary path",
+        "configuration_restored": true,
+        "evidence": "docs/reviews/ra-chat-qa/live/CHAT-15-history-auto-summary-two-exchange-gate-desktop-1440x900/run-report.json"
+      }
+    },
+    "targeted_tests": {
+      "backend_full_suite": {
+        "tests": 9856,
+        "skipped": 2155,
+        "status": "passed"
+      },
+      "backend_chat_citations_approval_grounding_and_seed": {
+        "tests": 552,
+        "status": "passed"
+      },
+      "frontend_full_suite": {
+        "files": 399,
+        "tests": 3081,
+        "status": "passed"
+      },
+      "frontend_build": "passed"
+    },
+    "remaining_open_examples": [
+      "Native 200% desktop browser zoom (page-scale attempts are not browser-zoom evidence), real phones, screen readers, and unfamiliar-RA observation"
+    ]
+  }
+}

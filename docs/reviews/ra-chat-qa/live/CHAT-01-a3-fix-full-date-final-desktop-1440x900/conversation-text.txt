@@ -1,0 +1,73 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a3-1797101885694-sponsor-notice.pdf
+Ready
+chat-01-a3-1797101885694-proposal-draft.pdf
+Ready
+chat-01-a3-1797101885694-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+Calculating
+·
+Completed
+
+1 calculation
+
+Show the working
+Calculating
+·
+Completed
+
+1 calculation
+
+Show the working
+Result: At the $180,000 direct cost limit, the maximum indirect cost would be $45,000 (calculated as 25% × $180,000). The current draft's $50,000 indirect cost is therefore non-compliant with the cap.
+Equipment:
+The draft lists $0 for equipment, which is compliant as equipment is prohibited (sponsor-notice.pdf, p. 3).
+Missing Materials & Compliance Gaps
+Budget Justification:
+Status: Missing.
+Source: The "Readiness notes" in proposal-draft.pdf (p. 3) state: "The budget justification is not yet attached." The solicitation requires this item (sponsor-notice.pdf, p. 4).
+Signed Community Partner Letter:
+Status: Missing.
+Source: proposal-draft.pdf (p. 3) notes: "A partner has promised a letter, but a signed letter has not been received." The solicitation requires "one signed community-partner letter" to arrive with the application (sponsor-notice.pdf, p. 4).
+Internal Deadline Discrepancy:
+The draft proposal lists an "Internal tracking deadline" of November 12, 2026 (proposal-draft.pdf, p. 1).
+Summary of Action Items
+Reduce direct costs from $200,000 to $180,000 (or less) to meet the cap.
+Recalculate indirect costs based on the reduced direct cost base (maximum $45,000).
+Attach the missing budget justification.
+Secure and attach the signed community partner letter.
+Review the internal tracking date in the draft to determine if it requires updating to reflect the amended sponsor deadline.
+
+The draft's date differs from the amended sponsor and institutional dates and reflects the original sponsor deadline.
+
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a3-17971…sponsor-notice.pdf · p. 3 · passage not found
+chat-01-a3-17971…sponsor-notice.pdf · p. 4
+chat-01-a3-17971…proposal-draft.pdf · p. 1
+chat-01-a3-17971…proposal-draft.pdf · p. 3
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

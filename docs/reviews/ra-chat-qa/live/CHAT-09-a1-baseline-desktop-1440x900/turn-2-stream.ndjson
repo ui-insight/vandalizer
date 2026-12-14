@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28336, "system_tokens": 25385, "user_message_tokens": 6, "history_tokens": 855, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29008}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 40635, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "warning", "percent_until_compact": 8, "estimate_source": "usage_anchor", "history_tokens": 855}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a3a5315ac9904ee9"}}
+{"kind": "tool_call", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a3a5315ac9904ee9", "args": {"workflow_id": "6b1afd03b2be781db7b9ffb6", "document_uuids": ["34CC976C1BA94F9EAF8CD0C0E30EDBFB", "B987589C65E649528A615812ACB0D120", "51FE6A2FDBDF459A9265312D5217282A"], "confirmed": true}}
+{"kind": "tool_result", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a3a5315ac9904ee9", "content": {"session_id": "00fa9383", "status": "running", "model": "default-llm-large", "message": "Workflow started.", "next_step": "Use get_workflow_status with the session_id to check progress."}, "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "The \"Proposal Readiness Review\" workflow has started on all three attached documents.\n\n:::details\n**Run details**\n- Workflow: Proposal Readiness Review\n- Documents: sponsor notice, sponsor amendment, proposal draft\n- Model: default-llm-large\n- Session ID: 00fa9383\n- Status: Running\n:::\n\nI'll check the status and report the results once it finishes."}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 81623, "response_tokens": 251, "total_tokens": 81874, "cache_read_tokens": 0, "cache_write_tokens": 0}

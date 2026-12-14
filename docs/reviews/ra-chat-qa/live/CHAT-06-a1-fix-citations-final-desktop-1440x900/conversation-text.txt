@@ -1,0 +1,78 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-06-a1-1796958648031-sponsor-amendment.pdf
+Ready
+chat-06-a1-1796958648031-sponsor-notice.pdf
+Ready
+chat-06-a1-1796958648031-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+63%
+Activity
+Memory
+Settings
+New chat
+Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?
+
+Based on the attached documents, here is the status of required materials:
+
+Missing Items:
+
+Budget Justification: The draft proposal notes state, "The budget justification is not yet attached" [proposal-draft.pdf, p. 3]. The sponsor notice requires this document [sponsor-notice.pdf, p. 4].
+Signed Community-Partner Letter: The draft notes indicate, "A partner has promised a letter, but a signed letter has not been received" [proposal-draft.pdf, p. 3]. The sponsor notice requires "one signed community-partner letter" that must arrive with the application [sponsor-notice.pdf, p. 4].
+
+Establishing Documents:
+
+The sponsor-notice.pdf (p. 4) defines the requirement for the "project narrative, an itemized budget, a budget justification and one signed community-partner letter."
+The proposal-draft.pdf (p. 3) confirms the narrative and itemized budget are present but explicitly identifies the justification and signed letter as missing.
+The sponsor-amendment.pdf (p. 1) updates the sponsor deadline to November 19, 2026, but confirms "All other requirements... remain unchanged," so the material list from the original notice still applies.
+
+Would you like me to propose these missing items as obligations in a project RA inbox to track the deadline for the signed letter?
+
+Sources:
+chat-06-a1-1796958648031-proposal-draft.pdf · p. 3
+chat-06-a1-1796958648031-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958648031-sponsor-amendment.pdf · p. 1
+What about the letter of support?
+
+The signed community-partner letter is still missing.
+
+Requirement: The sponsor notice requires "one signed community-partner letter" that must arrive with the application [sponsor-notice.pdf, p. 4].
+Current Status: The proposal draft explicitly states, "A partner has promised a letter, but a signed letter has not been received" [proposal-draft.pdf, p. 3].
+Deadline: The sponsor deadline is now November 19, 2026 (per the amendment), but the institutional review deadline of November 9, 2026 has already passed (today is December 10, 2026) [sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2].
+
+The draft confirms the letter is a required item that has not yet been received.
+
+Sources:
+chat-06-a1-1796958648031-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958648031-proposal-draft.pdf · p. 3
+chat-06-a1-1796958648031-sponsor-amendment.pdf · p. 1 · passage not found
+chat-06-a1-1796958648031-sponsor-notice.pdf · p. 2 · passage not found
+Which document establishes that?
+
+The requirement for the signed community-partner letter is established by the sponsor-notice.pdf (p. 4), which lists it as a required material that "must arrive with the application."
+
+The proposal-draft.pdf (p. 3) confirms the letter is currently missing, stating: "A partner has promised a letter, but a signed letter has not been received."
+
+The sponsor-amendment.pdf (p. 1) does not change this requirement; it explicitly states that "All other requirements... remain unchanged."
+
+Sources:
+chat-06-a1-1796958648031-sponsor-notice.pdf · p. 4
+chat-06-a1-1796958648031-proposal-draft.pdf · p. 3
+chat-06-a1-1796958648031-sponsor-amendment.pdf · p. 1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

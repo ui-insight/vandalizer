@@ -1,0 +1,8 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 27541, "system_tokens": 25409, "user_message_tokens": 42, "history_tokens": 0, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29803}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 27541, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 38, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "I will run the \"Proposal Readiness Review\" workflow on the three attached documents: the proposal draft, sponsor notice, and sponsor amendment.\n\nHere is the preview of the run:\n- **Workflow**: Proposal Readiness Review\n- **Documents**:\n  - chat-09-a2-1796952470697-proposal-draft.pdf\n  - chat-09-a2-1796952470697-sponsor-notice.pdf\n  - chat-09-a2-1796952470697-sponsor-amendment.pdf\n- **Model**: default-llm-large (as set in this chat)\n\nShall I proceed with running the workflow?"}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 40173, "response_tokens": 163, "total_tokens": 40336, "cache_read_tokens": 0, "cache_write_tokens": 0}

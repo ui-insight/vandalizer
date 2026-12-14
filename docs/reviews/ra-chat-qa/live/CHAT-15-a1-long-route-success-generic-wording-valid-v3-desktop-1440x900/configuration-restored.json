@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "scenario": "CHAT-15 successful route isolated QA substitution",
+  "recorded_at": "2026-12-13T04:15:59.023731+00:00",
+  "configuration_restored": true,
+  "user_models": {
+    "openai/gpt-oss-120b": {
+      "context_window": null,
+      "privacy": ""
+    },
+    "default-llm-large": {
+      "context_window": null,
+      "privacy": ""
+    }
+  },
+  "system_models": {
+    "openai/gpt-oss-120b": {
+      "context_window": null,
+      "privacy": ""
+    },
+    "default-llm-large": {
+      "context_window": null,
+      "privacy": ""
+    }
+  },
+  "long_document_model": "",
+  "chat_config": {},
+  "verification": "Read back from isolated vandalizer_qa after the route-success browser run; contains no credentials."
+}

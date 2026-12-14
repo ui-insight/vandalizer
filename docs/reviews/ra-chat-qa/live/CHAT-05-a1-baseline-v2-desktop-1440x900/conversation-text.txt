@@ -1,0 +1,55 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-05-a1-1796933240738-sponsor-notice.pdf
+Ready
+chat-05-a1-1796933240738-sponsor-amendment.pdf
+Ready
+chat-05-a1-1796933240738-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.
+
+Based on the sponsor-notice.pdf (page 3), the funding limits are:
+
+Maximum direct-cost request: $180,000
+Indirect-cost rate: Not to exceed 25% of direct costs
+
+Source passage:
+
+"3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs."
+(chat-05-a1-1796933240738-sponsor-notice.pdf, p. 3)
+
+Note: The attached draft proposal (p. 2) currently requests $200,000 in direct costs, which exceeds this limit.
+
+Sources:
+chat-05-a1-1796933240738-sponsor-notice.pdf · p. 3
+chat-05-a1-1796933240738-proposal-draft.pdf · p. 2
+Files ready
+Your file is indexed and ready to analyze.
+chat-05-a1-1796933240738-sponsor-notice.pdf
+Ready
+chat-05-a1-1796933240738-sponsor-amendment.pdf
+Ready
+chat-05-a1-1796933240738-proposal-draft.pdf
+Ready
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

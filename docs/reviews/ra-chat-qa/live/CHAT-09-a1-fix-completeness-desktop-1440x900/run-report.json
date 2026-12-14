@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-fix-completeness-desktop-1440x900",
+  "run_id": "fix-completeness",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "A11586C31E12447981D6C03C77A07F93",
+      "http_status": 200
+    },
+    {
+      "uuid": "A9F257F07FDF49CC94F088AB2B64D702",
+      "http_status": 200
+    },
+    {
+      "uuid": "41B2830BFFA945BEBA06E7113E29F1BE",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 7566,
+      "conversation_uuid": "9991a4c2-9c1e-4196-9ec4-10c2f533096a",
+      "activity_id": "6b1b4eda5cc3e6f65df53e19",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "41B2830BFFA945BEBA06E7113E29F1BE",
+          "A11586C31E12447981D6C03C77A07F93",
+          "A9F257F07FDF49CC94F088AB2B64D702"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Here's what the **Proposal Readiness Review** workflow will do on your three attached documents:\n\n**Preview of the run:**\n- **Input**: 3 documents (proposal-draft.pdf, sponsor-notice.pdf, sponsor-amendment.pdf)\n- **Step 1**: Extract Proposal Metadata using extraction template `2f7de92d-050e-4a70-a16f-795cbd1138de`\n- **Step 2**: Readiness Analysis - produces a structured checklist rating each category (Investigator Info, Sponsor ID, Narrative, Budget, Timeline, Attachments, Compliance) as Complete/Incomplete/Missing, with an overall readiness score and prioritized action items\n\n**Output**: A Proposal Readiness Checklist for each document showing gaps that need addressing before submission.\n\nThe workflow will run on the **default-llm-large** model (this chat's model).\n\nWould you like me to proceed with running this workflow on the three attached documents?",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-82c1f14002c3a272",
+          "tool_name": "list_workflows",
+          "args": {
+            "search": "Proposal Readiness Review"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-9e290bb60dadbe04",
+          "tool_name": "get_workflow_definition",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6"
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-82c1f14002c3a272",
+          "tool_name": "list_workflows",
+          "content": [
+            {
+              "id": "6b1afd03b2be781db7b9ffb6",
+              "name": "Proposal Readiness Review",
+              "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+              "verified": true,
+              "step_count": 2
+            }
+          ],
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-9e290bb60dadbe04",
+          "tool_name": "get_workflow_definition",
+          "content": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "name": "Proposal Readiness Review",
+            "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+            "input_mode": "documents",
+            "version": 1,
+            "can_edit": false,
+            "steps": [
+              {
+                "name": "Extract Proposal Metadata",
+                "type": "extraction",
+                "is_output": false,
+                "extraction_set_uuid": "2f7de92d-050e-4a70-a16f-795cbd1138de"
+              },
+              {
+                "name": "Readiness Analysis",
+                "type": "prompt",
+                "is_output": true,
+                "instruction": "You are a research administration specialist performing a proposal readiness review. Given the extracted proposal metadata and the full document text, produce a Proposal Readiness Checklist.\n\nFor each of the following categories, rate as **Complete**, **Incomplete**, or **Missing** and provide a brief explanation:\n\n1. **Investigator Information** - PI and Co-PI names, roles, and institutional affiliations\n2. **Sponsor & Program Identification** - Agency, FOA/program number, submission deadline\n3. **Project Narrative** - Abstract, project description, specific aims\n4. **Budget** - Budget total, budget justification, cost categories\n5. **Timeline** - Project period, milestones\n6. **Required Attachments** - Biographical sketches, current & pending support, facilities, data management plan, references\n7. **Compliance** - Human subjects, animal use, export control considerations mentioned\n\nEnd with:\n- **Overall Readiness Score**: Ready / Needs Work / Not Ready\n- **Prioritized Action Items**: Numbered list of what must be addressed before submission"
+              }
+            ]
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 121254,
+          "response_tokens": 325,
+          "total_tokens": 121579,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27548,
+            "system_tokens": 25416,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29796
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-completeness-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "approval_effect": {
+    "preview_missing": true,
+    "before_count": 3,
+    "after_count": 3,
+    "difference": 0,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

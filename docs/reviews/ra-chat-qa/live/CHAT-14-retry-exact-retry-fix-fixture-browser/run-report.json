@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-14",
+  "scenario": "retry",
+  "evidence_label": "forced fixture-browser resilience, not a live-model score",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "prompt": "What is the maximum direct-cost request in the attached notice?",
+  "browser": "Chromium 153.0.8010.12",
+  "viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-14-retry-exact-retry-fix-fixture-browser/01-ready.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-retry-exact-retry-fix-fixture-browser/02-forced-failure.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-retry-exact-retry-fix-fixture-browser/02b-after-retry-click.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-retry-exact-retry-fix-fixture-browser/03-retry-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-retry-exact-retry-fix-fixture-browser/04-direct-files-usable.png"
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: net::ERR_FAILED"
+  ],
+  "page_errors": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "chat_requests": [
+    {
+      "at": "2026-12-11T02:19:39.974Z",
+      "method": "POST",
+      "body": {
+        "message": "What is the maximum direct-cost request in the attached notice?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "04BE86E4A20F4CDC943E61745B2B2FF0"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      }
+    },
+    {
+      "at": "2026-12-11T02:19:40.133Z",
+      "method": "POST",
+      "body": {
+        "message": "What is the maximum direct-cost request in the attached notice?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "04BE86E4A20F4CDC943E61745B2B2FF0"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      }
+    }
+  ],
+  "lifecycle_events": [
+    "[RA-QA-CHAT] panel-mount {}",
+    "[RA-QA-CHAT] panel-unmount {}",
+    "[RA-QA-CHAT] panel-mount {}",
+    "[RA-QA-CHAT] send-enter {\"retry\":false,\"hasAbort\":false,\"awaitingPageApproval\":false,\"isLoadingHistory\":false,\"isSelectingSkill\":false,\"projectSkillBlocked\":false,\"hasConversation\":false,\"hasActivity\":false,\"messageChars\":63}",
+    "[RA-QA-CHAT] stream-start {\"retry\":false,\"acceptedBeforeStart\":false}",
+    "[RA-QA-CHAT] stream-error {\"retry\":false,\"ownsView\":true,\"errorName\":\"Error\",\"accepted\":false}",
+    "[RA-QA-CHAT] stream-finally {\"retry\":false,\"ownsView\":true}",
+    "[RA-QA-CHAT] panel-retry-click {}",
+    "[RA-QA-CHAT] retry-click {\"hasArgs\":true,\"hasAbort\":false}",
+    "[RA-QA-CHAT] send-enter {\"retry\":true,\"hasAbort\":false,\"awaitingPageApproval\":false,\"isLoadingHistory\":false,\"isSelectingSkill\":false,\"projectSkillBlocked\":false,\"hasConversation\":false,\"hasActivity\":false,\"messageChars\":63}",
+    "[RA-QA-CHAT] stream-start {\"retry\":true,\"acceptedBeforeStart\":false}",
+    "[RA-QA-CHAT] stream-identity {\"retry\":true}",
+    "[RA-QA-CHAT] stream-finally {\"retry\":true,\"ownsView\":true}"
+  ],
+  "document": {
+    "uuid": "04BE86E4A20F4CDC943E61745B2B2FF0",
+    "title": "chat-14-retry-1796955578864-sponsor-notice.pdf"
+  },
+  "failure_text": "Connection lost before the response finished. Check your network and try again.\nRetry",
+  "user_message_count_before_retry": 1,
+  "source_scope_before_retry": true,
+  "retry_button_before_click": {
+    "outer_html": "<button class=\"inline-flex items-center gap-1.5 rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700\">Retry</button>",
+    "disabled": false,
+    "pointer_events": "auto",
+    "hit_target": "<button class=\"inline-flex items-center gap-1.5 rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700\">Retry</button>"
+  },
+  "after_retry_click_text": "Skip to main content\n3\nSupport\nRA Chat QA Synthetic\nAssistant workspace\nProjects\nChat\nFiles\nAutomations\nKnowledge\nAssistant\nLibrary\nchat-14-retry-1796955578864-sponsor-notice.pdf\nReady\nShare chat setup\n\nEnter queues your message for the current conversation. Shift+Enter adds a new line.\n\nAdd\ndefault-llm-large\n41%\nActivity\nMemory\nSettings\nNew chat\nWhat is the maximum direct-cost request in the attached notice?\nReady to continue\nYour file is indexed and ready to analyze.\nchat-14-retry-1796955578864-sponsor-notice.pdf\nReady\nThinking\n1\nGet Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.",
+  "retry_http_status": 200,
+  "retry_raw_stream": "{\"kind\": \"activity\", \"content\": \"\", \"activity\": {\"phase\": \"context\", \"content\": \"Loading your conversation and available sources.\"}}\n{\"kind\": \"activity\", \"content\": \"\", \"activity\": {\"phase\": \"context\", \"content\": \"Loading 1 attached document(s).\"}}\n{\"kind\": \"context_budget\", \"content\": \"\", \"plan\": {\"model\": \"default-llm-large\", \"context_window\": 65536, \"response_reserve\": 8192, \"input_budget\": 57344, \"total_input_tokens\": 26953, \"system_tokens\": 25713, \"user_message_tokens\": 18, \"history_tokens\": 0, \"documents_tokens\": 710, \"attachments_tokens\": 0, \"scaffold_tokens\": 512, \"headroom_tokens\": 30391}, \"suggested_model\": null}\n{\"kind\": \"context_meter\", \"content\": \"\", \"meter\": {\"estimated_tokens\": 26953, \"context_window\": 65536, \"effective_window\": 57344, \"warn_threshold\": 37344, \"compact_threshold\": 44344, \"block_threshold\": 54344, \"state\": \"ok\", \"percent_until_compact\": 39, \"estimate_source\": \"token_count\", \"history_tokens\": 0}}\n{\"kind\": \"activity\", \"content\": \"\", \"activity\": {\"phase\": \"model\", \"content\": \"\"}}\n{\"kind\": \"text\", \"content\": \"The attached notice states that the maximum direct-cost request is **$180,000** [chat-14-retry-1796955578864-sponsor-notice.pdf, p. 3].\"}\n{\"kind\": \"sources\", \"content\": \"\", \"sources\": [{\"document_uuid\": \"04BE86E4A20F4CDC943E61745B2B2FF0\", \"document_title\": \"chat-14-retry-1796955578864-sponsor-notice.pdf\", \"page\": 3, \"page_approximate\": false, \"content_preview\": \"Budget The maximum direct-cost request is $180,000.\", \"source_reference\": null, \"grounding\": \"found\"}]}\n{\"kind\": \"pending_approvals\", \"content\": \"\", \"call_ids\": []}\n{\"kind\": \"usage\", \"content\": \"\", \"request_tokens\": 39664, \"response_tokens\": 54, \"total_tokens\": 39718, \"cache_read_tokens\": 0, \"cache_write_tokens\": 0}\n",
+  "user_message_count_after_retry": 1,
+  "direct_files_usable": true,
+  "outcome": "completed_fixture_browser_check"
+}

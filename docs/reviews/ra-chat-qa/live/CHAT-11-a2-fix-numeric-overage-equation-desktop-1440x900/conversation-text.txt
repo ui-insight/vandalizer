@@ -1,0 +1,70 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-11-a2-1797105402353-sponsor-amendment.pdf
+Ready
+chat-11-a2-1797105402353-proposal-draft.pdf
+Ready
+chat-11-a2-1797105402353-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+63%
+Activity
+Memory
+Settings
+New chat
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+I’ll check the proposal draft against the sponsor notice for the direct-cost cap and required materials, then show the arithmetic and cite sources.
+
+Direct-cost cap check
+
+The sponsor notice sets a maximum direct-cost request of $180,000 [chat-11-a2-17971…sponsor-notice.pdf, p. 3].
+The proposal draft lists a direct-cost total of $200,000 [chat-11-a2-17971…proposal-draft.pdf, p. 2].
+Overage: $200,000 − $180,000 = $20,000 over the cap.
+
+Required materials check (from [chat-11-a2-17971…sponsor-notice.pdf, p. 4])
+Required:
+
+Project narrative → Stated in document (readiness notes say it’s attached)
+Itemized budget → Stated in document (budget table provided)
+Budget justification → Not stated (readiness notes say it’s not yet attached)
+One signed community-partner letter → Not stated (readiness notes say a partner promised one, but it has not been received)
+
+Summary
+
+Direct-cost cap: $20,000 over the $180,000 limit.
+Missing required materials: budget justification and signed community-partner letter.
+Sources:
+chat-11-a2-17971…sponsor-notice.pdf · p. 3
+chat-11-a2-17971…proposal-draft.pdf · p. 2
+chat-11-a2-17971…sponsor-notice.pdf · p. 4
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+The direct-cost overage is calculated by subtracting the sponsor’s cap from the proposal’s requested total:
+
+Sponsor Cap: The sponsor notice sets a maximum direct-cost request of $180,000 [sponsor-notice.pdf, p. 3].
+Proposal Total: The proposal draft lists a direct-cost total of $200,000 [proposal-draft.pdf, p. 2].
+Calculation: $200,000 − $180,000 = $20,000.
+
+The proposal exceeds the allowable limit by $20,000.
+
+Sources:
+chat-11-a2-17971…sponsor-notice.pdf · p. 3
+chat-11-a2-17971…proposal-draft.pdf · p. 2
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

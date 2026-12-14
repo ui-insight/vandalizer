@@ -1,0 +1,74 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-11-a1-1797116768312-sponsor-notice.pdf
+Ready
+chat-11-a1-1797116768312-sponsor-amendment.pdf
+Ready
+chat-11-a1-1797116768312-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+65%
+Activity
+Memory
+Settings
+New chat
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Direct-Cost Cap Check
+
+The sponsor notice sets a maximum direct-cost request of $180,000, while the draft proposal requests $200,000.
+
+Sponsor Limit: $180,000 — chat-11-a1-17971…sponsor-notice.pdf, p. 3
+Draft Request: $200,000 — chat-11-a1-17971…proposal-draft.pdf, p. 2
+Arithmetic:
+Overage: $200,000 (Draft) - $180,000 (Limit) = $20,000 over the cap.
+
+Missing Required Materials
+
+The sponsor notice requires four specific items. The proposal's readiness notes indicate two are missing.
+
+Required Materials: project narrative, itemized budget, budget justification, signed community-partner letter — chat-11-a1-17971…sponsor-notice.pdf, p. 4
+Status:
+Budget Justification: Not yet attached — chat-11-a1-17971…proposal-draft.pdf, p. 3
+Signed Community-Partner Letter: Not received (only promised) — chat-11-a1-17971…proposal-draft.pdf, p. 3
+Note: The narrative and itemized budget are stated as attached.
+
+Summary
+The draft exceeds the direct-cost cap of $180,000 by $20,000 and is missing the budget justification and the signed community-partner letter. The sponsor notice states it does not specify an exception or waiver process — chat-11-a1-17971…sponsor-notice.pdf, p. 3.
+
+Sources:
+chat-11-a1-17971…sponsor-notice.pdf · p. 3
+chat-11-a1-17971…proposal-draft.pdf · p. 2
+chat-11-a1-17971…sponsor-notice.pdf · p. 4
+chat-11-a1-17971…proposal-draft.pdf · p. 3
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+The direct-cost overage is calculated by subtracting the sponsor's maximum allowed direct costs from the draft proposal's requested direct-cost total.
+
+Sponsor Limit: $180,000 — chat-11-a1-17971…sponsor-notice.pdf, p. 3
+Draft Request: $200,000 — chat-11-a1-17971…proposal-draft.pdf, p. 2
+Calculation:
+$200,000 − $180,000 = $20,000 overage.
+
+The draft proposal exceeds the cap by $20,000.
+
+Sources:
+chat-11-a1-17971…sponsor-notice.pdf · p. 3
+chat-11-a1-17971…proposal-draft.pdf · p. 2
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

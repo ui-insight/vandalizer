@@ -1,0 +1,6 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "openai/gpt-oss-120b", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28383, "system_tokens": 26282, "user_message_tokens": 35, "history_tokens": 0, "documents_tokens": 1554, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 28961}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 28383, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 36, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "error", "content": "The selected model is not available right now. Pick a different model in Settings and try again."}

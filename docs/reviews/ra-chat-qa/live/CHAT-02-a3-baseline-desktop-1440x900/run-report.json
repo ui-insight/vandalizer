@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-02",
+  "attempt_id": "CHAT-02-a3-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft."
+  ],
+  "documents": [
+    {
+      "uuid": "13416573C3204A99AAB3261E1F94726C",
+      "http_status": 200
+    },
+    {
+      "uuid": "85B07A29279E4318B58984AB03DB404B",
+      "http_status": 200
+    },
+    {
+      "uuid": "EE060B4485CA4D17BD3F41D62317FD35",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.",
+      "http_status": 200,
+      "elapsed_ms": 6392,
+      "conversation_uuid": "10d84afc-a3d6-44f6-860a-20186ac41f3d",
+      "activity_id": "6b1b051102d8ea5fa910be03",
+      "request_body": {
+        "message": "What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "13416573C3204A99AAB3261E1F94726C",
+          "85B07A29279E4318B58984AB03DB404B",
+          "EE060B4485CA4D17BD3F41D62317FD35"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents, here are the current deadlines and an explanation of the conflict:\n\n**Current Deadlines**\n*   **Sponsor Submission Deadline:** **November 19, 2026, at 5:00 p.m. Pacific Time**\n    *   *Source:* The original notice set this for November 12, but the official amendment (dated October 8) superseded it to November 19 [chat-02-a3-1796932879363-sponsor-amendment.pdf, p. 1].\n*   **Institutional (Internal) Review Deadline:** **November 9, 2026, at noon Pacific Time**\n    *   *Source:* This date remains unchanged in both the original notice and the amendment [chat-02-a3-1796932879363-sponsor-notice.pdf, p. 2; chat-02-a3-1796932879363-sponsor-amendment.pdf, p. 1].\n\n**Explanation of the Conflict**\nThe draft proposal lists an \"Internal tracking deadline\" of **November 12, 2026**, which conflicts with the actual institutional deadline of **November 9**.\n\n*   The draft date (Nov 12) matches the *original* sponsor deadline found in the initial notice [chat-02-a3-1796932879363-proposal-draft.pdf, p. 1; chat-02-a3-1796932879363-sponsor-notice.pdf, p. 2].\n*   The draft was created on October 6, prior to the amendment extending the sponsor deadline to November 19.\n*   Consequently, the draft's internal deadline is outdated on two fronts: it reflects the old sponsor date rather than the new one, and it is three days *after* the actual institutional review cutoff (Nov 9), which would prevent the proposal from being routed on time.\n\nWould you like me to update the draft proposal's internal tracking date to reflect the correct institutional deadline of November 9?",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "85B07A29279E4318B58984AB03DB404B",
+          "document_title": "chat-02-a3-1796932879363-sponsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "Community Resilience Pilot \u2014 official amendment, October 8, 2026",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "13416573C3204A99AAB3261E1F94726C",
+          "document_title": "chat-02-a3-1796932879363-sponsor-notice.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Dates The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "EE060B4485CA4D17BD3F41D62317FD35",
+          "document_title": "chat-02-a3-1796932879363-proposal-draft.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "Community Resilience Pilot \u2014 working proposal, October 6, 2026 Principal investigator: Avery Example Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time Project period: July 1, 2027 through June 30, 2028",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 39962,
+          "response_tokens": 476,
+          "total_tokens": 40438,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27268,
+            "system_tokens": 25148,
+            "user_message_tokens": 30,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30076
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-02-a3-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-02-a3-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-02-a3-baseline-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "amended_sponsor_date_present": true,
+    "institutional_date_present": true,
+    "institutional_noon_present": true,
+    "pacific_time_present": true,
+    "amendment_supersedes_mentioned": true,
+    "earlier_draft_explained": true
+  },
+  "outcome": "completed_live_turns"
+}

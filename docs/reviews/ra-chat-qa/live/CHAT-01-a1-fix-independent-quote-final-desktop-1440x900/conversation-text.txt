@@ -1,0 +1,71 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797117374223-sponsor-notice.pdf
+Ready
+chat-01-a1-1797117374223-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797117374223-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+1. Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time" [chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: "The institutional review deadline remains November 9, 2026 at noon Pacific Time" [chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Draft Tracking Date: The proposal draft lists "Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time" [chat-01-a1-17971…proposal-draft.pdf, p. 1].
+Observation: This date differs from the amended sponsor deadline (Nov 19) and the institutional deadline (Nov 9). It reflects the original sponsor date found in the unamended notice.
+2. Budget Problems
+Direct Cost Cap Exceeded:
+Limit: "The maximum direct-cost request is $180,000" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Draft Total: "Direct-cost total: $200,000" [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Issue: The draft exceeds the cap by $20,000 ($200,000 - $180,000).
+Indirect Cost Calculation:
+Limit: "Indirect costs are additional and may not exceed 25% of direct costs" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Draft Amount: "Indirect costs: $50,000" [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Issue: The draft applies the 25% rate to the $200,000 total. If direct costs are reduced to the $180,000 cap, the allowable indirect would be $45,000 (25% of $180,000).
+Equipment:
+Limit: "Equipment purchases are not permitted" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Draft Amount: "Equipment: $0" [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Status: Compliant.
+3. Missing Materials
+Budget Justification:
+Requirement: "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter" [chat-01-a1-17971…sponsor-notice.pdf, p. 4].
+Status: Missing. The draft notes: "The budget justification is not yet attached" [chat-01-a1-17971…proposal-draft.pdf, p. 3].
+Signed Community-Partner Letter:
+Requirement: "one signed community-partner letter. The letter must arrive with the application" [chat-01-a1-17971…sponsor-notice.pdf, p. 4].
+Status: Missing. The draft notes: "A partner has promised a letter, but a signed letter has not been received" [chat-01-a1-17971…proposal-draft.pdf, p. 3].
+Summary of Observations
+Date Discrepancy: The draft's internal tracking date (Nov 12) differs from the amended sponsor date (Nov 19) and the institutional deadline (Nov 9), reflecting the original notice date.
+Budget Overage: The draft direct cost total ($200,000) exceeds the sponsor limit ($180,000) by $20,000.
+Indirect Cost Impact: Based on the current draft total, indirects are $50,000; if the direct total is reduced to the $180,000 limit, the maximum allowable indirect would be $45,000.
+Missing Attachments: The budget justification and signed community-partner letter are not yet attached to the draft.
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

@@ -1,0 +1,10 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 1 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 27510, "system_tokens": 26271, "user_message_tokens": 27, "history_tokens": 8, "documents_tokens": 692, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29834}, "suggested_model": null}
+{"kind": "context_notice", "content": "Dropped 71576 tokens of older conversation history.", "action": "history_trimmed", "tokens_dropped": 71576}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 27510, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 38, "estimate_source": "token_count", "history_tokens": 8}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "The maximum direct-cost request is **$180,000** [Source: chat-15-history-\u2026sponsor-notice.pdf, p. 3]."}
+{"kind": "sources", "content": "", "sources": [{"document_uuid": "B878D162BEC04CFF92DB56A54D50A3BC", "document_title": "chat-15-history-compaction-1797106029121-sponsor-notice.pdf", "document_display_title": "chat-15-history-\u2026sponsor-notice.pdf", "page": 3, "page_approximate": false, "content_preview": "Budget The maximum direct-cost request is $180,000.", "source_reference": null, "grounding": "found"}]}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 40111, "response_tokens": 37, "total_tokens": 40148, "cache_read_tokens": 0, "cache_write_tokens": 0}

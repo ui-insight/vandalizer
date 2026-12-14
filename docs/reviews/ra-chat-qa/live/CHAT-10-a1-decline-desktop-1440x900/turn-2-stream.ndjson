@@ -1,0 +1,8 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28051, "system_tokens": 25371, "user_message_tokens": 6, "history_tokens": 584, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29293}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 40450, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "warning", "percent_until_compact": 9, "estimate_source": "usage_anchor", "history_tokens": 584}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "The save action was cancelled as requested. How can I help you with the attached documents next?"}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 40501, "response_tokens": 20, "total_tokens": 40521, "cache_read_tokens": 0, "cache_write_tokens": 0}

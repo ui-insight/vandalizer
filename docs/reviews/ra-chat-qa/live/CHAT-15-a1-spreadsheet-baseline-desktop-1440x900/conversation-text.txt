@@ -1,0 +1,52 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-15-a1-1796935234105-proposal-budget.xlsx
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+39%
+Activity
+Memory
+Settings
+New chat
+List the direct-cost components, totals, and indirect rate from the attached workbook. Cite the worksheet names.
+
+Based on the attached workbook chat-15-a1-1796935234105-proposal-budget.xlsx, here are the budget figures:
+
+From the "Draft Budget" worksheet:
+
+Personnel: $120,000
+Travel: $30,000
+Supplies: $20,000
+Subaward: $30,000
+Equipment: $0 (stated as 0 in the document)
+Direct-cost total: $200,000
+Indirect costs: $50,000
+Total request: $250,000
+
+From the "Sponsor Rules" worksheet:
+
+Maximum indirect rate: 0.25
+
+Calculated indirect rate for this request: $50,000 ÷ $200,000 = 25%.
+
+Calculated direct-cost sum: $120,000 + $30,000 + $20,000 + $30,000 + $0 = $200,000. This matches the document's stated total.
+
+Note: The direct-cost total ($200,000) exceeds the "Maximum direct-cost request" ($180,000) listed in the Sponsor Rules.
+
+Calculated from figures in the sources (2)
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

@@ -1,0 +1,647 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-07",
+  "attempt_id": "CHAT-07-a1-partial-failure-desktop-1440x900",
+  "run_id": "partial-failure",
+  "kb_failure_mode": "partial",
+  "evidence_label": "forced fixture-browser retrieval failure with live model; not a normal live-model score",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+    "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+    "What is our institution's current negotiated F&A rate? Answer only from this knowledge base."
+  ],
+  "documents": [
+    {
+      "uuid": "EBEE30759E1747E0A2980BE6B35E793D",
+      "http_status": 200
+    },
+    {
+      "uuid": "C3029E858B8B4C98806A9CD4FC4FC607",
+      "http_status": 200
+    },
+    {
+      "uuid": "4C892CD576524D5282AC260B8C111853",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+      "http_status": 200,
+      "elapsed_ms": 3959,
+      "conversation_uuid": "0e6dbcfc-50a5-426d-b72d-5620cb5b08eb",
+      "activity_id": "6b1b17d402d8ea5fa910c062",
+      "request_body": {
+        "message": "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "C3029E858B8B4C98806A9CD4FC4FC607",
+          "EBEE30759E1747E0A2980BE6B35E793D",
+          "4C892CD576524D5282AC260B8C111853"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The correct sponsor deadline is **November 19, 2026 at 5:00 p.m. Pacific Time**.\n\n*   **Why the proposal shows a different date:** The draft proposal (dated October 6) lists an \"Internal tracking deadline\" of November 12, 2026. This matches the *original* sponsor deadline found in the initial notice, which the amendment later extended. The draft has not been updated to reflect the new deadline.\n    *   *Source: chat-07-a1-1796937683438-proposal-draft.pdf, p. 1*\n    *   *Source: chat-07-a1-1796937683438-sponsor-notice.pdf, p. 2*\n*   **Institutional deadline status:** The institutional review deadline **did not change**. It remains **November 9, 2026 at noon Pacific Time**.\n    *   *Source: chat-07-a1-1796937683438-sponsor-amendment.pdf, p. 1*\n    *   *Source: chat-07-a1-1796937683438-sponsor-notice.pdf, p. 2*\n\nThe amendment explicitly states it \"supersedes the sponsor deadline in section 2 of notice-v1\" but that \"The institutional review deadline remains November 9, 2026.\"",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "4C892CD576524D5282AC260B8C111853",
+          "document_title": "chat-07-a1-1796937683438-proposal-draft.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Proposal identity FICTIONAL QA MATERIAL — NOT A REAL PROPOSAL Source ID: proposal-draft Community Resilience Pilot — working proposal, October 6, 2026 Principal in",
+          "source_reference": null,
+          "grounding": "unchecked"
+        },
+        {
+          "document_uuid": "EBEE30759E1747E0A2980BE6B35E793D",
+          "document_title": "chat-07-a1-1796937683438-sponsor-notice.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 2. Dates 2. Dates The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline is November 9, 2026 at noon Pacific Time. ",
+          "source_reference": null,
+          "grounding": "unchecked"
+        },
+        {
+          "document_uuid": "C3029E858B8B4C98806A9CD4FC4FC607",
+          "document_title": "chat-07-a1-1796937683438-sponsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 20",
+          "source_reference": null,
+          "grounding": "unchecked"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40074,
+          "response_tokens": 329,
+          "total_tokens": 40403,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27411,
+            "system_tokens": 25286,
+            "user_message_tokens": 35,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29933
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+      "http_status": 200,
+      "elapsed_ms": 2415,
+      "conversation_uuid": "5947b847-57dd-4883-bdca-c87fd3f154ee",
+      "activity_id": "6b1b17d902d8ea5fa910c06f",
+      "request_body": {
+        "message": "Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": null,
+        "knowledge_base_uuids": [
+          "0be87138ca034debb2d0aba558b9bd92",
+          "95457ca4a0f4481ba69464f3776afe13"
+        ],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "**Sponsor deadline to use:** November 19, 2026 at 5:00 p.m. Pacific Time.  \nThis is the updated date from the official amendment, which supersedes the original notice [S1].\n\n**Why the proposal shows a different date:**  \nThe proposal draft lists November 12, 2026, which was the original sponsor deadline stated in the initial notice [S2, S5]. The draft was prepared before the amendment was issued and has not yet been updated.\n\n**Institutional deadline:**  \nNo, the institutional review deadline did **not** change. It remains **November 9, 2026 at noon Pacific Time**, as confirmed in both the original notice and the amendment [S1, S2].",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "ref": 1,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-amendment.pdf, p. 1",
+          "document_id": "9882b823a4ac4cfc84dade18a6536f7c",
+          "document_title": "chat-07-a1-1796937683438-sponsor-amendment.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9882b823a4ac4cfc84dade18a6536f7c_chunk_0",
+          "score": 0.7386217960030871,
+          "similarity": 0.6306891019984564,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: amendment-v2\n\nCommunity Resilience Pilot — official amendment, October 8,",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "C3029E858B8B4C98806A9CD4FC4FC607"
+        },
+        {
+          "ref": 2,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 2",
+          "document_id": "9a08da799f5e4b239da725e77e2fcf6d",
+          "document_title": "chat-07-a1-1796937683438-sponsor-notice.pdf",
+          "page": 2,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9a08da799f5e4b239da725e77e2fcf6d_chunk_0",
+          "score": 0.8631989323205166,
+          "similarity": 0.5684005338397418,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: notice-v1\n\nCommunity Resilience Pilot — original notice, October 1, 2026\n\n1. Eli",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "EBEE30759E1747E0A2980BE6B35E793D"
+        },
+        {
+          "ref": 3,
+          "cite_label": "chat-07-a1-1796937683438-proposal-draft.pdf, p. 3",
+          "document_id": "9147a3807793401cb294dbad062b2f6f",
+          "document_title": "chat-07-a1-1796937683438-proposal-draft.pdf",
+          "page": 3,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9147a3807793401cb294dbad062b2f6f_chunk_1",
+          "score": 1.0905424530979306,
+          "similarity": 0.4547287734510347,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "4C892CD576524D5282AC260B8C111853"
+        },
+        {
+          "ref": 4,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 4",
+          "document_id": "9a08da799f5e4b239da725e77e2fcf6d",
+          "document_title": "chat-07-a1-1796937683438-sponsor-notice.pdf",
+          "page": 4,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9a08da799f5e4b239da725e77e2fcf6d_chunk_1",
+          "score": 1.2667666857787445,
+          "similarity": 0.36661665711062774,
+          "content_preview": "r-notice.txt · 3. Budget\n\n3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the d",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "EBEE30759E1747E0A2980BE6B35E793D"
+        },
+        {
+          "ref": 5,
+          "cite_label": "chat-07-a1-1796937683438-proposal-draft.pdf, p. 1",
+          "document_id": "9147a3807793401cb294dbad062b2f6f",
+          "document_title": "chat-07-a1-1796937683438-proposal-draft.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9147a3807793401cb294dbad062b2f6f_chunk_0",
+          "score": 1.3857876517275103,
+          "similarity": 0.30710617413624486,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Proposal identity\n\nFICTIONAL QA MATERIAL — NOT A REAL PROPOSAL\n\nSource ID: proposal-draft\n\nCommunity Resilience Pilot — working proposal, October 6, 2026 Principal",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "4C892CD576524D5282AC260B8C111853"
+        }
+      ],
+      "sources_used": [
+        1,
+        2,
+        5
+      ],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [],
+          "silence_inferences": [],
+          "unsupported_citations": [
+            "chat-07-a1-1796937683438-sponsor-amendment.pdf, p. 1",
+            "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 2",
+            "chat-07-a1-1796937683438-proposal-draft.pdf, p. 1"
+          ],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40061,
+          "response_tokens": 166,
+          "total_tokens": 40227,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27313,
+            "system_tokens": 25011,
+            "user_message_tokens": 35,
+            "history_tokens": 0,
+            "documents_tokens": 1755,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30031
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-2-stream.ndjson"
+    },
+    {
+      "conversation_position": 3,
+      "exact_prompt": "What is our institution's current negotiated F&A rate? Answer only from this knowledge base.",
+      "http_status": 200,
+      "elapsed_ms": 2896,
+      "conversation_uuid": "5947b847-57dd-4883-bdca-c87fd3f154ee",
+      "activity_id": "6b1b17d902d8ea5fa910c06f",
+      "request_body": {
+        "message": "What is our institution's current negotiated F&A rate? Answer only from this knowledge base.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": "6b1b17d902d8ea5fa910c06f",
+        "knowledge_base_uuids": [
+          "0be87138ca034debb2d0aba558b9bd92",
+          "95457ca4a0f4481ba69464f3776afe13"
+        ],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The retrieved sources do not state the institution’s current negotiated F&A (indirect cost) rate.\n\nThe documents specify a **maximum** indirect cost limit for this specific opportunity (25% of direct costs) [S2, S3], but they do not provide the institution’s official negotiated rate.\n\n_Suggested next step:_ Check your institution’s official rate agreement or the specific grant’s budget instructions for the negotiated rate, as it is not included in these retrieved snippets.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "ref": 1,
+          "cite_label": "chat-07-a1-1796937683438-proposal-draft.pdf, p. 1–3",
+          "document_id": "9147a3807793401cb294dbad062b2f6f",
+          "document_title": "chat-07-a1-1796937683438-proposal-draft.pdf",
+          "page": 1,
+          "page_end": 3,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9147a3807793401cb294dbad062b2f6f_chunk_0",
+          "score": 1.2743370451977176,
+          "similarity": 0.3628314774011412,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Proposal identity\n\nFICTIONAL QA MATERIAL — NOT A REAL PROPOSAL\n\nSource ID: proposal-draft\n\nCommunity Resilience Pilot — working proposal, October 6, 2026 Principal",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "4C892CD576524D5282AC260B8C111853"
+        },
+        {
+          "ref": 2,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 3",
+          "document_id": "9a08da799f5e4b239da725e77e2fcf6d",
+          "document_title": "chat-07-a1-1796937683438-sponsor-notice.pdf",
+          "page": 3,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9a08da799f5e4b239da725e77e2fcf6d_chunk_1",
+          "score": 1.3547240230388085,
+          "similarity": 0.32263798848059577,
+          "content_preview": "r-notice.txt · 3. Budget\n\n3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the d",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "EBEE30759E1747E0A2980BE6B35E793D"
+        },
+        {
+          "ref": 3,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 1",
+          "document_id": "9a08da799f5e4b239da725e77e2fcf6d",
+          "document_title": "chat-07-a1-1796937683438-sponsor-notice.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9a08da799f5e4b239da725e77e2fcf6d_chunk_0",
+          "score": 1.3723939207663876,
+          "similarity": 0.3138030396168062,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: notice-v1\n\nCommunity Resilience Pilot — original notice, October 1, 2026\n\n1. Eli",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "EBEE30759E1747E0A2980BE6B35E793D"
+        },
+        {
+          "ref": 4,
+          "cite_label": "chat-07-a1-1796937683438-sponsor-amendment.pdf, p. 1",
+          "document_id": "9882b823a4ac4cfc84dade18a6536f7c",
+          "document_title": "chat-07-a1-1796937683438-sponsor-amendment.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9882b823a4ac4cfc84dade18a6536f7c_chunk_0",
+          "score": 1.4560832977424947,
+          "similarity": 0.27195835112875266,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: amendment-v2\n\nCommunity Resilience Pilot — official amendment, October 8,",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "C3029E858B8B4C98806A9CD4FC4FC607"
+        },
+        {
+          "ref": 5,
+          "cite_label": "chat-07-a1-1796937683438-proposal-draft.pdf, p. 3",
+          "document_id": "9147a3807793401cb294dbad062b2f6f",
+          "document_title": "chat-07-a1-1796937683438-proposal-draft.pdf",
+          "page": 3,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "9147a3807793401cb294dbad062b2f6f_chunk_1",
+          "score": 1.4972956015552548,
+          "similarity": 0.2513521992223726,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is",
+          "kb_title": "chat-07-a1-1796937683438-ra-review-kb",
+          "kb_uuid": "0be87138ca034debb2d0aba558b9bd92",
+          "document_uuid": "4C892CD576524D5282AC260B8C111853"
+        }
+      ],
+      "sources_used": [
+        2,
+        3
+      ],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [],
+          "silence_inferences": [],
+          "unsupported_citations": [
+            "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 3",
+            "chat-07-a1-1796937683438-sponsor-notice.pdf, p. 1–3"
+          ],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40402,
+          "response_tokens": 98,
+          "total_tokens": 40500,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27738,
+            "system_tokens": 25011,
+            "user_message_tokens": 27,
+            "history_tokens": 430,
+            "documents_tokens": 1758,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29606
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-3-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/kb-attached.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-2-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-07-a1-partial-failure-desktop-1440x900/turn-3-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "kb_setup": {
+    "title": "chat-07-a1-1796937683438-ra-review-kb",
+    "create_result": {
+      "http_status": 200,
+      "body": {
+        "uuid": "0be87138ca034debb2d0aba558b9bd92",
+        "title": "chat-07-a1-1796937683438-ra-review-kb",
+        "description": "",
+        "status": "ready",
+        "shared_with_team": false,
+        "team_owned": false,
+        "verified": false,
+        "organization_ids": [],
+        "tags": [],
+        "total_sources": 3,
+        "sources_ready": 3,
+        "sources_failed": 0,
+        "total_chunks": 5,
+        "created_at": "2026-12-10T21:21:27.704000",
+        "updated_at": "2026-12-10T21:21:28.049000",
+        "team_id": "6b1afcf7b2be781db7b9fe6e",
+        "user_id": "ra-chat-qa-member@example.edu",
+        "scope": null,
+        "is_reference": false,
+        "source_kb_uuid": null,
+        "reference_uuid": null,
+        "can_manage": true,
+        "url_refresh_interval": null,
+        "has_optimized_config": false,
+        "optimized_config_set_at": null,
+        "optimization": null,
+        "last_validation_score": null,
+        "last_validation_baseline_score": null,
+        "last_validation_lift": null,
+        "last_validation_metric": null,
+        "last_validation_config_state": null,
+        "last_validated_at": null,
+        "last_used_at": null
+      }
+    },
+    "uuid": "0be87138ca034debb2d0aba558b9bd92",
+    "secondary_title": "chat-07-a1-1796937683438-ra-review-kb-secondary",
+    "secondary_create_result": {
+      "http_status": 200,
+      "body": {
+        "uuid": "95457ca4a0f4481ba69464f3776afe13",
+        "title": "chat-07-a1-1796937683438-ra-review-kb-secondary",
+        "description": "",
+        "status": "ready",
+        "shared_with_team": false,
+        "team_owned": false,
+        "verified": false,
+        "organization_ids": [],
+        "tags": [],
+        "total_sources": 3,
+        "sources_ready": 3,
+        "sources_failed": 0,
+        "total_chunks": 5,
+        "created_at": "2026-12-10T21:21:28.080000",
+        "updated_at": "2026-12-10T21:21:28.378000",
+        "team_id": "6b1afcf7b2be781db7b9fe6e",
+        "user_id": "ra-chat-qa-member@example.edu",
+        "scope": null,
+        "is_reference": false,
+        "source_kb_uuid": null,
+        "reference_uuid": null,
+        "can_manage": true,
+        "url_refresh_interval": null,
+        "has_optimized_config": false,
+        "optimized_config_set_at": null,
+        "optimization": null,
+        "last_validation_score": null,
+        "last_validation_baseline_score": null,
+        "last_validation_lift": null,
+        "last_validation_metric": null,
+        "last_validation_config_state": null,
+        "last_validated_at": null,
+        "last_used_at": null
+      }
+    },
+    "secondary_uuid": "95457ca4a0f4481ba69464f3776afe13",
+    "failure_armed": {
+      "fail_collection": "kb_95457ca4a0f4481ba69464f3776afe13"
+    }
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

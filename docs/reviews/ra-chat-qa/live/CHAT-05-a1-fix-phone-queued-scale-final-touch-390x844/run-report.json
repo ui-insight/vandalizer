@@ -1,0 +1,344 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-05",
+  "attempt_id": "CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844",
+  "run_id": "fix-phone-queued-scale-final",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/app/services/silence_inference.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M backend/tests/test_seed_validation_evidence.py",
+    " M backend/tests/test_silence_inference.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    " M frontend/src/utils/snippetRefs.test.ts",
+    " M frontend/src/utils/snippetRefs.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/exact_quote_claims.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_exact_quote_claims.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_kb_citation_claims.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 390,
+    "height": 844
+  },
+  "touch_emulation": true,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage."
+  ],
+  "documents": [
+    {
+      "uuid": "DE4CF71C335842F3B24E9A0A85AA343E",
+      "http_status": 200
+    },
+    {
+      "uuid": "DF1EEB061C9E4221BD558B4C95309565",
+      "http_status": 200
+    },
+    {
+      "uuid": "B143AB1D293248CF8CC186DAD1DC5CD7",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.",
+      "http_status": 200,
+      "elapsed_ms": 5760,
+      "conversation_uuid": "027aab51-7c1b-4cb9-9e9d-709034743ebb",
+      "activity_id": "6b1dfaf06e2bde64144338b6",
+      "request_body": {
+        "message": "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "DF1EEB061C9E4221BD558B4C95309565",
+          "B143AB1D293248CF8CC186DAD1DC5CD7",
+          "DE4CF71C335842F3B24E9A0A85AA343E"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the **sponsor-notice.pdf** (original notice), the budget limits are:\n\n*   **Maximum direct-cost request:** $180,000\n    *   *Source:* \"The maximum direct-cost request is $180,000.\" ([chat-05-a1-17971…sponsor-notice.pdf](chat-05-a1-17971…sponsor-notice.pdf), p. 3)\n*   **Indirect-cost rate:** Up to 25% of direct costs\n    *   *Source:* \"Indirect costs are additional and may not exceed 25% of direct costs.\" ([chat-05-a1-17971…sponsor-notice.pdf](chat-05-a1-17971…sponsor-notice.pdf), p. 3)\n\n**Note:** The attached **sponsor-amendment.pdf** (p. 1) supersedes the deadline but states: \"All other requirements, limits and project dates in notice-v1 remain unchanged.\" Therefore, the budget limits above remain in effect.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "DE4CF71C335842F3B24E9A0A85AA343E",
+          "document_title": "chat-05-a1-1797126893488-sponsor-notice.pdf",
+          "document_display_title": "chat-05-a1-17971…sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "DF1EEB061C9E4221BD558B4C95309565",
+          "document_title": "chat-05-a1-1797126893488-sponsor-amendment.pdf",
+          "document_display_title": "chat-05-a1-17971…nsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 2026 This amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.",
+          "source_reference": null,
+          "grounding": "found",
+          "attribution": "content"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40942,
+          "response_tokens": 238,
+          "total_tokens": 41180,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28616,
+            "system_tokens": 26517,
+            "user_message_tokens": 33,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28728
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [
+    {
+      "method": "HEAD",
+      "url": "http://127.0.0.1:5174/api/files/download",
+      "failure": "net::ERR_ABORTED"
+    },
+    {
+      "method": "HEAD",
+      "url": "http://127.0.0.1:5174/api/files/download",
+      "failure": "net::ERR_ABORTED"
+    }
+  ],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/02-citation-menu.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/03-citation-preview.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/04-source-open-highlight.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-phone-queued-scale-final-touch-390x844/05-portrait-refit.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nopenai/gpt-oss-120b\nexternal\nTier\nSpeed\nPrivacy\ndefault-llm-large\nexternal\nTier\nSpeed\nPrivacy",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 390,
+    "inner_height": 844,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 390,
+    "visual_viewport_height": 844,
+    "visual_viewport_scale": 1,
+    "document_client_width": 390,
+    "document_scroll_width": 390
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "citation_checks": {
+    "primary_source_chip_missing": false,
+    "preview_passage_visible": true,
+    "preview_focus_return": true,
+    "chip_label": "chat-05-a1-17971…sponsor-notice.pdf · p. 3",
+    "compact_chip_label": true,
+    "preview_full_title_visible": true,
+    "highlight_count": 4,
+    "highlight_text": "",
+    "opened_document_body": "Skip to main content\n4\nFiles workspace\nFiles\nLibrary\nAssistant\nDocuments\nPages\nTemplates\nchat-05-a1-1797126893488-sponsor-notice.pdf\n100%\nPage wider than view · swipe or scroll sideways to see the rest\n“**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum”\n1 of 1",
+    "pdf_layout": {
+      "page_present": true,
+      "viewport_client_width": 334,
+      "viewport_scroll_width": 612,
+      "page_left": 13,
+      "page_right": 625,
+      "region_left": 56,
+      "region_right": 390,
+      "full_page_within_initial_viewport": false,
+      "horizontal_overflow": true
+    },
+    "active_highlight_in_viewport": true,
+    "scroll_top_after_highlight": 1506,
+    "scroll_left_after_highlight": 44,
+    "citation_text_fully_visible": false,
+    "citation_text_font_size_px": 14,
+    "citation_zoom_percent": "100%",
+    "horizontal_pan_guidance_visible": true,
+    "fit_after_reset": {
+      "zoom": "51%",
+      "horizontal_overflow": false
+    },
+    "landscape_refit": {
+      "zoom": "100%",
+      "horizontal_overflow": false
+    },
+    "portrait_refit": {
+      "zoom": "51%",
+      "horizontal_overflow": false
+    }
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

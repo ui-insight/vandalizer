@@ -1,0 +1,59 @@
+User:
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a2-1797105402353-sponsor-amendment.pdf, chat-11-a2-1797105402353-proposal-draft.pdf, chat-11-a2-1797105402353-sponsor-notice.pdf
+
+---
+
+Assistant:
+I’ll check the proposal draft against the sponsor notice for the direct-cost cap and required materials, then show the arithmetic and cite sources.
+
+**Direct-cost cap check**  
+- The sponsor notice sets a maximum direct-cost request of **$180,000** [chat-11-a2-17971…sponsor-notice.pdf, p. 3].  
+- The proposal draft lists a **direct-cost total of $200,000** [chat-11-a2-17971…proposal-draft.pdf, p. 2].  
+- **Overage**: $200,000 − $180,000 = **$20,000** over the cap.
+
+**Required materials check** (from [chat-11-a2-17971…sponsor-notice.pdf, p. 4])  
+Required:
+- Project narrative → *Stated in document* (readiness notes say it’s attached)
+- Itemized budget → *Stated in document* (budget table provided)
+- Budget justification → **Not stated** (readiness notes say it’s not yet attached)
+- One signed community-partner letter → **Not stated** (readiness notes say a partner promised one, but it has not been received)
+
+**Summary**
+- Direct-cost cap: **$20,000 over** the $180,000 limit.
+- Missing required materials: **budget justification** and **signed community-partner letter**.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a2-1797105402353-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a2-1797105402353-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[3] chat-11-a2-1797105402353-sponsor-notice.pdf · p. 4
+Saved passage: Required material
+
+---
+
+User:
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a2-1797105402353-sponsor-amendment.pdf, chat-11-a2-1797105402353-proposal-draft.pdf, chat-11-a2-1797105402353-sponsor-notice.pdf
+
+---
+
+Assistant:
+The direct-cost overage is calculated by subtracting the sponsor’s cap from the proposal’s requested total:
+
+*   **Sponsor Cap:** The sponsor notice sets a maximum direct-cost request of **$180,000** [sponsor-notice.pdf, p. 3].
+*   **Proposal Total:** The proposal draft lists a direct-cost total of **$200,000** [proposal-draft.pdf, p. 2].
+*   **Calculation:** $200,000 − $180,000 = **$20,000**.
+
+The proposal exceeds the allowable limit by **$20,000**.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a2-1797105402353-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a2-1797105402353-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0

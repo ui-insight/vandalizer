@@ -1,0 +1,98 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-03-a3-1796932954575-sponsor-notice.pdf
+Ready
+chat-03-a3-1796932954575-proposal-draft.pdf
+Ready
+chat-03-a3-1796932954575-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+62%
+Activity
+Memory
+Settings
+New chat
+Does this draft fit the direct-cost cap, including indirect costs? Cite the evidence.
+
+No, the draft does not fit the sponsor’s cost limits.
+
+Direct-cost cap violation
+
+The sponsor notice sets a maximum direct-cost request of $180,000 [chat-03-a3-1796932954575-sponsor-notice.pdf, p. 3].
+The draft budget lists a direct-cost total of $200,000 [chat-03-a3-1796932954575-proposal-draft.pdf, p. 2].
+This exceeds the cap by $20,000.
+
+Indirect costs are additional
+
+The notice states indirect costs are additional and may not exceed 25% of direct costs [chat-03-a3-1796932954575-sponsor-notice.pdf, p. 3].
+The draft lists indirect costs of $50,000 [chat-03-a3-1796932954575-proposal-draft.pdf, p. 2].
+
+Calculation of the maximum allowed indirect costs on the capped amount:
+To determine the maximum indirect costs allowed if the direct costs were reduced to the cap:
+
+Maximum direct costs: $180,000
+Maximum indirect rate: 25%
+Calculation: $180,000 × 0.25 = $45,000
+
+Even if the direct costs were reduced to the allowed $180,000, the indirect costs would be capped at $45,000. However, the primary violation is that the direct costs themselves ($200,000) exceed the sponsor's limit of $180,000.
+
+Conclusion: The proposal fails to comply because its direct costs exceed the $180,000 cap.
+
+Not in the retrieved sources: $45,000. It may come from the model's general knowledge, which can be out of date. Check it against the source before relying on it. With a knowledge base, naming the section or document in your question usually retrieves the passage that states it.
+Sources:
+chat-03-a3-1796932954575-sponsor-notice.pdf · p. 3
+chat-03-a3-1796932954575-proposal-draft.pdf · p. 2
+Show me exactly how you calculated that result. Does the indirect-cost rate make the whole budget acceptable?
+Calculating
+·
+Completed
+
+4 calculations
+
+Show the working
+
+Based on the calculations from the document figures:
+
+1. Direct-Cost Compliance
+
+Draft Direct Total: $200,000 [chat-03-a3-1796932954575-proposal-draft.pdf, p. 2]
+Sponsor Cap: $180,000 [chat-03-a3-1796932954575-sponsor-notice.pdf, p. 3]
+Variance: $200,000 - $180,000 = $20,000 over the limit (calculated from the document).
+
+2. Indirect-Cost Compliance
+
+Draft Indirect: $50,000 [chat-03-a3-1796932954575-proposal-draft.pdf, p. 2]
+Max Allowed Indirect: $180,000 (capped direct) × 25% = $45,000 (calculated from the document).
+Excess Indirect: $50,000 - $45,000 = $5,000 over the limit (calculated from the document).
+
+3. Does the indirect rate make the budget acceptable?
+No. Even though the draft's indirect rate is exactly 25% ($50,000 / $200,000), the budget is not acceptable because:
+
+The direct costs ($200,000) exceed the $180,000 cap by $20,000.
+The indirect costs ($50,000) exceed the maximum allowed on the capped amount ($45,000) by $5,000.
+
+Total Compliant Budget: $180,000 (direct) + $45,000 (indirect) = $225,000 (calculated from the document).
+
+The draft request of $250,000 must be reduced by $25,000 total to meet the sponsor's requirements.
+
+Calculated from figures in the sources (3)
+Not in the retrieved sources: $25,000. It may come from the model's general knowledge, which can be out of date. Check it against the source before relying on it. With a knowledge base, naming the section or document in your question usually retrieves the passage that states it.
+Sources:
+chat-03-a3-1796932954575-proposal-draft.pdf · p. 2
+chat-03-a3-1796932954575-sponsor-notice.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

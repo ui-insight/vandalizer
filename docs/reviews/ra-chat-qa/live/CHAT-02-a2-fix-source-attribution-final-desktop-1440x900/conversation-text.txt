@@ -1,0 +1,47 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-02-a2-1797108946442-proposal-draft.pdf
+Ready
+chat-02-a2-1797108946442-sponsor-amendment.pdf
+Ready
+chat-02-a2-1797108946442-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.
+
+Current Deadlines
+
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The official amendment supersedes the original notice date (chat-02-a2-17971…nsor-amendment.pdf, p. 1).
+Internal Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: The amendment explicitly states the institutional review deadline remains unchanged from the original notice (chat-02-a2-17971…nsor-amendment.pdf, p. 1).
+
+Explanation of the Conflict
+The proposal draft lists an "Internal tracking deadline" of November 12, 2026, which conflicts with the actual institutional review deadline of November 9, 2026.
+
+Why it differs: The draft appears to be based on the original sponsor notice (which listed a November 12 sponsor deadline) rather than the amended one. The draft's internal date of November 12 reflects the original sponsor deadline found in the unamended notice, not the updated one.
+Implication: The draft's internal tracking date is later than the actual institutional review deadline. Because the institutional deadline (November 9) occurs before the draft's listed date (November 12), relying on the draft's date would result in a missed internal review.
+Sources:
+chat-02-a2-17971…nsor-amendment.pdf · p. 1
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

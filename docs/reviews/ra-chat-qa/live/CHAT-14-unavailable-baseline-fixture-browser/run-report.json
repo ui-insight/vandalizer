@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-14",
+  "scenario": "unavailable",
+  "evidence_label": "forced fixture-browser resilience, not a live-model score",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "prompt": "What is the maximum direct-cost request in the attached notice?",
+  "browser": "Chromium 153.0.8010.12",
+  "viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-14-unavailable-baseline-fixture-browser/01-ready.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-unavailable-baseline-fixture-browser/02-chat-unavailable.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-unavailable-baseline-fixture-browser/04-direct-files-usable.png"
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+  ],
+  "page_errors": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/chat",
+      "status": 503
+    }
+  ],
+  "document": {
+    "uuid": "674075E18B494105920945E6BE86483B",
+    "title": "chat-14-unavailable-1796935143023-sponsor-notice.pdf"
+  },
+  "unavailable_text": "Chat is unavailable for this forced QA check.\nRetry",
+  "direct_files_usable": true,
+  "outcome": "completed_fixture_browser_check"
+}

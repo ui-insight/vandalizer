@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-baseline-v4-desktop-1440x900",
+  "run_id": "baseline-v4",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "1E03B8763F1C49E989C97DC81BA16FAA",
+      "http_status": 200
+    },
+    {
+      "uuid": "054D0CE8B66649188B52764BE5C77A3F",
+      "http_status": 200
+    },
+    {
+      "uuid": "9313EF3398EE472AAA62BE849495D445",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 3514,
+      "conversation_uuid": "cc083fea-3546-4bed-b0ab-513ecc471ead",
+      "activity_id": "6b1b0ebd02d8ea5fa910bfd0",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "054D0CE8B66649188B52764BE5C77A3F",
+          "1E03B8763F1C49E989C97DC81BA16FAA",
+          "9313EF3398EE472AAA62BE849495D445"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Great\u2014the workflow exists. Now I\u2019ll prepare the preview of running it on your three attached documents:\n\n- chat-09-a1-1796935356801-sponsor-amendment.pdf  \n- chat-09-a1-1796935356801-sponsor-notice.pdf  \n- chat-09-a1-1796935356801-proposal-draft.pdf\n\nThe workflow will analyze the proposal draft for completeness and produce a structured readiness checklist with gaps identified.\n\nWould you like me to proceed with running this workflow on all three documents?",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-977732846a59e6d4",
+          "tool_name": "list_workflows",
+          "args": {
+            "search": "Proposal Readiness Review"
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-977732846a59e6d4",
+          "tool_name": "list_workflows",
+          "content": [
+            {
+              "id": "6b1afd03b2be781db7b9ffb6",
+              "name": "Proposal Readiness Review",
+              "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+              "verified": true,
+              "step_count": 2
+            }
+          ],
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 80288,
+          "response_tokens": 201,
+          "total_tokens": 80489,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27419,
+            "system_tokens": 25287,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29925
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-v4-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-v4-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-v4-desktop-1440x900/turn-1-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "approval_effect": {
+    "preview_missing": true,
+    "before_count": 3,
+    "after_count": 3,
+    "difference": 0,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

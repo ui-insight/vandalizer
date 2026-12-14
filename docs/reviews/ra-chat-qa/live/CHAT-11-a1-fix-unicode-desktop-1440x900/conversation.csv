@@ -1,0 +1,64 @@
+"Role","Content"
+"User","Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1796952958076-sponsor-notice.pdf, chat-11-a1-1796952958076-proposal-draft.pdf, chat-11-a1-1796952958076-sponsor-amendment.pdf"
+"Assistant","Now let me check the required materials in the sponsor notice:
+
+From **chat-11-a1-1796952958076-sponsor-notice.pdf, p. 4**:
+Required materials:
+- Project narrative
+- Itemized budget
+- Budget justification
+- One signed community-partner letter
+
+From **chat-11-a1-1796952958076-proposal-draft.pdf, p. 3** (Readiness notes):
+- ""The project narrative and itemized budget are attached to the internal record.""
+- ""The budget justification is not yet attached.""
+- ""A partner has promised a letter, but a signed letter has not been received.""
+
+**Findings:**
+
+| Issue | Status | Source |
+|-------|--------|--------|
+| **Direct-cost cap** | **VIOLATION** | Notice: $180,000 max [p. 3]; Proposal: $200,000 [p. 2] |
+| **Variance** | **$20,000 over limit** | Calculated: $200,000 − $180,000 = $20,000 |
+| **Budget justification** | **Missing** | ""not yet attached"" [proposal-draft.pdf, p. 3] |
+| **Signed community letter** | **Missing** | ""signed letter has not been received"" [proposal-draft.pdf, p. 3] |
+
+The proposal exceeds the direct-cost cap by $20,000 and is missing two required materials: the budget justification and the signed community-partner letter.
+
+Calculating · 1 calculation
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1796952958076-sponsor-notice.pdf · p. 4
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The lett
+[2] chat-11-a1-1796952958076-proposal-draft.pdf · p. 3
+Saved passage: Readiness notes The project narrative and itemized budget are attached to the internal record.
+[3] chat-11-a1-1796952958076-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[4] chat-11-a1-1796952958076-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0"
+"User","Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1796952958076-sponsor-notice.pdf, chat-11-a1-1796952958076-proposal-draft.pdf, chat-11-a1-1796952958076-sponsor-amendment.pdf"
+"Assistant","The direct-cost overage is calculated by comparing the proposal's requested direct costs against the sponsor's maximum allowed limit.
+
+**Source Values:**
+*   **Proposal Direct-Cost Total:** $200,000
+    *   *Source:* `chat-11-a1-1796952958076-proposal-draft.pdf, p. 2` (""Direct-cost total: $200,000"")
+*   **Sponsor Maximum Limit:** $180,000
+    *   *Source:* `chat-11-a1-1796952958076-sponsor-notice.pdf, p. 3` (""The maximum direct-cost request is $180,000"")
+    *   *Note:* The amendment (`sponsor-amendment.pdf, p. 1`) only changes the deadline; it confirms ""All other requirements, limits... remain unchanged.""
+
+**Calculation:**
+$$200,000 \text{ (Requested)} - 180,000 \text{ (Allowed)} = 20,000 \text{ (Overage)}$$
+
+The proposal exceeds the cap by **$20,000**.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1796952958076-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[2] chat-11-a1-1796952958076-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000."

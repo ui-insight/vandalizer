@@ -1,0 +1,73 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a3-1797102118161-sponsor-notice.pdf
+Ready
+chat-01-a3-1797102118161-sponsor-amendment.pdf
+Ready
+chat-01-a3-1797102118161-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+I will review the attached sponsor notice, amendment, and proposal draft to identify deadlines, budget compliance, and missing materials.
+
+1. Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The official amendment supersedes the original notice date. [sponsor-amendment.pdf, p. 1]
+Note: The original notice listed Nov 12, which is now void. [sponsor-notice.pdf, p. 2]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: This date remains unchanged in the amendment. [sponsor-amendment.pdf, p. 1]
+Context: Today is December 12, 2026. Both deadlines have passed.
+2. Budget Problems
+Direct Cost Overage: The draft requests $200,000 in direct costs, exceeding the $180,000 maximum allowed.
+Source: Draft budget total is $200,000. [proposal-draft.pdf, p. 2]
+Source: Notice limit is $180,000. [sponsor-notice.pdf, p. 3]
+Calculation: $200,000 (requested) - $180,000 (limit) = $20,000 overage.
+Indirect Cost Compliance (Conditional):
+Stated Rate: The draft claims $50,000 indirects on a $200,000 base (25%).
+Rule: Indirects may not exceed 25% of direct costs. [sponsor-notice.pdf, p. 3]
+Issue: If the direct costs are reduced to the $180,000 cap to comply, the allowable indirects would be $45,000 (25% of $180k). The current $50,000 request would need to be reduced to $45,000.
+Equipment: The draft lists $0 for equipment, which is compliant (equipment is not permitted). [sponsor-notice.pdf, p. 3]
+3. Missing Materials
+Budget Justification: Explicitly stated as "not yet attached." [proposal-draft.pdf, p. 3]
+Requirement: The notice requires a budget justification. [sponsor-notice.pdf, p. 4]
+Signed Community Partner Letter: A letter was "promised" but "not yet received." [proposal-draft.pdf, p. 3]
+Requirement: The notice requires "one signed community-partner letter" to arrive with the application. [sponsor-notice.pdf, p. 4]
+4. Ambiguities & Flags
+Internal Tracking Date: The draft lists an internal deadline of November 12, 2026. [proposal-draft.pdf, p. 1]
+Flag: This matches the original (now superseded) sponsor deadline, not the amended one (Nov 19). It also predates the institutional deadline (Nov 9) in the draft's logic, though both are now in the past.
+No Waiver Process: The notice states there is no exception or waiver process for limits. [sponsor-notice.pdf, p. 3]
+Implication: The $20,000 overage cannot be accommodated without cutting scope/budget.
+
+Summary: The proposal is non-compliant due to the budget overage and missing required attachments (justification and signed letter). Furthermore, all relevant deadlines have passed as of today (Dec 12, 2026).
+
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a3-17971…nsor-amendment.pdf · p. 1
+chat-01-a3-17971…sponsor-notice.pdf · p. 2
+chat-01-a3-17971…proposal-draft.pdf · p. 2
+chat-01-a3-17971…sponsor-notice.pdf · p. 3
+chat-01-a3-17971…proposal-draft.pdf · p. 3
+chat-01-a3-17971…sponsor-notice.pdf · p. 4
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

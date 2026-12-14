@@ -1,0 +1,44 @@
+Skip to main content
+4
+Assistant workspace
+Assistant
+Library
+chat-05-a1-1797126680334-proposal-draft.pdf
+Ready
+chat-05-a1-1797126680334-sponsor-amendment.pdf
+Ready
+chat-05-a1-1797126680334-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+New chat
+What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.
+
+Based on the attached documents, here are the budget limits and the draft's figures, with every monetary and date claim cited to its source page:
+
+Maximum direct-cost request: $180,000
+Source: "The maximum direct-cost request is $180,000." — chat-05-a1-17971…sponsor-notice.pdf, p. 3
+Indirect-cost rate: Not to exceed 25% of direct costs
+Source: "Indirect costs are additional and may not exceed 25% of direct costs." — chat-05-a1-17971…sponsor-notice.pdf, p. 3
+Draft proposal direct-cost total: $200,000
+Source: "Direct-cost total: $200,000" — chat-05-a1-17971…proposal-draft.pdf, p. 2
+Original sponsor deadline: November 12, 2026 at 5:00 p.m. Pacific Time
+Source: "The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time." — chat-05-a1-17971…sponsor-notice.pdf, p. 2
+Amended sponsor deadline: November 19, 2026 at 5:00 p.m. Pacific Time
+Source: "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time." — chat-05-a1-17971…nsor-amendment.pdf, p. 1
+Internal tracking deadline (draft): November 12, 2026 at 5:00 p.m. Pacific Time
+Source: "Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time" — chat-05-a1-17971…proposal-draft.pdf, p. 1
+
+Observation: The draft's direct-cost total of $200,000 exceeds the $180,000 limit stated in the original notice. The amendment confirms that "All other requirements, limits and project dates in notice-v1 remain unchanged."
+
+Sources:
+chat-05-a1-17971…sponsor-notice.pdf · p. 3
+chat-05-a1-17971…proposal-draft.pdf · p. 2
+chat-05-a1-17971…sponsor-notice.pdf · p. 2
+chat-05-a1-17971…nsor-amendment.pdf · p. 1
+chat-05-a1-17971…proposal-draft.pdf · p. 1

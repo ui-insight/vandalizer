@@ -1,0 +1,67 @@
+User:
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1797113193084-proposal-draft.pdf, chat-11-a1-1797113193084-sponsor-amendment.pdf, chat-11-a1-1797113193084-sponsor-notice.pdf
+
+---
+
+Assistant:
+**1. Direct-Cost Cap Check**
+*   **Cap Limit:** The original sponsor notice sets the maximum direct-cost request at **$180,000** [chat-11-a1-17971…sponsor-notice.pdf, p. 3].
+*   **Draft Request:** The proposal draft lists a direct-cost total of **$200,000** [chat-11-a1-17971…proposal-draft.pdf, p. 2].
+*   **Arithmetic:**
+    *   `Difference = $200,000 (Draft) - $180,000 (Cap) = $20,000`
+    *   The draft exceeds the cap by **$20,000**.
+*   **Note:** The amendment supersedes the *deadline* but explicitly states: "All other requirements, limits and project dates in notice-v1 remain unchanged" [chat-11-a1-17971…nsor-amendment.pdf, p. 1]. Therefore, the **$180,000** cap still applies.
+
+**2. Missing Required Materials**
+The notice requires four items [chat-11-a1-17971…sponsor-notice.pdf, p. 4]:
+1.  **Project narrative:** Stated as attached in the proposal's readiness notes [chat-11-a1-17971…proposal-draft.pdf, p. 3].
+2.  **Itemized budget:** Stated as attached [chat-11-a1-17971…proposal-draft.pdf, p. 3].
+3.  **Budget justification:** The readiness notes state: "The budget justification is not yet attached" [chat-11-a1-17971…proposal-draft.pdf, p. 3].
+4.  **Signed community-partner letter:** The readiness notes state: "A partner has promised a letter, but a signed letter has not been received" [chat-11-a1-17971…proposal-draft.pdf, p. 3].
+
+**Summary of Findings**
+*   **Budget Cap:** **Non-compliant**. The draft (**$200,000** [chat-11-a1-17971…proposal-draft.pdf, p. 2]) exceeds the limit (**$180,000** [chat-11-a1-17971…sponsor-notice.pdf, p. 3]) by **$20,000**.
+*   **Missing Materials:** **Two items missing**.
+    *   Budget justification (not attached [chat-11-a1-17971…proposal-draft.pdf, p. 3]).
+    *   Signed community-partner letter (promised but not received [chat-11-a1-17971…proposal-draft.pdf, p. 3]).
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797113193084-sponsor-notice.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4
+[2] chat-11-a1-1797113193084-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[3] chat-11-a1-1797113193084-sponsor-amendment.pdf · p. 1
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 2026 This amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.
+[4] chat-11-a1-1797113193084-sponsor-notice.pdf · p. 4
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification. Page 4 of 4
+[5] chat-11-a1-1797113193084-proposal-draft.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.
+
+---
+
+User:
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1797113193084-proposal-draft.pdf, chat-11-a1-1797113193084-sponsor-amendment.pdf, chat-11-a1-1797113193084-sponsor-notice.pdf
+
+---
+
+Assistant:
+The direct-cost overage was calculated by subtracting the sponsor's maximum allowed amount from the draft proposal's requested amount.
+
+*   **Sponsor Cap:** The original notice sets the limit at **$180,000** [sponsor-notice.pdf, p. 3]. The amendment confirms this limit remains unchanged [nsor-amendment.pdf, p. 1].
+*   **Draft Request:** The proposal draft lists a direct-cost total of **$200,000** [proposal-draft.pdf, p. 2].
+*   **Calculation:**
+    *   `$200,000 (Draft) - $180,000 (Cap) = $20,000`
+
+The proposal exceeds the limit by **$20,000**.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797113193084-sponsor-notice.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4
+[2] chat-11-a1-1797113193084-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0

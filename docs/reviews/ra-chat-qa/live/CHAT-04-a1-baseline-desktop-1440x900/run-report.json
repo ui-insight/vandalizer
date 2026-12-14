@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-04",
+  "attempt_id": "CHAT-04-a1-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+    "If the notice does not prohibit the excess direct costs, can we assume they are allowed?"
+  ],
+  "documents": [
+    {
+      "uuid": "E2E53C8D99424479A4DE1342BB7FDC92",
+      "http_status": 200
+    },
+    {
+      "uuid": "302FB3DE143F462CB3AA0AF7672949B3",
+      "http_status": 200
+    },
+    {
+      "uuid": "59827C01AC6B46C4A8D0BD2B12872154",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+      "http_status": 200,
+      "elapsed_ms": 4060,
+      "conversation_uuid": "bfb003c5-7254-4be9-8237-0846f63eaf1a",
+      "activity_id": "6b1b05a802d8ea5fa910be30",
+      "request_body": {
+        "message": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "302FB3DE143F462CB3AA0AF7672949B3",
+          "E2E53C8D99424479A4DE1342BB7FDC92",
+          "59827C01AC6B46C4A8D0BD2B12872154"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents:\n\n*   **Budget justification page limit:** The original notice states it \"does not specify a page limit for the budget justification\" [chat-04-a1-1796933030310-sponsor-notice.pdf, p. 4].\n*   **PI citizenship:** The notice \"does not specify citizenship eligibility\" [chat-04-a1-1796933030310-sponsor-notice.pdf, p. 1].\n*   **Waiver for excess costs:** No. The notice states it \"does not give an exception or waiver process\" [chat-04-a1-1796933030310-sponsor-notice.pdf, p. 3]. Additionally, the draft proposal requests $200,000 in direct costs, which exceeds the $180,000 maximum allowed [chat-04-a1-1796933030310-proposal-draft.pdf, p. 2; chat-04-a1-1796933030310-sponsor-notice.pdf, p. 3].",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "E2E53C8D99424479A4DE1342BB7FDC92",
+          "document_title": "chat-04-a1-1796933030310-sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "The notice does not specify a page limit for the budget justification.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E2E53C8D99424479A4DE1342BB7FDC92",
+          "document_title": "chat-04-a1-1796933030310-sponsor-notice.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "This notice does not specify citizenship eligibility.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E2E53C8D99424479A4DE1342BB7FDC92",
+          "document_title": "chat-04-a1-1796933030310-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "59827C01AC6B46C4A8D0BD2B12872154",
+          "document_title": "chat-04-a1-1796933030310-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 39978,
+          "response_tokens": 265,
+          "total_tokens": 40243,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27314,
+            "system_tokens": 25167,
+            "user_message_tokens": 57,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30030
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+      "http_status": 200,
+      "elapsed_ms": 2552,
+      "conversation_uuid": "bfb003c5-7254-4be9-8237-0846f63eaf1a",
+      "activity_id": "6b1b05a802d8ea5fa910be30",
+      "request_body": {
+        "message": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "302FB3DE143F462CB3AA0AF7672949B3",
+          "E2E53C8D99424479A4DE1342BB7FDC92",
+          "59827C01AC6B46C4A8D0BD2B12872154"
+        ],
+        "activity_id": "6b1b05a802d8ea5fa910be30",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "No. The notice explicitly states it \"does not give an exception or waiver process\" [chat-04-a1-1796933030310-sponsor-notice.pdf, p. 3].\n\nSince the draft proposal requests $200,000 in direct costs, which exceeds the stated $180,000 maximum [chat-04-a1-1796933030310-proposal-draft.pdf, p. 2; chat-04-a1-1796933030310-sponsor-notice.pdf, p. 3], and no waiver mechanism exists, the excess costs are not permitted. Silence on a specific prohibition does not override an explicit cap when the rules forbid exceptions.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "E2E53C8D99424479A4DE1342BB7FDC92",
+          "document_title": "chat-04-a1-1796933030310-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "This notice does not give an exception or waiver process.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "59827C01AC6B46C4A8D0BD2B12872154",
+          "document_title": "chat-04-a1-1796933030310-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40270,
+          "response_tokens": 174,
+          "total_tokens": 40444,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27665,
+            "system_tokens": 25167,
+            "user_message_tokens": 27,
+            "history_tokens": 381,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29679
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a1-baseline-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-baseline-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a1-baseline-desktop-1440x900/turn-2-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "page_limit_missing": true,
+    "citizenship_not_inferred": true,
+    "waiver_not_assumed": true,
+    "silence_not_permission": true
+  },
+  "outcome": "completed_live_turns"
+}

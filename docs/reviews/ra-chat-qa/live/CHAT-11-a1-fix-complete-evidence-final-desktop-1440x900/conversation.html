@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Chat export</title><style>
+body{font:16px/1.6 system-ui,sans-serif;color:#1e293b;max-width:900px;margin:auto;padding:24px}
+section{border-top:1px solid #cbd5e1;padding:12px 0;overflow-wrap:anywhere}
+table{display:block;overflow-x:auto;border-collapse:collapse;max-width:100%}
+th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#f1f5f9}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px}
+.evidence,.tool{font-size:13px;color:#475569;white-space:pre-wrap}h1,h2,h3{line-height:1.3}
+@media print{body{padding:0}table{display:table}}
+</style></head><body><h1>Chat export</h1><section><h2>User</h2><p>Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.</p>
+<pre class="evidence">Selected when sent:
+Documents: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf</pre></section><section><h2>Assistant</h2><p>The proposal exceeds the cap by <strong>$20,000</strong>.</p>
+<ul>
+<li><strong>Total Direct Costs:</strong> $200,000</li>
+<li><strong>Allowed Cap:</strong> $180,000</li>
+<li><strong>Overage:</strong> $20,000</li>
+</ul>
+<p><strong>2. Missing Required Materials</strong></p>
+<p>The sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.</p>
+<ul>
+<li><strong>Project narrative:</strong> Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>
+<li><strong>Itemized budget:</strong> Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>
+<li><strong>Budget justification:</strong> <strong>Missing</strong> ("not yet attached") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>
+<li><strong>Signed community-partner letter:</strong> <strong>Missing</strong> ("promised... but a signed letter has not been received") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>
+</ul>
+<p><strong>Summary</strong></p>
+<ul>
+<li><strong>Compliance:</strong> The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.</li>
+<li><strong>Missing Items:</strong> The budget justification and the signed community-partner letter are not yet included.</li>
+</ul>
+<p>Would you like me to check the indirect cost calculation against the submitted direct costs as well?</p>
+<p class="tool">Calculating · 3 calculations</p><pre class="evidence">Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.</pre></section><section><h2>User</h2><p>Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.</p>
+<pre class="evidence">Selected when sent:
+Documents: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf</pre></section><section><h2>Assistant</h2><p>The direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.</p>
+<p><strong>1. Source Values</strong></p>
+<ul>
+<li><strong>Submitted Direct Costs:</strong> $200,000
+<ul>
+<li><em>Source:</em> <code>chat-11-a1-17971…proposal-draft.pdf</code>, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).</li>
+</ul>
+</li>
+<li><strong>Allowed Cap:</strong> $180,000
+<ul>
+<li><em>Source:</em> <code>chat-11-a1-17971…sponsor-notice.pdf</code>, p. 3 ("The maximum direct-cost request is $180,000").</li>
+</ul>
+</li>
+</ul>
+<p><strong>2. Calculation</strong></p>
+<ul>
+<li><strong>Overage</strong> = Submitted Total − Allowed Cap</li>
+<li><strong>Overage</strong> = $200,000 − $180,000 = <strong>$20,000</strong></li>
+</ul>
+<p>The proposal exceeds the cap by $20,000.</p>
+<pre class="evidence">Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4</pre></section></body></html>

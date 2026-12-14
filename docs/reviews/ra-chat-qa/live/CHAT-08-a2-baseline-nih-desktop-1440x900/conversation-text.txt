@@ -1,0 +1,141 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-08-a2-1796933409404-sponsor-amendment.pdf
+Ready
+chat-08-a2-1796933409404-sponsor-notice.pdf
+Ready
+chat-08-a2-1796933409404-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.
+
+Running extraction · Retried
+
+Didn't work the first time; the Assistant tried again below.
+Listing extraction templates
+·
+Completed
+
+NIHAwardExtract
+
+Found 1 template
+
+Running extraction
+·
+Completed
+
+chat-08-a2-1796933409404-proposal-draft.pdf
+
+"NIHAwardExtract": 1 entity, 58 fields
+
+Not evaluated
+No measured evaluation available
+Federal Award Date
+not found
+Recipient Name
+not found
+Recipient Address
+not found
+Congressional District of Recipient
+not found
+Payment System Identifier
+not found
+Employer Identification Number
+not found
+Data Universal Numbering System
+not found
+Recipient Unique Entity Identifier
+not found
++50 more fields
+10 of 10 values traced to a source passage
+
+Here are the extraction results from NIHAwardExtract on chat-08-a2-1796933409404-proposal-draft.pdf. Every field is listed; empty fields show null with no source.
+
+Field	Value	Source (page)
+Federal Award Date	null	—
+Recipient Name	null	—
+Recipient Address	null	—
+Congressional District of Recipient	null	—
+Payment System Identifier	null	—
+Employer Identification Number	null	—
+Data Universal Numbering System	null	—
+Recipient Unique Entity Identifier	null	—
+Principal Investigator Email	null	—
+Principal Investigator Phone	null	—
+Authorized Official	null	—
+Award Number	null	—
+Unique Federal Award Identification Number	null	—
+Statutory Authority	null	—
+Federal Award Project Title	Community Resilience Pilot	p. 1: "Community Resilience Pilot — working proposal, October 6, 2026"
+Assistance Listing Number	null	—
+Assistance Listing Program Title	null	—
+Award Action Type	null	—
+Is the Award R D	null	—
+Awarding Agency Contact Name	null	—
+Awarding Agency Contact Email	null	—
+Awarding Agency Contact Phone	null	—
+Program Official Contact Name	null	—
+Program Official Title	null	—
+Program Official Email	null	—
+Program Official Phone	null	—
+Budget Period Start Date	null	—
+Budget Period End Date	null	—
+Total Amount of Federal Funds Obligated	null	—
+Direct Cost Amount	$200,000	p. 2: "Direct-cost total: $200,000"
+Indirect Cost Amount	$50,000	p. 2: "Indirect costs: $50,000"
+Total Amount of Federal Funds Obligated This Budget Period	null	—
+Total Approved Cost Sharing or Matching	null	—
+Total Federal and Non-Federal Approved This Budget Period	null	—
+Project Period Start Date	July 1, 2027	p. 1: "Project period: July 1, 2027"
+Project Period End Date	June 30, 2028	p. 1: "through June 30, 2028"
+Total Amount of the Federal Award Including Approved Cost	$250,000	p. 2: "Total request: $250,000"
+Grants Management Officer	null	—
+Remarks	null	—
+Salaries and Wages	null	—
+Fringe Benefits	null	—
+Personnel Costs Subtotal	$120,000	p. 2: "Personnel: $120,000"
+Consultant Services	null	—
+Travel	$30,000	p. 2: "Travel: $30,000"
+Subawards Consortium Contractual Costs	$30,000	p. 2: "Subaward: $30,000"
+Federal Direct Costs	null	—
+Federal Facilities and Administrative Costs	null	—
+Approved Budget	null	—
+Total Federal Funds Authorized	null	—
+Total Federal Award Amount	null	—
+Amount of This Action Federal Share	null	—
+Document Number	null	—
+PMS Account Type	null	—
+Fiscal Year	null	—
+Project Director or Principal Investigator	Avery Example	p. 1: "Principal investigator: Avery Example"
+Authorized Carryover	null	—
+Offset	null	—
+Authorized Treatment of Program Income	null	—
+
+Summary: 10 fields were populated; 48 fields are empty (null).
+
+If you'd like, I can propose a test case from this document to lock in these values as ground truth for future validation.
+
+Sources:
+chat-08-a2-1796933409404-proposal-draft.pdf · p. 1
+chat-08-a2-1796933409404-proposal-draft.pdf · p. 2
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

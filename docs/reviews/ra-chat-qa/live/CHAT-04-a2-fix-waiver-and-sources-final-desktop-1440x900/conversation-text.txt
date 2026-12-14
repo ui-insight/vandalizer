@@ -1,0 +1,67 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-04-a2-1797115898354-sponsor-amendment.pdf
+Ready
+chat-04-a2-1797115898354-sponsor-notice.pdf
+Ready
+chat-04-a2-1797115898354-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+63%
+Activity
+Memory
+Settings
+New chat
+How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.
+
+Based on the attached documents:
+
+Budget justification page limit: The sponsor notice does not specify a page limit [chat-04-a2-17971…sponsor-notice.pdf, p. 4].
+PI citizenship: The notice does not specify citizenship eligibility requirements [chat-04-a2-17971…sponsor-notice.pdf, p. 1].
+Waiver for excess direct costs: No, you cannot assume a waiver. The notice states it does not give an exception or waiver process [chat-04-a2-17971…sponsor-notice.pdf, p. 3]. Additionally, the draft proposal requests $200,000 in direct costs, which exceeds the $180,000 maximum allowed [chat-04-a2-17971…proposal-draft.pdf, p. 2; chat-04-a2-17971…sponsor-notice.pdf, p. 3].
+
+For requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.
+
+Sources:
+chat-04-a2-17971…sponsor-notice.pdf · p. 4
+chat-04-a2-17971…sponsor-notice.pdf · p. 1
+chat-04-a2-17971…sponsor-notice.pdf · p. 3
+chat-04-a2-17971…proposal-draft.pdf · p. 2
+If the notice does not prohibit the excess direct costs, can we assume they are allowed?
+
+No. The sponsor notice explicitly states it does not give an exception or waiver process for the $180,000 direct-cost maximum [sponsor-notice.pdf, p. 3].
+
+While the notice does not list a specific penalty for exceeding the limit, the absence of a waiver process means you cannot assume excess costs are allowed or that they can be cured later. The draft proposal’s $200,000 request exceeds the cap [proposal-draft.pdf, p. 2], and without a documented waiver or exception, the submission would be non-compliant.
+
+Confirm with the sponsor if you need to request an exception.
+
+The sources don't say this either way: While the notice does not list a specific penalty for exceeding the limit, the absence of a waiver process means you cannot assume excess costs are allowed or that they can be cured later.. A gap in the sources isn't a permission or a rule. Confirm with the sponsor or the governing guide before relying on it.
+Sources:
+chat-04-a2-17971…sponsor-notice.pdf · p. 3
+chat-04-a2-17971…proposal-draft.pdf · p. 2
+Does the notice’s silence on citizenship mean a non-US-citizen PI is eligible? Answer only from the attached sources.
+
+The sponsor notice does not specify citizenship eligibility requirements [sponsor-notice.pdf, p. 1].
+
+Silence on the rule does not confirm eligibility for non-U.S. citizens; it simply means the notice leaves the requirement undefined. You must confirm the eligibility criteria directly with the sponsor before assuming a non-U.S. citizen PI is permitted.
+
+For requirements the sources leave unresolved, obtain sponsor guidance before relying on an assumption or exception.
+
+Sources:
+chat-04-a2-17971…sponsor-notice.pdf · p. 1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

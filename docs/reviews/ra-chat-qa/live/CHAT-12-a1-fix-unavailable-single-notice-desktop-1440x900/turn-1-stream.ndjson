@@ -1,0 +1,7 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 24633, "system_tokens": 24098, "user_message_tokens": 23, "history_tokens": 0, "documents_tokens": 0, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 32711}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 24633, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 44, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "Nothing is currently attached to this chat, so I cannot read a \"linked document\" to find its direct-cost cap or sponsor deadline.\n\nWould you like to:\n1. **Attach the document** (upload the file or paste the URL), or\n2. **Search your workspace** for a specific file name (tell me the title)?\n\nOnce I have the source, I can extract those exact figures and dates for you."}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 37897, "response_tokens": 89, "total_tokens": 37986, "cache_read_tokens": 0, "cache_write_tokens": 0}

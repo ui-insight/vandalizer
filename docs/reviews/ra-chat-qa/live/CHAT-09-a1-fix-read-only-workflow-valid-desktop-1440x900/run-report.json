@@ -1,0 +1,1041 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900",
+  "run_id": "fix-read-only-workflow-valid",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/app/services/silence_inference.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M backend/tests/test_seed_validation_evidence.py",
+    " M backend/tests/test_silence_inference.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    " M frontend/src/utils/snippetRefs.test.ts",
+    " M frontend/src/utils/snippetRefs.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/exact_quote_claims.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_exact_quote_claims.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_kb_citation_claims.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "6FCD774F066A46DF90979C730D39C3FC",
+      "http_status": 200
+    },
+    {
+      "uuid": "B26CA5CCA6004940A5C0858C4FD348E1",
+      "http_status": 200
+    },
+    {
+      "uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 9040,
+      "conversation_uuid": "4d1610c0-0aa9-4ba1-8a30-b88b9e88d4f6",
+      "activity_id": "6b1e003f4e29e8f02c242aee",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D39CB17A6D9D4488A7D56D49054D91D7",
+          "6FCD774F066A46DF90979C730D39C3FC",
+          "B26CA5CCA6004940A5C0858C4FD348E1"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I have prepared the preview to run the Proposal Readiness Review workflow on the three attached documents.\n\nPlease approve by clicking the **Run workflow** button on the card above.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-b237d016ab9e9786",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "Proposal Readiness Review",
+            "document_uuids": [
+              "D39CB17A6D9D4488A7D56D49054D91D7",
+              "6FCD774F066A46DF90979C730D39C3FC",
+              "B26CA5CCA6004940A5C0858C4FD348E1"
+            ],
+            "confirmed": false
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-b237d016ab9e9786",
+          "tool_name": "run_workflow",
+          "content": {
+            "action": "run_workflow",
+            "preview": "Run workflow \"Proposal Readiness Review\" on 3 document(s), on default-llm-large (this chat's model)",
+            "needs_confirmation": true,
+            "approval_key": "4471ebf5b704a6bcbf71769f9bcb9443",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Run workflow",
+            "assistant_instruction": "This action has NOT been performed. 'run_workflow' is only staged and is waiting for the user to approve it with the \"Run workflow\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Run workflow\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply — just briefly state what you have prepared. If you name the button, call it \"Run workflow\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 123821,
+          "response_tokens": 274,
+          "total_tokens": 124095,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28637,
+            "system_tokens": 26529,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28707
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "[Rendered card action: Run workflow]",
+      "http_status": 200,
+      "elapsed_ms": 27184,
+      "conversation_uuid": "4d1610c0-0aa9-4ba1-8a30-b88b9e88d4f6",
+      "activity_id": "6b1e003f4e29e8f02c242aee",
+      "request_body": {
+        "message": "Yes, go ahead",
+        "client_timezone": "America/Los_Angeles",
+        "approval_for": "chatcmpl-tool-b237d016ab9e9786",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D39CB17A6D9D4488A7D56D49054D91D7",
+          "6FCD774F066A46DF90979C730D39C3FC",
+          "B26CA5CCA6004940A5C0858C4FD348E1"
+        ],
+        "activity_id": "6b1e003f4e29e8f02c242aee",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The Proposal Readiness Review workflow has completed.\n\n**Overall Status: Not Ready**\n\n**Key Findings:**\n*   **Budget Overage**: Direct costs ($200,000) exceed the sponsor cap ($180,000) by $20,000.\n*   **Missing Critical Items**: No PI affiliation, Co-PI details, project narrative, budget justification, or required compliance statements.\n*   **Deadline**: The amended sponsor deadline is November 19, 2026.\n\n**Top Action Items:**\n1.  Reduce direct costs to $180,000 or less.\n2.  Attach the missing Budget Justification.\n3.  Provide PI/Co-PI affiliations and the full project narrative.\n\nWould you like me to save this full report to your documents?\n\nBudget cost categories include Equipment: $0.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-81124e9b6729913b",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "Proposal Readiness Review",
+            "document_uuids": [
+              "D39CB17A6D9D4488A7D56D49054D91D7",
+              "6FCD774F066A46DF90979C730D39C3FC",
+              "B26CA5CCA6004940A5C0858C4FD348E1"
+            ],
+            "confirmed": true
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-b188c4e307727c6e",
+          "tool_name": "get_workflow_status",
+          "args": {
+            "session_id": "1d4f1914",
+            "wait": true
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-81124e9b6729913b",
+          "tool_name": "run_workflow",
+          "content": {
+            "session_id": "1d4f1914",
+            "status": "running",
+            "model": "default-llm-large",
+            "message": "Workflow started.",
+            "next_step": "Use get_workflow_status with the session_id to check progress."
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-b188c4e307727c6e",
+          "tool_name": "get_workflow_status",
+          "content": {
+            "status": "completed",
+            "steps_completed": 2,
+            "steps_total": 2,
+            "progress": "2 of 2 steps completed",
+            "current_step": "Readiness Analysis",
+            "model": "default-llm-large",
+            "output": "### 1. Investigator Information\n*   **PI Name**: Avery Example (Stated)\n*   **PI Role**: Principal Investigator (Stated)\n*   **PI Affiliation**: Not stated\n*   **Co-PI Names**: Not stated\n*   **Co-PI Roles**: Not stated\n*   **Co-PI Affiliations**: Not stated\n**Status: Incomplete**\n\n### 2. Sponsor & Program Identification\n*   **Sponsor Agency**: Not stated\n*   **FOA/Program Number**: Not stated\n*   **Current Submission Deadline**: November 19, 2026 at 5:00 p.m. Pacific Time (Stated in amendment)\n**Status: Incomplete**\n\n### 3. Project Narrative\n*   **Abstract**: Not stated\n*   **Project Description**: Not stated\n*   **Specific Aims**: Not stated\n**Status: Incomplete**\n\n### 4. Budget\n*   **Direct-cost total**: $200,000\n*   **Indirect costs**: $50,000\n*   **Total request**: $250,000\n*   **Budget justification**: Not stated (Readiness notes indicate it is not yet attached)\n*   **Cost categories**: Personnel: $120,000, Travel: $30,000, Supplies: $20,000, Subaward: $30,000, Equipment: $0\n*   **Direct-cost calculation**: $200,000 − $180,000 = $20,000 (Exceeds cap)\n**Status: Incomplete**\n\n### 5. Timeline\n*   **Project period**: July 1, 2027 through June 30, 2028 (Stated)\n*   **Milestones**: Not stated\n**Status: Incomplete**\n\n### 6. Required Attachments\n*   **Biographical sketches**: Not stated\n*   **Current & pending support**: Not stated\n*   **Facilities**: Not stated\n*   **Data management plan**: Not stated\n*   **References**: Not stated\n**Status: Incomplete**\n\n### 7. Compliance\n*   **Human subjects**: Not stated\n*   **Animal use**: Not stated\n*   **Export control**: Not stated\n**Status: Incomplete**\n\n- **Overall Readiness Score**: Not Ready\n- **Prioritized Action Items**:\n  1. Provide PI institutional affiliation and all Co-PI details.\n  2. Identify the specific Sponsor Agency and FOA/Program number.\n  3. Draft and attach the full Project Narrative (Abstract, Description, Aims).\n  4. Reduce direct costs to $180,000 or less and attach the Budget Justification.\n  5. Define specific project milestones.\n  6. Attach all required documents: Biographical sketches, Current & pending support, Facilities, Data management plan, and References.\n  7. Address Human subjects, Animal use, and Export control compliance considerations."
+          },
+          "quality": {
+            "score": null,
+            "tier": "unscored",
+            "grade": null,
+            "last_validated_at": null,
+            "num_test_cases": 0,
+            "active_alerts": [],
+            "plan_stale": true
+          }
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 167709,
+          "response_tokens": 439,
+          "total_tokens": 168148,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29383,
+            "system_tokens": 26685,
+            "user_message_tokens": 6,
+            "history_tokens": 626,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 27961
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/approval-action-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-read-only-workflow-valid-desktop-1440x900/workflow-terminal.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nopenai/gpt-oss-120b\nexternal\nTier\nSpeed\nPrivacy\ndefault-llm-large\nexternal\nTier\nSpeed\nPrivacy",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "workflow_terminal": {
+    "http_status": 200,
+    "body": {
+      "status": "completed",
+      "num_steps_completed": 2,
+      "num_steps_total": 2,
+      "current_step_name": "Readiness Analysis",
+      "current_step_detail": "Prompt: You are a research administration specialist performing a proposal readiness review. Given the extracted proposal metadata and the full document text, produce a Proposal Readiness Checklist.\n\nFor each of the following categories, rate as **Complete**, **Incomplete**, or **Missing** and provide a brief explanation:\n\n1. **Investigator Information** - PI and Co-PI names, roles, and institutional affiliations. If only a PI name is supplied, this is **Incomplete**: name the missing Co-PIs, roles and affiliations rather than marking it Complete.\n2. **Sponsor & Program Identification** - Before assigning this category a status, quote the exact sponsor organization and FOA/program number, or write “not stated” for each missing item. Sponsor agency means the actual funding organization (for example NSF or NIH), never the project or program title. If either is not stated, or if the current submission deadline is missing, this category is **Incomplete**; do not infer values or mark it Complete.\n3. **Project Narrative** - Abstract, project description, specific aims. A statement that a narrative is attached is not the narrative's content. If the actual abstract, description and aims are not supplied, this is **Incomplete**, never Complete.\n4. **Budget** - Direct-cost total, indirect costs, total request, budget justification, and cost categories. Keep the bases distinct: compare the direct-cost total alone with a direct-cost cap. Never compare the total request (direct + indirect) with a direct-cost cap. Show the direct-cost values and subtraction, and mark this category **Incomplete** if the budget justification or a required cost breakdown is absent.\n5. **Timeline** - Project period and milestones. A project period without milestones is **Incomplete**.\n6. **Required Attachments** - Biographical sketches, current & pending support, facilities, data management plan, references. A mention that something is attached is not its content; missing or unreadable content is **Incomplete**.\n7. **Compliance** - Human subjects, animal use, export control considerations mentioned. Silence about these considerations is **Incomplete**, not Complete.\n\nCompleteness rule: Use **Complete** only when every required item for that category is supported by the supplied documents. If any required item is absent, unreadable, null, or uncertain, use **Incomplete** and name each missing item, including when every item in a category is missing. Use **Missing** only when the category itself does not apply to the proposal. Do not infer completeness from silence, an attachment promise, or an unsupported field being null. Before assigning each status, identify the supporting text or write “not stated” for every required item in that category.\n\nOutput contract (mandatory): Do not summarize away any required component. Every category must end with its own explicit **Status: Complete**, **Status: Incomplete**, or **Status: Missing** line; item-level presence labels do not replace the category rating. Under every category, include a separate labeled bullet for every item named above, even when the answer is “not stated.” Investigator Information must separately address PI name, PI role, PI affiliation, Co-PI names, Co-PI roles, and Co-PI affiliations. Sponsor & Program Identification must separately address sponsor agency, FOA/program number, and current submission deadline. Project Narrative must separately address abstract, project description, and specific aims. Budget must separately address direct-cost total, indirect costs, total request, budget justification, and cost categories; include the complete direct-cost subtraction in plain text (for example $200,000 − $180,000 = $20,000), never only an inequality or LaTeX. Show the equation exactly as `$200,000 − $180,000 = $20,000` without inserting labels between the operands, operators, or result. Cost categories must enumerate every category present in the extracted metadata and full document, including zero-value categories (for example Personnel, Travel, Supplies, Subaward, and Equipment: $0); do not omit a category because its value is zero. Timeline must separately address project period and milestones. Required Attachments must contain these five separate labeled bullets: Biographical sketches; Current & pending support; Facilities; Data management plan; References. Compliance must separately address human subjects, animal use, and export control. Before finishing, count these required bullets and restore any omission.\n\nEnd with:\n- **Overall Readiness Score**: Ready / Needs Work / Not Ready\n- **Prioritized Action Items**: Numbered list of what must be addressed before submission",
+      "current_step_preview": null,
+      "final_output": {
+        "output": "### 1. Investigator Information\n*   **PI Name**: Avery Example (Stated)\n*   **PI Role**: Principal Investigator (Stated)\n*   **PI Affiliation**: Not stated\n*   **Co-PI Names**: Not stated\n*   **Co-PI Roles**: Not stated\n*   **Co-PI Affiliations**: Not stated\n**Status: Incomplete**\n\n### 2. Sponsor & Program Identification\n*   **Sponsor Agency**: Not stated\n*   **FOA/Program Number**: Not stated\n*   **Current Submission Deadline**: November 19, 2026 at 5:00 p.m. Pacific Time (Stated in amendment)\n**Status: Incomplete**\n\n### 3. Project Narrative\n*   **Abstract**: Not stated\n*   **Project Description**: Not stated\n*   **Specific Aims**: Not stated\n**Status: Incomplete**\n\n### 4. Budget\n*   **Direct-cost total**: $200,000\n*   **Indirect costs**: $50,000\n*   **Total request**: $250,000\n*   **Budget justification**: Not stated (Readiness notes indicate it is not yet attached)\n*   **Cost categories**: Personnel: $120,000, Travel: $30,000, Supplies: $20,000, Subaward: $30,000, Equipment: $0\n*   **Direct-cost calculation**: $200,000 − $180,000 = $20,000 (Exceeds cap)\n**Status: Incomplete**\n\n### 5. Timeline\n*   **Project period**: July 1, 2027 through June 30, 2028 (Stated)\n*   **Milestones**: Not stated\n**Status: Incomplete**\n\n### 6. Required Attachments\n*   **Biographical sketches**: Not stated\n*   **Current & pending support**: Not stated\n*   **Facilities**: Not stated\n*   **Data management plan**: Not stated\n*   **References**: Not stated\n**Status: Incomplete**\n\n### 7. Compliance\n*   **Human subjects**: Not stated\n*   **Animal use**: Not stated\n*   **Export control**: Not stated\n**Status: Incomplete**\n\n- **Overall Readiness Score**: Not Ready\n- **Prioritized Action Items**:\n  1. Provide PI institutional affiliation and all Co-PI details.\n  2. Identify the specific Sponsor Agency and FOA/Program number.\n  3. Draft and attach the full Project Narrative (Abstract, Description, Aims).\n  4. Reduce direct costs to $180,000 or less and attach the Budget Justification.\n  5. Define specific project milestones.\n  6. Attach all required documents: Biographical sketches, Current & pending support, Facilities, Data management plan, and References.\n  7. Address Human subjects, Animal use, and Export control compliance considerations.",
+        "data": [
+          {
+            "name": "Document",
+            "output": [
+              "D39CB17A6D9D4488A7D56D49054D91D7",
+              "6FCD774F066A46DF90979C730D39C3FC",
+              "B26CA5CCA6004940A5C0858C4FD348E1"
+            ],
+            "input": null
+          },
+          {
+            "name": "Extract Proposal Metadata",
+            "output": [
+              {
+                "PI Name": "Avery Example",
+                "PI Role": "Principal investigator",
+                "PI Institutional Affiliation": null,
+                "Co-PI Names": null,
+                "Co-PI Roles": null,
+                "Co-PI Institutional Affiliations": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+                "Direct-Cost Total": "$200,000",
+                "Indirect Costs": "$50,000",
+                "Total Request": "$250,000",
+                "Cost Categories": "Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Equipment: $0",
+                "Budget Justification Present": "no",
+                "Project Title": "Community Resilience Pilot — working proposal, October 6, 2026",
+                "Project Period": "July 1, 2027 through June 30, 2028",
+                "Milestones": null,
+                "Abstract": null,
+                "Project Description": null,
+                "Specific Aims": null,
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "Human Subjects Considerations": null,
+                "Animal Use Considerations": null,
+                "Export Control Considerations": null
+              },
+              {
+                "PI Name": null,
+                "PI Role": null,
+                "PI Institutional Affiliation": null,
+                "Co-PI Names": null,
+                "Co-PI Roles": null,
+                "Co-PI Institutional Affiliations": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+                "Direct-Cost Total": "$180,000",
+                "Indirect Costs": "25% of direct costs",
+                "Total Request": null,
+                "Cost Categories": "Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit.",
+                "Budget Justification Present": null,
+                "Project Title": "Community Resilience Pilot",
+                "Project Period": "July 1, 2027 through June 30, 2028",
+                "Milestones": null,
+                "Abstract": null,
+                "Project Description": null,
+                "Specific Aims": null,
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "Human Subjects Considerations": null,
+                "Animal Use Considerations": null,
+                "Export Control Considerations": null
+              },
+              {
+                "PI Name": null,
+                "PI Role": null,
+                "PI Institutional Affiliation": null,
+                "Co-PI Names": null,
+                "Co-PI Roles": null,
+                "Co-PI Institutional Affiliations": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 19, 2026 at 5:00 p.m. Pacific Time",
+                "Direct-Cost Total": null,
+                "Indirect Costs": null,
+                "Total Request": null,
+                "Cost Categories": null,
+                "Budget Justification Present": null,
+                "Project Title": "Community Resilience Pilot",
+                "Project Period": null,
+                "Milestones": null,
+                "Abstract": null,
+                "Project Description": null,
+                "Specific Aims": null,
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "Human Subjects Considerations": null,
+                "Animal Use Considerations": null,
+                "Export Control Considerations": null
+              }
+            ],
+            "input": null,
+            "models": [
+              "default-llm-large"
+            ]
+          },
+          {
+            "name": "Readiness Analysis",
+            "output": "### 1. Investigator Information\n*   **PI Name**: Avery Example (Stated)\n*   **PI Role**: Principal Investigator (Stated)\n*   **PI Affiliation**: Not stated\n*   **Co-PI Names**: Not stated\n*   **Co-PI Roles**: Not stated\n*   **Co-PI Affiliations**: Not stated\n**Status: Incomplete**\n\n### 2. Sponsor & Program Identification\n*   **Sponsor Agency**: Not stated\n*   **FOA/Program Number**: Not stated\n*   **Current Submission Deadline**: November 19, 2026 at 5:00 p.m. Pacific Time (Stated in amendment)\n**Status: Incomplete**\n\n### 3. Project Narrative\n*   **Abstract**: Not stated\n*   **Project Description**: Not stated\n*   **Specific Aims**: Not stated\n**Status: Incomplete**\n\n### 4. Budget\n*   **Direct-cost total**: $200,000\n*   **Indirect costs**: $50,000\n*   **Total request**: $250,000\n*   **Budget justification**: Not stated (Readiness notes indicate it is not yet attached)\n*   **Cost categories**: Personnel: $120,000, Travel: $30,000, Supplies: $20,000, Subaward: $30,000, Equipment: $0\n*   **Direct-cost calculation**: $200,000 − $180,000 = $20,000 (Exceeds cap)\n**Status: Incomplete**\n\n### 5. Timeline\n*   **Project period**: July 1, 2027 through June 30, 2028 (Stated)\n*   **Milestones**: Not stated\n**Status: Incomplete**\n\n### 6. Required Attachments\n*   **Biographical sketches**: Not stated\n*   **Current & pending support**: Not stated\n*   **Facilities**: Not stated\n*   **Data management plan**: Not stated\n*   **References**: Not stated\n**Status: Incomplete**\n\n### 7. Compliance\n*   **Human subjects**: Not stated\n*   **Animal use**: Not stated\n*   **Export control**: Not stated\n**Status: Incomplete**\n\n- **Overall Readiness Score**: Not Ready\n- **Prioritized Action Items**:\n  1. Provide PI institutional affiliation and all Co-PI details.\n  2. Identify the specific Sponsor Agency and FOA/Program number.\n  3. Draft and attach the full Project Narrative (Abstract, Description, Aims).\n  4. Reduce direct costs to $180,000 or less and attach the Budget Justification.\n  5. Define specific project milestones.\n  6. Attach all required documents: Biographical sketches, Current & pending support, Facilities, Data management plan, and References.\n  7. Address Human subjects, Animal use, and Export control compliance considerations.",
+            "input": null,
+            "models": [
+              "default-llm-large"
+            ]
+          }
+        ]
+      },
+      "steps_output": {
+        "Document": {
+          "step_name": "Document",
+          "output": [
+            "D39CB17A6D9D4488A7D56D49054D91D7",
+            "6FCD774F066A46DF90979C730D39C3FC",
+            "B26CA5CCA6004940A5C0858C4FD348E1"
+          ],
+          "input": null
+        },
+        "Extract_Proposal_Metadata": {
+          "input": null,
+          "output": [
+            {
+              "PI Name": "Avery Example",
+              "PI Role": "Principal investigator",
+              "PI Institutional Affiliation": null,
+              "Co-PI Names": null,
+              "Co-PI Roles": null,
+              "Co-PI Institutional Affiliations": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+              "Direct-Cost Total": "$200,000",
+              "Indirect Costs": "$50,000",
+              "Total Request": "$250,000",
+              "Cost Categories": "Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Equipment: $0",
+              "Budget Justification Present": "no",
+              "Project Title": "Community Resilience Pilot — working proposal, October 6, 2026",
+              "Project Period": "July 1, 2027 through June 30, 2028",
+              "Milestones": null,
+              "Abstract": null,
+              "Project Description": null,
+              "Specific Aims": null,
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "Human Subjects Considerations": null,
+              "Animal Use Considerations": null,
+              "Export Control Considerations": null
+            },
+            {
+              "PI Name": null,
+              "PI Role": null,
+              "PI Institutional Affiliation": null,
+              "Co-PI Names": null,
+              "Co-PI Roles": null,
+              "Co-PI Institutional Affiliations": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+              "Direct-Cost Total": "$180,000",
+              "Indirect Costs": "25% of direct costs",
+              "Total Request": null,
+              "Cost Categories": "Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit.",
+              "Budget Justification Present": null,
+              "Project Title": "Community Resilience Pilot",
+              "Project Period": "July 1, 2027 through June 30, 2028",
+              "Milestones": null,
+              "Abstract": null,
+              "Project Description": null,
+              "Specific Aims": null,
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "Human Subjects Considerations": null,
+              "Animal Use Considerations": null,
+              "Export Control Considerations": null
+            },
+            {
+              "PI Name": null,
+              "PI Role": null,
+              "PI Institutional Affiliation": null,
+              "Co-PI Names": null,
+              "Co-PI Roles": null,
+              "Co-PI Institutional Affiliations": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 19, 2026 at 5:00 p.m. Pacific Time",
+              "Direct-Cost Total": null,
+              "Indirect Costs": null,
+              "Total Request": null,
+              "Cost Categories": null,
+              "Budget Justification Present": null,
+              "Project Title": "Community Resilience Pilot",
+              "Project Period": null,
+              "Milestones": null,
+              "Abstract": null,
+              "Project Description": null,
+              "Specific Aims": null,
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "Human Subjects Considerations": null,
+              "Animal Use Considerations": null,
+              "Export Control Considerations": null
+            }
+          ],
+          "step_name": "Extraction",
+          "field_sources": [
+            {
+              "PI Name": {
+                "quote": "Principal investigator: Avery Example",
+                "page": 1,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "PI Role": {
+                "quote": "Principal investigator: Avery Example",
+                "page": 1,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Submission Deadline": {
+                "quote": "Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time",
+                "page": 1,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Direct-Cost Total": {
+                "quote": "Direct-cost total: $200,000",
+                "page": 2,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Indirect Costs": {
+                "quote": "Indirect costs: $50,000",
+                "page": 2,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Total Request": {
+                "quote": "Total request: $250,000",
+                "page": 2,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Cost Categories": {
+                "quote": "Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Equipment: $0",
+                "page": 2,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Justification Present": {
+                "quote": "The budget justification is not yet attached.",
+                "page": 3,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "negated_literal",
+                "support": "supported"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — working proposal, October 6, 2026",
+                "page": 1,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Period": {
+                "quote": "Project period: July 1, 2027 through June 30, 2028",
+                "page": 1,
+                "document_uuid": "D39CB17A6D9D4488A7D56D49054D91D7",
+                "document_title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            },
+            {
+              "Submission Deadline": {
+                "quote": "The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time.",
+                "page": 2,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Direct-Cost Total": {
+                "quote": "The maximum direct-cost request is $180,000.",
+                "page": 3,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Indirect Costs": {
+                "quote": "Indirect costs are additional and may not exceed 25% of direct costs.",
+                "page": 3,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Cost Categories": {
+                "quote": "Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit.",
+                "page": 3,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Justification Present": {
+                "quote": "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter.",
+                "page": 4,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": null,
+                "value_support_method": "unsupported_presence_value_ignored",
+                "support": "unassessed"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — original notice, October 1, 2026",
+                "page": 1,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Period": {
+                "quote": "The project period is July 1, 2027 through June 30, 2028.",
+                "page": 2,
+                "document_uuid": "6FCD774F066A46DF90979C730D39C3FC",
+                "document_title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            },
+            {
+              "Submission Deadline": {
+                "quote": "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time.",
+                "page": 1,
+                "document_uuid": "B26CA5CCA6004940A5C0858C4FD348E1",
+                "document_title": "chat-09-a1-1797128252476-sponsor-amendment.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — official amendment, October 8, 2026",
+                "page": 1,
+                "document_uuid": "B26CA5CCA6004940A5C0858C4FD348E1",
+                "document_title": "chat-09-a1-1797128252476-sponsor-amendment.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            }
+          ],
+          "models": [
+            "default-llm-large"
+          ]
+        },
+        "Readiness_Analysis": {
+          "input": null,
+          "output": "### 1. Investigator Information\n*   **PI Name**: Avery Example (Stated)\n*   **PI Role**: Principal Investigator (Stated)\n*   **PI Affiliation**: Not stated\n*   **Co-PI Names**: Not stated\n*   **Co-PI Roles**: Not stated\n*   **Co-PI Affiliations**: Not stated\n**Status: Incomplete**\n\n### 2. Sponsor & Program Identification\n*   **Sponsor Agency**: Not stated\n*   **FOA/Program Number**: Not stated\n*   **Current Submission Deadline**: November 19, 2026 at 5:00 p.m. Pacific Time (Stated in amendment)\n**Status: Incomplete**\n\n### 3. Project Narrative\n*   **Abstract**: Not stated\n*   **Project Description**: Not stated\n*   **Specific Aims**: Not stated\n**Status: Incomplete**\n\n### 4. Budget\n*   **Direct-cost total**: $200,000\n*   **Indirect costs**: $50,000\n*   **Total request**: $250,000\n*   **Budget justification**: Not stated (Readiness notes indicate it is not yet attached)\n*   **Cost categories**: Personnel: $120,000, Travel: $30,000, Supplies: $20,000, Subaward: $30,000, Equipment: $0\n*   **Direct-cost calculation**: $200,000 − $180,000 = $20,000 (Exceeds cap)\n**Status: Incomplete**\n\n### 5. Timeline\n*   **Project period**: July 1, 2027 through June 30, 2028 (Stated)\n*   **Milestones**: Not stated\n**Status: Incomplete**\n\n### 6. Required Attachments\n*   **Biographical sketches**: Not stated\n*   **Current & pending support**: Not stated\n*   **Facilities**: Not stated\n*   **Data management plan**: Not stated\n*   **References**: Not stated\n**Status: Incomplete**\n\n### 7. Compliance\n*   **Human subjects**: Not stated\n*   **Animal use**: Not stated\n*   **Export control**: Not stated\n**Status: Incomplete**\n\n- **Overall Readiness Score**: Not Ready\n- **Prioritized Action Items**:\n  1. Provide PI institutional affiliation and all Co-PI details.\n  2. Identify the specific Sponsor Agency and FOA/Program number.\n  3. Draft and attach the full Project Narrative (Abstract, Description, Aims).\n  4. Reduce direct costs to $180,000 or less and attach the Budget Justification.\n  5. Define specific project milestones.\n  6. Attach all required documents: Biographical sketches, Current & pending support, Facilities, Data management plan, and References.\n  7. Address Human subjects, Animal use, and Export control compliance considerations.",
+          "step_name": "Prompt",
+          "models": [
+            "default-llm-large"
+          ]
+        }
+      },
+      "output_step_names": [
+        "Readiness_Analysis"
+      ],
+      "approval_request_id": null,
+      "error": null,
+      "error_payload": null,
+      "delivery_failures": [],
+      "retrieved_sources": [],
+      "model": "default-llm-large",
+      "models_used": [
+        "default-llm-large"
+      ],
+      "workflow_name": "Proposal Readiness Review",
+      "document_title": null,
+      "start_time": "2026-12-13T02:17:47.817000",
+      "run_metadata": {
+        "captured_at": "2026-12-13T02:17:47.833285+00:00",
+        "default_model": "default-llm-large",
+        "documents": [
+          {
+            "extension": "pdf",
+            "text_chars": 1007,
+            "text_sha256": "b2b8ee6cfe7a98863e5b766e813ba1f0a480d851d881493f30936b75489fa54b",
+            "title": "chat-09-a1-1797128252476-proposal-draft.pdf",
+            "uuid": "D39CB17A6D9D4488A7D56D49054D91D7"
+          },
+          {
+            "extension": "pdf",
+            "text_chars": 1490,
+            "text_sha256": "fe3c875375715dfa1f0efe17983979a98f4a0d69012f41110d6cfbdea75769ee",
+            "title": "chat-09-a1-1797128252476-sponsor-notice.pdf",
+            "uuid": "6FCD774F066A46DF90979C730D39C3FC"
+          },
+          {
+            "extension": "pdf",
+            "text_chars": 555,
+            "text_sha256": "a5dfd79521e8a86c4fe12b592292e4d4d6a6c925433fd077657bc9f16bce7205",
+            "title": "chat-09-a1-1797128252476-sponsor-amendment.pdf",
+            "uuid": "B26CA5CCA6004940A5C0858C4FD348E1"
+          }
+        ],
+        "extraction_config": {
+          "chunking": {
+            "enabled": false,
+            "max_keys_per_chunk": 10
+          },
+          "mode": "two_pass",
+          "model": "",
+          "one_pass": {
+            "model": "",
+            "structured": true,
+            "thinking": true
+          },
+          "repetition": {
+            "enabled": false
+          },
+          "two_pass": {
+            "pass_1": {
+              "model": "",
+              "structured": false,
+              "thinking": true
+            },
+            "pass_2": {
+              "model": "",
+              "structured": true,
+              "thinking": false
+            }
+          },
+          "use_images": false
+        },
+        "steps": [
+          {
+            "index": 1,
+            "name": "Extract Proposal Metadata",
+            "tasks": [
+              {
+                "model": "default-llm-large",
+                "type": "Extraction"
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "name": "Readiness Analysis",
+            "tasks": [
+              {
+                "model": "default-llm-large",
+                "type": "Prompt"
+              }
+            ]
+          }
+        ],
+        "vandalizer_version": "dev",
+        "workflow": {
+          "config_override": null,
+          "definition_hash": "132edd757399c750df4467432af78ab3b6ef74cf4f81abcb0b14e4f12721efd4",
+          "id": "6b1afd03b2be781db7b9ffb6",
+          "name": "Proposal Readiness Review",
+          "version": 1
+        },
+        "models_used": [
+          "default-llm-large"
+        ],
+        "model_usage": [
+          {
+            "step_index": 1,
+            "step": "Extract Proposal Metadata",
+            "model": "default-llm-large",
+            "tokens_input": 11007,
+            "tokens_output": 4075,
+            "requests": 6,
+            "settings": [
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "text",
+                "provider": "openai",
+                "thinking": true
+              },
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "auto",
+                "provider": "openai",
+                "thinking": false
+              }
+            ]
+          },
+          {
+            "step_index": 2,
+            "step": "Readiness Analysis",
+            "model": "default-llm-large",
+            "tokens_input": 2319,
+            "tokens_output": 682,
+            "requests": 1,
+            "settings": [
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "text",
+                "provider": "openai",
+                "thinking": true
+              }
+            ]
+          }
+        ],
+        "model_configs": [
+          {
+            "api_protocol": "openai",
+            "configured": true,
+            "context_window": null,
+            "endpoint": "https://mindrouter.uidaho.edu",
+            "external": true,
+            "multimodal": false,
+            "name": "default-llm-large",
+            "response_reserve_tokens": null,
+            "supports_pdf": false,
+            "supports_structured": true,
+            "tag": "default-llm-large",
+            "temperature": null,
+            "thinking": true
+          }
+        ]
+      },
+      "workflow_version": 1
+    }
+  },
+  "workflow_progress_text": "Workflow complete · 2/2 steps completed\n\nModel: default-llm-large\n\nCurrent step: Readiness Analysis\n\nOpen this workflow run\n1. Investigator Information\nPI Name: Avery Example (Stated)\nPI Role: Principal Investigator (Stated)\nPI Affiliation: Not stated\nCo-PI Names: Not stated\nCo-PI Roles: Not stated\nCo-PI Affiliations: Not stated\nStatus: Incomplete\n2. Sponsor & Program Identification\nSponsor Agency: Not stated\nFOA/Program Number: Not stated\nCurrent Submission Deadline: November 19, 2026 at 5:00 p.m. Pacific Time (Stated in amendment)\nStatus: Incomplete\n3. Project Narrative\nAbstract: Not stated\nProject Description: Not stated\nSpecific Aims: Not stated\nStatus: Incomplete\n4. Budget\nDirect-cost total: $200,000\nIndirect costs: $50,000\nTotal request: $250,000\nBudget justification: Not stated (Readiness notes indicate it is not yet attached)\nCost categories: Personnel: $120,000, Travel: $30,000, Supplies: $20,000, Subaward: $30,000, Equipment: $0\nDirect-cost calculation: $200,000 − $180,000 = $20,000 (Exceeds cap)\nStatus: Incomplete\n5. Timeline\nProject period: July 1, 2027 through June 30, 2028 (Stated)\nMilestones: Not stated\nStatus: Incomplete\n6. Required Attachments\nBiographical sketches: Not stated\nCurrent & pending support: Not stated\nFacilities: Not stated\nData management plan: Not stated\nReferences: Not stated\nStatus: Incomplete\n7. Compliance\nHuman subjects: Not stated\nAnimal use: Not stated\nExport control: Not stated\nStatus: Incomplete\nOverall Readiness Score: Not Ready\nPrioritized Action Items:\nProvide PI institutional affiliation and all Co-PI details.\nIdentify the specific Sponsor Agency and FOA/Program number.\nDraft and attach the full Project Narrative (Abstract, Description, Aims).\nReduce direct costs to $180,000 or less and attach the Budget Justification.\nDefine specific project milestones.\nAttach all required documents: Biographical sketches, Current & pending support, Facilities, Data management plan, and References.\nAddress Human subjects, Animal use, and Export control compliance considerations.\n\nKeep this result as a page\n\nA private, shareable copy you can find in Files → Pages.\n\nSave as page",
+  "workflow_running_badge_cleared": true,
+  "approval_effect": {
+    "before_count": 32,
+    "after_count": 33,
+    "difference": 1,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

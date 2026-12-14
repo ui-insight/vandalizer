@@ -1,0 +1,80 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-03-a2-1796953468868-sponsor-notice.pdf
+Ready
+chat-03-a2-1796953468868-sponsor-amendment.pdf
+Ready
+chat-03-a2-1796953468868-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+62%
+Activity
+Memory
+Settings
+New chat
+Does this draft fit the direct-cost cap, including indirect costs? Cite the evidence.
+
+No, the draft does not fit the limits.
+
+Direct-Cost Cap Violation: The sponsor notice sets a maximum direct-cost request of $180,000 [chat-03-a2-1796953468868-sponsor-notice.pdf, p. 3]. Your draft lists a direct-cost total of $200,000 [chat-03-a2-1796953468868-proposal-draft.pdf, p. 2], which exceeds the cap by $20,000.
+Indirect Cost Limit Violation: The notice allows indirect costs up to 25% of direct costs [chat-03-a2-1796953468868-sponsor-notice.pdf, p. 3].
+On the submitted $200,000 direct base, 25% equals $50,000.
+Your draft requests $50,000 in indirects [chat-03-a2-1796953468868-proposal-draft.pdf, p. 2].
+While the rate (25%) is correct, the amount is based on an illegal direct-cost base. If the direct costs were reduced to the compliant cap of $180,000, the maximum allowable indirect would be $45,000 ($180,000 × 25%).
+
+Conclusion: The proposal exceeds the direct-cost limit and the indirect cost amount is not compliant with the capped direct base.
+
+Calculated from figures in the sources (1)
+Sources:
+chat-03-a2-1796953468868-sponsor-notice.pdf · p. 3
+chat-03-a2-1796953468868-proposal-draft.pdf · p. 2
+Show me exactly how you calculated that result. Does the indirect-cost rate make the whole budget acceptable?
+
+Here is the step-by-step calculation showing why the budget is not acceptable, even though the indirect rate itself is correct.
+
+1. Direct-Cost Cap Check
+Sponsor Limit: The notice sets a hard cap of $180,000 for direct costs [chat-03-a2-1796953468868-sponsor-notice.pdf, p. 3].
+Draft Total: Your draft lists a direct-cost total of $200,000 [chat-03-a2-1796953468868-proposal-draft.pdf, p. 2].
+Result: $200,000 > $180,000. Violation.
+2. Indirect-Cost Rate Check
+Sponsor Rate Limit: Indirects may not exceed 25% of direct costs [chat-03-a2-1796953468868-sponsor-notice.pdf, p. 3].
+Draft Rate Applied: $50,000 (indirect) ÷ $200,000 (direct) = 25%.
+Result: The rate matches the sponsor's 25% limit.
+3. The "Whole Budget" Acceptability
+
+No, the correct rate does not make the budget acceptable.
+
+The 25% rate is applied to an illegal base. The sponsor rule states indirects are "additional" to the direct-cost limit. You cannot exceed the direct cap just because your indirect rate is compliant.
+
+Compliant Scenario: If you reduce direct costs to the cap ($180,000):
+Max Indirect = $180,000 × 25% = $45,000.
+Max Total Request = $180,000 + $45,000 = $225,000.
+Current Draft:
+Directs: $200,000 (Over limit by $20k).
+Indirects: $50,000 (Based on the over-limit amount).
+Total: $250,000.
+
+Conclusion: The draft fails because the direct-cost line item itself violates the $180,000 cap. The indirect calculation is mathematically consistent with the draft's numbers, but those numbers are non-compliant with the sponsor's rule.
+
+Would you like me to save a revised budget table showing the compliant $225,000 total to your files?
+
+Calculated from figures in the sources (2)
+Sources:
+chat-03-a2-1796953468868-sponsor-notice.pdf · p. 3
+chat-03-a2-1796953468868-proposal-draft.pdf · p. 2
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

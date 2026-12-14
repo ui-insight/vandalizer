@@ -1,0 +1,17 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28634, "system_tokens": 26526, "user_message_tokens": 42, "history_tokens": 0, "documents_tokens": 1554, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 28710}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 28634, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 35, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a4bd4c1d3b6fd84e"}}
+{"kind": "tool_call", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a4bd4c1d3b6fd84e", "args": {"workflow_id": "Proposal Readiness Review", "document_uuids": ["1E62523AC2E141A3A93E49FD1DC810A0", "91E50EC75EF041ADB55C4570475A3533", "3D68D58741364E6F816617091657D252"], "confirmed": false}}
+{"kind": "tool_result", "tool_name": "run_workflow", "tool_call_id": "chatcmpl-tool-a4bd4c1d3b6fd84e", "content": {"error": "Workflow 'Proposal Readiness Review' not found.", "hint": "Call list_workflows or search_library to find the workflow, then retry with the uuid it returns."}, "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-8604bd5beb1c977b"}}
+{"kind": "tool_call", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-8604bd5beb1c977b", "args": {"search": "Proposal Readiness Review"}}
+{"kind": "tool_result", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-8604bd5beb1c977b", "content": [{"id": "6b1afd03b2be781db7b9ffb6", "name": "Proposal Readiness Review", "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.", "verified": true, "step_count": 2}], "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "I found the Proposal Readiness Review workflow in your library. Here is the preview of the run:\n\n- **Workflow**: Proposal Readiness Review\n- **Description**: Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.\n- **Input documents**: \n  - chat-09-a1-17971\u2026proposal-draft.pdf\n  - chat-09-a1-17971\u2026nsor-amendment.pdf\n  - chat-09-a1-17971\u2026sponsor-notice.pdf\n- **Steps**: 2 steps\n\nShall I proceed with running this workflow on the three attached documents?"}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 165071, "response_tokens": 575, "total_tokens": 165646, "cache_read_tokens": 0, "cache_write_tokens": 0}

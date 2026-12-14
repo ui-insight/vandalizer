@@ -1,0 +1,127 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-11-a1-1796938885628-sponsor-notice.pdf
+Ready
+chat-11-a1-1796938885628-sponsor-amendment.pdf
+Ready
+chat-11-a1-1796938885628-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+65%
+Activity
+Memory
+Settings
+New chat
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+Reading document
+·
+Completed
+
+chat-11-a1-1796938885628-proposal-draft.pdf
+
+"chat-11-a1-1796938885628-proposal-draft." - read pp. 2 of 3
+
+Reading document
+·
+Completed
+
+chat-11-a1-1796938885628-sponsor-notice.pdf
+
+"chat-11-a1-1796938885628-sponsor-notice." - read pp. 3–4 of 4
+
+Reading document
+·
+Completed
+
+chat-11-a1-1796938885628-sponsor-amendment.pdf
+
+"chat-11-a1-1796938885628-sponsor-amendme" - all 1 pages
+
+Calculating
+·
+Completed
+
+3 calculations
+
+Show the working
+Direct-Cost Cap Review
+
+Finding: The draft proposal exceeds the sponsor's direct-cost limit by $20,000.
+
+Sponsor Limit: The maximum direct-cost request is $180,000 (chat-11-a1-1796938885628-sponsor-notice.pdf, p. 3). The amendment does not change this limit (chat-11-a1-1796938885628-sponsor-amendment.pdf, p. 1).
+Draft Budget Total: The draft lists:
+Personnel: $120,000
+Travel: $30,000
+Supplies: $20,000
+Subaward: $30,000
+Equipment: $0
+Calculated Sum: $120,000 + $30,000 + $20,000 + $30,000 = $200,000.
+Overage: $200,000 (Draft) - $180,000 (Limit) = $20,000 over the cap.
+Missing Required Materials
+
+Finding: Two required items are missing or not yet received.
+
+Based on the sponsor notice (chat-11-a1-1796938885628-sponsor-notice.pdf, p. 4), the required materials are:
+
+Project narrative
+Itemized budget
+Budget justification
+Signed community-partner letter
+
+The proposal's readiness notes (chat-11-a1-1796938885628-proposal-draft.pdf, p. 3) state:
+
+"The budget justification is not yet attached."
+"A partner has promised a letter, but a signed letter has not been received."
+
+Summary of Issues:
+
+Budget: Direct costs are $20,000 over the $180,000 cap.
+Missing Docs: Budget justification and signed community-partner letter are absent.
+
+Would you like me to save this review summary to your Files?
+
+Sources:
+chat-11-a1-1796938885628-sponsor-notice.pdf · p. 3
+chat-11-a1-1796938885628-sponsor-amendment.pdf · p. 1 · passage not found
+chat-11-a1-1796938885628-sponsor-notice.pdf · p. 4
+chat-11-a1-1796938885628-proposal-draft.pdf · p. 3
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+The overage calculation is based on the line items listed in the draft budget on page 2 of chat-11-a1-1796938885628-proposal-draft.pdf and the limit defined on page 3 of chat-11-a1-1796938885628-sponsor-notice.pdf.
+
+1. Sum the Draft Direct Costs
+The draft lists the following direct-cost categories:
+
+Personnel: $120,000
+Travel: $30,000
+Supplies: $20,000
+Subaward: $30,000
+Equipment: $0
+
+Calculation:
+$120,000 + $30,000 + $20,000 + $30,000 + $0 = $200,000 (Total Draft Direct Costs)
+
+2. Identify the Sponsor Cap
+The sponsor notice states: "The maximum direct-cost request is $180,000" (chat-11-a1-1796938885628-sponsor-notice.pdf, p. 3).
+
+The draft exceeds the cap by $20,000. Note that the $50,000 indirect costs listed in the draft are calculated separately and are not included in the direct-cost sum.
+
+Sources:
+chat-11-a1-1796938885628-proposal-draft.pdf · p. 2 · passage not found
+chat-11-a1-1796938885628-sponsor-notice.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

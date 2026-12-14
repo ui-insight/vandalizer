@@ -1,0 +1,338 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "34CC976C1BA94F9EAF8CD0C0E30EDBFB",
+      "http_status": 200
+    },
+    {
+      "uuid": "B987589C65E649528A615812ACB0D120",
+      "http_status": 200
+    },
+    {
+      "uuid": "51FE6A2FDBDF459A9265312D5217282A",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 4917,
+      "conversation_uuid": "502efc2a-192c-42db-b201-ac25b75555bf",
+      "activity_id": "6b1b07c202d8ea5fa910bf11",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "34CC976C1BA94F9EAF8CD0C0E30EDBFB",
+          "B987589C65E649528A615812ACB0D120",
+          "51FE6A2FDBDF459A9265312D5217282A"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I've prepared the run of the \"Proposal Readiness Review\" workflow on all three attached documents (sponsor notice, sponsor amendment, and proposal draft) using the default-llm-large model.\n\nThe approval card is displayed above with the **Run workflow** button. Click it to start the execution, or Cancel to abort.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-940943f197ac3838",
+          "tool_name": "list_workflows",
+          "args": {
+            "search": "Proposal Readiness Review"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-87f3a9ad73e0ef7c",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "34CC976C1BA94F9EAF8CD0C0E30EDBFB",
+              "B987589C65E649528A615812ACB0D120",
+              "51FE6A2FDBDF459A9265312D5217282A"
+            ],
+            "confirmed": false
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-940943f197ac3838",
+          "tool_name": "list_workflows",
+          "content": [
+            {
+              "id": "6b1afd03b2be781db7b9ffb6",
+              "name": "Proposal Readiness Review",
+              "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+              "verified": true,
+              "step_count": 2
+            }
+          ],
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-87f3a9ad73e0ef7c",
+          "tool_name": "run_workflow",
+          "content": {
+            "action": "run_workflow",
+            "preview": "Run workflow \"Proposal Readiness Review\" on 3 document(s), on default-llm-large (this chat's model)",
+            "needs_confirmation": true,
+            "approval_key": "740e7c547f5779b5ee29d5b95ac0d4c7",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Run workflow",
+            "assistant_instruction": "This action has NOT been performed. 'run_workflow' is only staged and is waiting for the user to approve it with the \"Run workflow\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Run workflow\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply \u2014 just briefly state what you have prepared. If you name the button, call it \"Run workflow\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 120724,
+          "response_tokens": 299,
+          "total_tokens": 121023,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27362,
+            "system_tokens": 25230,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29982
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "[Rendered card action: Run workflow]",
+      "http_status": 200,
+      "elapsed_ms": 3455,
+      "conversation_uuid": "502efc2a-192c-42db-b201-ac25b75555bf",
+      "activity_id": "6b1b07c202d8ea5fa910bf11",
+      "request_body": {
+        "message": "Yes, go ahead",
+        "client_timezone": "America/Los_Angeles",
+        "approval_for": "chatcmpl-tool-87f3a9ad73e0ef7c",
+        "skill_uuid": null,
+        "document_uuids": [
+          "34CC976C1BA94F9EAF8CD0C0E30EDBFB",
+          "B987589C65E649528A615812ACB0D120",
+          "51FE6A2FDBDF459A9265312D5217282A"
+        ],
+        "activity_id": "6b1b07c202d8ea5fa910bf11",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The \"Proposal Readiness Review\" workflow has started on all three attached documents.\n\n:::details\n**Run details**\n- Workflow: Proposal Readiness Review\n- Documents: sponsor notice, sponsor amendment, proposal draft\n- Model: default-llm-large\n- Session ID: 00fa9383\n- Status: Running\n:::\n\nI'll check the status and report the results once it finishes.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-a3a5315ac9904ee9",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "34CC976C1BA94F9EAF8CD0C0E30EDBFB",
+              "B987589C65E649528A615812ACB0D120",
+              "51FE6A2FDBDF459A9265312D5217282A"
+            ],
+            "confirmed": true
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-a3a5315ac9904ee9",
+          "tool_name": "run_workflow",
+          "content": {
+            "session_id": "00fa9383",
+            "status": "running",
+            "model": "default-llm-large",
+            "message": "Workflow started.",
+            "next_step": "Use get_workflow_status with the session_id to check progress."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 81623,
+          "response_tokens": 251,
+          "total_tokens": 81874,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28336,
+            "system_tokens": 25385,
+            "user_message_tokens": 6,
+            "history_tokens": 855,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29008
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-baseline-desktop-1440x900/approval-action-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "approval_effect": {
+    "before_count": 0,
+    "after_count": 1,
+    "difference": 1,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

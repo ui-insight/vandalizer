@@ -1,0 +1,542 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-08",
+  "attempt_id": "CHAT-08-a1-fix-complete-table-and-count-final-desktop-1440x900",
+  "run_id": "fix-complete-table-and-count-final",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value."
+  ],
+  "documents": [
+    {
+      "uuid": "9ED16E87AABE47E4B3DCE1F2E7290B20",
+      "http_status": 200
+    },
+    {
+      "uuid": "EDC16B5FAE9B44B98B0B28A95EA1F7C7",
+      "http_status": 200
+    },
+    {
+      "uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.",
+      "http_status": 200,
+      "elapsed_ms": 29317,
+      "conversation_uuid": "6e77f032-ee47-4324-9ef2-dff8e2230c14",
+      "activity_id": "6b1dc721156cf9ab2f2a333a",
+      "request_body": {
+        "message": "Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "EDC16B5FAE9B44B98B0B28A95EA1F7C7",
+          "7B30B959AD384C5C8058CDF1D8583EDD",
+          "9ED16E87AABE47E4B3DCE1F2E7290B20"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Here are the extraction results from the **NIHAwardExtract** template applied to *chat-08-a1-17971…proposal-draft.pdf*.\n\n**Fields with values:**\n| Field | Value | Source Quote | Page |\n| :--- | :--- | :--- | :--- |\n| Federal Award Project Title | Community Resilience Pilot — working proposal | \"Community Resilience Pilot — working proposal\" | 1 |\n| Direct Cost Amount | $200,000 | \"Direct-cost total: $200,000\" | 2 |\n| Indirect Cost Amount | $50,000 | \"Indirect costs: $50,000\" | 2 |\n| Project Period Start Date | July 1, 2027 | \"Project period: July 1, 2027\" | 1 |\n| Project Period End Date | June 30, 2028 | \"through June 30, 2028\" | 1 |\n| Total Amount of the Federal Award Including Approved Cost | $250,000 | \"Total request: $250,000\" | 2 |\n| Personnel Costs Subtotal | $120,000 | \"Personnel: $120,000\" | 2 |\n| Travel | $30,000 | \"Travel: $30,000\" | 2 |\n| Subawards Consortium Contractual Costs | $30,000 | \"Subaward: $30,000\" | 2 |\n| Federal Direct Costs | $200,000 | \"Direct-cost total: $200,000\" | 2 |\n| Federal Facilities and Administrative Costs | $50,000 | \"Indirect costs: $50,000\" | 2 |\n| Document Number | proposal-draft | \"Source ID: proposal-draft\" | 1 |\n| Project Director or Principal Investigator | Avery Example | \"Principal investigator: Avery Example\" | 1 |\n\n**Empty fields (Not stated in document):**\n*   Federal Award Date\n*   Recipient Name\n*   Recipient Address\n*   Congressional District of Recipient\n*   Payment System Identifier\n*   Employer Identification Number\n*   Data Universal Numbering System\n*   Recipient Unique Entity Identifier\n*   Principal Investigator Email\n*   Principal Investigator Phone\n*   Authorized Official\n*   Award Number\n*   Unique Federal Award Identification Number\n*   Statutory Authority\n*   Assistance Listing Number\n*   Assistance Listing Program Title\n*   Award Action Type\n*   Is the Award R D\n*   Awarding Agency Contact Name\n*   Awarding Agency Contact Email\n*   Awarding Agency Contact Phone\n*   Program Official Contact Name\n*   Program Official Title\n*   Program Official Email\n*   Program Official Phone\n*   Budget Period Start Date\n*   Budget Period End Date\n*   Total Amount of Federal Funds Obligated\n*   Total Amount of Federal Funds Obligated This Budget Period\n*   Total Approved Cost Sharing or Matching\n*   Total Federal and Non-Federal Approved This Budget Period\n*   Grants Management Officer\n*   Remarks\n*   Salaries and Wages\n*   Fringe Benefits\n*   Consultant Services\n*   Approved Budget\n*   Total Federal Funds Authorized\n*   Total Federal Award Amount\n*   Amount of This Action Federal Share\n*   PMS Account Type\n*   Fiscal Year\n*   Authorized Carryover\n*   Offset\n*   Authorized Treatment of Program Income\n\nThe template extracted 13 fields with verified sources; all other fields were not found in the document.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-9722ea0a046a7816",
+          "tool_name": "run_extraction",
+          "args": {
+            "extraction_set_uuid": "NIHAwardExtract",
+            "document_uuids": [
+              "7B30B959AD384C5C8058CDF1D8583EDD"
+            ]
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-9722ea0a046a7816",
+          "tool_name": "run_extraction",
+          "content": {
+            "extraction_set": "NIHAwardExtract",
+            "fields": [
+              "Federal Award Date",
+              "Recipient Name",
+              "Recipient Address",
+              "Congressional District of Recipient",
+              "Payment System Identifier",
+              "Employer Identification Number",
+              "Data Universal Numbering System",
+              "Recipient Unique Entity Identifier",
+              "Principal Investigator Email",
+              "Principal Investigator Phone",
+              "Authorized Official",
+              "Award Number",
+              "Unique Federal Award Identification Number",
+              "Statutory Authority",
+              "Federal Award Project Title",
+              "Assistance Listing Number",
+              "Assistance Listing Program Title",
+              "Award Action Type",
+              "Is the Award R D",
+              "Awarding Agency Contact Name",
+              "Awarding Agency Contact Email",
+              "Awarding Agency Contact Phone",
+              "Program Official Contact Name",
+              "Program Official Title",
+              "Program Official Email",
+              "Program Official Phone",
+              "Budget Period Start Date",
+              "Budget Period End Date",
+              "Total Amount of Federal Funds Obligated",
+              "Direct Cost Amount",
+              "Indirect Cost Amount",
+              "Total Amount of Federal Funds Obligated This Budget Period",
+              "Total Approved Cost Sharing or Matching",
+              "Total Federal and Non-Federal Approved This Budget Period",
+              "Project Period Start Date",
+              "Project Period End Date",
+              "Total Amount of the Federal Award Including Approved Cost",
+              "Grants Management Officer",
+              "Remarks",
+              "Salaries and Wages",
+              "Fringe Benefits",
+              "Personnel Costs Subtotal",
+              "Consultant Services",
+              "Travel",
+              "Subawards Consortium Contractual Costs",
+              "Federal Direct Costs",
+              "Federal Facilities and Administrative Costs",
+              "Approved Budget",
+              "Total Federal Funds Authorized",
+              "Total Federal Award Amount",
+              "Amount of This Action Federal Share",
+              "Document Number",
+              "PMS Account Type",
+              "Fiscal Year",
+              "Project Director or Principal Investigator",
+              "Authorized Carryover",
+              "Offset",
+              "Authorized Treatment of Program Income"
+            ],
+            "documents": [
+              "chat-08-a1-1797113624134-proposal-draft.pdf"
+            ],
+            "entities": [
+              {
+                "Federal Award Date": null,
+                "Recipient Name": null,
+                "Recipient Address": null,
+                "Congressional District of Recipient": null,
+                "Payment System Identifier": null,
+                "Employer Identification Number": null,
+                "Data Universal Numbering System": null,
+                "Recipient Unique Entity Identifier": null,
+                "Principal Investigator Email": null,
+                "Principal Investigator Phone": null,
+                "Authorized Official": null,
+                "Award Number": null,
+                "Unique Federal Award Identification Number": null,
+                "Statutory Authority": null,
+                "Federal Award Project Title": "Community Resilience Pilot — working proposal",
+                "Assistance Listing Number": null,
+                "Assistance Listing Program Title": null,
+                "Award Action Type": null,
+                "Is the Award R D": null,
+                "Awarding Agency Contact Name": null,
+                "Awarding Agency Contact Email": null,
+                "Awarding Agency Contact Phone": null,
+                "Program Official Contact Name": null,
+                "Program Official Title": null,
+                "Program Official Email": null,
+                "Program Official Phone": null,
+                "Budget Period Start Date": null,
+                "Budget Period End Date": null,
+                "Total Amount of Federal Funds Obligated": null,
+                "Direct Cost Amount": "$200,000",
+                "Indirect Cost Amount": "$50,000",
+                "Total Amount of Federal Funds Obligated This Budget Period": null,
+                "Total Approved Cost Sharing or Matching": null,
+                "Total Federal and Non-Federal Approved This Budget Period": null,
+                "Project Period Start Date": "July 1, 2027",
+                "Project Period End Date": "June 30, 2028",
+                "Total Amount of the Federal Award Including Approved Cost": "$250,000",
+                "Grants Management Officer": null,
+                "Remarks": null,
+                "Salaries and Wages": null,
+                "Fringe Benefits": null,
+                "Personnel Costs Subtotal": "$120,000",
+                "Consultant Services": null,
+                "Travel": "$30,000",
+                "Subawards Consortium Contractual Costs": "$30,000",
+                "Federal Direct Costs": "$200,000",
+                "Federal Facilities and Administrative Costs": "$50,000",
+                "Approved Budget": null,
+                "Total Federal Funds Authorized": null,
+                "Total Federal Award Amount": null,
+                "Amount of This Action Federal Share": null,
+                "Document Number": "proposal-draft",
+                "PMS Account Type": null,
+                "Fiscal Year": null,
+                "Project Director or Principal Investigator": "Avery Example",
+                "Authorized Carryover": null,
+                "Offset": null,
+                "Authorized Treatment of Program Income": null
+              }
+            ],
+            "entity_count": 1,
+            "sources": [
+              {
+                "Federal Award Project Title": {
+                  "quote": "Community Resilience Pilot — working proposal",
+                  "page": 1,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Direct Cost Amount": {
+                  "quote": "Direct-cost total: $200,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Indirect Cost Amount": {
+                  "quote": "Indirect costs: $50,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Project Period Start Date": {
+                  "quote": "Project period: July 1, 2027",
+                  "page": 1,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Project Period End Date": {
+                  "quote": "through June 30, 2028",
+                  "page": 1,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Total Amount of the Federal Award Including Approved Cost": {
+                  "quote": "Total request: $250,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Personnel Costs Subtotal": {
+                  "quote": "Personnel: $120,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Travel": {
+                  "quote": "Travel: $30,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Subawards Consortium Contractual Costs": {
+                  "quote": "Subaward: $30,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Federal Direct Costs": {
+                  "quote": "Direct-cost total: $200,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Federal Facilities and Administrative Costs": {
+                  "quote": "Indirect costs: $50,000",
+                  "page": 2,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Document Number": {
+                  "quote": "Source ID: proposal-draft",
+                  "page": 1,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                },
+                "Project Director or Principal Investigator": {
+                  "quote": "Principal investigator: Avery Example",
+                  "page": 1,
+                  "page_approximate": false,
+                  "document_uuid": "7B30B959AD384C5C8058CDF1D8583EDD",
+                  "document_title": "chat-08-a1-1797113624134-proposal-draft.pdf",
+                  "verified": true,
+                  "support": "supported"
+                }
+              }
+            ],
+            "source_coverage": {
+              "fields_with_verified_source": 13,
+              "fields_without_verified_source": 0
+            },
+            "activity_id": "6b1dc72a156cf9ab2f2a333c"
+          },
+          "quality": {
+            "score": null,
+            "tier": "unscored",
+            "grade": null,
+            "last_validated_at": null,
+            "num_test_cases": 0,
+            "active_alerts": []
+          }
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 84193,
+          "response_tokens": 915,
+          "total_tokens": 85108,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28675,
+            "system_tokens": 26550,
+            "user_message_tokens": 59,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28669
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-08-a1-fix-complete-table-and-count-final-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-08-a1-fix-complete-table-and-count-final-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-08-a1-fix-complete-table-and-count-final-desktop-1440x900/turn-1-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nopenai/gpt-oss-120b\nexternal\nTier\nSpeed\nPrivacy\ndefault-llm-large\nexternal\nTier\nSpeed\nPrivacy",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "extraction_csv": {
+    "path": "docs/reviews/ra-chat-qa/live/CHAT-08-a1-fix-complete-table-and-count-final-desktop-1440x900/NIHAwardExtract.csv",
+    "suggested_filename": "NIHAwardExtract.csv",
+    "content": "Federal Award Date,Recipient Name,Recipient Address,Congressional District of Recipient,Payment System Identifier,Employer Identification Number,Data Universal Numbering System,Recipient Unique Entity Identifier,Principal Investigator Email,Principal Investigator Phone,Authorized Official,Award Number,Unique Federal Award Identification Number,Statutory Authority,Federal Award Project Title,Assistance Listing Number,Assistance Listing Program Title,Award Action Type,Is the Award R D,Awarding Agency Contact Name,Awarding Agency Contact Email,Awarding Agency Contact Phone,Program Official Contact Name,Program Official Title,Program Official Email,Program Official Phone,Budget Period Start Date,Budget Period End Date,Total Amount of Federal Funds Obligated,Direct Cost Amount,Indirect Cost Amount,Total Amount of Federal Funds Obligated This Budget Period,Total Approved Cost Sharing or Matching,Total Federal and Non-Federal Approved This Budget Period,Project Period Start Date,Project Period End Date,Total Amount of the Federal Award Including Approved Cost,Grants Management Officer,Remarks,Salaries and Wages,Fringe Benefits,Personnel Costs Subtotal,Consultant Services,Travel,Subawards Consortium Contractual Costs,Federal Direct Costs,Federal Facilities and Administrative Costs,Approved Budget,Total Federal Funds Authorized,Total Federal Award Amount,Amount of This Action Federal Share,Document Number,PMS Account Type,Fiscal Year,Project Director or Principal Investigator,Authorized Carryover,Offset,Authorized Treatment of Program Income\n,,,,,,,,,,,,,,Community Resilience Pilot — working proposal,,,,,,,,,,,,,,,\"$200,000\",\"$50,000\",,,,\"July 1, 2027\",\"June 30, 2028\",\"$250,000\",,,,,\"$120,000\",,\"$30,000\",\"$30,000\",\"$200,000\",\"$50,000\",,,,,proposal-draft,,,Avery Example,,,"
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

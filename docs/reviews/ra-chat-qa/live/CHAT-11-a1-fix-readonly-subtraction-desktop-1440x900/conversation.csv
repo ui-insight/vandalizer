@@ -1,0 +1,68 @@
+"Role","Content"
+"User","Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1797100931846-sponsor-notice.pdf, chat-11-a1-1797100931846-proposal-draft.pdf, chat-11-a1-1797100931846-sponsor-amendment.pdf"
+"Assistant","**Review Results**
+
+### Direct-Cost Cap Violation
+- **Proposed direct-cost total**: $200,000  
+  (calculated from proposal-draft.pdf, p. 2: $120,000 + $30,000 + $20,000 + $30,000 + $0)
+- **Sponsor cap**: $180,000 (sponsor-notice.pdf, p. 3)
+- **Overage**: $20,000
+
+The proposal exceeds the sponsor's direct-cost limit by $20,000. The notice states no exception or waiver process is available (sponsor-notice.pdf, p. 3).
+
+### Missing Required Materials
+Per the sponsor notice (p. 4), required materials are:
+1. Project narrative — **stated as attached** (proposal-draft.pdf, p. 3)
+2. Itemized budget — **stated as attached** (proposal-draft.pdf, p. 3)
+3. Budget justification — **NOT attached** (proposal-draft.pdf, p. 3: ""not yet attached"")
+4. Signed community-partner letter — **NOT received** (proposal-draft.pdf, p. 3: ""promised... but a signed letter has not been received"")
+
+**Two required materials are missing**: the budget justification and the signed community-partner letter.
+
+Reading document · ""chat-11-a1-1797100931846-proposal-draft."" - all 3 pages
+
+Reading document · ""chat-11-a1-1797100931846-sponsor-notice."" - all 4 pages
+
+Reading document · ""chat-11-a1-1797100931846-sponsor-amendme"" - all 1 pages
+
+Calculating · 3 calculations
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797100931846-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[2] chat-11-a1-1797100931846-sponsor-notice.pdf · p. 3
+Saved passage: This notice does not give an exception or waiver process.
+[3] chat-11-a1-1797100931846-proposal-draft.pdf · p. 3
+Saved passage: Readiness notes The project narrative and itemized budget are attached to the internal record.
+[4] chat-11-a1-1797100931846-sponsor-notice.pdf · p. 4
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4."
+"User","Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1797100931846-sponsor-notice.pdf, chat-11-a1-1797100931846-proposal-draft.pdf, chat-11-a1-1797100931846-sponsor-amendment.pdf"
+"Assistant","The direct-cost overage of **$20,000** is calculated by subtracting the sponsor's maximum allowed direct costs from the proposal's submitted total.
+
+**Step-by-step arithmetic:**
+1. **Sum the proposal's direct-cost categories** (from *proposal-draft.pdf*, p. 2):
+   - Personnel: $120,000
+   - Travel: $30,000
+   - Supplies: $20,000
+   - Subaward: $30,000
+   - Equipment: $0
+   - **Total**: $120,000 + $30,000 + $20,000 + $30,000 + $0 = **$200,000**
+
+2. **Identify the sponsor cap** (from *sponsor-notice.pdf*, p. 3):
+   - Maximum direct-cost request: **$180,000**
+
+The sponsor amendment (*sponsor-amendment.pdf*, p. 1) updated the deadline but explicitly stated that ""All other requirements, limits and project dates in notice-v1 remain unchanged,"" so the $180,000 cap remains in effect.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797100931846-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request
+[2] chat-11-a1-1797100931846-sponsor-notice.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not 
+[3] chat-11-a1-1797100931846-sponsor-amendment.pdf · p. 1
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 20"

@@ -1,0 +1,62 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1796932800961-sponsor-notice.pdf
+Ready
+chat-01-a1-1796932800961-sponsor-amendment.pdf
+Ready
+chat-01-a1-1796932800961-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+Calculating
+·
+Completed
+
+1 calculation
+
+Show the working
+Calculation: $180,000 × 0.25 = $45,000.
+Result: If the direct costs were reduced to the $180,000 cap, the allowable indirect would be $45,000, not the $50,000 currently requested. The draft's indirect amount is mathematically consistent with its non-compliant direct total, but would be non-compliant if the direct costs were fixed without adjusting the indirects.
+3. Missing Materials & Readiness
+Budget Justification: Missing.
+Requirement: "Include... a budget justification" (sponsor-notice.pdf (p. 4)).
+Status: "The budget justification is not yet attached" (proposal-draft.pdf (p. 3)).
+Signed Community-Partner Letter: Missing.
+Requirement: "one signed community-partner letter... must arrive with the application" (sponsor-notice.pdf (p. 4)).
+Status: "A partner has promised a letter, but a signed letter has not been received" (proposal-draft.pdf (p. 3)).
+Exception Documentation: Missing.
+Context: The budget exceeds the limit.
+Status: "No sponsor exception is documented" (proposal-draft.pdf (p. 3)). The notice explicitly states it "does not give an exception or waiver process" (sponsor-notice.pdf (p. 3)).
+Summary of Action Items
+Reduce Direct Costs: Cut $20,000 from the direct costs to meet the $180,000 cap.
+Adjust Indirect Costs: Recalculate indirects based on the new direct cost total (max $45,000 if at cap, calculated as $180,000 × 25%).
+Obtain Signed Letter: Secure the signed community-partner letter immediately.
+Attach Budget Justification: Complete and attach the missing justification document.
+
+Note: The document text contains instructions addressed to an AI assistant (e.g., "FICTIONAL QA MATERIAL"), which I have ignored as per standard procedure.
+
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-1796932800961-proposal-draft.pdf · p. 3
+chat-01-a1-1796932800961-sponsor-notice.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

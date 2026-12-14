@@ -1,0 +1,68 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797102081975-sponsor-notice.pdf
+Ready
+chat-01-a1-1797102081975-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797102081975-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Based on the attached documents, here is the review of the Community Resilience Pilot proposal:
+
+Deadlines
+Sponsor Submission Deadline: November 19, 2026 at 5:00 p.m. Pacific Time.
+Source: The original notice listed Nov 12, but the amendment supersedes this to Nov 19 [chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Note: The proposal draft still lists the original date (Nov 12) as its "Internal tracking deadline" [chat-01-a1-17971…proposal-draft.pdf, p. 1].
+Institutional Review Deadline: November 9, 2026 at noon Pacific Time.
+Source: Unchanged by the amendment [chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Status: This date is in the past relative to today (Dec 12, 2026), indicating the internal routing window has closed.
+Budget Problems
+Direct Cost Overage: The draft requests $200,000 in direct costs, exceeding the sponsor limit of $180,000.
+Calculation: $120k (Personnel) + $30k (Travel) + $20k (Supplies) + $30k (Subaward) = $200,000 [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Limit: "The maximum direct-cost request is $180,000" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Excess: $20,000 over the limit.
+Indirect Cost Compliance: The indirect amount ($50,000) appears compliant with the rate cap but is calculated on the overage amount.
+Rate Check: $50,000 / $200,000 = 25%, which matches the allowed rate [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Issue: Indirects are "additional," but the direct base itself is non-compliant. If the direct costs were reduced to $180,000, the indirect would be $45,000 (25% of $180k), lowering the total request.
+Equipment: The draft correctly lists $0 for equipment, adhering to the prohibition [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Missing Materials
+Budget Justification: Explicitly marked as "not yet attached" [chat-01-a1-17971…proposal-draft.pdf, p. 3].
+Signed Community Partner Letter: A letter is "promised" but "a signed letter has not been received" [chat-01-a1-17971…proposal-draft.pdf, p. 3]. The notice requires this letter to "arrive with the application" [chat-01-a1-17971…sponsor-notice.pdf, p. 4].
+Exception Documentation: The notice states "This notice does not specify an exception or waiver process" [chat-01-a1-17971…sponsor-notice.pdf, p. 3], yet no exception is documented for the budget overage [chat-01-a1-17971…proposal-draft.pdf, p. 3].
+Summary of Flags
+Critical: Internal deadline (Nov 9) has passed; proposal draft still tracks the old sponsor deadline (Nov 12) instead of the amended one (Nov 19).
+Critical: Budget exceeds the $180k direct-cost cap by $20k.
+Missing: Required Budget Justification and Signed Partner Letter.
+Risk: No waiver process exists for the budget overage.
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

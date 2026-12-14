@@ -1,0 +1,50 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1796951126852-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1796951126852-ra-review-kb-secondary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+57%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+I can't search your documents right now—the knowledge base search backend returned an error for this turn. This is temporary; please retry in a few minutes.
+
+When you're ready, I'll read the relevant proposal and any amendment documents to:
+
+Identify the current sponsor deadline and why it may differ from what's shown in the proposal
+Check whether the institutional deadline was also updated
+Explain the discrepancy and any required actions
+
+Would you like me to check again shortly, or is there a specific document you'd like me to focus on once the search is restored?
+
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+I can’t answer your F&A rate question from the knowledge base this turn—the search backend returned an error, so the KB content wasn’t retrieved. This is temporary; please retry in a few minutes.
+
+When the search is restored, I’ll query your RA-review knowledge bases for the current negotiated F&A rate and cite the exact source. In the meantime, if you have the specific document handy (e.g., the most recent negotiated indirect cost agreement), you can attach it and I’ll read it directly.
+
+This answer is not grounded in your documents
+Document search is temporarily unavailable (retrieval backend error) — this answer is not grounded in your documents. Retry in a moment.
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

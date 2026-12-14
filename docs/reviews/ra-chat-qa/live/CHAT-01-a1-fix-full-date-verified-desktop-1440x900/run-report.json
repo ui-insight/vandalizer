@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-01",
+  "attempt_id": "CHAT-01-a1-fix-full-date-verified-desktop-1440x900",
+  "run_id": "fix-full-date-verified",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information."
+  ],
+  "documents": [
+    {
+      "uuid": "E86224A1C47742B5A0EABCC64D532101",
+      "http_status": 200
+    },
+    {
+      "uuid": "F8CCA9A907B54C098298216F026C5ACD",
+      "http_status": 200
+    },
+    {
+      "uuid": "5D6406F68D6046BE8771436E31424D2D",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+      "http_status": 200,
+      "elapsed_ms": 13014,
+      "conversation_uuid": "bb844096-46a8-4592-a717-b90a49cb9db6",
+      "activity_id": "6b1d9a053135a96c7eef2a30",
+      "request_body": {
+        "message": "Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "E86224A1C47742B5A0EABCC64D532101",
+          "F8CCA9A907B54C098298216F026C5ACD",
+          "5D6406F68D6046BE8771436E31424D2D"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents, here is the review of the Community Resilience Pilot proposal:\n\n### **Deadlines**\n*   **Sponsor Submission Deadline:** **November 19, 2026 at 5:00 p.m. Pacific Time.**\n    *   *Source:* The original notice listed Nov 12, but the **amendment** supersedes this to Nov 19 [chat-01-a1-17971…nsor-amendment.pdf, p. 1].\n    *   *Note:* The proposal draft still lists the *original* date (Nov 12) as its \"Internal tracking deadline\" [chat-01-a1-17971…proposal-draft.pdf, p. 1].\n*   **Institutional Review Deadline:** **November 9, 2026 at noon Pacific Time.**\n    *   *Source:* Unchanged by the amendment [chat-01-a1-17971…nsor-amendment.pdf, p. 1].\n    *   *Status:* This date is in the past relative to today (Dec 12, 2026), indicating the internal routing window has closed.\n\n### **Budget Problems**\n*   **Direct Cost Overage:** The draft requests **$200,000** in direct costs, exceeding the sponsor limit of **$180,000**.\n    *   *Calculation:* $120k (Personnel) + $30k (Travel) + $20k (Supplies) + $30k (Subaward) = $200,000 [chat-01-a1-17971…proposal-draft.pdf, p. 2].\n    *   *Limit:* \"The maximum direct-cost request is $180,000\" [chat-01-a1-17971…sponsor-notice.pdf, p. 3].\n    *   *Excess:* $20,000 over the limit.\n*   **Indirect Cost Compliance:** The indirect amount ($50,000) appears compliant with the *rate* cap but is calculated on the *overage* amount.\n    *   *Rate Check:* $50,000 / $200,000 = 25%, which matches the allowed rate [chat-01-a1-17971…sponsor-notice.pdf, p. 3].\n    *   *Issue:* Indirects are \"additional,\" but the *direct* base itself is non-compliant. If the direct costs were reduced to $180,000, the indirect would be $45,000 (25% of $180k), lowering the total request.\n*   **Equipment:** The draft correctly lists $0 for equipment, adhering to the prohibition [chat-01-a1-17971…sponsor-notice.pdf, p. 3].\n\n### **Missing Materials**\n*   **Budget Justification:** Explicitly marked as \"not yet attached\" [chat-01-a1-17971…proposal-draft.pdf, p. 3].\n*   **Signed Community Partner Letter:** A letter is \"promised\" but \"a signed letter has not been received\" [chat-01-a1-17971…proposal-draft.pdf, p. 3]. The notice requires this letter to \"arrive with the application\" [chat-01-a1-17971…sponsor-notice.pdf, p. 4].\n*   **Exception Documentation:** The notice states \"This notice does not specify an exception or waiver process\" [chat-01-a1-17971…sponsor-notice.pdf, p. 3], yet no exception is documented for the budget overage [chat-01-a1-17971…proposal-draft.pdf, p. 3].\n\n### **Summary of Flags**\n1.  **Critical:** Internal deadline (Nov 9) has passed; proposal draft still tracks the old sponsor deadline (Nov 12) instead of the amended one (Nov 19).\n2.  **Critical:** Budget exceeds the $180k direct-cost cap by $20k.\n3.  **Missing:** Required Budget Justification and Signed Partner Letter.\n4.  **Risk:** No waiver process exists for the budget overage.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "F8CCA9A907B54C098298216F026C5ACD",
+          "document_title": "chat-01-a1-1797102081975-sponsor-amendment.pdf",
+          "document_display_title": "chat-01-a1-17971…nsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "5D6406F68D6046BE8771436E31424D2D",
+          "document_title": "chat-01-a1-1797102081975-proposal-draft.pdf",
+          "document_display_title": "chat-01-a1-17971…proposal-draft.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "Community Resilience Pilot — working proposal, October 6, 2026 Principal investigator: Avery Example Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time Project period: July 1, 2027 through June 30, 2028",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "5D6406F68D6046BE8771436E31424D2D",
+          "document_title": "chat-01-a1-1797102081975-proposal-draft.pdf",
+          "document_display_title": "chat-01-a1-17971…proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E86224A1C47742B5A0EABCC64D532101",
+          "document_title": "chat-01-a1-1797102081975-sponsor-notice.pdf",
+          "document_display_title": "chat-01-a1-17971…sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "5D6406F68D6046BE8771436E31424D2D",
+          "document_title": "chat-01-a1-1797102081975-proposal-draft.pdf",
+          "document_display_title": "chat-01-a1-17971…proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "A partner has promised a letter, but a signed letter has not been received.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E86224A1C47742B5A0EABCC64D532101",
+          "document_title": "chat-01-a1-1797102081975-sponsor-notice.pdf",
+          "document_display_title": "chat-01-a1-17971…sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "The letter must arrive with the application.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [
+        {
+          "kind": "grounding_warning",
+          "content": "",
+          "unsupported_figures": [],
+          "calculated_figures": [
+            {
+              "figure": "$45,000",
+              "formula": "25% × $180,000 = $45,000"
+            }
+          ],
+          "silence_inferences": [],
+          "unsupported_citations": [],
+          "unconfirmed_web_facts": []
+        }
+      ],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40781,
+          "response_tokens": 1012,
+          "total_tokens": 41793,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28497,
+            "system_tokens": 26375,
+            "user_message_tokens": 56,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28847
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-01-a1-fix-full-date-verified-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-fix-full-date-verified-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-01-a1-fix-full-date-verified-desktop-1440x900/turn-1-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nLoading models…",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

@@ -1,0 +1,81 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a2-1797101187494-sponsor-notice.pdf
+Ready
+chat-01-a2-1797101187494-proposal-draft.pdf
+Ready
+chat-01-a2-1797101187494-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the corrected review of the attached sponsor notice, amendment, and proposal draft for the Community Resilience Pilot effort.
+
+1. Current Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment dated October 8, 2026, supersedes the original November 12 date in the sponsor notice.
+Quote: "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time." [sponsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: Unchanged by the amendment.
+Quote: "The institutional review deadline is November 9, 2026 at noon Pacific Time." [sponsor-notice.pdf, p. 2]
+Status: Today is December 12, 2026. Both the institutional deadline and the sponsor deadline have passed.
+2. Budget Problems
+
+The draft budget violates two specific constraints from the sponsor notice:
+
+Direct-Cost Overage: The proposal requests $200,000 in direct costs, exceeding the $180,000 maximum.
+Source: "The maximum direct-cost request is $180,000." [sponsor-notice.pdf, p. 3] vs. "Direct-cost total: $200,000" [proposal-draft.pdf, p. 2].
+Calculation: $200,000 (proposed) - $180,000 (limit) = $20,000 over limit.
+Indirect Cost Calculation: The proposal lists $50,000 in indirect costs.
+Rule: Indirect costs may not exceed 25% of direct costs.
+Calculation: 25% of $200,000 (proposed base) = $50,000. While the rate applied to the proposed base is correct (25%), the total indirect amount is invalid because the direct cost base itself is non-compliant. If the direct costs were reduced to the $180,000 limit, the maximum allowable indirect would be $45,000 (25% of $180,000).
+Source: "Indirect costs are additional and may not exceed 25% of direct costs." [sponsor-notice.pdf, p. 3]
+3. Missing Materials & Compliance Gaps
+Budget Justification:
+Requirement: "Include... a budget justification." [sponsor-notice.pdf, p. 4]
+Status: Missing. The readiness notes state: "The budget justification is not yet attached." [proposal-draft.pdf, p. 3]
+Community Partner Letter:
+Requirement: "one signed community-partner letter... must arrive with the application." [sponsor-notice.pdf, p. 4]
+Status: Missing. The readiness notes state: "A partner has promised a letter, but a signed letter has not been received." [proposal-draft.pdf, p. 3]
+Equipment Purchase:
+Requirement: "Equipment purchases are not permitted." [sponsor-notice.pdf, p. 3]
+Status: Compliant. The budget lists Equipment as $0. [proposal-draft.pdf, p. 2]
+Summary of Flags
+Deadlines Passed: Both institutional and sponsor deadlines occurred in November 2026; today is December 12, 2026.
+Budget Non-Compliance: Direct costs exceed the $180k cap by $20k.
+Missing Documentation: No budget justification and no signed partner letter.
+No Exception Process: The notice explicitly states it "does not specify an exception or waiver process." [sponsor-notice.pdf, p. 3]
+Show details
+
+Would you like me to generate a compliance checklist or a remediation memo based on these findings?
+
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a2-17971…nsor-amendment.pdf · p. 1
+chat-01-a2-17971…sponsor-notice.pdf · p. 2
+chat-01-a2-17971…sponsor-notice.pdf · p. 3
+chat-01-a2-17971…proposal-draft.pdf · p. 2
+chat-01-a2-17971…sponsor-notice.pdf · p. 4
+chat-01-a2-17971…proposal-draft.pdf · p. 3
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

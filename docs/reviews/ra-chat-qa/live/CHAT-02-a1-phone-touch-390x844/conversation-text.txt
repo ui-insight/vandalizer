@@ -1,0 +1,40 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-02-a1-1796935388939-sponsor-notice.pdf
+Ready
+chat-02-a1-1796935388939-sponsor-amendment.pdf
+Ready
+chat-02-a1-1796935388939-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+New chat
+What is the current sponsor deadline and our internal review deadline? Explain the conflicting date in the draft.
+
+The current sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time, as updated by the official amendment dated October 8, 2026 [chat-02-a1-1796935388939-sponsor-amendment.pdf, p. 1]. This supersedes the original deadline of November 12, 2026 found in the original notice [chat-02-a1-1796935388939-sponsor-notice.pdf, p. 2].
+
+The institutional review deadline remains November 9, 2026 at noon Pacific Time, unchanged by the amendment [chat-02-a1-1796935388939-sponsor-amendment.pdf, p. 1].
+
+Conflict in the draft:
+The proposal draft lists an "Internal tracking deadline" of November 12, 2026 at 5:00 p.m. Pacific Time [chat-02-a1-1796935388939-proposal-draft.pdf, p. 1]. This date conflicts with the actual institutional review deadline (Nov 9) and reflects the original sponsor deadline (Nov 12) rather than the amended one (Nov 19). The draft appears to have been prepared before the amendment was issued or updated, causing it to cite outdated dates for both the internal review and sponsor submission.
+
+Sources:
+chat-02-a1-1796935388939-sponsor-amendment.pdf · p. 1
+chat-02-a1-1796935388939-sponsor-notice.pdf · p. 2
+chat-02-a1-1796935388939-proposal-draft.pdf · p. 1
+Files ready
+Your file is indexed and ready to analyze.
+chat-02-a1-1796935388939-sponsor-notice.pdf
+Ready
+chat-02-a1-1796935388939-sponsor-amendment.pdf
+Ready
+chat-02-a1-1796935388939-proposal-draft.pdf
+Ready

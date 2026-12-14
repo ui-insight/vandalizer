@@ -1,0 +1,69 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a2-1797105563034-sponsor-amendment.pdf
+Ready
+chat-01-a2-1797105563034-sponsor-notice.pdf
+Ready
+chat-01-a2-1797105563034-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the corrected review of the attached sponsor amendment, original notice, and proposal draft.
+
+Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment supersedes the original date (Nov 12) found in the notice. [chat-01-a2-17971…nsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: The amendment confirms this date remains unchanged. [chat-01-a2-17971…nsor-amendment.pdf, p. 1]
+Status: Passed. This date is earlier than the current date (December 12, 2026).
+Budget Problems
+Direct-Cost Limit Exceeded: The draft requests $200,000 in direct costs, but the sponsor limit is $180,000.
+Source: Draft total ($200k) [chat-01-a2-17971…proposal-draft.pdf, p. 2] vs. Notice limit ($180k) [chat-01-a2-17971…sponsor-notice.pdf, p. 3].
+Excess: The draft exceeds the cap by $20,000.
+Indirect Cost Calculation: The draft lists $50,000 in indirect costs.
+Source: Draft value [chat-01-a2-17971…proposal-draft.pdf, p. 2].
+Compliance Check: The notice allows indirects up to 25% of direct costs. [chat-01-a2-17971…sponsor-notice.pdf, p. 3]
+Note: While the rate (25%) matches the limit, the base ($200k) exceeds the direct-cost cap ($180k). If the direct costs were reduced to the $180k cap, the compliant indirect amount would be $45,000 (25% of $180k). The current $50,000 request is only valid if the $200k direct cost is permitted, which it is not.
+Missing Materials
+Budget Justification: Not yet attached to the internal record.
+Source: "The budget justification is not yet attached." [chat-01-a2-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires a budget justification. [chat-01-a2-17971…sponsor-notice.pdf, p. 4]
+Signed Community-Partner Letter: A partner promised a letter, but it has not been received.
+Source: "A partner has promised a letter, but a signed letter has not been received." [chat-01-a2-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires "one signed community-partner letter" that "must arrive with the application." [chat-01-a2-17971…sponsor-notice.pdf, p. 4]
+Summary of Actions Required
+Reduce Direct Costs: Cut $20,000 from the budget to meet the $180,000 cap.
+Adjust Indirect Costs: If direct costs drop to $180,000, reduce indirects to $45,000 (25%).
+Attach Missing Docs: Secure the signed partner letter and attach the budget justification.
+Address Timeline: The institutional deadline has passed; immediate escalation to the research office is required to determine if submission is still possible.
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a2-17971…nsor-amendment.pdf · p. 1 · passage not found
+chat-01-a2-17971…proposal-draft.pdf · p. 2
+chat-01-a2-17971…sponsor-notice.pdf · p. 3
+chat-01-a2-17971…proposal-draft.pdf · p. 3
+chat-01-a2-17971…sponsor-notice.pdf · p. 4
+1
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

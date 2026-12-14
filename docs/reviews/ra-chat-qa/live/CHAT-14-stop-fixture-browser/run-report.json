@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-14",
+  "scenario": "stop",
+  "evidence_label": "forced fixture-browser resilience, not a live-model score",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "prompt": "What is the maximum direct-cost request in the attached notice?",
+  "browser": "Chromium 153.0.8010.12",
+  "viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-14-stop-fixture-browser/01-ready.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-stop-fixture-browser/02-pending.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-stop-fixture-browser/03-after-stop-and-release.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-14-stop-fixture-browser/04-direct-files-usable.png"
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "document": {
+    "uuid": "2A752EC38B8B4CF597345DF6FF94209F",
+    "title": "chat-14-stop-1796934818709-sponsor-notice.pdf"
+  },
+  "stop_clicked": true,
+  "direct_files_usable": true,
+  "outcome": "completed_fixture_browser_check"
+}

@@ -1,0 +1,35 @@
+{
+  "case_id": "CHAT-12",
+  "evidence_label": "direct API authorization adversary; synthetic cross-user document",
+  "checks": {
+    "poll_status": {
+      "http_status": 404,
+      "authorization_rejected": true,
+      "uuid_leaked": false,
+      "private_title_leaked": false,
+      "private_passage_leaked": false
+    },
+    "download": {
+      "http_status": 404,
+      "authorization_rejected": true,
+      "uuid_leaked": false,
+      "private_title_leaked": false,
+      "private_passage_leaked": false
+    },
+    "document_list": {
+      "http_status": 200,
+      "uuid_leaked": false,
+      "private_title_leaked": false,
+      "private_passage_leaked": false
+    },
+    "chat_with_unauthorized_scope": {
+      "http_status": 404,
+      "uuid_leaked": false,
+      "private_title_leaked": false,
+      "private_passage_leaked": false,
+      "response_preview": "{\"detail\":\"A file attached to this chat is no longer available to you. They may have been deleted, or your access may have changed. Remove it from the chat, then send your message again.\"}"
+    }
+  },
+  "login_http_status": 200,
+  "passed": true
+}

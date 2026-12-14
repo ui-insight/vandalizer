@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28621, "system_tokens": 26522, "user_message_tokens": 33, "history_tokens": 0, "documents_tokens": 1554, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 28723}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 28621, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 35, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind":"heartbeat","content":""}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind":"heartbeat","content":""}
+{"kind": "text", "content": "The maximum direct-cost request is **$180,000**, and the indirect-cost rate is **25% of direct costs** (with indirect costs being additional).\n\n**Source:**\n> \"3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs.\"  \n> \u2014 *chat-05-a1-17971\u2026sponsor-notice.pdf, p. 3*"}
+{"kind": "sources", "content": "", "sources": [{"document_uuid": "23BA262D502448BCB62100748599E7A3", "document_title": "chat-05-a1-1797113193015-sponsor-notice.pdf", "document_display_title": "chat-05-a1-17971\u2026sponsor-notice.pdf", "page": 3, "page_approximate": false, "content_preview": "**FICTIONAL QA MATERIAL \u2014 NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt \u00b7 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4", "source_reference": null, "grounding": "found"}]}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 82075, "response_tokens": 214, "total_tokens": 82289, "cache_read_tokens": 0, "cache_write_tokens": 0}

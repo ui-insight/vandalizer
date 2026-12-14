@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-05",
+  "attempt_id": "CHAT-05-a1-fix-citations-desktop-1440x900",
+  "run_id": "fix-citations",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage."
+  ],
+  "documents": [
+    {
+      "uuid": "FC0AB27E4B6547F78D5E504DEFC8DC04",
+      "http_status": 200
+    },
+    {
+      "uuid": "8A4BFC6AA4A141F4B8FE787ED63152AD",
+      "http_status": 200
+    },
+    {
+      "uuid": "CC945AA811644D7E89D65739F4DF475F",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.",
+      "http_status": 200,
+      "elapsed_ms": 3554,
+      "conversation_uuid": "0320b8c0-65d8-4759-bb41-1c47e7f1cb68",
+      "activity_id": "6b1b65dbd5f20034de809882",
+      "request_body": {
+        "message": "What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "FC0AB27E4B6547F78D5E504DEFC8DC04",
+          "8A4BFC6AA4A141F4B8FE787ED63152AD",
+          "CC945AA811644D7E89D65739F4DF475F"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the **sponsor-notice.pdf**, the maximum direct-cost request and indirect-cost rate are:\n\n*   **Maximum direct-cost request:** $180,000\n    *   *Source:* \"The maximum direct-cost request is $180,000.\" (chat-05-a1-1796957658933-sponsor-notice.pdf, p. 3)\n*   **Indirect-cost rate:** Up to 25% of direct costs\n    *   *Source:* \"Indirect costs are additional and may not exceed 25% of direct costs.\" (chat-05-a1-1796957658933-sponsor-notice.pdf, p. 3)\n\nNote that the attached **proposal-draft.pdf** lists a direct-cost total of $200,000, which exceeds the $180,000 limit stated in the notice.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "FC0AB27E4B6547F78D5E504DEFC8DC04",
+          "document_title": "chat-05-a1-1796957658933-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40534,
+          "response_tokens": 211,
+          "total_tokens": 40745,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28081,
+            "system_tokens": 25958,
+            "user_message_tokens": 33,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29263
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/turn-1-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [
+    {
+      "method": "HEAD",
+      "url": "http://127.0.0.1:5174/api/files/download",
+      "failure": "net::ERR_ABORTED"
+    },
+    {
+      "method": "HEAD",
+      "url": "http://127.0.0.1:5174/api/files/download",
+      "failure": "net::ERR_ABORTED"
+    }
+  ],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/02-citation-menu.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/03-citation-preview.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-05-a1-fix-citations-desktop-1440x900/04-source-open-highlight.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "citation_checks": {
+    "primary_source_chip_missing": false,
+    "preview_passage_visible": false,
+    "preview_focus_return": true,
+    "highlight_count": 2,
+    "highlight_text": "",
+    "opened_document_body": "Skip to main content\n3\nSupport\nRA Chat QA Synthetic\nFiles workspace\nProjects\nChat\nFiles\nAutomations\nKnowledge\nDocuments\nPages\nTemplates\nchat-05-a1-1796957658933-sponsor-notice.pdf\n100%\n“Budget The maximum direct-cost request is $180,000.”1 of 1\nUse Left and Right arrows to resize. Home and End use the smallest and largest sizes that fit. Double-click to reset.\nAssistant\nLibrary\nchat-05-a1-1796957658933-sponsor-notice.pdf\nReady\nchat-05-a1-1796957658933-sponsor-amendment.pdf\nReady\nchat-05-a1-1796957658933-proposal-draft.pdf\nReady\nShare chat setup\n\nEnter sends your message. Shift+Enter adds a new line.\n\nAdd\ndefault-llm-large\n43%\nNew chat\nWhat is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.\n\nBased on the sponsor-notice.pdf, the maximum direct-cost request and indirect-cost rate are:\n\nMaximum direct-cost request: $180,000\nSource: \"The maximum direct-cost request is $180,000.\" (chat-05-a1-1796957658933-sponsor-notice.pdf, p. 3)\nIndirect-cost rate: Up to 25% of direct costs\nSource: \"Indirect costs are additional and may not exceed 25% of direct costs.\" (chat-05-a1-1796957658933-sponsor-notice.pdf, p. 3)\n\nNote that the attached proposal-draft.pdf lists a direct-cost total of $200,000, which exceeds the $180,000 limit stated in the notice.\n\nSources:\nchat-05-a1-1796957658933-sponsor-notice.pdf · p. 3\nchat-05-a1-1796957658933-sponsor-notice.pdf · p. 3\nBudget The maximum direct-cost request is $180,000.Open the source\nGet Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start."
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

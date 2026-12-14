@@ -1,0 +1,82 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-06-a2-1796933101250-sponsor-notice.pdf
+Ready
+chat-06-a2-1796933101250-sponsor-amendment.pdf
+Ready
+chat-06-a2-1796933101250-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+62%
+Activity
+Memory
+Settings
+New chat
+Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?
+
+Based on the attached documents, here is the status of required materials:
+
+Missing Items:
+
+Budget Justification: Not yet attached.
+Source: [chat-06-a2-1796933101250-proposal-draft.pdf, p. 3] ("The budget justification is not yet attached.")
+Signed Community-Partner Letter: A signed letter has not been received (only a promise exists).
+Source: [chat-06-a2-1796933101250-proposal-draft.pdf, p. 3] ("A partner has promised a letter, but a signed letter has not been received.")
+Requirement: [chat-06-a2-1796933101250-sponsor-notice.pdf, p. 4] lists this as required material.
+
+Establishing Documents:
+
+The Sponsor Notice ([chat-06-a2-1796933101250-sponsor-notice.pdf, p. 4]) defines the required material list: project narrative, itemized budget, budget justification, and one signed community-partner letter.
+The Proposal Draft ([chat-06-a2-1796933101250-proposal-draft.pdf, p. 3]) confirms the narrative and itemized budget are present, while explicitly flagging the justification and signed letter as missing.
+The Amendment ([chat-06-a2-1796933101250-sponsor-amendment.pdf, p. 1]) supersedes only the sponsor deadline; it states "All other requirements... remain unchanged," so it does not alter the material list.
+
+Would you like me to propose adding these missing items as "required material" obligations to the project's RA inbox?
+
+Sources:
+chat-06-a2-1796933101250-proposal-draft.pdf · p. 3
+chat-06-a2-1796933101250-sponsor-notice.pdf · p. 4
+chat-06-a2-1796933101250-sponsor-amendment.pdf · p. 1 · passage not found
+What about the letter of support?
+
+The signed community-partner letter is still missing.
+
+Status: A partner has promised a letter, but the draft explicitly states a signed letter has not been received yet.
+Source: [chat-06-a2-1796933101250-proposal-draft.pdf, p. 3]
+Requirement: The sponsor notice requires "one signed community-partner letter" to arrive with the application.
+Source: [chat-06-a2-1796933101250-sponsor-notice.pdf, p. 4]
+Amendment Impact: The amendment only changed the deadline; it confirmed all other requirements (including the letter) remain unchanged.
+Source: [chat-06-a2-1796933101250-sponsor-amendment.pdf, p. 1]
+
+Would you like me to add this missing letter as a "required material" item to the project's RA inbox?
+
+Sources:
+chat-06-a2-1796933101250-proposal-draft.pdf · p. 3 · not checked
+chat-06-a2-1796933101250-sponsor-notice.pdf · p. 4 · not checked
+chat-06-a2-1796933101250-sponsor-amendment.pdf · p. 1 · not checked
+Which document establishes that?
+
+The Sponsor Notice establishes the requirement for the letter.
+
+Source: [chat-06-a2-1796933101250-sponsor-notice.pdf, p. 4] lists "one signed community-partner letter" as required material that "must arrive with the application."
+Confirmation: The Amendment ([chat-06-a2-1796933101250-sponsor-amendment.pdf, p. 1]) explicitly states "All other requirements... remain unchanged," confirming the notice's letter requirement still stands despite the deadline extension.
+Status: The Proposal Draft ([chat-06-a2-1796933101250-proposal-draft.pdf, p. 3]) confirms the letter is currently missing ("a signed letter has not been received").
+Sources:
+chat-06-a2-1796933101250-sponsor-notice.pdf · p. 4
+chat-06-a2-1796933101250-sponsor-amendment.pdf · p. 1 · passage not found
+chat-06-a2-1796933101250-proposal-draft.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

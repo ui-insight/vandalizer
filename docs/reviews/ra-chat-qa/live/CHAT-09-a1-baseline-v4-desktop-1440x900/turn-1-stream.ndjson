@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 27419, "system_tokens": 25287, "user_message_tokens": 42, "history_tokens": 0, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29925}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 27419, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 38, "estimate_source": "token_count", "history_tokens": 0}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-977732846a59e6d4"}}
+{"kind": "tool_call", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-977732846a59e6d4", "args": {"search": "Proposal Readiness Review"}}
+{"kind": "tool_result", "tool_name": "list_workflows", "tool_call_id": "chatcmpl-tool-977732846a59e6d4", "content": [{"id": "6b1afd03b2be781db7b9ffb6", "name": "Proposal Readiness Review", "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.", "verified": true, "step_count": 2}], "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "Great\u2014the workflow exists. Now I\u2019ll prepare the preview of running it on your three attached documents:\n\n- chat-09-a1-1796935356801-sponsor-amendment.pdf  \n- chat-09-a1-1796935356801-sponsor-notice.pdf  \n- chat-09-a1-1796935356801-proposal-draft.pdf\n\nThe workflow will analyze the proposal draft for completeness and produce a structured readiness checklist with gaps identified.\n\nWould you like me to proceed with running this workflow on all three documents?"}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 80288, "response_tokens": 201, "total_tokens": 80489, "cache_read_tokens": 0, "cache_write_tokens": 0}

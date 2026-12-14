@@ -1,0 +1,73 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-08-a3-1796933365309-sponsor-notice.pdf
+Ready
+chat-08-a3-1796933365309-sponsor-amendment.pdf
+Ready
+chat-08-a3-1796933365309-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Use the 'NSF Grant Proposal' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.
+Listing extraction templates
+·
+Completed
+
+NSF Grant Proposal
+
+No templates found
+
+Listing extraction templates
+·
+Completed
+
+NSF
+
+No templates found
+
+Listing extraction templates
+·
+Completed
+
+Found 13 templates
+
+I cannot find an extraction template named 'NSF Grant Proposal' in your workspace. The available templates are:
+
+NIHAwardExtract
+Proposal Readiness Review — Extraction
+Sponsor Compliance Checker — Extraction
+Budget Analyzer — Extraction
+Progress Report Analyzer — Extraction
+Closeout Checklist Generator — Extraction
+New Subaward Intake — Extraction
+F&A Rate Validator — Extraction
+Cost Allocation Analyzer — Extraction
+Budget Reconciliation — Extraction
+IRB Protocol Pre-Review — Extraction
+Export Control Screening — Extraction
+Conflict of Interest Review — Extraction
+
+Would you like me to:
+
+Run one of the existing templates (like "Budget Analyzer — Extraction" or "Proposal Readiness Review — Extraction") on your proposal draft?
+Create a new extraction template from your proposal draft document that captures the fields you need?
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

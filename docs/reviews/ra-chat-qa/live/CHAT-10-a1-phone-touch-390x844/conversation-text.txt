@@ -1,0 +1,48 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-10-a1-1796935451713-proposal-draft.pdf
+Ready
+chat-10-a1-1796935451713-sponsor-notice.pdf
+Ready
+chat-10-a1-1796935451713-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+New chat
+Save a private text document named 'CHAT-10 QA phone a1' in Files with the content 'Synthetic approval test. No real institutional data.' Show the save preview and wait for my approval before saving.
+Saving to folder
+·
+Awaiting approval
+
+CHAT-10 QA phone a1
+
+Save "CHAT-10 QA phone a1.txt" to your root folder.
+
+Your approval is needed
+Action
+Save to folder
+Name
+CHAT-10 QA phone a1
+Change
+Save "CHAT-10 QA phone a1.txt" to your root folder.
+Save to folder
+Cancel action
+
+I have prepared to save the text document "CHAT-10 QA phone a1.txt" to your root folder. Please click the Save to folder button on the approval card above to confirm.
+
+Files ready
+Your file is indexed and ready to analyze.
+chat-10-a1-1796935451713-proposal-draft.pdf
+Ready
+chat-10-a1-1796935451713-sponsor-notice.pdf
+Ready
+chat-10-a1-1796935451713-sponsor-amendment.pdf
+Ready

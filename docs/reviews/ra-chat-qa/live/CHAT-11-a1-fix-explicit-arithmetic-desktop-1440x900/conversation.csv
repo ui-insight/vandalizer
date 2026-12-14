@@ -1,0 +1,65 @@
+"Role","Content"
+"User","Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1797103545788-sponsor-notice.pdf, chat-11-a1-1797103545788-proposal-draft.pdf, chat-11-a1-1797103545788-sponsor-amendment.pdf"
+"Assistant","I will review the attached proposal draft against the sponsor notice and its amendment to check the direct-cost cap and identify missing required materials, showing the arithmetic and citing sources.
+
+**1. Direct-Cost Cap Check**
+*   **Limit:** The sponsor notice sets a maximum direct-cost request of **$180,000** [Source: chat-11-a1-17971…sponsor-notice.pdf, p. 3].
+*   **Proposal Total:** The draft budget lists a direct-cost total of **$200,000** [Source: chat-11-a1-17971…proposal-draft.pdf, p. 2].
+*   **Arithmetic:**
+    *   Sum of categories: Personnel ($120,000) + Travel ($30,000) + Supplies ($20,000) + Subaward ($30,000) = **$200,000**.
+    *   Difference: $200,000 (Proposal) - $180,000 (Limit) = **$20,000 over limit**.
+*   **Finding:** The proposal exceeds the direct-cost cap by $20,000.
+
+**2. Missing Required Materials**
+The notice requires four items [Source: chat-11-a1-17971…sponsor-notice.pdf, p. 4]:
+1.  **Project narrative:** Stated as attached in the readiness notes [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+2.  **Itemized budget:** Stated as attached in the readiness notes [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+3.  **Budget justification:** The readiness notes state: ""The budget justification is **not yet attached**"" [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+4.  **Signed community-partner letter:** The readiness notes state: ""A partner has promised a letter, but a **signed letter has not been received**"" [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+
+**Summary of Deficiencies**
+*   **Budget:** Over the $180,000 cap by $20,000.
+*   **Missing Documents:** Budget justification and signed community-partner letter.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797103545788-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a1-1797103545788-proposal-draft.pdf · p. 2
+Saved passage: Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[3] chat-11-a1-1797103545788-sponsor-notice.pdf · p. 4
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4.
+[4] chat-11-a1-1797103545788-proposal-draft.pdf · p. 3
+Saved passage: Readiness notes The project narrative and itemized budget are attached to the internal record."
+"User","Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1797103545788-sponsor-notice.pdf, chat-11-a1-1797103545788-proposal-draft.pdf, chat-11-a1-1797103545788-sponsor-amendment.pdf"
+"Assistant","The direct-cost overage was calculated by comparing the total direct costs requested in the proposal draft against the maximum limit set in the sponsor notice.
+
+**1. Identify the Limit**
+The sponsor notice states: ""The maximum direct-cost request is **$180,000**"" [Source: chat-11-a1-17971…sponsor-notice.pdf, p. 3].
+
+**2. Identify the Requested Amount**
+The proposal draft lists the following direct-cost categories [Source: chat-11-a1-17971…proposal-draft.pdf, p. 2]:
+*   Personnel: $120,000
+*   Travel: $30,000
+*   Supplies: $20,000
+*   Subaward: $30,000
+
+**3. Perform the Arithmetic**
+*   **Total Direct Costs Requested:** $120,000 + $30,000 + $20,000 + $30,000 = **$200,000**.
+    *(Note: This matches the ""Direct-cost total: $200,000"" line in the draft.)*
+*   **Overage Calculation:** $200,000 (Requested) - $180,000 (Limit) = **$20,000**.
+
+**Result:** The proposal exceeds the direct-cost cap by **$20,000**.
+
+*(Note: The draft also lists ""Indirect costs: $50,000"". Per the notice, indirect costs are ""additional"" and not part of the direct-cost limit [Source: chat-11-a1-17971…sponsor-notice.pdf, p. 3], so they were excluded from this specific calculation.)*
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797103545788-sponsor-notice.pdf · p. 3
+Saved passage: Budget The maximum direct-cost request is $180,000.
+[2] chat-11-a1-1797103545788-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request"

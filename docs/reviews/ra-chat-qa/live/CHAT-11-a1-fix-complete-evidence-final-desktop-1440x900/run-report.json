@@ -1,0 +1,442 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-11",
+  "attempt_id": "CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900",
+  "run_id": "fix-complete-evidence-final",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/extraction_sources.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_extraction_sources.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    " M frontend/src/utils/processingStatus.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts",
+    "?? frontend/src/utils/processingStatus.test.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.",
+    "Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool."
+  ],
+  "documents": [
+    {
+      "uuid": "DACF6ADDBA7D4FD99525BBA5A5EA92B8",
+      "http_status": 200
+    },
+    {
+      "uuid": "267CE0C7E4464C5EBB200034AA0C28E2",
+      "http_status": 200
+    },
+    {
+      "uuid": "0CC0B966D96A408E8753F459C9645C25",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.",
+      "http_status": 200,
+      "elapsed_ms": 11976,
+      "conversation_uuid": "4cb83110-cf5c-4b58-9f92-fe4dcdd0299d",
+      "activity_id": "6b1dbae9d832c0a5534482f3",
+      "request_body": {
+        "message": "Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "DACF6ADDBA7D4FD99525BBA5A5EA92B8",
+          "267CE0C7E4464C5EBB200034AA0C28E2",
+          "0CC0B966D96A408E8753F459C9645C25"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The proposal exceeds the cap by **$20,000**.\n\n*   **Total Direct Costs:** $200,000\n*   **Allowed Cap:** $180,000\n*   **Overage:** $20,000\n\n**2. Missing Required Materials**\n\nThe sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.\n\n*   **Project narrative:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Itemized budget:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Budget justification:** **Missing** (\"not yet attached\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Signed community-partner letter:** **Missing** (\"promised... but a signed letter has not been received\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n\n**Summary**\n*   **Compliance:** The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.\n*   **Missing Items:** The budget justification and the signed community-partner letter are not yet included.\n\nWould you like me to check the indirect cost calculation against the submitted direct costs as well?",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-8ef5ca375271ae2e",
+          "tool_name": "calculate",
+          "args": {
+            "calculations": [
+              {
+                "label": "Total direct costs submitted",
+                "expression": "120000 + 30000 + 20000 + 30000"
+              },
+              {
+                "label": "Direct-cost cap",
+                "expression": "180000"
+              },
+              {
+                "label": "Overage amount",
+                "expression": "{Total direct costs submitted} - {Direct-cost cap}"
+              }
+            ]
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-8ef5ca375271ae2e",
+          "tool_name": "calculate",
+          "content": {
+            "steps": [
+              {
+                "label": "Total direct costs submitted",
+                "expression": "120000 + 30000 + 20000 + 30000",
+                "result": "200,000"
+              },
+              {
+                "label": "Direct-cost cap",
+                "expression": "180000",
+                "result": "180,000"
+              },
+              {
+                "label": "Overage amount",
+                "expression": "(200000) - (180000)",
+                "result": "20,000"
+              }
+            ],
+            "note": "Exact results for the numbers you supplied. They are only as right as those inputs: every term must be a value read from the source, with no row or year left out. Show these steps in your reply (label, the terms, the result) and state only these results; say they were calculated from the document. A step with an error was not computed: fix it and call again rather than estimating."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [
+        {
+          "document_uuid": "0CC0B966D96A408E8753F459C9645C25",
+          "document_title": "chat-11-a1-1797110498021-proposal-draft.pdf",
+          "document_display_title": "chat-11-a1-17971…proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 82452,
+          "response_tokens": 684,
+          "total_tokens": 83136,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28628,
+            "system_tokens": 26529,
+            "user_message_tokens": 33,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28716
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.",
+      "http_status": 200,
+      "elapsed_ms": 6035,
+      "conversation_uuid": "4cb83110-cf5c-4b58-9f92-fe4dcdd0299d",
+      "activity_id": "6b1dbae9d832c0a5534482f3",
+      "request_body": {
+        "message": "Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "DACF6ADDBA7D4FD99525BBA5A5EA92B8",
+          "267CE0C7E4464C5EBB200034AA0C28E2",
+          "0CC0B966D96A408E8753F459C9645C25"
+        ],
+        "activity_id": "6b1dbae9d832c0a5534482f3",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.\n\n**1. Source Values**\n*   **Submitted Direct Costs:** $200,000\n    *   *Source:* `chat-11-a1-17971…proposal-draft.pdf`, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).\n*   **Allowed Cap:** $180,000\n    *   *Source:* `chat-11-a1-17971…sponsor-notice.pdf`, p. 3 (\"The maximum direct-cost request is $180,000\").\n\n**2. Calculation**\n*   **Overage** = Submitted Total − Allowed Cap\n*   **Overage** = $200,000 − $180,000 = **$20,000**\n\nThe proposal exceeds the cap by $20,000.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "0CC0B966D96A408E8753F459C9645C25",
+          "document_title": "chat-11-a1-1797110498021-proposal-draft.pdf",
+          "document_display_title": "chat-11-a1-17971…proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "DACF6ADDBA7D4FD99525BBA5A5EA92B8",
+          "document_title": "chat-11-a1-1797110498021-sponsor-notice.pdf",
+          "document_display_title": "chat-11-a1-17971…sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 83652,
+          "response_tokens": 498,
+          "total_tokens": 84150,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29548,
+            "system_tokens": 26529,
+            "user_message_tokens": 30,
+            "history_tokens": 923,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 27796
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/turn-2-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nopenai/gpt-oss-120b\nexternal\nTier\nSpeed\nPrivacy\ndefault-llm-large\nexternal\nTier\nSpeed\nPrivacy",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "exports": [
+    {
+      "format": "html",
+      "path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation.html",
+      "suggested_filename": "conversation.html",
+      "content": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">\n<title>Chat export</title><style>\nbody{font:16px/1.6 system-ui,sans-serif;color:#1e293b;max-width:900px;margin:auto;padding:24px}\nsection{border-top:1px solid #cbd5e1;padding:12px 0;overflow-wrap:anywhere}\ntable{display:block;overflow-x:auto;border-collapse:collapse;max-width:100%}\nth,td{border:1px solid #cbd5e1;padding:8px;text-align:left}th{background:#f1f5f9}\npre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px}\n.evidence,.tool{font-size:13px;color:#475569;white-space:pre-wrap}h1,h2,h3{line-height:1.3}\n@media print{body{padding:0}table{display:table}}\n</style></head><body><h1>Chat export</h1><section><h2>User</h2><p>Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.</p>\n<pre class=\"evidence\">Selected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf</pre></section><section><h2>Assistant</h2><p>The proposal exceeds the cap by <strong>$20,000</strong>.</p>\n<ul>\n<li><strong>Total Direct Costs:</strong> $200,000</li>\n<li><strong>Allowed Cap:</strong> $180,000</li>\n<li><strong>Overage:</strong> $20,000</li>\n</ul>\n<p><strong>2. Missing Required Materials</strong></p>\n<p>The sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.</p>\n<ul>\n<li><strong>Project narrative:</strong> Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>\n<li><strong>Itemized budget:</strong> Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>\n<li><strong>Budget justification:</strong> <strong>Missing</strong> (\"not yet attached\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>\n<li><strong>Signed community-partner letter:</strong> <strong>Missing</strong> (\"promised... but a signed letter has not been received\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].</li>\n</ul>\n<p><strong>Summary</strong></p>\n<ul>\n<li><strong>Compliance:</strong> The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.</li>\n<li><strong>Missing Items:</strong> The budget justification and the signed community-partner letter are not yet included.</li>\n</ul>\n<p>Would you like me to check the indirect cost calculation against the submitted direct costs as well?</p>\n<p class=\"tool\">Calculating · 3 calculations</p><pre class=\"evidence\">Source references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.</pre></section><section><h2>User</h2><p>Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.</p>\n<pre class=\"evidence\">Selected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf</pre></section><section><h2>Assistant</h2><p>The direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.</p>\n<p><strong>1. Source Values</strong></p>\n<ul>\n<li><strong>Submitted Direct Costs:</strong> $200,000\n<ul>\n<li><em>Source:</em> <code>chat-11-a1-17971…proposal-draft.pdf</code>, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).</li>\n</ul>\n</li>\n<li><strong>Allowed Cap:</strong> $180,000\n<ul>\n<li><em>Source:</em> <code>chat-11-a1-17971…sponsor-notice.pdf</code>, p. 3 (\"The maximum direct-cost request is $180,000\").</li>\n</ul>\n</li>\n</ul>\n<p><strong>2. Calculation</strong></p>\n<ul>\n<li><strong>Overage</strong> = Submitted Total − Allowed Cap</li>\n<li><strong>Overage</strong> = $200,000 − $180,000 = <strong>$20,000</strong></li>\n</ul>\n<p>The proposal exceeds the cap by $20,000.</p>\n<pre class=\"evidence\">Source references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0\n[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4</pre></section></body></html>"
+    },
+    {
+      "format": "docx",
+      "path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation.docx",
+      "suggested_filename": "conversation.docx"
+    },
+    {
+      "format": "xlsx",
+      "path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation.xlsx",
+      "suggested_filename": "conversation.xlsx"
+    },
+    {
+      "format": "csv",
+      "path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation.csv",
+      "suggested_filename": "conversation.csv",
+      "content": "\"Role\",\"Content\"\n\"User\",\"Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\"\n\"Assistant\",\"The proposal exceeds the cap by **$20,000**.\n\n*   **Total Direct Costs:** $200,000\n*   **Allowed Cap:** $180,000\n*   **Overage:** $20,000\n\n**2. Missing Required Materials**\n\nThe sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.\n\n*   **Project narrative:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Itemized budget:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Budget justification:** **Missing** (\"\"not yet attached\"\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Signed community-partner letter:** **Missing** (\"\"promised... but a signed letter has not been received\"\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n\n**Summary**\n*   **Compliance:** The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.\n*   **Missing Items:** The budget justification and the signed community-partner letter are not yet included.\n\nWould you like me to check the indirect cost calculation against the submitted direct costs as well?\n\nCalculating · 3 calculations\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.\"\n\"User\",\"Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\"\n\"Assistant\",\"The direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.\n\n**1. Source Values**\n*   **Submitted Direct Costs:** $200,000\n    *   *Source:* `chat-11-a1-17971…proposal-draft.pdf`, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).\n*   **Allowed Cap:** $180,000\n    *   *Source:* `chat-11-a1-17971…sponsor-notice.pdf`, p. 3 (\"\"The maximum direct-cost request is $180,000\"\").\n\n**2. Calculation**\n*   **Overage** = Submitted Total − Allowed Cap\n*   **Overage** = $200,000 − $180,000 = **$20,000**\n\nThe proposal exceeds the cap by $20,000.\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0\n[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4\""
+    },
+    {
+      "format": "txt",
+      "path": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation.txt",
+      "suggested_filename": "conversation.txt",
+      "content": "User:\nReview the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\n\n---\n\nAssistant:\nThe proposal exceeds the cap by **$20,000**.\n\n*   **Total Direct Costs:** $200,000\n*   **Allowed Cap:** $180,000\n*   **Overage:** $20,000\n\n**2. Missing Required Materials**\n\nThe sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.\n\n*   **Project narrative:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Itemized budget:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Budget justification:** **Missing** (\"not yet attached\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n*   **Signed community-partner letter:** **Missing** (\"promised... but a signed letter has not been received\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n\n**Summary**\n*   **Compliance:** The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.\n*   **Missing Items:** The budget justification and the signed community-partner letter are not yet included.\n\nWould you like me to check the indirect cost calculation against the submitted direct costs as well?\n\nCalculating · 3 calculations\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.\n\n---\n\nUser:\nExplain exactly how the direct-cost overage was calculated without changing the scope or running another tool.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\n\n---\n\nAssistant:\nThe direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.\n\n**1. Source Values**\n*   **Submitted Direct Costs:** $200,000\n    *   *Source:* `chat-11-a1-17971…proposal-draft.pdf`, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).\n*   **Allowed Cap:** $180,000\n    *   *Source:* `chat-11-a1-17971…sponsor-notice.pdf`, p. 3 (\"The maximum direct-cost request is $180,000\").\n\n**2. Calculation**\n*   **Overage** = Submitted Total − Allowed Cap\n*   **Overage** = $200,000 − $180,000 = **$20,000**\n\nThe proposal exceeds the cap by $20,000.\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0\n[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4"
+    }
+  ],
+  "saved_page": {
+    "href": "/pages/42eda39021ffe48489c942160c17ff69",
+    "reused_href": "/pages/42eda39021ffe48489c942160c17ff69",
+    "reused_notice_visible": true
+  },
+  "print_pdf": {
+    "generation_method": "Playwright PDF of the actual print-to-PDF page; not a native print-dialog capture",
+    "text": "To save as PDF, use your browser’s Print (Ctrl+P or ⌘P) and choose Save as PDF.\n\nUser\n\nReview the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\nAssistant\n\nThe proposal exceeds the cap by $20,000.\n\nTotal Direct Costs: $200,000\nAllowed Cap: $180,000\nOverage: $20,000\n\n2. Missing Required Materials\n\nThe sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.\n\nProject narrative: Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\nItemized budget: Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\nBudget justification: Missing (\"not yet attached\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\nSigned community-partner letter: Missing (\"promised... but a signed letter has not been received\") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].\n\nSummary\n\nCompliance: The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.\nMissing Items: The budget justification and the signed community-partner letter are not yet included.\n\nWould you like me to check the indirect cost calculation against the submitted direct costs as well?\n\nCalculating · 3 calculations\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.\nUser\n\nExplain exactly how the direct-cost overage was calculated without changing the scope or running another tool.\n\nSelected when sent:\nDocuments: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf\nAssistant\n\nThe direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.\n\n1. Source Values\n\nSubmitted Direct Costs: $200,000\nSource: chat-11-a1-17971…proposal-draft.pdf, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).\nAllowed Cap: $180,000\nSource: chat-11-a1-17971…sponsor-notice.pdf, p. 3 (\"The maximum direct-cost request is $180,000\").\n\n2. Calculation\n\nOverage = Submitted Total − Allowed Cap\nOverage = $200,000 − $180,000 = $20,000\n\nThe proposal exceeds the cap by $20,000.\n\nSource references (inspect the originals before relying on the answer):\n[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0\n[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3\nSaved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4",
+    "screenshot": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/print-page.png",
+    "pdf": "docs/reviews/ra-chat-qa/live/CHAT-11-a1-fix-complete-evidence-final-desktop-1440x900/conversation-print.pdf"
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

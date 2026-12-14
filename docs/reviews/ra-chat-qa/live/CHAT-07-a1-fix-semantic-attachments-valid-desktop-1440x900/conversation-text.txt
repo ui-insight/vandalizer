@@ -1,0 +1,51 @@
+Skip to main content
+4
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+ra-review-kb
+3/3 sources ready
+KB
+ra-review-kb-secondary
+3/3 sources ready
+KB
+ra-review-kb-tertiary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+65%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+Sponsor deadline to use: November 19, 2026 at 5:00 p.m. Pacific Time. This is the new date set by the official amendment (amendment-v2), which supersedes the original notice [Source: sponsor-amendment.pdf, p. 1].
+
+The cited passages do not establish why the proposal draft shows another date.
+
+Sources:
+sponsor-amendment.pdf · p. 1 · chat-07-a1-1797138086387-ra-review-kb
+Searched but not used (4)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+The retrieved sources do not state the institution's current negotiated F&A rate.
+
+The documents specify that indirect costs for this opportunity may not exceed 25% of direct costs [Source: sponsor-notice.pdf, p. 3], but they do not provide the institution's actual negotiated rate.
+
+Sources:
+sponsor-notice.pdf · p. 3 · 3 KBs
+Searched but not used (3)
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

@@ -1,0 +1,66 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797120269584-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797120269584-sponsor-notice.pdf
+Ready
+chat-01-a1-1797120269584-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Deadlines
+
+Sponsor Deadline: The original notice set the deadline for November 12, 2026, but the amendment supersedes this. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time [sponsor-amendment.pdf, p. 1].
+Institutional Deadline: The institutional review deadline remains November 9, 2026 at noon Pacific Time [sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2].
+Proposal Internal Tracking: The draft proposal lists an internal tracking deadline of November 12, 2026 at 5:00 p.m. Pacific Time [proposal-draft.pdf, p. 1], which differs from the amended sponsor and institutional dates.
+
+Budget Problems
+
+Direct-Cost Limit Exceeded: The notice sets a maximum direct-cost request of $180,000 [sponsor-notice.pdf, p. 3]. The draft proposal requests $200,000 in direct costs [proposal-draft.pdf, p. 2], exceeding the limit by $20,000.
+Indirect Cost Calculation: The notice allows indirect costs up to 25% of direct costs [sponsor-notice.pdf, p. 3].
+Calculated max indirect on the submitted $200k base: $200,000 × 25% = $50,000.
+The draft lists indirect costs as $50,000 [proposal-draft.pdf, p. 2].
+While the rate math on the submitted total matches, the direct-cost base itself is non-compliant. If the direct costs were reduced to the $180,000 cap [sponsor-notice.pdf, p. 3], the allowable indirect would drop to $45,000 ($180,000 × 25%).
+
+Missing Materials
+
+Budget Justification: The readiness notes state the budget justification is not yet attached [proposal-draft.pdf, p. 3].
+Signed Partner Letter: A partner has promised a letter, but the notes confirm a signed letter has not been received [proposal-draft.pdf, p. 3]. The notice requires the letter to arrive with the application [sponsor-notice.pdf, p. 4].
+
+Ambiguous/Unstated Items
+
+Page Limit: The notice does not specify a page limit for the budget justification [sponsor-notice.pdf, p. 4].
+Exception Process: The notice states there is no exception or waiver process for the budget limit [sponsor-notice.pdf, p. 3], meaning the $20,000 overage must be resolved by reducing the budget.
+Show details
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 2
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

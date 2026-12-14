@@ -1,0 +1,4 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 1 attached document(s)."}}
+{"kind": "context_notice", "content": "1 selected document(s) failed text extraction and can't be used here: chat-15-a1-1797141775790-sponsor-notice-image-only.pdf. Open the document to see why and what to do about it.", "action": "documents_extraction_failed", "tokens_dropped": 0}
+{"kind": "text", "content": "I couldn't read chat-15-a1-1797141775790-sponsor-notice-image-only.pdf \u2014 text extraction failed, so there's nothing for me to work from. Open the document and use \"Retry extraction\", then ask again."}

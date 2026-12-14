@@ -1,0 +1,71 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797112936469-sponsor-notice.pdf
+Ready
+chat-01-a1-1797112936469-proposal-draft.pdf
+Ready
+chat-01-a1-1797112936469-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the revised review with every monetary and percentage claim explicitly cited and the deadline analysis corrected to reflect only the source data.
+
+1. Deadlines
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: sponsor-amendment.pdf, p. 1 ("The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time.")
+Note: This supersedes the original date of November 12, 2026, found in sponsor-notice.pdf, p. 2.
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: sponsor-amendment.pdf, p. 1 ("The institutional review deadline remains November 9, 2026 at noon Pacific Time.") and sponsor-notice.pdf, p. 2.
+Draft Internal Tracking Date: The proposal draft lists an "Internal tracking deadline" of November 12, 2026, at 5:00 p.m. Pacific Time (proposal-draft.pdf, p. 1).
+Observation: This date differs from the amended sponsor deadline (Nov 19) and the institutional deadline (Nov 9). It reflects the original sponsor date found in sponsor-notice.pdf, p. 2.
+2. Budget Problems
+Direct Cost Overage: The draft requests $200,000 in direct costs (proposal-draft.pdf, p. 2), but the limit is $180,000 (sponsor-notice.pdf, p. 3).
+Calculation: $200,000 (requested) - $180,000 (limit) = $20,000 over limit.
+Indirect Cost Calculation: The draft lists $50,000 in indirect costs (proposal-draft.pdf, p. 2).
+Rule: Indirect costs may not exceed 25% of direct costs (sponsor-notice.pdf, p. 3).
+Current Application: 25% of $200,000 (draft direct total) = $50,000. This matches the draft amount but is based on an over-limit base.
+Compliant Cap: If direct costs are reduced to the $180,000 limit, the maximum allowable indirect would be $45,000 (calculated as 25% of $180,000).
+Equipment: The draft correctly lists $0 for equipment (proposal-draft.pdf, p. 2), adhering to the prohibition (sponsor-notice.pdf, p. 3).
+3. Missing Materials & Compliance Gaps
+Budget Justification: The draft record states this is missing (proposal-draft.pdf, p. 3: "The budget justification is not yet attached.").
+Requirement: The notice requires a budget justification (sponsor-notice.pdf, p. 4).
+Signed Community Partner Letter: A letter is promised but not yet received (proposal-draft.pdf, p. 3: "A partner has promised a letter, but a signed letter has not been received.").
+Requirement: The notice requires "one signed community-partner letter" (sponsor-notice.pdf, p. 4).
+No Waiver Process: The notice does not provide a way to request an exception for the budget overage or missing items (sponsor-notice.pdf, p. 3: "This notice does not specify an exception or waiver process.").
+Summary of Observations
+Budget Discrepancy: The draft direct cost total ($200,000) exceeds the sponsor limit ($180,000) by $20,000 (proposal-draft.pdf, p. 2; sponsor-notice.pdf, p. 3).
+Indirect Cost Limit: The maximum allowable indirect cost on the compliant limit is $45,000 (25% of $180,000), whereas the draft lists $50,000 (sponsor-notice.pdf, p. 3; proposal-draft.pdf, p. 2).
+Missing Documentation: The budget justification and signed community partner letter are not yet attached (proposal-draft.pdf, p. 3).
+Date Difference: The draft's internal tracking date (November 12) differs from the amended sponsor deadline (November 19) and the institutional deadline (November 9) (proposal-draft.pdf, p. 1; sponsor-amendment.pdf, p. 1; sponsor-notice.pdf, p. 2).
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…sponsor-notice.pdf · p. 2
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

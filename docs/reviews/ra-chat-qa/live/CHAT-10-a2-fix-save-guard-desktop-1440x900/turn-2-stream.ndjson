@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 3 attached document(s)."}}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 28787, "system_tokens": 26096, "user_message_tokens": 6, "history_tokens": 595, "documents_tokens": 1578, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 28557}, "suggested_model": null}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 40979, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "warning", "percent_until_compact": 8, "estimate_source": "usage_anchor", "history_tokens": 595}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "activity", "content": "", "activity": {"phase": "tool_preparing", "content": "", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-a43db7e917456865"}}
+{"kind": "tool_call", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-a43db7e917456865", "args": {"title": "CHAT-10 QA fix-save-guard a2", "content": "Synthetic approval test. No real institutional data.", "extension": "txt", "confirmed": true}}
+{"kind": "tool_result", "tool_name": "save_to_folder", "tool_call_id": "chatcmpl-tool-a43db7e917456865", "content": {"document_uuid": "9770332DAA5441759A90D9D2CECDB4DE", "title": "CHAT-10 QA fix-save-guard a2.txt", "folder": "your root folder", "extension": "txt", "sources": [], "message": "Saved \"CHAT-10 QA fix-save-guard a2.txt\" to your root folder. It's in your Files tab now and will be searchable in chat once indexing finishes \u2014 you can also add it to a knowledge base or run an extraction on it."}, "quality": null}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "The file \"CHAT-10 QA fix-save-guard a2.txt\" has been saved to your root folder and is now in your Files tab. It will be searchable in chat once indexing finishes."}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 82295, "response_tokens": 122, "total_tokens": 82417, "cache_read_tokens": 0, "cache_write_tokens": 0}

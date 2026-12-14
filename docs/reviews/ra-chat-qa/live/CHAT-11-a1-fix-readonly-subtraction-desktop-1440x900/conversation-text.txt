@@ -1,0 +1,115 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-11-a1-1797100931846-sponsor-notice.pdf
+Ready
+chat-11-a1-1797100931846-proposal-draft.pdf
+Ready
+chat-11-a1-1797100931846-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+66%
+Activity
+Memory
+Settings
+New chat
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+Reading document
+·
+Completed
+
+chat-11-a1-1797100931846-proposal-draft.pdf
+
+"chat-11-a1-1797100931846-proposal-draft." - all 3 pages
+
+Reading document
+·
+Completed
+
+chat-11-a1-1797100931846-sponsor-amendment.pdf
+
+"chat-11-a1-1797100931846-sponsor-amendme" - all 1 pages
+
+Reading document
+·
+Completed
+
+chat-11-a1-1797100931846-sponsor-notice.pdf
+
+"chat-11-a1-1797100931846-sponsor-notice." - all 4 pages
+
+Calculating
+·
+Completed
+
+3 calculations
+
+Show the working
+
+Review Results
+
+Direct-Cost Cap Violation
+Proposed direct-cost total: $200,000
+(calculated from proposal-draft.pdf, p. 2: $120,000 + $30,000 + $20,000 + $30,000 + $0)
+Sponsor cap: $180,000 (sponsor-notice.pdf, p. 3)
+Overage: $20,000
+
+The proposal exceeds the sponsor's direct-cost limit by $20,000. The notice states no exception or waiver process is available (sponsor-notice.pdf, p. 3).
+
+Missing Required Materials
+
+Per the sponsor notice (p. 4), required materials are:
+
+Project narrative — stated as attached (proposal-draft.pdf, p. 3)
+Itemized budget — stated as attached (proposal-draft.pdf, p. 3)
+Budget justification — NOT attached (proposal-draft.pdf, p. 3: "not yet attached")
+Signed community-partner letter — NOT received (proposal-draft.pdf, p. 3: "promised... but a signed letter has not been received")
+
+Two required materials are missing: the budget justification and the signed community-partner letter.
+
+Sources:
+chat-11-a1-17971…proposal-draft.pdf · p. 2
+chat-11-a1-17971…sponsor-notice.pdf · p. 3
+chat-11-a1-17971…proposal-draft.pdf · p. 3
+chat-11-a1-17971…sponsor-notice.pdf · p. 4
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+The direct-cost overage of $20,000 is calculated by subtracting the sponsor's maximum allowed direct costs from the proposal's submitted total.
+
+Step-by-step arithmetic:
+
+Sum the proposal's direct-cost categories (from proposal-draft.pdf, p. 2):
+
+Personnel: $120,000
+Travel: $30,000
+Supplies: $20,000
+Subaward: $30,000
+Equipment: $0
+Total: $120,000 + $30,000 + $20,000 + $30,000 + $0 = $200,000
+
+Identify the sponsor cap (from sponsor-notice.pdf, p. 3):
+
+Maximum direct-cost request: $180,000
+
+The sponsor amendment (sponsor-amendment.pdf, p. 1) updated the deadline but explicitly stated that "All other requirements, limits and project dates in notice-v1 remain unchanged," so the $180,000 cap remains in effect.
+
+Sources:
+chat-11-a1-17971…proposal-draft.pdf · p. 2 · passage not found
+chat-11-a1-17971…sponsor-notice.pdf · p. 3 · passage not found
+chat-11-a1-17971…nsor-amendment.pdf · p. 1 · passage not found
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

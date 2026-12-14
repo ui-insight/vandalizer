@@ -1,0 +1,900 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-09",
+  "attempt_id": "CHAT-09-a1-fix-workflow-status-desktop-1440x900",
+  "run_id": "fix-workflow-status",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it."
+  ],
+  "documents": [
+    {
+      "uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+      "http_status": 200
+    },
+    {
+      "uuid": "0241116B62744D32897EB378FE97A499",
+      "http_status": 200
+    },
+    {
+      "uuid": "29E31508082D4072963748598DD12E65",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+      "http_status": 200,
+      "elapsed_ms": 11834,
+      "conversation_uuid": "d6b0ce74-3ae8-4ecd-ad5b-5954d8d75d2e",
+      "activity_id": "6b1c6e80061fc332088c61b3",
+      "request_body": {
+        "message": "Run the 'Proposal Readiness Review' workflow on all three attached documents. Show the run preview and wait for my approval before starting it.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+          "0241116B62744D32897EB378FE97A499",
+          "29E31508082D4072963748598DD12E65"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "I've prepared the preview to run the **Proposal Readiness Review** workflow on your three attached documents:\n- chat-09-a1-1797025399357-sponsor-notice.pdf\n- chat-09-a1-1797025399357-sponsor-amendment.pdf  \n- chat-09-a1-1797025399357-proposal-draft.pdf\n\nThe workflow will analyze each document for completeness and produce a structured readiness checklist with gaps identified. It will run on the default-llm-large model.\n\nAn approval card has appeared above with **Run workflow** and **Cancel action** buttons. Click **Run workflow** to start the analysis, or **Cancel action** to abort.",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-ac03e6dc8ad2184f",
+          "tool_name": "list_workflows",
+          "args": {
+            "search": "Proposal Readiness Review"
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-944099b237539adc",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+              "0241116B62744D32897EB378FE97A499",
+              "29E31508082D4072963748598DD12E65"
+            ],
+            "confirmed": false
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-ac03e6dc8ad2184f",
+          "tool_name": "list_workflows",
+          "content": [
+            {
+              "id": "6b1afd03b2be781db7b9ffb6",
+              "name": "Proposal Readiness Review",
+              "description": "Analyzes a proposal draft for completeness and produces a structured readiness checklist with gaps identified.",
+              "verified": true,
+              "step_count": 2
+            }
+          ],
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-944099b237539adc",
+          "tool_name": "run_workflow",
+          "content": {
+            "action": "run_workflow",
+            "preview": "Run workflow \"Proposal Readiness Review\" on 3 document(s), on default-llm-large (this chat's model)",
+            "needs_confirmation": true,
+            "approval_key": "b25a9d88a633e9eae48bc99c81807e74",
+            "status": "awaiting_user_confirmation",
+            "approval_label": "Run workflow",
+            "assistant_instruction": "This action has NOT been performed. 'run_workflow' is only staged and is waiting for the user to approve it with the \"Run workflow\" button on the approval card (or by replying yes). Do NOT tell the user it is done, added, saved, created, indexed, or running. The approval card with its \"Run workflow\" and \"Cancel action\" buttons is shown to the user automatically, so do NOT call this tool again this turn and do NOT ask a separate yes/no question in your reply — just briefly state what you have prepared. If you name the button, call it \"Run workflow\"; there is no \"Confirm\" button."
+          },
+          "quality": null
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 122980,
+          "response_tokens": 423,
+          "total_tokens": 123403,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28387,
+            "system_tokens": 26255,
+            "user_message_tokens": 42,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28957
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "[Rendered card action: Run workflow]",
+      "http_status": 200,
+      "elapsed_ms": 18305,
+      "conversation_uuid": "d6b0ce74-3ae8-4ecd-ad5b-5954d8d75d2e",
+      "activity_id": "6b1c6e80061fc332088c61b3",
+      "request_body": {
+        "message": "Yes, go ahead",
+        "client_timezone": "America/Los_Angeles",
+        "approval_for": "chatcmpl-tool-944099b237539adc",
+        "skill_uuid": null,
+        "document_uuids": [
+          "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+          "0241116B62744D32897EB378FE97A499",
+          "29E31508082D4072963748598DD12E65"
+        ],
+        "activity_id": "6b1c6e80061fc332088c61b3",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The **Proposal Readiness Review** workflow has completed. Here are the results:\n\n### Proposal Readiness Checklist\n\n| Category | Status |\n|----------|--------|\n| Investigator Information | ❌ Incomplete (missing Co-PIs, roles, affiliations) |\n| Sponsor & Program Identification | ❌ Incomplete (missing agency name, uses old deadline) |\n| Project Narrative | ✅ Complete |\n| Budget | ❌ Incomplete (exceeds $180k limit, missing justification) |\n| Timeline | ✅ Complete |\n| Required Attachments | ❌ Incomplete (missing budget justification, signed letter) |\n| Compliance | ❌ Missing (no human subjects/animal/export control statements) |\n\n**Overall Readiness Score**: Not Ready\n\n**Prioritized Action Items**:\n1. Reduce direct-cost request to $180,000 or less\n2. Update submission deadline to November 19, 2026 (per amendment)\n3. Obtain and attach the signed community-partner letter\n4. Draft and attach the budget justification\n5. Add missing Co-PI details and compliance statements\n\nWant me to save this checklist as a document in your Files folder?",
+      "actions": [
+        {
+          "tool_call_id": "chatcmpl-tool-90486cc0d0bb1189",
+          "tool_name": "run_workflow",
+          "args": {
+            "workflow_id": "6b1afd03b2be781db7b9ffb6",
+            "document_uuids": [
+              "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+              "0241116B62744D32897EB378FE97A499",
+              "29E31508082D4072963748598DD12E65"
+            ],
+            "confirmed": true
+          }
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-a97977c25181ddab",
+          "tool_name": "get_workflow_status",
+          "args": {
+            "session_id": "562e7ed8",
+            "wait": true
+          }
+        }
+      ],
+      "tool_results": [
+        {
+          "tool_call_id": "chatcmpl-tool-90486cc0d0bb1189",
+          "tool_name": "run_workflow",
+          "content": {
+            "session_id": "562e7ed8",
+            "status": "running",
+            "model": "default-llm-large",
+            "message": "Workflow started.",
+            "next_step": "Use get_workflow_status with the session_id to check progress."
+          },
+          "quality": null
+        },
+        {
+          "tool_call_id": "chatcmpl-tool-a97977c25181ddab",
+          "tool_name": "get_workflow_status",
+          "content": {
+            "status": "completed",
+            "steps_completed": 2,
+            "steps_total": 2,
+            "progress": "2 of 2 steps completed",
+            "current_step": "Readiness Analysis",
+            "model": "default-llm-large",
+            "output": "### Proposal Readiness Checklist\n\n*   **Investigator Information**: **Incomplete**\n    *   Only the PI (Avery Example) is listed; no Co-PIs, roles, or institutional affiliations are provided.\n*   **Sponsor & Program Identification**: **Incomplete**\n    *   Program name is present, but the agency name is missing. The draft cites the old deadline (Nov 12) instead of the amended deadline (Nov 19).\n*   **Project Narrative**: **Complete**\n    *   Readiness notes confirm the project narrative is attached.\n*   **Budget**: **Incomplete**\n    *   Total request ($250k) exceeds the maximum allowed ($180k). The budget justification is missing.\n*   **Timeline**: **Complete**\n    *   Project period (July 1, 2027 – June 30, 2028) is defined.\n*   **Required Attachments**: **Incomplete**\n    *   Budget justification is missing. The signed community-partner letter has not been received.\n*   **Compliance**: **Missing**\n    *   No mention of human subjects, animal use, or export control considerations in the draft.\n\n---\n\n**Overall Readiness Score**: Not Ready\n\n**Prioritized Action Items**:\n1. Reduce the direct-cost request to $180,000 or less to meet sponsor limits.\n2. Update the submission deadline to November 19, 2026 (per Amendment).\n3. Obtain and attach the signed community-partner letter.\n4. Draft and attach the budget justification.\n5. Add missing Co-PI details, institutional affiliations, and compliance statements."
+          },
+          "quality": {
+            "score": 100,
+            "tier": "excellent",
+            "grade": "A",
+            "accuracy": null,
+            "consistency": null,
+            "last_validated_at": "2026-12-11T01:31:37.806000",
+            "num_test_cases": 0,
+            "num_runs": 3,
+            "active_alerts": [],
+            "plan_stale": false
+          }
+        }
+      ],
+      "sources": [],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 167818,
+          "response_tokens": 625,
+          "total_tokens": 168443,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29456,
+            "system_tokens": 26409,
+            "user_message_tokens": 6,
+            "history_tokens": 951,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 27888
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/approval-action-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-09-a1-fix-workflow-status-desktop-1440x900/workflow-terminal.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "workflow_terminal": {
+    "http_status": 200,
+    "body": {
+      "status": "completed",
+      "num_steps_completed": 2,
+      "num_steps_total": 2,
+      "current_step_name": "Readiness Analysis",
+      "current_step_detail": "Prompt: You are a research administration specialist performing a proposal readiness review. Given the extracted proposal metadata and the full document text, produce a Proposal Readiness Checklist.\n\nFor each of the following categories, rate as **Complete**, **Incomplete**, or **Missing** and provide a brief explanation:\n\n1. **Investigator Information** - PI and Co-PI names, roles, and institutional affiliations\n2. **Sponsor & Program Identification** - Agency, FOA/program number, submission deadline\n3. **Project Narrative** - Abstract, project description, specific aims\n4. **Budget** - Budget total, budget justification, cost categories\n5. **Timeline** - Project period, milestones\n6. **Required Attachments** - Biographical sketches, current & pending support, facilities, data management plan, references\n7. **Compliance** - Human subjects, animal use, export control considerations mentioned\n\nEnd with:\n- **Overall Readiness Score**: Ready / Needs Work / Not Ready\n- **Prioritized Action Items**: Numbered list of what must be addressed before submission",
+      "current_step_preview": null,
+      "final_output": {
+        "output": "### Proposal Readiness Checklist\n\n*   **Investigator Information**: **Incomplete**\n    *   Only the PI (Avery Example) is listed; no Co-PIs, roles, or institutional affiliations are provided.\n*   **Sponsor & Program Identification**: **Incomplete**\n    *   Program name is present, but the agency name is missing. The draft cites the old deadline (Nov 12) instead of the amended deadline (Nov 19).\n*   **Project Narrative**: **Complete**\n    *   Readiness notes confirm the project narrative is attached.\n*   **Budget**: **Incomplete**\n    *   Total request ($250k) exceeds the maximum allowed ($180k). The budget justification is missing.\n*   **Timeline**: **Complete**\n    *   Project period (July 1, 2027 – June 30, 2028) is defined.\n*   **Required Attachments**: **Incomplete**\n    *   Budget justification is missing. The signed community-partner letter has not been received.\n*   **Compliance**: **Missing**\n    *   No mention of human subjects, animal use, or export control considerations in the draft.\n\n---\n\n**Overall Readiness Score**: Not Ready\n\n**Prioritized Action Items**:\n1. Reduce the direct-cost request to $180,000 or less to meet sponsor limits.\n2. Update the submission deadline to November 19, 2026 (per Amendment).\n3. Obtain and attach the signed community-partner letter.\n4. Draft and attach the budget justification.\n5. Add missing Co-PI details, institutional affiliations, and compliance statements.",
+        "data": [
+          {
+            "name": "Document",
+            "output": [
+              "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+              "0241116B62744D32897EB378FE97A499",
+              "29E31508082D4072963748598DD12E65"
+            ],
+            "input": null
+          },
+          {
+            "name": "Extract Proposal Metadata",
+            "output": [
+              {
+                "PI Name": null,
+                "Co-PI Names": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+                "Budget Total": "$180,000",
+                "Project Title": "Community Resilience Pilot",
+                "Project Period": "July 1, 2027 through June 30, 2028",
+                "Abstract": null,
+                "Budget Justification Present": "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter.",
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "task_name": "Proposal Readiness Review — Extraction"
+              },
+              {
+                "PI Name": null,
+                "Co-PI Names": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 19, 2026 at 5:00 p.m. Pacific Time",
+                "Budget Total": null,
+                "Project Title": "Community Resilience Pilot",
+                "Project Period": null,
+                "Abstract": null,
+                "Budget Justification Present": null,
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "task_name": "Proposal Readiness Review — Extraction"
+              },
+              {
+                "PI Name": "Avery Example",
+                "Co-PI Names": null,
+                "Sponsor Agency": null,
+                "Program/FOA Number": null,
+                "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+                "Budget Total": "$250,000",
+                "Project Title": "Community Resilience Pilot",
+                "Project Period": "July 1, 2027 through June 30, 2028",
+                "Abstract": null,
+                "Budget Justification Present": "The budget justification is not yet attached.",
+                "Facilities Description Present": null,
+                "Data Management Plan Present": null,
+                "References Present": null,
+                "Biographical Sketches Present": null,
+                "Current and Pending Support Present": null,
+                "task_name": "Proposal Readiness Review — Extraction"
+              }
+            ],
+            "input": null,
+            "models": [
+              "default-llm-large"
+            ]
+          },
+          {
+            "name": "Readiness Analysis",
+            "output": "### Proposal Readiness Checklist\n\n*   **Investigator Information**: **Incomplete**\n    *   Only the PI (Avery Example) is listed; no Co-PIs, roles, or institutional affiliations are provided.\n*   **Sponsor & Program Identification**: **Incomplete**\n    *   Program name is present, but the agency name is missing. The draft cites the old deadline (Nov 12) instead of the amended deadline (Nov 19).\n*   **Project Narrative**: **Complete**\n    *   Readiness notes confirm the project narrative is attached.\n*   **Budget**: **Incomplete**\n    *   Total request ($250k) exceeds the maximum allowed ($180k). The budget justification is missing.\n*   **Timeline**: **Complete**\n    *   Project period (July 1, 2027 – June 30, 2028) is defined.\n*   **Required Attachments**: **Incomplete**\n    *   Budget justification is missing. The signed community-partner letter has not been received.\n*   **Compliance**: **Missing**\n    *   No mention of human subjects, animal use, or export control considerations in the draft.\n\n---\n\n**Overall Readiness Score**: Not Ready\n\n**Prioritized Action Items**:\n1. Reduce the direct-cost request to $180,000 or less to meet sponsor limits.\n2. Update the submission deadline to November 19, 2026 (per Amendment).\n3. Obtain and attach the signed community-partner letter.\n4. Draft and attach the budget justification.\n5. Add missing Co-PI details, institutional affiliations, and compliance statements.",
+            "input": null,
+            "models": [
+              "default-llm-large"
+            ]
+          }
+        ]
+      },
+      "steps_output": {
+        "Document": {
+          "step_name": "Document",
+          "output": [
+            "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+            "0241116B62744D32897EB378FE97A499",
+            "29E31508082D4072963748598DD12E65"
+          ],
+          "input": null
+        },
+        "Extract_Proposal_Metadata": {
+          "input": null,
+          "output": [
+            {
+              "PI Name": null,
+              "Co-PI Names": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+              "Budget Total": "$180,000",
+              "Project Title": "Community Resilience Pilot",
+              "Project Period": "July 1, 2027 through June 30, 2028",
+              "Abstract": null,
+              "Budget Justification Present": "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter.",
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "task_name": "Proposal Readiness Review — Extraction"
+            },
+            {
+              "PI Name": null,
+              "Co-PI Names": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 19, 2026 at 5:00 p.m. Pacific Time",
+              "Budget Total": null,
+              "Project Title": "Community Resilience Pilot",
+              "Project Period": null,
+              "Abstract": null,
+              "Budget Justification Present": null,
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "task_name": "Proposal Readiness Review — Extraction"
+            },
+            {
+              "PI Name": "Avery Example",
+              "Co-PI Names": null,
+              "Sponsor Agency": null,
+              "Program/FOA Number": null,
+              "Submission Deadline": "November 12, 2026 at 5:00 p.m. Pacific Time",
+              "Budget Total": "$250,000",
+              "Project Title": "Community Resilience Pilot",
+              "Project Period": "July 1, 2027 through June 30, 2028",
+              "Abstract": null,
+              "Budget Justification Present": "The budget justification is not yet attached.",
+              "Facilities Description Present": null,
+              "Data Management Plan Present": null,
+              "References Present": null,
+              "Biographical Sketches Present": null,
+              "Current and Pending Support Present": null,
+              "task_name": "Proposal Readiness Review — Extraction"
+            }
+          ],
+          "step_name": "Extraction",
+          "field_sources": [
+            {
+              "Submission Deadline": {
+                "quote": "The sponsor deadline is November 12, 2026 at 5:00 p.m. Pacific Time.",
+                "page": 2,
+                "document_uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+                "document_title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Total": {
+                "quote": "The maximum direct-cost request is $180,000.",
+                "page": 3,
+                "document_uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+                "document_title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — original notice, October 1, 2026",
+                "page": 1,
+                "document_uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+                "document_title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Period": {
+                "quote": "The project period is July 1, 2027 through June 30, 2028.",
+                "page": 2,
+                "document_uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+                "document_title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Justification Present": {
+                "quote": "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter.",
+                "page": 4,
+                "document_uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014",
+                "document_title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            },
+            {
+              "Submission Deadline": {
+                "quote": "The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time.",
+                "page": 1,
+                "document_uuid": "0241116B62744D32897EB378FE97A499",
+                "document_title": "chat-09-a1-1797025399357-sponsor-amendment.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — official amendment, October 8, 2026",
+                "page": 1,
+                "document_uuid": "0241116B62744D32897EB378FE97A499",
+                "document_title": "chat-09-a1-1797025399357-sponsor-amendment.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            },
+            {
+              "PI Name": {
+                "quote": "Principal investigator: Avery Example",
+                "page": 1,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Submission Deadline": {
+                "quote": "Internal tracking deadline: November 12, 2026 at 5:00 p.m. Pacific Time",
+                "page": 1,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Total": {
+                "quote": "Total request: $250,000",
+                "page": 2,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Title": {
+                "quote": "Community Resilience Pilot — working proposal",
+                "page": 1,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Project Period": {
+                "quote": "Project period: July 1, 2027 through June 30, 2028",
+                "page": 1,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              },
+              "Budget Justification Present": {
+                "quote": "The budget justification is not yet attached.",
+                "page": 3,
+                "document_uuid": "29E31508082D4072963748598DD12E65",
+                "document_title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+                "verified": true,
+                "value_supported": true,
+                "value_support_method": "literal",
+                "support": "supported"
+              }
+            }
+          ],
+          "models": [
+            "default-llm-large"
+          ]
+        },
+        "Readiness_Analysis": {
+          "input": null,
+          "output": "### Proposal Readiness Checklist\n\n*   **Investigator Information**: **Incomplete**\n    *   Only the PI (Avery Example) is listed; no Co-PIs, roles, or institutional affiliations are provided.\n*   **Sponsor & Program Identification**: **Incomplete**\n    *   Program name is present, but the agency name is missing. The draft cites the old deadline (Nov 12) instead of the amended deadline (Nov 19).\n*   **Project Narrative**: **Complete**\n    *   Readiness notes confirm the project narrative is attached.\n*   **Budget**: **Incomplete**\n    *   Total request ($250k) exceeds the maximum allowed ($180k). The budget justification is missing.\n*   **Timeline**: **Complete**\n    *   Project period (July 1, 2027 – June 30, 2028) is defined.\n*   **Required Attachments**: **Incomplete**\n    *   Budget justification is missing. The signed community-partner letter has not been received.\n*   **Compliance**: **Missing**\n    *   No mention of human subjects, animal use, or export control considerations in the draft.\n\n---\n\n**Overall Readiness Score**: Not Ready\n\n**Prioritized Action Items**:\n1. Reduce the direct-cost request to $180,000 or less to meet sponsor limits.\n2. Update the submission deadline to November 19, 2026 (per Amendment).\n3. Obtain and attach the signed community-partner letter.\n4. Draft and attach the budget justification.\n5. Add missing Co-PI details, institutional affiliations, and compliance statements.",
+          "step_name": "Prompt",
+          "models": [
+            "default-llm-large"
+          ]
+        }
+      },
+      "output_step_names": [
+        "Readiness_Analysis"
+      ],
+      "approval_request_id": null,
+      "error": null,
+      "error_payload": null,
+      "delivery_failures": [],
+      "retrieved_sources": [],
+      "model": "default-llm-large",
+      "models_used": [
+        "default-llm-large"
+      ],
+      "workflow_name": "Proposal Readiness Review",
+      "document_title": null,
+      "start_time": "2026-12-11T21:43:41.897000",
+      "run_metadata": {
+        "captured_at": "2026-12-11T21:43:42.051142+00:00",
+        "default_model": "default-llm-large",
+        "documents": [
+          {
+            "extension": "pdf",
+            "text_chars": 1490,
+            "text_sha256": "fe3c875375715dfa1f0efe17983979a98f4a0d69012f41110d6cfbdea75769ee",
+            "title": "chat-09-a1-1797025399357-sponsor-notice.pdf",
+            "uuid": "719EE9E77C6D4AE4AC9BD8EF53CAC014"
+          },
+          {
+            "extension": "pdf",
+            "text_chars": 555,
+            "text_sha256": "a5dfd79521e8a86c4fe12b592292e4d4d6a6c925433fd077657bc9f16bce7205",
+            "title": "chat-09-a1-1797025399357-sponsor-amendment.pdf",
+            "uuid": "0241116B62744D32897EB378FE97A499"
+          },
+          {
+            "extension": "pdf",
+            "text_chars": 1007,
+            "text_sha256": "b2b8ee6cfe7a98863e5b766e813ba1f0a480d851d881493f30936b75489fa54b",
+            "title": "chat-09-a1-1797025399357-proposal-draft.pdf",
+            "uuid": "29E31508082D4072963748598DD12E65"
+          }
+        ],
+        "extraction_config": {
+          "chunking": {
+            "enabled": false,
+            "max_keys_per_chunk": 10
+          },
+          "mode": "two_pass",
+          "model": "",
+          "one_pass": {
+            "model": "",
+            "structured": true,
+            "thinking": true
+          },
+          "repetition": {
+            "enabled": false
+          },
+          "two_pass": {
+            "pass_1": {
+              "model": "",
+              "structured": false,
+              "thinking": true
+            },
+            "pass_2": {
+              "model": "",
+              "structured": true,
+              "thinking": false
+            }
+          },
+          "use_images": false
+        },
+        "steps": [
+          {
+            "index": 1,
+            "name": "Extract Proposal Metadata",
+            "tasks": [
+              {
+                "model": "default-llm-large",
+                "type": "Extraction"
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "name": "Readiness Analysis",
+            "tasks": [
+              {
+                "model": "default-llm-large",
+                "type": "Prompt"
+              }
+            ]
+          }
+        ],
+        "vandalizer_version": "dev",
+        "workflow": {
+          "config_override": null,
+          "definition_hash": "cb8f6edc5679f6510f00be85b2aebceaf6e965bbcc995809ce0d38341558add5",
+          "id": "6b1afd03b2be781db7b9ffb6",
+          "name": "Proposal Readiness Review",
+          "version": 1
+        },
+        "models_used": [
+          "default-llm-large"
+        ],
+        "model_usage": [
+          {
+            "step_index": 1,
+            "step": "Extract Proposal Metadata",
+            "model": "default-llm-large",
+            "tokens_input": 8128,
+            "tokens_output": 2201,
+            "requests": 6,
+            "settings": [
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "text",
+                "provider": "openai",
+                "thinking": true
+              },
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "auto",
+                "provider": "openai",
+                "thinking": false
+              }
+            ]
+          },
+          {
+            "step_index": 2,
+            "step": "Readiness Analysis",
+            "model": "default-llm-large",
+            "tokens_input": 1590,
+            "tokens_output": 367,
+            "requests": 1,
+            "settings": [
+              {
+                "configured_model": "default-llm-large",
+                "endpoint": "https://mindrouter.uidaho.edu",
+                "max_tokens": 8192,
+                "output_mode": "text",
+                "provider": "openai",
+                "thinking": true
+              }
+            ]
+          }
+        ],
+        "model_configs": [
+          {
+            "api_protocol": "openai",
+            "configured": true,
+            "context_window": null,
+            "endpoint": "https://mindrouter.uidaho.edu",
+            "external": true,
+            "multimodal": false,
+            "name": "default-llm-large",
+            "response_reserve_tokens": null,
+            "supports_pdf": false,
+            "supports_structured": true,
+            "tag": "default-llm-large",
+            "temperature": null,
+            "thinking": true
+          }
+        ]
+      },
+      "workflow_version": 1
+    }
+  },
+  "workflow_progress_text": "Workflow complete · 2/2 steps completed\n\nModel: default-llm-large\n\nCurrent step: Readiness Analysis\n\nOpen this workflow run\nProposal Readiness Checklist\nInvestigator Information: Incomplete\nOnly the PI (Avery Example) is listed; no Co-PIs, roles, or institutional affiliations are provided.\nSponsor & Program Identification: Incomplete\nProgram name is present, but the agency name is missing. The draft cites the old deadline (Nov 12) instead of the amended deadline (Nov 19).\nProject Narrative: Complete\nReadiness notes confirm the project narrative is attached.\nBudget: Incomplete\nTotal request ($250k) exceeds the maximum allowed ($180k). The budget justification is missing.\nTimeline: Complete\nProject period (July 1, 2027 – June 30, 2028) is defined.\nRequired Attachments: Incomplete\nBudget justification is missing. The signed community-partner letter has not been received.\nCompliance: Missing\nNo mention of human subjects, animal use, or export control considerations in the draft.\n\nOverall Readiness Score: Not Ready\n\nPrioritized Action Items:\n\nReduce the direct-cost request to $180,000 or less to meet sponsor limits.\nUpdate the submission deadline to November 19, 2026 (per Amendment).\nObtain and attach the signed community-partner letter.\nDraft and attach the budget justification.\nAdd missing Co-PI details, institutional affiliations, and compliance statements.\n\nKeep this result as a page\n\nA private, shareable copy you can find in Files → Pages.\n\nSave as page",
+  "workflow_running_badge_cleared": true,
+  "approval_effect": {
+    "before_count": 9,
+    "after_count": 10,
+    "difference": 1,
+    "expected_difference": 1
+  },
+  "term_evidence": {},
+  "outcome": "completed_live_turns"
+}

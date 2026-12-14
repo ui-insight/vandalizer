@@ -1,0 +1,67 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797117983236-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797117983236-proposal-draft.pdf
+Ready
+chat-01-a1-1797117983236-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Here is the corrected review with every monetary, percentage, and date claim cited to its specific source page.
+
+1. Deadlines
+Sponsor Submission Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: [chat-01-a1-17971…nsor-amendment.pdf, p. 1]
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: [chat-01-a1-17971…nsor-amendment.pdf, p. 1]
+Draft Internal Tracking Deadline: November 12, 2026, at 5:00 p.m. Pacific Time.
+Source: [chat-01-a1-17971…proposal-draft.pdf, p. 1]
+2. Budget Problems
+Direct Cost Overage: The draft requests $200,000 in direct costs, exceeding the sponsor limit of $180,000.
+Source: Draft total [chat-01-a1-17971…proposal-draft.pdf, p. 2]; Limit [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Status: Non-compliant. The notice states no exception or waiver process exists. [chat-01-a1-17971…sponsor-notice.pdf, p. 3]
+Indirect Cost Calculation: The draft lists $50,000 in indirect costs calculated at 25% of the $200,000 direct base.
+Source: Indirect amount and rate [chat-01-a1-17971…proposal-draft.pdf, p. 2]; Allowed rate [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Compliance Check: The draft rate (25%) matches the sponsor maximum. However, the direct base ($200,000) exceeds the $180,000 cap.
+Hypothetical Cap: If reduced to the limit, the maximum allowable indirect would be $45,000 ($180,000 × 25%).
+Equipment: The draft lists $0 for equipment, complying with the prohibition on equipment purchases.
+Source: Draft value [chat-01-a1-17971…proposal-draft.pdf, p. 2]; Prohibition [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+3. Missing Materials & Readiness
+Budget Justification: The draft states this is not yet attached.
+Source: [chat-01-a1-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires a budget justification. [chat-01-a1-17971…sponsor-notice.pdf, p. 4]
+Community Partner Letter: A signed letter has not been received; only a promise exists.
+Source: [chat-01-a1-17971…proposal-draft.pdf, p. 3]
+Requirement: The notice requires one signed community-partner letter to arrive with the application. [chat-01-a1-17971…sponsor-notice.pdf, p. 4]
+Summary
+Calculated from figures in the sources (1)
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 1
+chat-01-a1-17971…proposal-draft.pdf · p. 2
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…proposal-draft.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

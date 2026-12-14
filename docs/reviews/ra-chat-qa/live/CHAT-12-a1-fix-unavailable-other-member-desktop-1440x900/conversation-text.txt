@@ -1,0 +1,39 @@
+Skip to main content
+Support
+RA Chat QA Other Member's Team
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+38%
+Activity
+Memory
+Settings
+New chat
+What is the direct-cost cap and current sponsor deadline in the linked document?
+
+No document is currently attached to this chat. I cannot read the "linked document" you mentioned.
+
+Would you like to:
+
+Upload the document (PDF, DOCX, or XLSX) so I can extract the direct-cost cap and sponsor deadline?
+Search your workspace for a specific file by name? (Just tell me the title.)
+
+Once I have the document, I can pull those exact figures and cite the source pages.
+
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.
+✗
+The item in this chat link isn’t available with your access. Ask the person who sent it to share it, or open Files to choose another document.
+✕
+✗
+The item in this chat link isn’t available with your access. Ask the person who sent it to share it, or open Files to choose another document.
+✕

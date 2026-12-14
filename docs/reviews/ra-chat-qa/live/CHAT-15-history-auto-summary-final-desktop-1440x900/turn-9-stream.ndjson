@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 1 attached document(s)."}}
+{"kind": "compaction", "content": "Summarizing earlier conversation to free up memory\u2026", "status": "started"}
+{"kind": "compaction", "content": "", "status": "failed"}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 27614, "system_tokens": 26375, "user_message_tokens": 27, "history_tokens": 8, "documents_tokens": 692, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 29730}, "suggested_model": null}
+{"kind": "context_notice", "content": "Dropped 56885 tokens of older conversation history.", "action": "history_trimmed", "tokens_dropped": 56885}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 46142, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "compact", "percent_until_compact": 0, "estimate_source": "usage_anchor", "history_tokens": 8}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "The attached notice states on **page 3** that the maximum direct-cost request is **$180,000**.\n\n> \"The maximum direct-cost request is $180,000.\"  \n> \u2014 *chat-15-history-\u2026sponsor-notice.pdf, p. 3*"}
+{"kind": "sources", "content": "", "sources": [{"document_uuid": "A2417E675AD44BDAB9FBCCB5D32C9031", "document_title": "chat-15-history-compaction-1797106339207-sponsor-notice.pdf", "document_display_title": "chat-15-history-\u2026sponsor-notice.pdf", "page": 3, "page_approximate": false, "content_preview": "Budget The maximum direct-cost request is $180,000.", "source_reference": null, "grounding": "found"}]}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 40174, "response_tokens": 67, "total_tokens": 40241, "cache_read_tokens": 0, "cache_write_tokens": 0}

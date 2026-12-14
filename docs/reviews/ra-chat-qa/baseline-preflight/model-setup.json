@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "evidence_label": "live provider configuration and diagnostic; no CHAT case",
+  "captured_at": "2026-12-10T19:51:22.638Z",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "provider": "MindRouter",
+  "model_name": "default-llm-large",
+  "model_tag": "default-llm-large",
+  "model_id": "2a9e203e-556f-43f1-ae7e-8d66caf09dec",
+  "add_http_status": 200,
+  "update_http_status": null,
+  "default_http_status": 200,
+  "test_http_status": 200,
+  "test_result": {
+    "ok": true,
+    "model": "default-llm-large",
+    "tag": "default-llm-large",
+    "protocol": "openai",
+    "endpoint": "https://mindrouter.uidaho.edu/v1/",
+    "checks": [
+      {
+        "label": "Model configuration",
+        "ok": true,
+        "detail": "Found 'default-llm-large' (tag: default-llm-large)."
+      },
+      {
+        "label": "API protocol",
+        "ok": true,
+        "detail": "openai"
+      },
+      {
+        "label": "Endpoint",
+        "ok": true,
+        "detail": "https://mindrouter.uidaho.edu/v1/"
+      },
+      {
+        "label": "API key",
+        "ok": true,
+        "detail": "Stored and decrypted."
+      },
+      {
+        "label": "Live completion",
+        "ok": true,
+        "detail": "Replied in 734 ms: \"ok\""
+      },
+      {
+        "label": "Structured output",
+        "ok": true,
+        "detail": "Returned a valid tool-based object in 479 ms (answer: \"ok\")."
+      }
+    ],
+    "latency_ms": 734,
+    "tokens": "<redacted>",
+    "response_preview": "ok",
+    "error": null,
+    "summary": "Connected. 'default-llm-large' answered over openai in 734 ms (32 tokens)."
+  }
+}

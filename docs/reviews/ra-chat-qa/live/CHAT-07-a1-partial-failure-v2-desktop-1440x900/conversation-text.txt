@@ -1,0 +1,61 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1796937763045-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1796937763045-ra-review-kb-secondary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+62%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+Based on the retrieved sources, here are the answers to your questions:
+
+Which sponsor deadline to use: You should use November 19, 2026 at 5:00 p.m. Pacific Time. The official amendment (amendment-v2) explicitly supersedes the original notice and sets this new date [Source: chat-07-a1-1796937763045-sponsor-amendment.pdf, p. 1].
+Why the proposal shows another date: The proposal draft lists November 12, 2026, which was the original sponsor deadline stated in the initial notice (notice-v1) [Source: chat-07-a1-1796937763045-sponsor-notice.pdf, p. 2; chat-07-a1-1796937763045-proposal-draft.pdf, p. 1]. The draft was created on October 6, 2026, before the amendment was issued on October 8, 2026, so it has not yet been updated to reflect the new deadline [Source: chat-07-a1-1796937763045-sponsor-amendment.pdf, p. 1; chat-07-a1-1796937763045-proposal-draft.pdf, p. 1].
+Did the institutional deadline change: No. The institutional review deadline remains November 9, 2026 at noon Pacific Time. The amendment specifically states that while the sponsor deadline changed, the institutional review deadline remains unchanged [Source: chat-07-a1-1796937763045-sponsor-amendment.pdf, p. 1].
+
+Note: The sources indicate this is fictional QA material for testing purposes [Source: chat-07-a1-1796937763045-sponsor-amendment.pdf, p. 1; chat-07-a1-1796937763045-sponsor-notice.pdf, p. 2; chat-07-a1-1796937763045-sponsor-notice.pdf, p. 4; chat-07-a1-1796937763045-proposal-draft.pdf, p. 1].
+
+The retrieved text from chat-07-a1-1796937763045-sponsor-amendment.pdf, p. 1, chat-07-a1-1796937763045-sponsor-notice.pdf, p. 2, chat-07-a1-1796937763045-proposal-draft.pdf, p. 1, chat-07-a1-1796937763045-proposal-draft.pdf, p. 1–3, chat-07-a1-1796937763045-sponsor-notice.pdf, p. 1–3, chat-07-a1-1796937763045-sponsor-notice.pdf, p. 3–4 doesn't contain what this answer cites it for. That part likely comes from the model's general knowledge, not the knowledge base. Open the source to check it, and if it holds only a title or page navigation, re-add it with the full text.
+Sources:
+chat-07-a1-1796937763045-sponsor-amendment.pdf · p. 1 · chat-07-a1-1796937763045-ra-review-kb
+chat-07-a1-1796937763045-sponsor-notice.pdf · p. 2 · chat-07-a1-1796937763045-ra-review-kb
+chat-07-a1-1796937763045-sponsor-notice.pdf · p. 4 · chat-07-a1-1796937763045-ra-review-kb
+chat-07-a1-1796937763045-proposal-draft.pdf · p. 1 · chat-07-a1-1796937763045-ra-review-kb
+Searched but not used (1)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+The retrieved snippets do not state the institution's current negotiated F&A rate.
+
+The sources specify that for this specific funding opportunity, indirect costs are capped at 25% of direct costs [Source: chat-07-a1-1796937763045-sponsor-notice.pdf, p. 3]. However, this is a sponsor-imposed limit for the grant, not the institution's negotiated rate. No snippet in this turn provides the actual negotiated rate for the institution.
+
+Beyond the retrieved sources: You would typically find the negotiated rate in your institution's official agreement with the federal government (often available on the DHHS Cost Allocation Services website or your research office's internal policy page), but that information is not present in the current knowledge base snippets.
+
+The retrieved text from chat-07-a1-1796937763045-sponsor-notice.pdf, p. 3 doesn't contain what this answer cites it for. That part likely comes from the model's general knowledge, not the knowledge base. Open the source to check it, and if it holds only a title or page navigation, re-add it with the full text.
+Sources:
+chat-07-a1-1796937763045-sponsor-notice.pdf · p. 3 · chat-07-a1-1796937763045-ra-review-kb
+Searched but not used (4)
+Notices
+Couldn't search 1 of 2 knowledge bases: chat-07-a1-1796937763045-ra-review-kb-secondary. This answer uses only the others. Retry in a moment to include them.
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

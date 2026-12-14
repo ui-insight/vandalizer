@@ -1,0 +1,67 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-01-a1-1797108675040-sponsor-notice.pdf
+Ready
+chat-01-a1-1797108675040-sponsor-amendment.pdf
+Ready
+chat-01-a1-1797108675040-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Review the selected solicitation and proposal draft. Identify the current sponsor and institutional deadlines, any budget problems, and missing materials. Cite the source passages and flag missing or ambiguous information.
+
+Based on the attached sponsor notice, amendment, and proposal draft, here is the review of deadlines, budget compliance, and missing materials.
+
+Deadlines
+Sponsor Deadline: November 19, 2026, at 5:00 p.m. Pacific Time.
+Source: The amendment supersedes the original notice date (Nov 12) with this new date [chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Status: Current date is Dec 12, 2026. This deadline has passed.
+Institutional Review Deadline: November 9, 2026, at noon Pacific Time.
+Source: Stated in the original notice and confirmed unchanged in the amendment [chat-01-a1-17971…sponsor-notice.pdf, p. 2; chat-01-a1-17971…nsor-amendment.pdf, p. 1].
+Status: This deadline has passed.
+Internal Tracking Deadline: The proposal draft lists an internal deadline of November 12, 2026, at 5:00 p.m. Pacific Time [chat-01-a1-17971…proposal-draft.pdf, p. 1]. This date differs from the amended sponsor and institutional dates and reflects the original sponsor date found in the initial notice.
+Budget Problems
+Direct Cost Overage:
+Limit: Maximum direct cost is $180,000 [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Draft Total: The proposal lists a direct-cost total of $200,000 (Personnel $120k + Travel $30k + Supplies $20k + Subaward $30k) [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Discrepancy: The draft exceeds the limit by $20,000.
+Indirect Cost Calculation:
+Rate Limit: Indirect costs may not exceed 25% of direct costs [chat-01-a1-17971…sponsor-notice.pdf, p. 3].
+Draft Amount: The draft lists indirect costs of $50,000.
+Check: $200,000 (direct) × 25% = $50,000. The indirect amount is calculated correctly based on the draft's direct total, but the direct total itself exceeds the sponsor limit.
+Total Request: $250,000 (Direct $200k + Indirect $50k) [chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Missing Materials & Compliance Gaps
+Budget Justification: The draft readiness notes state: "The budget justification is not yet attached" [chat-01-a1-17971…proposal-draft.pdf, p. 3]. The sponsor notice requires this [chat-01-a1-17971…sponsor-notice.pdf, p. 4].
+Signed Community Partner Letter: The draft notes state: "A partner has promised a letter, but a signed letter has not been received" [chat-01-a1-17971…proposal-draft.pdf, p. 3]. The sponsor requires one signed letter [chat-01-a1-17971…sponsor-notice.pdf, p. 4].
+Equipment Purchase: The draft lists Equipment as $0, which complies with the notice prohibition [chat-01-a1-17971…sponsor-notice.pdf, p. 3; chat-01-a1-17971…proposal-draft.pdf, p. 2].
+Waiver/Exception: The notice states no exception process exists [chat-01-a1-17971…sponsor-notice.pdf, p. 3], and the draft does not document one.
+Summary
+
+The proposal contains a $20,000 direct cost overage and is missing two required materials (budget justification and signed partner letter). Additionally, the sponsor and institutional deadlines have passed (as of Dec 12, 2026). The draft's internal tracking date reflects the original sponsor deadline rather than the amended one.
+
+Sources:
+chat-01-a1-17971…nsor-amendment.pdf · p. 1 · passage not found
+chat-01-a1-17971…sponsor-notice.pdf · p. 2 · not checked
+chat-01-a1-17971…sponsor-notice.pdf · p. 3
+chat-01-a1-17971…sponsor-notice.pdf · p. 4
+4
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

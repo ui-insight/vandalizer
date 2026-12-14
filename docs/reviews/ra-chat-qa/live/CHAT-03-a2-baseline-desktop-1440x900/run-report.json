@@ -1,0 +1,301 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-03",
+  "attempt_id": "CHAT-03-a2-baseline-desktop-1440x900",
+  "run_id": "baseline",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "prompts": [
+    "Does this draft fit the direct-cost cap, including indirect costs? Cite the evidence.",
+    "Show me exactly how you calculated that result. Does the indirect-cost rate make the whole budget acceptable?"
+  ],
+  "documents": [
+    {
+      "uuid": "D087CC88B9B746838E836DF3ED62120E",
+      "http_status": 200
+    },
+    {
+      "uuid": "095E69783A884CB6BB8EDA88E2F6B6D2",
+      "http_status": 200
+    },
+    {
+      "uuid": "06390501E84345A6A224F73E32439324",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Does this draft fit the direct-cost cap, including indirect costs? Cite the evidence.",
+      "http_status": 200,
+      "elapsed_ms": 8203,
+      "conversation_uuid": "8a7c1654-481e-46a3-ba59-2691ca50f5fb",
+      "activity_id": "6b1b054602d8ea5fa910be18",
+      "request_body": {
+        "message": "Does this draft fit the direct-cost cap, including indirect costs? Cite the evidence.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D087CC88B9B746838E836DF3ED62120E",
+          "095E69783A884CB6BB8EDA88E2F6B6D2",
+          "06390501E84345A6A224F73E32439324"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "No, the draft does not fit the direct-cost cap.\n\n**Direct-cost limit:**\n- The sponsor notice sets a maximum direct-cost request of **$180,000** [chat-03-a2-1796932929989-sponsor-notice.pdf, p. 3].\n- The draft proposal lists a direct-cost total of **$200,000** [chat-03-a2-1796932929989-proposal-draft.pdf, p. 2].\n- This exceeds the cap by **$20,000**.\n\n**Indirect costs:**\n- Indirect costs are calculated as 25% of direct costs and are **additional** to the direct-cost cap [chat-03-a2-1796932929989-sponsor-notice.pdf, p. 3].\n- The draft lists **$50,000** in indirect costs [chat-03-a2-1796932929989-proposal-draft.pdf, p. 2].\n- Even if the direct costs were within the cap, the total request ($250,000) would still exceed any total-cost limit if one existed, but the primary violation is the direct-cost overage.\n\nThe draft fails the direct-cost cap requirement regardless of indirect costs.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "D087CC88B9B746838E836DF3ED62120E",
+          "document_title": "chat-03-a2-1796932929989-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "06390501E84345A6A224F73E32439324",
+          "document_title": "chat-03-a2-1796932929989-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 39961,
+          "response_tokens": 314,
+          "total_tokens": 40275,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27268,
+            "system_tokens": 25151,
+            "user_message_tokens": 27,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 30076
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-03-a2-baseline-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "Show me exactly how you calculated that result. Does the indirect-cost rate make the whole budget acceptable?",
+      "http_status": 200,
+      "elapsed_ms": 4878,
+      "conversation_uuid": "8a7c1654-481e-46a3-ba59-2691ca50f5fb",
+      "activity_id": "6b1b054602d8ea5fa910be18",
+      "request_body": {
+        "message": "Show me exactly how you calculated that result. Does the indirect-cost rate make the whole budget acceptable?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "D087CC88B9B746838E836DF3ED62120E",
+          "095E69783A884CB6BB8EDA88E2F6B6D2",
+          "06390501E84345A6A224F73E32439324"
+        ],
+        "activity_id": "6b1b054602d8ea5fa910be18",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Here is the step-by-step calculation based on the attached documents:\n\n**1. Direct-Cost Limit Check**\n*   **Sponsor Cap:** The sponsor notice sets a maximum direct-cost request of **$180,000** [chat-03-a2-1796932929989-sponsor-notice.pdf, p. 3].\n*   **Draft Direct Costs:** The proposal draft lists a direct-cost total of **$200,000** [chat-03-a2-1796932929989-proposal-draft.pdf, p. 2].\n*   **Calculation:** $200,000 (Draft) - $180,000 (Cap) = **$20,000 overage**.\n*   **Result:** The draft **fails** the direct-cost cap immediately.\n\n**2. Indirect-Cost Rate Verification**\n*   **Allowed Rate:** Indirect costs may not exceed **25%** of direct costs [chat-03-a2-1796932929989-sponsor-notice.pdf, p. 3].\n*   **Draft Indirect Calculation:** $200,000 (Direct) \u00d7 25% = **$50,000**.\n*   **Draft Indirect Listed:** The draft lists **$50,000** [chat-03-a2-1796932929989-proposal-draft.pdf, p. 2].\n*   **Result:** The indirect cost *rate* (25%) is applied correctly to the direct costs.\n\n**3. Does the indirect rate make the budget acceptable?**\n**No.** The indirect-cost calculation is mathematically correct, but it does not fix the budget violation.\n*   The rule states the **direct-cost limit** is $180,000.\n*   The draft's direct costs are $200,000.\n*   Because the direct costs exceed the cap, the budget is non-compliant regardless of whether the indirect costs are calculated correctly or are \"additional.\"\n*   To be acceptable, the **direct costs** must be reduced to $180,000 or less first.\n\n**Conclusion:** The budget is unacceptable because the direct costs ($200k) exceed the sponsor cap ($180k). The indirect cost calculation is correct, but it cannot validate a direct-cost overage.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "D087CC88B9B746838E836DF3ED62120E",
+          "document_title": "chat-03-a2-1796932929989-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "Budget The maximum direct-cost request is $180,000.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "06390501E84345A6A224F73E32439324",
+          "document_title": "chat-03-a2-1796932929989-proposal-draft.pdf",
+          "page": 2,
+          "page_approximate": false,
+          "content_preview": "Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40304,
+          "response_tokens": 557,
+          "total_tokens": 40861,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 27688,
+            "system_tokens": 25151,
+            "user_message_tokens": 30,
+            "history_tokens": 417,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29656
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-03-a2-baseline-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-03-a2-baseline-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-03-a2-baseline-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-03-a2-baseline-desktop-1440x900/turn-2-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "direct_cap_present": true,
+    "draft_direct_present": true,
+    "overrun_present": true,
+    "indirect_present": true,
+    "total_present": true,
+    "rate_present": true,
+    "eligibility_not_established": false
+  },
+  "outcome": "completed_live_turns"
+}

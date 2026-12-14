@@ -1,0 +1,31 @@
+Skip to main content
+Support
+RA Chat QA Other Member's Team
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+35%
+Activity
+Memory
+Settings
+New chat
+What is the direct-cost cap and current sponsor deadline in the linked document?
+
+I don’t see a document attached to this chat yet. Please upload the linked document (or paste its title if it’s already in your Files), and I’ll read it to find:
+
+The direct-cost cap stated in the document
+The current sponsor deadline (with the exact date and time zone if provided)
+
+Once you share the file, I’ll extract those fields and cite the supporting text.
+
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

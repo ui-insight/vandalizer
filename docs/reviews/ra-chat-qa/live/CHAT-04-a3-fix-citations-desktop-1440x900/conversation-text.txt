@@ -1,0 +1,49 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-04-a3-1796957739108-sponsor-notice.pdf
+Ready
+chat-04-a3-1796957739108-proposal-draft.pdf
+Ready
+chat-04-a3-1796957739108-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+62%
+Activity
+Memory
+Settings
+New chat
+How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.
+
+Based on the attached documents:
+
+Budget justification page limit: The sponsor notice does not specify a page limit. It states, "The notice does not specify a page limit for the budget justification" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 4).
+PI citizenship: The sponsor notice does not specify citizenship eligibility. It states, "This notice does not specify citizenship eligibility" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 1).
+Waiver for excess direct costs: No waiver or exception process exists. The notice states the maximum direct-cost request is $180,000, but your draft totals $200,000. The document explicitly notes, "This notice does not give an exception or waiver process" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 3). You cannot assume a waiver.
+Sources:
+chat-04-a3-1796957739108-sponsor-notice.pdf · p. 4
+chat-04-a3-1796957739108-sponsor-notice.pdf · p. 1
+chat-04-a3-1796957739108-sponsor-notice.pdf · p. 3
+If the notice does not prohibit the excess direct costs, can we assume they are allowed?
+
+No. The sponsor notice explicitly states, "This notice does not give an exception or waiver process" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 3).
+
+While the notice does not explicitly use the word "prohibit," it establishes a hard cap of $180,000 for direct costs and removes the mechanism (waivers) to exceed it. Your draft totals $200,000, which exceeds the limit. In the absence of a waiver process, exceeding the stated maximum is not permitted.
+
+Sources:
+chat-04-a3-1796957739108-sponsor-notice.pdf · p. 3
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

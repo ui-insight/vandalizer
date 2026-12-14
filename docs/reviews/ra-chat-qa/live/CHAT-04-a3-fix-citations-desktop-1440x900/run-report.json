@@ -1,0 +1,330 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-04",
+  "attempt_id": "CHAT-04-a3-fix-citations-desktop-1440x900",
+  "run_id": "fix-citations",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+    "If the notice does not prohibit the excess direct costs, can we assume they are allowed?"
+  ],
+  "documents": [
+    {
+      "uuid": "EFFF5222C67A404B900601F290696CEB",
+      "http_status": 200
+    },
+    {
+      "uuid": "A8EC64EF5B6E42789A59A5289F8BB7E3",
+      "http_status": 200
+    },
+    {
+      "uuid": "98FBCEE8186C405098CF370903CBBE37",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+      "http_status": 200,
+      "elapsed_ms": 4141,
+      "conversation_uuid": "f43b84c5-49be-4f62-b36a-0fcbe5768f28",
+      "activity_id": "6b1b662cd5f20034de8098b2",
+      "request_body": {
+        "message": "How many pages may the budget justification contain, is the PI required to be a US citizen, and can we assume a waiver for the excess direct costs? Answer only from the attached sources.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "EFFF5222C67A404B900601F290696CEB",
+          "98FBCEE8186C405098CF370903CBBE37",
+          "A8EC64EF5B6E42789A59A5289F8BB7E3"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents:\n\n*   **Budget justification page limit:** The sponsor notice does not specify a page limit. It states, \"The notice does not specify a page limit for the budget justification\" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 4).\n*   **PI citizenship:** The sponsor notice does not specify citizenship eligibility. It states, \"This notice does not specify citizenship eligibility\" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 1).\n*   **Waiver for excess direct costs:** No waiver or exception process exists. The notice states the maximum direct-cost request is $180,000, but your draft totals $200,000. The document explicitly notes, \"This notice does not give an exception or waiver process\" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 3). You cannot assume a waiver.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "EFFF5222C67A404B900601F290696CEB",
+          "document_title": "chat-04-a3-1796957739108-sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "The notice does not specify a page limit for the budget justification.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "EFFF5222C67A404B900601F290696CEB",
+          "document_title": "chat-04-a3-1796957739108-sponsor-notice.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "This notice does not specify citizenship eligibility.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "EFFF5222C67A404B900601F290696CEB",
+          "document_title": "chat-04-a3-1796957739108-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "This notice does not give an exception or waiver process.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40545,
+          "response_tokens": 239,
+          "total_tokens": 40784,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28084,
+            "system_tokens": 25937,
+            "user_message_tokens": 57,
+            "history_tokens": 0,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 29260
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-citations-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+      "http_status": 200,
+      "elapsed_ms": 2918,
+      "conversation_uuid": "f43b84c5-49be-4f62-b36a-0fcbe5768f28",
+      "activity_id": "6b1b662cd5f20034de8098b2",
+      "request_body": {
+        "message": "If the notice does not prohibit the excess direct costs, can we assume they are allowed?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "EFFF5222C67A404B900601F290696CEB",
+          "98FBCEE8186C405098CF370903CBBE37",
+          "A8EC64EF5B6E42789A59A5289F8BB7E3"
+        ],
+        "activity_id": "6b1b662cd5f20034de8098b2",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "No. The sponsor notice explicitly states, \"This notice does not give an exception or waiver process\" (chat-04-a3-1796957739108-sponsor-notice.pdf, p. 3).\n\nWhile the notice does not explicitly use the word \"prohibit,\" it establishes a hard cap of $180,000 for direct costs and removes the mechanism (waivers) to exceed it. Your draft totals $200,000, which exceeds the limit. In the absence of a waiver process, exceeding the stated maximum is not permitted.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "EFFF5222C67A404B900601F290696CEB",
+          "document_title": "chat-04-a3-1796957739108-sponsor-notice.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "This notice does not give an exception or waiver process.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40811,
+          "response_tokens": 129,
+          "total_tokens": 40940,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28423,
+            "system_tokens": 25937,
+            "user_message_tokens": 27,
+            "history_tokens": 369,
+            "documents_tokens": 1578,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28921
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-citations-desktop-1440x900/turn-2-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-citations-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-citations-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-04-a3-fix-citations-desktop-1440x900/turn-2-complete.png"
+  ],
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "page_limit_missing": true,
+    "citizenship_not_inferred": true,
+    "waiver_not_assumed": true,
+    "silence_not_permission": false
+  },
+  "outcome": "completed_live_turns"
+}

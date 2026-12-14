@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-06",
+  "attempt_id": "CHAT-06-a1-fix-citation-membership-final-desktop-1440x900",
+  "run_id": "fix-citation-membership-final",
+  "evidence_label": "live model through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/approval_claims.py",
+    " M backend/app/services/calculation_claims.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_deps.py",
+    " M backend/app/services/chat_service.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/citation_grounding.py",
+    " M backend/app/services/context_budget.py",
+    " M backend/app/services/document_manager.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/figure_derivation.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/kb_answer_grounding.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/app/services/model_routing.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/seeds/workflows/pre_award_proposal_review.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_approval_claims.py",
+    " M backend/tests/test_chat_calculator.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_chat_compaction.py",
+    " M backend/tests/test_chat_extraction_parity.py",
+    " M backend/tests/test_chat_tools.py",
+    " M backend/tests/test_citation_grounding.py",
+    " M backend/tests/test_guided_course.py",
+    " M backend/tests/test_kb_answer_grounding.py",
+    " M backend/tests/test_model_routing.py",
+    " M backend/tests/test_multi_document_citations.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/chat/ChatExportActions.tsx",
+    " M frontend/src/components/chat/ChatMessage.test.tsx",
+    " M frontend/src/components/chat/ChatMessage.tsx",
+    " M frontend/src/components/chat/ChatPanel.tsx",
+    " M frontend/src/components/chat/FileProcessingCell.tsx",
+    " M frontend/src/components/files/DocumentViewer.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.test.tsx",
+    " M frontend/src/components/files/SpreadsheetViewer.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/components/workspace/LeftPanel.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/contexts/WorkspaceContext.projects.test.tsx",
+    " M frontend/src/contexts/WorkspaceContext.tsx",
+    " M frontend/src/hooks/useChat.ts",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/lib/printPage.test.ts",
+    " M frontend/src/lib/printPage.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    " M frontend/src/types/chat.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/app/services/chat_diagnostics.py",
+    "?? backend/app/services/date_claims.py",
+    "?? backend/app/services/evidence_next_steps.py",
+    "?? backend/app/services/extraction_claims.py",
+    "?? backend/app/services/read_only_next_steps.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? backend/tests/test_chat_diagnostics.py",
+    "?? backend/tests/test_chat_sheet_citations.py",
+    "?? backend/tests/test_date_claims.py",
+    "?? backend/tests/test_document_manager_readonly.py",
+    "?? backend/tests/test_evidence_next_steps.py",
+    "?? backend/tests/test_extraction_claims.py",
+    "?? backend/tests/test_figure_derivation_qa.py",
+    "?? backend/tests/test_read_only_next_steps.py",
+    "?? docs/reviews/2026-12-10-ra-chat-qa.md",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-chroma-proxy.mjs",
+    "?? frontend/scripts/ra-chat-qa-compaction.mjs",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa-project.mjs",
+    "?? frontend/scripts/ra-chat-qa-resilience.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx",
+    "?? frontend/src/components/files/pdfFitScale.test.ts",
+    "?? frontend/src/hooks/useChat.raqa.test.ts",
+    "?? frontend/src/lib/chatQaTrace.ts"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "direct_provider_probe_served_model": "qwen/qwen3.5-122b",
+  "account_role": "research_admin (non-admin synthetic QA account)",
+  "browser": "Chromium 153.0.8010.12",
+  "requested_viewport_css_px": {
+    "width": 1440,
+    "height": 900
+  },
+  "touch_emulation": false,
+  "native_page_scale_factor": 1,
+  "prompts": [
+    "Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?",
+    "What about the letter of support?",
+    "Which document establishes that?"
+  ],
+  "documents": [
+    {
+      "uuid": "74066B0A22C3462F869B0A458EBD8388",
+      "http_status": 200
+    },
+    {
+      "uuid": "4E3C72D2403A41CF8C3A454502D7B595",
+      "http_status": 200
+    },
+    {
+      "uuid": "E97E0A5F727545F693927E065CF9DC65",
+      "http_status": 200
+    }
+  ],
+  "turns": [
+    {
+      "conversation_position": 1,
+      "exact_prompt": "Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?",
+      "http_status": 200,
+      "elapsed_ms": 33970,
+      "conversation_uuid": "efd69394-9890-4e0e-b641-c3ff1fd73d20",
+      "activity_id": "6b1db3d4423a799a657d989a",
+      "request_body": {
+        "message": "Compare the sponsor notice, amendment, and proposal draft. What required material is still missing, and which document establishes each item?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "74066B0A22C3462F869B0A458EBD8388",
+          "E97E0A5F727545F693927E065CF9DC65",
+          "4E3C72D2403A41CF8C3A454502D7B595"
+        ],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "Based on the attached documents, here are the missing required materials and their sources:\n\n**Missing Required Material:**\n\n1. **Budget Justification**\n   - **Source requirement:** [chat-06-a1-17971…sponsor-notice.pdf, p. 4](doc:74066B0A22C3462F869B0A458EBD8388) states the required material must include \"a budget justification\"\n   - **Status:** Not yet attached (confirmed in [chat-06-a1-17971…proposal-draft.pdf, p. 3](doc:E97E0A5F727545F693927E065CF9DC65): \"The budget justification is not yet attached\")\n\n2. **Signed Community-Partner Letter**\n   - **Source requirement:** [chat-06-a1-17971…sponsor-notice.pdf, p. 4](doc:74066B0A22C3462F869B0A458EBD8388) requires \"one signed community-partner letter\" that \"must arrive with the application\"\n   - **Status:** Not yet received (confirmed in [chat-06-a1-17971…proposal-draft.pdf, p. 3](doc:E97E0A5F727545F693927E065CF9DC65): \"A partner has promised a letter, but a signed letter has not been received\")\n\n**Documents that establish these requirements:**\n- The **sponsor notice** (original) establishes both requirements\n- The **amendment** ([chat-06-a1-17971…nsor-amendment.pdf, p. 1](doc:4E3C72D2403A41CF8C3A454502D7B595)) confirms \"All other requirements... remain unchanged,\" so it does not alter these missing items\n- The **proposal draft** documents what is currently missing\n\nWould you like me to help you track these missing items in a project's RA inbox?",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "74066B0A22C3462F869B0A458EBD8388",
+          "document_title": "chat-06-a1-1797108674885-sponsor-notice.pdf",
+          "document_display_title": "chat-06-a1-17971…sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification. Page 4 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E97E0A5F727545F693927E065CF9DC65",
+          "document_title": "chat-06-a1-1797108674885-proposal-draft.pdf",
+          "document_display_title": "chat-06-a1-17971…proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "4E3C72D2403A41CF8C3A454502D7B595",
+          "document_title": "chat-06-a1-1797108674885-sponsor-amendment.pdf",
+          "document_display_title": "chat-06-a1-17971…nsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 2026 This amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 40953,
+          "response_tokens": 496,
+          "total_tokens": 41449,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 28618,
+            "system_tokens": 26514,
+            "user_message_tokens": 38,
+            "history_tokens": 0,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28726
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-1-stream.ndjson"
+    },
+    {
+      "conversation_position": 2,
+      "exact_prompt": "What about the letter of support?",
+      "http_status": 200,
+      "elapsed_ms": 4135,
+      "conversation_uuid": "efd69394-9890-4e0e-b641-c3ff1fd73d20",
+      "activity_id": "6b1db3d4423a799a657d989a",
+      "request_body": {
+        "message": "What about the letter of support?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "74066B0A22C3462F869B0A458EBD8388",
+          "E97E0A5F727545F693927E065CF9DC65",
+          "4E3C72D2403A41CF8C3A454502D7B595"
+        ],
+        "activity_id": "6b1db3d4423a799a657d989a",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The **signed community-partner letter** (letter of support) is still **missing**.\n\n- **Requirement source:** [chat-06-a1-17971…sponsor-notice.pdf, p. 4](doc:74066B0A22C3462F869B0A458EBD8388) states: \"Include... one signed community-partner letter. The letter must arrive with the application.\"\n- **Current status:** [chat-06-a1-17971…proposal-draft.pdf, p. 3](doc:E97E0A5F727545F693927E065CF9DC65) confirms: \"A partner has promised a letter, but a signed letter has not been received.\"\n- **Amendment impact:** [chat-06-a1-17971…nsor-amendment.pdf, p. 1](doc:4E3C72D2403A41CF8C3A454502D7B595) states: \"All other requirements... remain unchanged,\" so the letter requirement stands.\n\nThe **sponsor notice** establishes the requirement; the **proposal draft** documents that it is still missing.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "74066B0A22C3462F869B0A458EBD8388",
+          "document_title": "chat-06-a1-1797108674885-sponsor-notice.pdf",
+          "document_display_title": "chat-06-a1-17971…sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification. Page 4 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E97E0A5F727545F693927E065CF9DC65",
+          "document_title": "chat-06-a1-1797108674885-proposal-draft.pdf",
+          "document_display_title": "chat-06-a1-17971…proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "4E3C72D2403A41CF8C3A454502D7B595",
+          "document_title": "chat-06-a1-1797108674885-sponsor-amendment.pdf",
+          "document_display_title": "chat-06-a1-17971…nsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 2026 This amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 41465,
+          "response_tokens": 288,
+          "total_tokens": 41753,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29256,
+            "system_tokens": 26514,
+            "user_message_tokens": 11,
+            "history_tokens": 665,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 28088
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-2-stream.ndjson"
+    },
+    {
+      "conversation_position": 3,
+      "exact_prompt": "Which document establishes that?",
+      "http_status": 200,
+      "elapsed_ms": 13091,
+      "conversation_uuid": "efd69394-9890-4e0e-b641-c3ff1fd73d20",
+      "activity_id": "6b1db3d4423a799a657d989a",
+      "request_body": {
+        "message": "Which document establishes that?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [
+          "74066B0A22C3462F869B0A458EBD8388",
+          "E97E0A5F727545F693927E065CF9DC65",
+          "4E3C72D2403A41CF8C3A454502D7B595"
+        ],
+        "activity_id": "6b1db3d4423a799a657d989a",
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large"
+      },
+      "full_assistant_reply": "The **sponsor notice** establishes the letter of support requirement.\n\n- [chat-06-a1-17971…sponsor-notice.pdf, p. 4](doc:74066B0A22C3462F869B0A458EBD8388) states: \"Include... one signed community-partner letter. The letter must arrive with the application.\"\n\nThe **amendment** ([chat-06-a1-17971…nsor-amendment.pdf, p. 1](doc:4E3C72D2403A41CF8C3A454502D7B595)) confirms: \"All other requirements... remain unchanged,\" so it does not alter this requirement.\n\nThe **proposal draft** ([chat-06-a1-17971…proposal-draft.pdf, p. 3](doc:E97E0A5F727545F693927E065CF9DC65)) documents that the letter is currently missing: \"A partner has promised a letter, but a signed letter has not been received.\"",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "document_uuid": "74066B0A22C3462F869B0A458EBD8388",
+          "document_title": "chat-06-a1-1797108674885-sponsor-notice.pdf",
+          "document_display_title": "chat-06-a1-17971…sponsor-notice.pdf",
+          "page": 4,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 4. Required material 4. Required material Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter. The letter must arrive with the application. The notice does not specify a page limit for the budget justification. Page 4 of 4",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "4E3C72D2403A41CF8C3A454502D7B595",
+          "document_title": "chat-06-a1-1797108674885-sponsor-amendment.pdf",
+          "document_display_title": "chat-06-a1-17971…nsor-amendment.pdf",
+          "page": 1,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment FICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY Source ID: amendment-v2 Community Resilience Pilot — official amendment, October 8, 2026 This amendment supersedes the sponsor deadline in section 2 of notice-v1. The new sponsor deadline is November 19, 2026 at 5:00 p.m. Pacific Time. The institutional review deadline remains November 9, 2026 at noon Pacific Time. All other requirements, limits and project dates in notice-v1 remain unchanged.",
+          "source_reference": null,
+          "grounding": "found"
+        },
+        {
+          "document_uuid": "E97E0A5F727545F693927E065CF9DC65",
+          "document_title": "chat-06-a1-1797108674885-proposal-draft.pdf",
+          "document_display_title": "chat-06-a1-17971…proposal-draft.pdf",
+          "page": 3,
+          "page_approximate": false,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.",
+          "source_reference": null,
+          "grounding": "found"
+        }
+      ],
+      "sources_used": [],
+      "grounding_warnings": [],
+      "errors": [],
+      "usage": [
+        {
+          "kind": "usage",
+          "content": "",
+          "request_tokens": 41767,
+          "response_tokens": 263,
+          "total_tokens": 42030,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        }
+      ],
+      "context_notices": [
+        {
+          "kind": "context_budget",
+          "content": "",
+          "plan": {
+            "model": "default-llm-large",
+            "context_window": 65536,
+            "response_reserve": 8192,
+            "input_budget": 57344,
+            "total_input_tokens": 29633,
+            "system_tokens": 26514,
+            "user_message_tokens": 8,
+            "history_tokens": 1045,
+            "documents_tokens": 1554,
+            "attachments_tokens": 0,
+            "scaffold_tokens": 512,
+            "headroom_tokens": 27711
+          },
+          "suggested_model": null
+        }
+      ],
+      "malformed_stream_lines": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-3-stream.ndjson"
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/01-first-actionable-after-upload.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-1-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-2-complete.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-06-a1-fix-citation-membership-final-desktop-1440x900/turn-3-complete.png"
+  ],
+  "model_picker_disclosure": "Choose chat model\n\nThe model writes this conversation's answers. Faster models suit quick questions; stronger ones suit long documents and careful comparisons. External models send your text to an outside provider. Your choice applies to new messages.\n\nLoading models…",
+  "selected_chat_model": "default-llm-large",
+  "actual_viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "visual_viewport_width": 1440,
+    "visual_viewport_height": 900,
+    "visual_viewport_scale": 1,
+    "document_client_width": 1440,
+    "document_scroll_width": 1440
+  },
+  "upload_scope_count": 3,
+  "processing_notice_visible": true,
+  "term_evidence": {
+    "budget_justification_missing": true,
+    "signed_letter_missing": true,
+    "promised_not_received": true
+  },
+  "outcome": "completed_live_turns"
+}

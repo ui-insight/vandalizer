@@ -1,0 +1,12 @@
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading your conversation and available sources."}}
+{"kind": "activity", "content": "", "activity": {"phase": "context", "content": "Loading 1 attached document(s)."}}
+{"kind": "compaction", "content": "Summarizing earlier conversation to free up memory\u2026", "status": "started"}
+{"kind": "compaction", "content": "", "status": "done"}
+{"kind": "context_notice", "content": "Summarized 4 earlier messages to free up memory. The recent conversation is kept verbatim.", "action": "auto_compacted", "tokens_dropped": 0}
+{"kind": "context_budget", "content": "", "plan": {"model": "default-llm-large", "context_window": 65536, "response_reserve": 8192, "input_budget": 57344, "total_input_tokens": 36537, "system_tokens": 26391, "user_message_tokens": 8934, "history_tokens": 8, "documents_tokens": 692, "attachments_tokens": 0, "scaffold_tokens": 512, "headroom_tokens": 20807}, "suggested_model": null}
+{"kind": "context_notice", "content": "Dropped 36305 tokens of older conversation history.", "action": "history_trimmed", "tokens_dropped": 36305}
+{"kind": "context_meter", "content": "", "meter": {"estimated_tokens": 36537, "context_window": 65536, "effective_window": 57344, "warn_threshold": 37344, "compact_threshold": 44344, "block_threshold": 54344, "state": "ok", "percent_until_compact": 18, "estimate_source": "token_count", "history_tokens": 8}}
+{"kind": "activity", "content": "", "activity": {"phase": "model", "content": ""}}
+{"kind": "text", "content": "READY"}
+{"kind": "pending_approvals", "content": "", "call_ids": []}
+{"kind": "usage", "content": "", "request_tokens": 46120, "response_tokens": 2, "total_tokens": 46122, "cache_read_tokens": 0, "cache_write_tokens": 0}

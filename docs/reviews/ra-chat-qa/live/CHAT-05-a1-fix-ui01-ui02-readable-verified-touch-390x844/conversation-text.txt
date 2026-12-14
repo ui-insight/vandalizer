@@ -1,0 +1,32 @@
+Skip to main content
+3
+Assistant workspace
+Assistant
+Library
+chat-05-a1-1797034629431-sponsor-notice.pdf
+Ready
+chat-05-a1-1797034629431-proposal-draft.pdf
+Ready
+chat-05-a1-1797034629431-sponsor-amendment.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+43%
+New chat
+What is the maximum direct-cost request, and what indirect-cost rate applies? Cite the exact source passage.
+
+Based on the sponsor-notice.pdf (original notice), here are the budget limits:
+
+Maximum direct-cost request: $180,000
+Source: "The maximum direct-cost request is $180,000." [sponsor-notice.pdf, p. 3]
+Indirect-cost rate: 25% of direct costs
+Source: "Indirect costs are additional and may not exceed 25% of direct costs." [sponsor-notice.pdf, p. 3]
+
+Note: The attached proposal-draft.pdf (p. 2) lists a direct-cost total of $200,000, which exceeds the $180,000 limit stated in the sponsor notice.
+
+Sources:
+chat-05-a1-17970…sponsor-notice.pdf · p. 3

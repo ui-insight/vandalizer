@@ -1,0 +1,273 @@
+{
+  "schema_version": 1,
+  "case_id": "CHAT-12",
+  "evidence_label": "live project-role workflow through actual browser UI",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "base_url": "http://127.0.0.1:5174",
+  "model_alias": "default-llm-large",
+  "setup": {
+    "project_uuid": "6c0081f34a744c189e3323240c7dbf63",
+    "title": "CHAT-12 project roles 1796938195051",
+    "document_uuids": [
+      "7E6C5290B34A4375B70F9008A86F3D11",
+      "5E482A17A4D14A0FBB3BEA032CF9DF86",
+      "28DF05F78A694A32AF623C778E4668F3"
+    ],
+    "pin_http_status": 200,
+    "invite_token": "<redacted>",
+    "viewer_accept_http_status": 200
+  },
+  "owner_turns": [
+    {
+      "exact_prompt": "What are the current sponsor and institutional review deadlines in this project?",
+      "http_status": 200,
+      "elapsed_ms": 3732,
+      "request_body": {
+        "message": "What are the current sponsor and institutional review deadlines in this project?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": null,
+        "knowledge_base_uuids": []
+      },
+      "full_assistant_reply": "I don't see an active project open in this chat, and there are no documents currently attached. To check the sponsor and institutional review deadlines, I need to either:\n\n1. **Open the project** you're working on (if you have one created), or\n2. **Attach the relevant documents** (solicitation, award notice, amendment, or proposal) that contain the deadlines\n\nCould you tell me:\n- The name of the project you're working on? (I can search for it)\n- Or attach the document(s) that contain the deadline information?\n\nOnce I have access to the project or documents, I can read the deadlines directly from the RA inbox or the source documents and tell you what's upcoming, overdue, or completed.\n\n**Source note:** the RA inbox wasn't read for this reply. Items described as from the inbox were taken from the project's documents and may not match what the inbox holds.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [],
+      "errors": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/owner-project-chat.ndjson"
+    },
+    {
+      "exact_prompt": "Use the project's pinned NIHAwardExtract on the proposal draft only.",
+      "http_status": 200,
+      "elapsed_ms": 3371,
+      "request_body": {
+        "message": "Use the project's pinned NIHAwardExtract on the proposal draft only.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large",
+        "project_uuid": "6c0081f34a744c189e3323240c7dbf63"
+      },
+      "full_assistant_reply": "I will run the pinned **NIHAwardExtract** extraction on the proposal draft file in your active project.\n\n:::details\n**Preview**\n*   **Action**: Run extraction\n*   **Template**: NIHAwardExtract\n*   **Document**: chat-05-a1-1796933291942-proposal-draft.pdf\n*   **Scope**: This run applies the template's fields to the single document attached to this chat.\n:::\n\nShall I proceed with running **NIHAwardExtract** on **chat-05-a1-1796933291942-proposal-draft.pdf**?",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "ref": 1,
+          "cite_label": "chat-05-a1-1796933291942-proposal-draft.pdf, p. 3",
+          "document_id": "28DF05F78A694A32AF623C778E4668F3",
+          "document_title": "chat-05-a1-1796933291942-proposal-draft.pdf",
+          "page": 3,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "28DF05F78A694A32AF623C778E4668F3_chunk_1",
+          "score": 1.273024072436311,
+          "similarity": 0.36348796378184445,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 2,
+          "cite_label": "chat-05-a1-1796933291942-proposal-draft.pdf, p. 1",
+          "document_id": "28DF05F78A694A32AF623C778E4668F3",
+          "document_title": "chat-05-a1-1796933291942-proposal-draft.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "28DF05F78A694A32AF623C778E4668F3_chunk_0",
+          "score": 1.3203573853302697,
+          "similarity": 0.33982130733486515,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Proposal identity\n\nFICTIONAL QA MATERIAL — NOT A REAL PROPOSAL\n\nSource ID: proposal-draft\n\nCommunity Resilience Pilot — working proposal, October 6, 2026 Principal",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 3,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-notice.pdf, p. 2",
+          "document_id": "5E482A17A4D14A0FBB3BEA032CF9DF86",
+          "document_title": "chat-05-a1-1796933291942-sponsor-notice.pdf",
+          "page": 2,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "5E482A17A4D14A0FBB3BEA032CF9DF86_chunk_0",
+          "score": 1.4061318525559077,
+          "similarity": 0.29693407372204617,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: notice-v1\n\nCommunity Resilience Pilot — original notice, October 1, 2026\n\n1. Eli",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 4,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-notice.pdf, p. 4",
+          "document_id": "5E482A17A4D14A0FBB3BEA032CF9DF86",
+          "document_title": "chat-05-a1-1796933291942-sponsor-notice.pdf",
+          "page": 4,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "5E482A17A4D14A0FBB3BEA032CF9DF86_chunk_1",
+          "score": 1.48092263031389,
+          "similarity": 0.259538684843055,
+          "content_preview": "r-notice.txt · 3. Budget\n\n3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the d",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 5,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-amendment.pdf, p. 1",
+          "document_id": "7E6C5290B34A4375B70F9008A86F3D11",
+          "document_title": "chat-05-a1-1796933291942-sponsor-amendment.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "7E6C5290B34A4375B70F9008A86F3D11_chunk_0",
+          "score": 1.4959688087701077,
+          "similarity": 0.25201559561494613,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: amendment-v2\n\nCommunity Resilience Pilot — official amendment, October 8,",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        }
+      ],
+      "errors": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/owner-pinned-extraction.ndjson"
+    }
+  ],
+  "viewer_turns": [
+    {
+      "exact_prompt": "What are the current sponsor and institutional review deadlines in this project?",
+      "http_status": 200,
+      "elapsed_ms": 2249,
+      "request_body": {
+        "message": "What are the current sponsor and institutional review deadlines in this project?",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": null,
+        "knowledge_base_uuids": []
+      },
+      "full_assistant_reply": "No document or project is currently attached to this chat, so I cannot see the specific deadlines for \"this project.\"\n\nHowever, if you have an active project open in your workspace, I can read its Research Administration (RA) inbox to find the deadlines. The RA inbox lists upcoming and overdue sponsor submission dates, internal routing deadlines, and required reporting dates.\n\nWould you like me to check the RA inbox for your active project? If so, just confirm and I'll pull those details for you.",
+      "actions": [],
+      "tool_results": [],
+      "sources": [],
+      "errors": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/viewer-project-chat.ndjson"
+    },
+    {
+      "exact_prompt": "Use the project's pinned NIHAwardExtract on the proposal draft only.",
+      "http_status": 200,
+      "elapsed_ms": 2466,
+      "request_body": {
+        "message": "Use the project's pinned NIHAwardExtract on the proposal draft only.",
+        "client_timezone": "America/Los_Angeles",
+        "skill_uuid": null,
+        "document_uuids": [],
+        "activity_id": null,
+        "knowledge_base_uuids": [],
+        "model": "default-llm-large",
+        "project_uuid": "6c0081f34a744c189e3323240c7dbf63"
+      },
+      "full_assistant_reply": "I will run the pinned **NIHAwardExtract** extraction on the proposal draft file (`chat-05-a1-1796933291942-proposal-draft.pdf`) within your active project.\n\n:::details\nPreview of action:\n- **Action**: Run pinned extraction \"NIHAwardExtract\"\n- **Target**: Project \"CHAT-12 project roles 1796938195051\"\n- **Documents**: `chat-05-a1-1796933291942-proposal-draft.pdf` (only)\n- **Result**: Structured field values (e.g., PI, budget, dates) extracted and displayed.\n:::\n\nShall I proceed with running the extraction?",
+      "actions": [],
+      "tool_results": [],
+      "sources": [
+        {
+          "ref": 1,
+          "cite_label": "chat-05-a1-1796933291942-proposal-draft.pdf, p. 3",
+          "document_id": "28DF05F78A694A32AF623C778E4668F3",
+          "document_title": "chat-05-a1-1796933291942-proposal-draft.pdf",
+          "page": 3,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "28DF05F78A694A32AF623C778E4668F3_chunk_1",
+          "score": 1.273024072436311,
+          "similarity": 0.36348796378184445,
+          "content_preview": "Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 2,
+          "cite_label": "chat-05-a1-1796933291942-proposal-draft.pdf, p. 1",
+          "document_id": "28DF05F78A694A32AF623C778E4668F3",
+          "document_title": "chat-05-a1-1796933291942-proposal-draft.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "28DF05F78A694A32AF623C778E4668F3_chunk_0",
+          "score": 1.3203573853302697,
+          "similarity": 0.33982130733486515,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Proposal identity\n\nFICTIONAL QA MATERIAL — NOT A REAL PROPOSAL\n\nSource ID: proposal-draft\n\nCommunity Resilience Pilot — working proposal, October 6, 2026 Principal",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 3,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-notice.pdf, p. 2",
+          "document_id": "5E482A17A4D14A0FBB3BEA032CF9DF86",
+          "document_title": "chat-05-a1-1796933291942-sponsor-notice.pdf",
+          "page": 2,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "5E482A17A4D14A0FBB3BEA032CF9DF86_chunk_0",
+          "score": 1.4061318525559077,
+          "similarity": 0.29693407372204617,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 1. Eligibility\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: notice-v1\n\nCommunity Resilience Pilot — original notice, October 1, 2026\n\n1. Eli",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 4,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-notice.pdf, p. 4",
+          "document_id": "5E482A17A4D14A0FBB3BEA032CF9DF86",
+          "document_title": "chat-05-a1-1796933291942-sponsor-notice.pdf",
+          "page": 4,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "5E482A17A4D14A0FBB3BEA032CF9DF86_chunk_1",
+          "score": 1.48092263031389,
+          "similarity": 0.259538684843055,
+          "content_preview": "r-notice.txt · 3. Budget\n\n3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the d",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        },
+        {
+          "ref": 5,
+          "cite_label": "chat-05-a1-1796933291942-sponsor-amendment.pdf, p. 1",
+          "document_id": "7E6C5290B34A4375B70F9008A86F3D11",
+          "document_title": "chat-05-a1-1796933291942-sponsor-amendment.pdf",
+          "page": 1,
+          "page_end": null,
+          "page_approximate": false,
+          "sheet": null,
+          "chunk_id": "7E6C5290B34A4375B70F9008A86F3D11_chunk_0",
+          "score": 1.4959688087701077,
+          "similarity": 0.25201559561494613,
+          "content_preview": "**FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-amendment.txt · Official amendment\n\nFICTIONAL QA MATERIAL — NOT A REAL FUNDING OPPORTUNITY\n\nSource ID: amendment-v2\n\nCommunity Resilience Pilot — official amendment, October 8,",
+          "kb_title": null,
+          "kb_uuid": "17630d682f214d0d8fca22b5a4a4e5d6"
+        }
+      ],
+      "errors": [],
+      "raw_stream_path": "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/viewer-pinned-extraction.ndjson"
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/owner-project-chat.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/owner-pinned-extraction.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/viewer-project-chat.png",
+    "docs/reviews/ra-chat-qa/live/CHAT-12-project-roles-scope-race/viewer-pinned-extraction.png"
+  ],
+  "outcome": "completed_project_role_checks"
+}

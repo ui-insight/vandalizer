@@ -1,0 +1,137 @@
+Skip to main content
+4
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-08-a2-1797129184282-sponsor-notice.pdf
+Ready
+chat-08-a2-1797129184282-sponsor-amendment.pdf
+Ready
+chat-08-a2-1797129184282-proposal-draft.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+44%
+Activity
+Memory
+Settings
+New chat
+Use the 'NIHAwardExtract' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.
+Listing extraction templates
+·
+Completed
+
+NIHAwardExtract
+
+Found 1 template
+
+Running extraction
+·
+Completed
+
+chat-08-a2-1797129184282-proposal-draft.pdf
+
+"NIHAwardExtract": 1 entity, 58 fields
+
+Not evaluated
+No measured evaluation available
+Federal Award Date
+not found
+Recipient Name
+not found
+Recipient Address
+not found
+Congressional District of Recipient
+not found
+Payment System Identifier
+not found
+Employer Identification Number
+not found
+Data Universal Numbering System
+not found
+Recipient Unique Entity Identifier
+not found
++50 more fields
+11 of 11 values traced to a source passage
+
+Here are the extraction results from NIHAwardExtract applied to proposal-draft.pdf, showing all 58 fields with their values and supporting source text:
+
+Field	Value	Source (page)
+Federal Award Date	Not stated	—
+Recipient Name	Not stated	—
+Recipient Address	Not stated	—
+Congressional District of Recipient	Not stated	—
+Payment System Identifier	Not stated	—
+Employer Identification Number	Not stated	—
+Data Universal Numbering System	Not stated	—
+Recipient Unique Entity Identifier	Not stated	—
+Principal Investigator Email	Not stated	—
+Principal Investigator Phone	Not stated	—
+Authorized Official	Not stated	—
+Award Number	Not stated	—
+Unique Federal Award Identification Number	Not stated	—
+Statutory Authority	Not stated	—
+Federal Award Project Title	Community Resilience Pilot	proposal-draft.pdf, p. 1
+Assistance Listing Number	Not stated	—
+Assistance Listing Program Title	Not stated	—
+Award Action Type	Not stated	—
+Is the Award R D	Not stated	—
+Awarding Agency Contact Name	Not stated	—
+Awarding Agency Contact Email	Not stated	—
+Awarding Agency Contact Phone	Not stated	—
+Program Official Contact Name	Not stated	—
+Program Official Title	Not stated	—
+Program Official Email	Not stated	—
+Program Official Phone	Not stated	—
+Budget Period Start Date	Not stated	—
+Budget Period End Date	Not stated	—
+Total Amount of Federal Funds Obligated	Not stated	—
+Direct Cost Amount	$200,000	proposal-draft.pdf, p. 2
+Indirect Cost Amount	$50,000	proposal-draft.pdf, p. 2
+Total Amount of Federal Funds Obligated This Budget Period	Not stated	—
+Total Approved Cost Sharing or Matching	Not stated	—
+Total Federal and Non-Federal Approved This Budget Period	Not stated	—
+Project Period Start Date	July 1, 2027	proposal-draft.pdf, p. 1
+Project Period End Date	June 30, 2028	proposal-draft.pdf, p. 1
+Total Amount of the Federal Award Including Approved Cost	$250,000	proposal-draft.pdf, p. 2
+Grants Management Officer	Not stated	—
+Remarks	The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.	proposal-draft.pdf, p. 3
+Salaries and Wages	Not stated	—
+Fringe Benefits	Not stated	—
+Personnel Costs Subtotal	$120,000	proposal-draft.pdf, p. 2
+Consultant Services	Not stated	—
+Travel	$30,000	proposal-draft.pdf, p. 2
+Subawards Consortium Contractual Costs	$30,000	proposal-draft.pdf, p. 2
+Federal Direct Costs	Not stated	—
+Federal Facilities and Administrative Costs	Not stated	—
+Approved Budget	Not stated	—
+Total Federal Funds Authorized	Not stated	—
+Total Federal Award Amount	Not stated	—
+Amount of This Action Federal Share	Not stated	—
+Document Number	Not stated	—
+PMS Account Type	Not stated	—
+Fiscal Year	Not stated	—
+Project Director or Principal Investigator	Avery Example	proposal-draft.pdf, p. 1
+Authorized Carryover	Not stated	—
+Offset	Not stated	—
+Authorized Treatment of Program Income	Not stated	—
+
+Summary: 11 of 58 fields were populated; 47 fields are empty because the draft proposal does not contain that information. All extracted values are supported by quoted text from the source document.
+
+Sources:
+proposal-draft.pdf · p. 1
+proposal-draft.pdf · p. 2
+proposal-draft.pdf · p. 3
+1
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

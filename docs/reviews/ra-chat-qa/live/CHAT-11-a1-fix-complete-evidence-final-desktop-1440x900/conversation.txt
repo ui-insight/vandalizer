@@ -1,0 +1,66 @@
+User:
+Review the attached proposal for the direct-cost cap and missing required materials. Show the arithmetic and cite the sources.
+
+Selected when sent:
+Documents: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf
+
+---
+
+Assistant:
+The proposal exceeds the cap by **$20,000**.
+
+*   **Total Direct Costs:** $200,000
+*   **Allowed Cap:** $180,000
+*   **Overage:** $20,000
+
+**2. Missing Required Materials**
+
+The sponsor notice lists four required items. The proposal's readiness notes indicate which are missing or not yet received.
+
+*   **Project narrative:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+*   **Itemized budget:** Stated as attached [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+*   **Budget justification:** **Missing** ("not yet attached") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+*   **Signed community-partner letter:** **Missing** ("promised... but a signed letter has not been received") [Source: chat-11-a1-17971…proposal-draft.pdf, p. 3].
+
+**Summary**
+*   **Compliance:** The draft budget ($200,000) exceeds the sponsor's direct-cost cap ($180,000) by $20,000.
+*   **Missing Items:** The budget justification and the signed community-partner letter are not yet included.
+
+Would you like me to check the indirect cost calculation against the submitted direct costs as well?
+
+Calculating · 3 calculations
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Readiness notes Readiness notes The project narrative and itemized budget are attached to the internal record. The budget justification is not yet attached. A partner has promised a letter, but a signed letter has not been received. No sponsor exception is documented.
+
+---
+
+User:
+Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.
+
+Selected when sent:
+Documents: chat-11-a1-1797110498021-sponsor-notice.pdf, chat-11-a1-1797110498021-sponsor-amendment.pdf, chat-11-a1-1797110498021-proposal-draft.pdf
+
+---
+
+Assistant:
+The direct-cost overage is calculated by subtracting the sponsor's allowed maximum from the proposal's submitted total.
+
+**1. Source Values**
+*   **Submitted Direct Costs:** $200,000
+    *   *Source:* `chat-11-a1-17971…proposal-draft.pdf`, p. 2 (Draft budget table: Personnel $120,000 + Travel $30,000 + Supplies $20,000 + Subaward $30,000).
+*   **Allowed Cap:** $180,000
+    *   *Source:* `chat-11-a1-17971…sponsor-notice.pdf`, p. 3 ("The maximum direct-cost request is $180,000").
+
+**2. Calculation**
+*   **Overage** = Submitted Total − Allowed Cap
+*   **Overage** = $200,000 − $180,000 = **$20,000**
+
+The proposal exceeds the cap by $20,000.
+
+Source references (inspect the originals before relying on the answer):
+[1] chat-11-a1-1797110498021-proposal-draft.pdf · p. 2
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** proposal-draft.txt · Draft budget Draft budget Personnel: $120,000 Travel: $30,000 Supplies: $20,000 Subaward: $30,000 Direct-cost total: $200,000 Indirect costs: $50,000 Total request: $250,000 Equipment: $0
+[2] chat-11-a1-1797110498021-sponsor-notice.pdf · p. 3
+Saved passage: **FICTIONAL QA MATERIAL — NOT REAL INSTITUTIONAL DATA** sponsor-notice.txt · 3. Budget 3. Budget The maximum direct-cost request is $180,000. Indirect costs are additional and may not exceed 25% of direct costs. Equipment purchases are not permitted. Travel and subaward costs are allowed within the direct-cost limit. This notice does not give an exception or waiver process. Page 3 of 4

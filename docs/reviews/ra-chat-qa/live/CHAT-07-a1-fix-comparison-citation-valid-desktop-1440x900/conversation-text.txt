@@ -1,0 +1,58 @@
+Skip to main content
+4
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1797128001379-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1797128001379-ra-review-kb-secondary
+3/3 sources ready
+KB
+chat-07-a1-1797128001379-ra-review-kb-tertiary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+67%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+Sponsor deadline to use: November 19, 2026 at 5:00 p.m. Pacific Time [chat-07-a1-1797128001379-sponsor-amendment.pdf, p. 1].
+The amendment issued on October 8, 2026 explicitly supersedes the original sponsor deadline of November 12, 2026 found in the initial notice [chat-07-a1-1797128001379-sponsor-notice.pdf, p. 2; chat-07-a1-1797128001379-sponsor-amendment.pdf, p. 1].
+
+Why the proposal shows another date: The proposal draft shows the original sponsor deadline of November 12, 2026 [chat-07-a1-1797128001379-sponsor-notice.pdf, p. 2]. This date differs from the amended sponsor deadline (November 19) and the institutional deadline (November 9) and matches the original sponsor date [chat-07-a1-1797128001379-sponsor-amendment.pdf, p. 1; chat-07-a1-1797128001379-proposal-draft.pdf, p. 3].
+
+Institutional deadline status: No, the institutional review deadline did not change. It remains November 9, 2026 at noon Pacific Time [chat-07-a1-1797128001379-sponsor-amendment.pdf, p. 1; chat-07-a1-1797128001379-sponsor-notice.pdf, p. 2]. The amendment confirmed that only the sponsor deadline was revised.
+
+Sources:
+chat-07-a1-1797128001379-sponsor-amendment.pdf · p. 1 · chat-07-a1-1797128001379-ra-review-kb
+chat-07-a1-1797128001379-sponsor-amendment.pdf · p. 1 · chat-07-a1-1797128001379-ra-review-kb-secondary
+chat-07-a1-1797128001379-sponsor-amendment.pdf · p. 1 · chat-07-a1-1797128001379-ra-review-kb-tertiary
+chat-07-a1-1797128001379-sponsor-notice.pdf · p. 2 · chat-07-a1-1797128001379-ra-review-kb
+chat-07-a1-1797128001379-sponsor-notice.pdf · p. 2 · chat-07-a1-1797128001379-ra-review-kb-secondary
+chat-07-a1-1797128001379-sponsor-notice.pdf · p. 2 · chat-07-a1-1797128001379-ra-review-kb-tertiary
+chat-07-a1-1797128001379-proposal-draft.pdf · p. 3 · chat-07-a1-1797128001379-ra-review-kb
+chat-07-a1-1797128001379-proposal-draft.pdf · p. 3 · chat-07-a1-1797128001379-ra-review-kb-secondary
+chat-07-a1-1797128001379-proposal-draft.pdf · p. 3 · chat-07-a1-1797128001379-ra-review-kb-tertiary
+Searched but not used (3)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+To find your institution's negotiated rate, you would need to check your institution's official indirect cost agreement or the DHHS Cost Allocation Services website, as this information is not in the retrieved knowledge base snippets.
+
+Searched but not used (12)
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

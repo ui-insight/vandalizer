@@ -1,0 +1,56 @@
+Skip to main content
+2
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+chat-08-a2-1796933357603-sponsor-amendment.pdf
+Ready
+chat-08-a2-1796933357603-proposal-draft.pdf
+Ready
+chat-08-a2-1796933357603-sponsor-notice.pdf
+Ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+42%
+Activity
+Memory
+Settings
+New chat
+Use the 'NSF Grant Proposal' extraction template on the attached proposal draft only. Do not run a workflow. Show every field, including empty fields, and the supporting source for each value.
+Listing extraction templates
+·
+Completed
+
+NSF Grant Proposal
+
+No templates found
+
+Searching library
+·
+Completed
+
+NSF Grant Proposal
+
+No matching templates found
+
+I cannot find an extraction template named 'NSF Grant Proposal' in your library. The search returned no results.
+
+Your workspace shows you have documents but no extraction templates yet. Would you like me to:
+
+Build a new extraction template from your proposal draft document? This would analyze the document and propose fields worth extracting (like PI name, award amount, period of performance).
+List available templates in your library to see what extraction options you do have?
+
+Let me know which option you prefer, or if you have a different template name you'd like me to search for.
+
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

@@ -1,0 +1,360 @@
+{
+  "schema_version": 1,
+  "case_id": "PREFLIGHT",
+  "evidence_label": "live rendered browser preflight; no assistant response",
+  "captured_at": "2026-12-10T19:54:53.423Z",
+  "revision": "801ec1ca2a98150c86fa800765fc85607405de0b",
+  "working_tree_status": [
+    " M README.md",
+    " M backend/app/models/certification.py",
+    " M backend/app/models/user.py",
+    " M backend/app/routers/admin.py",
+    " M backend/app/routers/certification.py",
+    " M backend/app/services/certificate_pdf.py",
+    " M backend/app/services/certification_service.py",
+    " M backend/app/services/certification_versions/legacy_writes.py",
+    " M backend/app/services/certification_versions/readers.py",
+    " M backend/app/services/chat_tools.py",
+    " M backend/app/services/email_service.py",
+    " M backend/app/services/engagement_service.py",
+    " M backend/app/services/help_content.py",
+    " M backend/app/services/llm_service.py",
+    " M backend/certification-data/courses/README.md",
+    " M backend/certification-data/drafts/v5.0/governance-teaching.json",
+    " M backend/certification-data/drafts/v5.0/workflow-design-teaching.json",
+    " M backend/certification-data/lessons.json",
+    " M backend/certification-data/panel-modules.json",
+    " M backend/tests/integration/test_certification_enrollments.py",
+    " M backend/tests/test_chat_cert_tools.py",
+    " M backend/tests/test_guided_course.py",
+    " M frontend/src/api/certification.ts",
+    " M frontend/src/components/certification/CertificationPanel.test.tsx",
+    " M frontend/src/components/certification/CertificationPanel.tsx",
+    " M frontend/src/components/certification/CertifiedBanner.tsx",
+    " M frontend/src/components/certification/JourneyMap.tsx",
+    " M frontend/src/components/certification/modules.ts",
+    " M frontend/src/components/chat/CertificationCards.tsx",
+    " M frontend/src/components/chat/ChatCertificateAccess.tsx",
+    " M frontend/src/components/workspace/ActivityRail.tsx",
+    " M frontend/src/contexts/CertificationPanelContext.tsx",
+    " M frontend/src/index.css",
+    " M frontend/src/lib/certificationChat.ts",
+    " M frontend/src/pages/Certification.tsx",
+    " M frontend/src/pages/present/content.ts",
+    " M frontend/src/types/certification.ts",
+    "?? AGENTS.md",
+    "?? backend/app/services/certification_programs.py",
+    "?? backend/pids/",
+    "?? backend/tests/integration/test_certification_programs.py",
+    "?? docs/reviews/ra-chat-qa/",
+    "?? frontend/scripts/ra-chat-qa-live.mjs",
+    "?? frontend/scripts/ra-chat-qa.mjs",
+    "?? frontend/scripts/ra-chat-qa.vite.config.mjs",
+    "?? frontend/src/components/certification/CertificationPrograms.tsx"
+  ],
+  "base_url": "http://127.0.0.1:5174",
+  "browser": "Chromium 153.0.8010.12",
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "network_failures": [],
+  "http_failures": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:5174/api/auth/me",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:5174/api/auth/refresh",
+      "status": 401
+    }
+  ],
+  "screenshots": [
+    "docs/reviews/ra-chat-qa/baseline-preflight/login-desktop.png",
+    "docs/reviews/ra-chat-qa/baseline-preflight/workspace-first-actionable-desktop.png"
+  ],
+  "login_http_status": 200,
+  "home_content_ready": true,
+  "workspace_text": "Skip to main content\n1\nSupport\nRA Chat QA Admin's Team\nAssistant workspace\nProjects\nChat\nFiles\nAutomations\nKnowledge\nAssistant\nLibrary\n\nVandalizer Synthetic QA · Team: RA Chat QA Admin's Team\n\nWhat would you like to get done?\n\nEnter sends your message. Shift+Enter adds a new line.\n\nAdd\nopenai/gpt-oss-120b\nMemory\nSettings\nUpload a document\nChoose a knowledge base\nTry a sample document demo\nLearn the basics\nStart Vandalizer Essentials\nOpen course without chat\nGet Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.",
+  "viewport": {
+    "inner_width": 1440,
+    "inner_height": 900,
+    "device_pixel_ratio": 1,
+    "document_scroll_width": 1440,
+    "document_client_width": 1440
+  },
+  "health": {
+    "http_status": 200,
+    "body": {
+      "status": "ok",
+      "checks": {
+        "mongodb": "ok",
+        "redis": "ok",
+        "chromadb": "ok"
+      },
+      "workers": {
+        "status": "ok",
+        "queues": [
+          "default",
+          "documents",
+          "passive",
+          "uploads",
+          "workflows"
+        ],
+        "missing_queues": []
+      },
+      "resources": {
+        "open_fds": null,
+        "fd_limit": 1048576,
+        "fd_pct": null
+      }
+    }
+  },
+  "readiness": {
+    "http_status": 200,
+    "body": {
+      "ready": true,
+      "blockers_remaining": 0,
+      "items": [
+        {
+          "key": "llm",
+          "title": "Connect a language model",
+          "severity": "blocker",
+          "status": "configured",
+          "summary": "2 model(s) connected; default is 'default-llm-large'.",
+          "unlocks": "Extraction, chat, and every workflow — the app cannot run AI features without at least one working model.",
+          "action_label": "Manage models",
+          "action_target": "models"
+        },
+        {
+          "key": "ocr",
+          "title": "Enable OCR for scanned PDFs",
+          "severity": "recommended",
+          "status": "missing",
+          "summary": "No OCR endpoint — scanned/image PDFs fall back to basic text extraction.",
+          "unlocks": "High-quality text from scanned and image-only PDFs. Without it those documents extract poorly but still upload.",
+          "action_label": "Configure OCR",
+          "action_target": "ocr"
+        },
+        {
+          "key": "auth",
+          "title": "Choose sign-in methods",
+          "severity": "recommended",
+          "status": "configured",
+          "summary": "1 method(s), 0 OAuth provider(s).",
+          "unlocks": "Single sign-on and password policy for your users.",
+          "action_label": "Configure sign-in",
+          "action_target": "auth"
+        },
+        {
+          "key": "site_url",
+          "title": "Set the site address for links",
+          "severity": "recommended",
+          "status": "missing",
+          "summary": "Links in calendar files, emails and sign-in messages point to http://localhost:5173, which users can't open. Set FRONTEND_URL=https://<your site's address> in backend/.env and restart the api and celery containers (./setup.sh --redeploy asks for it).",
+          "unlocks": "Calendar files, reminder and feedback emails, and sign-in links that open for your users.",
+          "action_label": "",
+          "action_target": ""
+        }
+      ]
+    }
+  },
+  "admin_config": {
+    "http_status": 200,
+    "body": {
+      "extraction_config": {
+        "mode": "two_pass",
+        "model": "",
+        "one_pass": {
+          "thinking": true,
+          "structured": true,
+          "model": ""
+        },
+        "two_pass": {
+          "pass_1": {
+            "thinking": true,
+            "structured": false,
+            "model": ""
+          },
+          "pass_2": {
+            "thinking": false,
+            "structured": true,
+            "model": ""
+          }
+        },
+        "chunking": {
+          "enabled": false,
+          "max_keys_per_chunk": 10
+        },
+        "repetition": {
+          "enabled": false
+        },
+        "use_images": false
+      },
+      "quality_config": {
+        "verification_gates": {
+          "require_validation": false,
+          "min_extraction_accuracy": 0.7,
+          "min_extraction_consistency": 0.8,
+          "min_workflow_grade": "C"
+        },
+        "quality_tiers": {
+          "excellent": {
+            "min_score": 90
+          },
+          "good": {
+            "min_score": 70
+          },
+          "fair": {
+            "min_score": 50
+          }
+        },
+        "monitoring": {
+          "auto_revalidate": true,
+          "revalidate_interval_days": 7,
+          "stale_threshold_days": 14,
+          "degradation_alert_threshold": 10,
+          "auto_review_on_degradation": true
+        },
+        "kb_verification_gates": {
+          "min_sources": 3,
+          "min_chunks": 50,
+          "min_source_health": 0.8,
+          "min_retrieval_precision": 0.6
+        }
+      },
+      "auth_methods": [
+        "password"
+      ],
+      "oauth_providers": [],
+      "available_models": [
+        {
+          "id": "5388faf6-f5fe-4666-9b12-ac76e6798ec4",
+          "name": "openai/gpt-oss-120b",
+          "tag": "openai/gpt-oss-120b",
+          "external": true,
+          "thinking": true,
+          "endpoint": "https://mindrouter.uidaho.edu/v1",
+          "api_protocol": "openai",
+          "api_key": "<redacted>",
+          "speed": "",
+          "tier": "",
+          "privacy": "",
+          "supports_structured": true,
+          "multimodal": false,
+          "supports_pdf": false,
+          "context_window": null,
+          "context_window_source": null,
+          "request_timeout_seconds": null,
+          "response_reserve_tokens": "<redacted>",
+          "temperature": null,
+          "cost_per_1m_input": null,
+          "cost_per_1m_output": null,
+          "context_window_status": "missing"
+        },
+        {
+          "id": "2a9e203e-556f-43f1-ae7e-8d66caf09dec",
+          "name": "default-llm-large",
+          "tag": "default-llm-large",
+          "external": true,
+          "thinking": true,
+          "endpoint": "https://mindrouter.uidaho.edu/v1",
+          "api_protocol": "openai",
+          "api_key": "<redacted>",
+          "speed": "",
+          "tier": "",
+          "privacy": "",
+          "supports_structured": true,
+          "multimodal": false,
+          "supports_pdf": false,
+          "context_window": null,
+          "context_window_source": null,
+          "request_timeout_seconds": null,
+          "response_reserve_tokens": "<redacted>",
+          "temperature": null,
+          "cost_per_1m_input": null,
+          "cost_per_1m_output": null,
+          "context_window_status": "missing"
+        }
+      ],
+      "default_model": "default-llm-large",
+      "long_document_model": "",
+      "validation_judge_model": "",
+      "ocr_endpoint": "",
+      "ocr_api_key": "<redacted>",
+      "web_search_endpoint": "",
+      "web_search_api_key": "<redacted>",
+      "web_search_provider": "",
+      "ocr_provider": "raw",
+      "ocr_options": {},
+      "ocr_async": false,
+      "ocr_timeout_seconds": 120,
+      "llm_endpoint": "",
+      "highlight_color": "#eab308",
+      "ui_radius": "12px",
+      "default_team_id": "b3d2aa1b89154482b520d733dcd3be71",
+      "support_contacts": [],
+      "compliance_config": {
+        "enabled": false,
+        "check_on_upload": true,
+        "rules": "Check that the document does not contain any sensitive PII data that should not be processed by an external LLM. Flag SSNs, credit card numbers, medical records, or classified information.",
+        "chunk_size": 8000,
+        "chunk_overlap": 200
+      },
+      "retention_config": {
+        "enabled": false,
+        "policies": {
+          "unrestricted": {
+            "retention_days": 365,
+            "soft_delete_grace_days": 30,
+            "warning_days_before": 14
+          },
+          "internal": {
+            "retention_days": 730,
+            "soft_delete_grace_days": 30
+          },
+          "ferpa": {
+            "retention_days": 2555,
+            "soft_delete_grace_days": 60
+          },
+          "cui": {
+            "retention_days": 1825,
+            "soft_delete_grace_days": 60
+          },
+          "itar": {
+            "retention_days": 1825,
+            "soft_delete_grace_days": 90
+          }
+        },
+        "activity_retention_days": 180,
+        "chat_retention_days": 365,
+        "workflow_result_retention_days": 365,
+        "activity_stale_threshold_minutes": 30
+      },
+      "outbound_url_allowed_hosts": [],
+      "outbound_url_env_allowed_hosts": [
+        "mindrouter.uidaho.edu"
+      ]
+    }
+  },
+  "model_gate": {
+    "configured_model_count": 2,
+    "default_model": "default-llm-large",
+    "live_model_ready": true
+  }
+}

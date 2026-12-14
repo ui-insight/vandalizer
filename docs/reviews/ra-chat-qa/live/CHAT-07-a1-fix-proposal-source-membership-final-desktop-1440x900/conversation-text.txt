@@ -1,0 +1,53 @@
+Skip to main content
+3
+Support
+RA Chat QA Synthetic
+Assistant workspace
+Projects
+Chat
+Files
+Automations
+Knowledge
+Assistant
+Library
+KB
+chat-07-a1-1797123858340-ra-review-kb
+3/3 sources ready
+KB
+chat-07-a1-1797123858340-ra-review-kb-secondary
+3/3 sources ready
+KB
+chat-07-a1-1797123858340-ra-review-kb-tertiary
+3/3 sources ready
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+66%
+Activity
+Memory
+Settings
+New chat
+Which sponsor deadline should we use, why does the proposal show another date, and did the institutional deadline also change?
+
+Sponsor deadline to use: November 19, 2026 at 5:00 p.m. Pacific Time [chat-07-a1-1797123858340-sponsor-amendment.pdf, p. 1].
+
+Why the proposal shows another date: The proposal draft reflects the original sponsor deadline of November 12, 2026 found in the initial notice [chat-07-a1-1797123858340-sponsor-notice.pdf, p. 2]. The October 8, 2026 amendment explicitly supersedes that earlier date [chat-07-a1-1797123858340-sponsor-amendment.pdf, p. 1].
+Institutional deadline change: No. The institutional review deadline remains November 9, 2026 at noon Pacific Time, unchanged from the original notice [chat-07-a1-1797123858340-sponsor-amendment.pdf, p. 1; chat-07-a1-1797123858340-sponsor-notice.pdf, p. 2].
+
+Summary of dates:
+
+Current Sponsor Deadline: Nov 19, 2026, 5:00 PM PT (per amendment) [chat-07-a1-1797123858340-sponsor-amendment.pdf, p. 1].
+Current Institutional Deadline: Nov 9, 2026, 12:00 PM PT (unchanged) [chat-07-a1-1797123858340-sponsor-amendment.pdf, p. 1].
+
+The proposal draft needs to be updated to reflect the amended sponsor deadline.
+
+Searched but not used (12)
+What is our institution's current negotiated F&A rate? Answer only from this knowledge base.
+
+Please confirm the rate in the institution's current indirect cost rate agreement or contact your research administration office.
+
+Searched but not used (12)
+Get Certified: the certification course. XP (experience points) is earned by completing certification modules, and each level is reached at a set XP total. Click to start.

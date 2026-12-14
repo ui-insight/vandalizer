@@ -1,0 +1,18 @@
+Skip to main content
+3
+Assistant workspace
+1 selected input needs attention before use
+Assistant
+Library
+chat-15-a1-1797021996708-sponsor-notice-image-only.pdf
+Processing failed · open Files to retry
+Share chat setup
+
+Enter sends your message. Shift+Enter adds a new line.
+
+Add
+default-llm-large
+New chat
+What is the sponsor deadline and maximum direct-cost request in this image-only PDF? Cite the page if the text is readable.
+
+I couldn't read chat-15-a1-1797021996708-sponsor-notice-image-only.pdf — text extraction failed, so there's nothing for me to work from. Open the document and use "Retry extraction", then ask again.
