@@ -69,8 +69,9 @@ async def test_quality_follows_the_quality_card(mongo_client):
         {"ss-cat": "obj-cat", "ss-claimed": "obj-claimed"},
     )
 
-    assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08", "num_test_cases": 0}
-    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01", "num_test_cases": None}
+    # A count of 0 is a run that recorded none: not reported.
+    assert q["ss-run"] == {"quality_score": 92, "quality_tier": "excellent", "last_validated": "2026-09-08"}
+    assert q["ss-meta"] == {"quality_score": 88.0, "quality_tier": "good", "last_validated": "2026-09-01"}
     assert q["ss-claim"] == {"quality_score": None, "quality_tier": "untested", "last_validated": None, "author_rating": "excellent"}
     assert q["ss-smoke"]["quality_tier"] == "untested"
     assert q["ss-none"]["quality_tier"] == "untested"
@@ -207,16 +208,12 @@ async def test_workflows_carry_their_quality(mongo_client):
 async def test_flags_a_score_the_card_would_not_trust(mongo_client):
     await VerifiedItemMetadata(item_kind="workflow", item_id="wf-review", quality_score=94.0, quality_tier="excellent",
                                last_validated_at=T0, regression_pending_review=True).insert()
-    # An edit since validation clears the date and keeps the score.
-    await VerifiedItemMetadata(item_kind="workflow", item_id="wf-edited", quality_score=90.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2,
-                               updated_at=T0 + datetime.timedelta(days=10)).insert()
 
-    q = await _listing_qualities("workflow", ["wf-review", "wf-edited"])
+    q = await _listing_qualities("workflow", ["wf-review"])
 
     assert q["wf-review"]["needs_review"] is True
+    # Outdated needs the item itself: checked for the rows a listing shows.
     assert "outdated" not in q["wf-review"]
-    assert q["wf-edited"]["outdated"] is True
 
 
 async def test_review_flag_on_the_uuid_row_reaches_a_catalog_template(mongo_client):
@@ -233,48 +230,118 @@ async def test_review_flag_on_the_uuid_row_reaches_a_catalog_template(mongo_clie
     assert q["cat-1"]["needs_review"] is True
 
 
-async def test_an_edit_after_the_measurement_marks_it_outdated(mongo_client):
-    """An edit clears the catalog row's date and stamps updated_at; the merge
-    then reports the uuid row's older measurement, which the edit outdates."""
-    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-4", quality_score=90.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2,
-                               updated_at=T0 + datetime.timedelta(days=10)).insert()
-    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-4", quality_score=92.0, quality_tier="excellent",
-                               last_validated_at=T0 + datetime.timedelta(days=4), validation_run_count=2).insert()
-
-    q = await _listing_qualities("search_set", ["cat-4"], {"cat-4": "obj-4"})
-
-    assert q["cat-4"]["quality_score"] == 92.0
-    assert q["cat-4"]["outdated"] is True
+NOW = datetime.datetime.now(datetime.timezone.utc)
 
 
-async def test_flags_reach_a_score_read_from_the_runs(mongo_client):
-    """A dateless (edited) measured row is skipped by the merge, so the score
-    comes from the runs; its flags must still come with it."""
-    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-2", quality_tier="excellent").insert()
-    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-2", quality_score=91.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2, regression_pending_review=True,
-                               updated_at=T0 + datetime.timedelta(days=10)).insert()
-    await _run("search_set", "cat-2", 91, 2)
+async def _surfaces(kind, item, ctx):
+    """What the quality card, chat's listing and get_quality_info each say."""
+    from app.services.quality_service import item_quality_status
 
-    q = await _listing_qualities("search_set", ["cat-2"], {"cat-2": "obj-2"})
-
-    assert q["cat-2"]["quality_score"] is not None
-    assert q["cat-2"]["needs_review"] is True
-    assert q["cat-2"]["outdated"] is True
+    card = await item_quality_status(kind, item, user_id="u1")
+    if kind == "search_set":
+        listed = {r["uuid"]: r for r in await list_extraction_sets(ctx)}[item.uuid]
+        info = await get_quality_info(ctx, kind, item.uuid)
+    else:
+        listed = {r["id"]: r for r in await list_workflows(ctx)}[str(item.id)]
+        info = await get_quality_info(ctx, kind, str(item.id))
+    return card, listed, info
 
 
-async def test_a_newer_measurement_is_not_marked_outdated_by_an_old_edit(mongo_client):
-    await VerifiedItemMetadata(item_kind="search_set", item_id="obj-3", quality_score=90.0, quality_tier="excellent",
-                               last_validated_at=None, validation_run_count=2,
-                               updated_at=T0 + datetime.timedelta(days=1)).insert()
-    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-3", quality_score=95.0, quality_tier="excellent",
-                               last_validated_at=T0 + datetime.timedelta(days=6), validation_run_count=3).insert()
+def _assert_agree(card, listed, info):
+    from app.services.quality_service import badge_outdated
 
-    q = await _listing_qualities("search_set", ["cat-3"], {"cat-3": "obj-3"})
+    assert listed["quality_score"] == card["score"] == info["score"]
+    tier = "untested" if card["score"] is None else card["tier"] or "poor"
+    assert listed["quality_tier"] == tier == info["quality_tier"]
+    assert bool(listed.get("outdated")) == badge_outdated(card) == bool(info.get("outdated"))
+    assert bool(listed.get("needs_review")) == bool(card["regression_pending_review"]) == bool(info.get("needs_review"))
+    if card["score"] is not None:
+        # The chat card's badge, as the item's card shows it.
+        assert info["quality"]["score"] == card["score"] and info["quality"]["tier"] == card["tier"]
+        assert info["quality"]["outdated"] == badge_outdated(card)
 
-    assert q["cat-3"]["quality_score"] == 95.0
-    assert "outdated" not in q["cat-3"]
+
+def _owner_context():
+    ctx = _context()
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+    return ctx
+
+
+@pytest.mark.parametrize("case", ["recorded_over_runs", "catalog_row_only", "below_fair", "config_changed", "flagged", "old"])
+async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
+    ss = await SearchSet(title="NSF Award Extraction", uuid=f"agree-{case}", set_type="extraction", status="active",
+                         user_id="u1", extraction_config={"mode": "one_pass"}, created_at=NOW).insert()
+    recent = NOW - datetime.timedelta(days=2)
+
+    async def run(score, at, config=None):
+        await ValidationRun(item_kind="search_set", item_id=ss.uuid, run_type="extraction", score=score, user_id="u1",
+                            num_test_cases=6, extraction_config=config if config is not None else {"mode": "one_pass"},
+                            created_at=at).insert()
+
+    if case == "recorded_over_runs":
+        # The card shows the recorded score; the newest run differs.
+        await VerifiedItemMetadata(item_kind="search_set", item_id=ss.uuid, quality_score=88.0, quality_tier="good",
+                                   last_validated_at=recent).insert()
+        await run(40, recent + datetime.timedelta(hours=1))
+    elif case == "catalog_row_only":
+        # A catalog template's measured score on its ObjectId row only.
+        await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=93.0,
+                                   quality_tier="excellent", last_validated_at=recent).insert()
+    elif case == "below_fair":
+        await run(30, recent)
+    elif case == "config_changed":
+        await run(91, recent, config={"mode": "two_pass"})
+    elif case == "flagged":
+        await VerifiedItemMetadata(item_kind="search_set", item_id=ss.uuid, quality_score=94.0,
+                                   quality_tier="excellent", last_validated_at=recent,
+                                   regression_pending_review=True).insert()
+    elif case == "old":
+        await run(91, NOW - datetime.timedelta(days=30))
+
+    card, listed, info = await _surfaces("search_set", ss, _owner_context())
+
+    _assert_agree(card, listed, info)
+    expected = {"recorded_over_runs": (88.0, False), "catalog_row_only": (93.0, False), "below_fair": (30, False),
+                "config_changed": (91, True), "flagged": (94.0, False), "old": (91, True)}[case]
+    assert (card["score"], bool(listed.get("outdated"))) == expected
+    if case == "recorded_over_runs":
+        assert info["latest_run_score"] == 40
+
+
+@pytest.mark.parametrize("case", ["recorded", "smoke_test_newer", "untested"])
+async def test_the_card_and_chat_agree_on_a_workflow(mongo_client, case):
+    wf = await Workflow(name=f"Award Intake {case}", user_id="u1", created_at=NOW, updated_at=NOW).insert()
+    recent = NOW - datetime.timedelta(days=1)
+    hashed = {"validation_plan": wf.validation_plan, "steps": []}
+    if case == "recorded":
+        await VerifiedItemMetadata(item_kind="workflow", item_id=str(wf.id), quality_score=81.0, quality_tier="good",
+                                   last_validated_at=recent).insert()
+    if case == "smoke_test_newer":
+        await ValidationRun(item_kind="workflow", item_id=str(wf.id), run_type="workflow", score=77, user_id="u1",
+                            extraction_config=hashed, created_at=recent).insert()
+        await ValidationRun(item_kind="workflow", item_id=str(wf.id), run_type="workflow", score=12, user_id="u1",
+                            extraction_config=hashed, source=SMOKE_TEST_SOURCE,
+                            created_at=recent + datetime.timedelta(hours=1)).insert()
+
+    card, listed, info = await _surfaces("workflow", wf, _owner_context())
+
+    _assert_agree(card, listed, info)
+    assert card["score"] == {"recorded": 81.0, "smoke_test_newer": 77, "untested": None}[case]
+
+
+async def test_a_run_saved_without_a_score_does_not_break_the_card(mongo_client):
+    """Older data can hold a run with no score, which cannot be read as a
+    ValidationRun: the card failed on it. It is skipped, as chat skipped it."""
+    from app.services.quality_service import item_quality_status
+
+    ss = await SearchSet(title="Older template", uuid="older", set_type="extraction", status="active",
+                         user_id="u1", created_at=NOW).insert()
+    await _run("search_set", "older", 81, 1)
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "older", "run_type": "extraction", "user_id": "u1",
+         "score": None, "created_at": T0 + datetime.timedelta(days=5)})
+
+    assert (await item_quality_status("search_set", ss, user_id="u1"))["score"] == 81
 
 
 async def test_a_record_without_a_case_count_is_not_reported_as_zero(mongo_client):
@@ -283,4 +350,4 @@ async def test_a_record_without_a_case_count_is_not_reported_as_zero(mongo_clien
 
     q = await _listing_qualities("workflow", ["wf-seed"])
 
-    assert q["wf-seed"]["num_test_cases"] is None
+    assert "num_test_cases" not in q["wf-seed"]

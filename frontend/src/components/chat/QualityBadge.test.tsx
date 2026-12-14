@@ -36,3 +36,14 @@ it('shows a flagged or outdated record score as such, not as strong', () => {
   render(<QualityBadge quality={{ ...base, outdated: true } as QualityMeta} />)
   expect(screen.getByRole('button', { name: /^Evaluation outdated/ })).toBeInTheDocument()
 })
+
+// The label matches the item's own card: a stale plan or an alert is shown
+// beside it, not folded into it.
+it('keeps the label to what the item card shows', () => {
+  const quality = { tier: 'good', score: 82, grade: null, num_test_cases: 6, last_validated_at: null, plan_stale: true,
+    active_alerts: [{ type: 'accuracy_floor', severity: 'critical', message: 'Accuracy fell below the floor' }] } as QualityMeta
+  render(<QualityBadge quality={quality} />)
+  const button = screen.getByRole('button', { name: /^Strong on tested examples/ })
+  fireEvent.click(button)
+  expect(screen.getByRole('region', { name: 'Tool quality details' })).toHaveTextContent('Accuracy fell below the floor')
+})

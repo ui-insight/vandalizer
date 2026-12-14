@@ -1958,94 +1958,10 @@ async def get_extraction_quality_status(
     uuid: str, user: User = Depends(get_current_user),
 ) -> dict:
     """Return quality status for Quality Pulse card."""
-    import hashlib
-    import json
-    from app.models.verification import VerifiedItemMetadata
-    from app.services.quality_service import get_latest_validation
+    from app.services.quality_service import item_quality_status
 
     ss = await _get_search_set_or_404(uuid, user)
-
-    meta = await VerifiedItemMetadata.find_one(
-        VerifiedItemMetadata.item_kind == "search_set",
-        VerifiedItemMetadata.item_id == uuid,
-    )
-    latest = await get_latest_validation("search_set", uuid)
-
-    if not latest and not meta:
-        return {
-            "status": "unvalidated", "score": None, "tier": None,
-            "config_changed": False, "stale": False,
-            "regression_pending_review": False,
-        }
-
-    # A catalog tier with no score and no run behind it is the author's claim,
-    # not a measurement (#1013 §5): report the item as unvalidated and pass
-    # the claim separately so the card can say whose rating it is.
-    if not latest and meta and meta.quality_score is None:
-        return {
-            "status": "unvalidated", "score": None, "tier": None,
-            "tier_asserted": meta.quality_tier,
-            "config_changed": False, "stale": False, "last_validated_at": None,
-            "regression_pending_review": bool(meta.regression_pending_review),
-        }
-
-    measured_meta = meta if meta is not None and meta.quality_score is not None else None
-    score = measured_meta.quality_score if measured_meta else latest.get("score") if latest else None
-    if measured_meta:
-        tier = measured_meta.quality_tier
-    else:
-        # A saved run can precede catalog metadata. Interpret it with the same
-        # configured thresholds rather than presenting a missing tier as poor.
-        from app.models.system_config import SystemConfig
-        from app.services.quality_service import compute_quality_tier
-        config = await SystemConfig.get_config()
-        tier = compute_quality_tier(score, config.get_quality_config())
-    last_at = (meta.last_validated_at.isoformat() if meta and meta.last_validated_at else
-               latest.get("created_at") if latest else None)
-
-    # Check if config changed since last validation
-    config_changed = False
-    if latest:
-        last_config = latest.get("extraction_config", {})
-        current_config = ss.extraction_config or {}
-        current_hash = hashlib.sha256(json.dumps(current_config, sort_keys=True).encode()).hexdigest()
-        last_hash = hashlib.sha256(json.dumps(last_config, sort_keys=True).encode()).hexdigest()
-        config_changed = current_hash != last_hash
-
-    # Check staleness (>14 days)
-    import datetime
-    stale = False
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
-    if meta and meta.last_validated_at:
-        lv = meta.last_validated_at
-        if lv.tzinfo is None:
-            lv = lv.replace(tzinfo=datetime.timezone.utc)
-        stale = (now_utc - lv).days > 14
-    elif latest and latest.get("created_at"):
-        from dateutil.parser import isoparse
-        created = isoparse(latest["created_at"])
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=datetime.timezone.utc)
-        stale = (now_utc - created).days > 14
-
-    from app.services.quality_service import item_validation_drift
-
-    drift = await item_validation_drift("search_set", latest, user_id=user.user_id, item=ss)
-
-    return {
-        "status": "validated",
-        "score": score,
-        "tier": tier,
-        "last_validated_at": last_at,
-        "num_test_cases": latest.get("num_test_cases") if latest else None,
-        "num_runs": latest.get("num_runs") if latest else None,
-        "config_changed": config_changed,
-        "stale": stale,
-        **drift,
-        # Monitoring already decided this item regressed and nobody has looked
-        # at it yet; the badge says so instead of showing the tier alone.
-        "regression_pending_review": bool(meta and meta.regression_pending_review),
-    }
+    return await item_quality_status("search_set", ss, user_id=user.user_id)
 
 
 @router.get("/search-sets/{uuid}/quality-contract")

@@ -504,7 +504,17 @@ class TestGetDocumentText:
 def _visible_item():
     from app.services.chat_tools import _QualityItem
 
-    return AsyncMock(return_value=_QualityItem("Template", "ss-1", None))
+    return AsyncMock(return_value=_QualityItem("Template", "ss-1", None, SimpleNamespace(uuid="ss-1", id=None)))
+
+
+_UNVALIDATED_BADGE = {"status": "unvalidated", "score": None, "tier": None, "config_changed": False, "stale": False,
+                      "last_validated_at": None, "regression_pending_review": False}
+
+
+def _badge(**kw):
+    """What the item's quality card says (quality_service.item_quality_status)."""
+    return patch("app.services.quality_service.item_quality_status",
+                 AsyncMock(return_value={**_UNVALIDATED_BADGE, **kw}))
 
 
 class TestGetQualityInfo:
@@ -525,14 +535,62 @@ class TestGetQualityInfo:
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.chat_tools._quality_item", _visible_item()):
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             _badge(status="validated", score=87.5, tier="good", last_validated_at="2026-01-01", num_test_cases=5):
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=run)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
 
         assert result["score"] == 87.5
+        assert result["quality_tier"] == "good"
         assert result["accuracy"] == 0.9
         assert result["active_alerts"] == []
+        assert "latest_run_score" not in result
+        assert result["quality"]["tier"] == "good"
+
+    @pytest.mark.asyncio
+    async def test_the_headline_is_what_the_item_card_shows(self):
+        """The card shows the item's recorded score; the newest run's own
+        score, when different, is reported beside it, not instead of it."""
+        from app.services.chat_tools import get_quality_info
+
+        run = MagicMock(score=71.0, accuracy=0.7, consistency=0.8, grade="C", num_test_cases=4, num_runs=2,
+                        created_at=None, score_breakdown=None)
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             _badge(status="validated", score=93.0, tier=None, last_validated_at="2026-11-02T00:00:00",
+                    num_test_cases=6, stale=True, regression_pending_review=True,
+                    drift_reasons=["measured on a; new runs use b"], model_changed=True):
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=run)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            result = await get_quality_info(ctx, "search_set", "ss-1")
+
+        assert result["score"] == 93.0 and result["latest_run_score"] == 71.0
+        # A score below the fair cut-off has no tier name: "Needs improvement".
+        assert result["quality_tier"] == "poor"
+        assert result["num_test_cases"] == 6
+        assert result["needs_review"] is True and result["outdated"] is True
+        assert result["outdated_reasons"] == ["validated more than two weeks ago", "measured on a; new runs use b"]
+        assert result["quality"] == {**result["quality"], "score": 93.0, "tier": None, "outdated": True, "needs_review": True}
+
+    @pytest.mark.asyncio
+    async def test_an_author_rating_is_reported_as_one(self):
+        from app.services.chat_tools import get_quality_info
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             _badge(tier_asserted="excellent"):
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            result = await get_quality_info(ctx, "search_set", "ss-1")
+
+        assert result["score"] is None and result["quality_tier"] == "untested"
+        assert result["author_rating"] == "excellent" and "author's claim" in result["note"]
+        assert "quality" not in result
 
     @pytest.mark.asyncio
     async def test_no_validation_runs(self):
@@ -541,7 +599,8 @@ class TestGetQualityInfo:
         ctx = _make_context()
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
-             patch("app.services.chat_tools._quality_item", _visible_item()):
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             _badge():
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
@@ -560,13 +619,16 @@ class TestGetQualityInfo:
         with patch("app.services.chat_tools.ValidationRun") as MockVR, \
              patch("app.services.chat_tools.QualityAlert") as MockQA, \
              patch("app.services.access_control.get_authorized_search_set",
-                   AsyncMock(return_value=SimpleNamespace(title="NSF Award Extraction", uuid="ss-1", id="obj-1"))):
+                   AsyncMock(return_value=SimpleNamespace(title="NSF Award Extraction", uuid="ss-1", id="obj-1"))), \
+             _badge() as badge:
             MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
             MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
             result = await get_quality_info(ctx, "search_set", "ss-1")
 
         assert result["item_title"] == "NSF Award Extraction"
         assert result["score"] is None
+        # The badge is read for the item that was found, as its card reads it.
+        assert badge.await_args.args[1].uuid == "ss-1" and badge.await_args.kwargs["user_id"] == ctx.deps.user_id
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("raises", [False, True])
@@ -753,21 +815,25 @@ class TestListingQuality:
              patch("app.services.chat_tools._catalog_hidden_ids", AsyncMock(return_value=hidden)), \
              patch("app.services.chat_tools._listing_qualities", AsyncMock(return_value={})) as lq:
             MockSS.find.return_value.to_list = AsyncMock(return_value=[])
-            await list_extraction_sets(ctx)
-            assert lq.await_args.args[1] == [f"ss-{n}" for n in range(MAX_RESULTS)]
-            await list_extraction_sets(ctx, quality="scored")
-            assert len(lq.await_args.args[1]) == MAX_RESULTS + 10
+
+            async def scanned(**kw):
+                # The first call scores the scan; the second, the rows shown.
+                lq.reset_mock()
+                await list_extraction_sets(ctx, **kw)
+                return lq.await_args_list[0].args[1]
+
+            assert await scanned() == [f"ss-{n}" for n in range(MAX_RESULTS)]
+            assert len(await scanned(quality="scored")) == MAX_RESULTS + 10
             # An unknown filter is the default listing, not an empty one.
-            await list_extraction_sets(ctx, quality="best")
-            assert len(lq.await_args.args[1]) == MAX_RESULTS
+            assert len(await scanned(quality="best")) == MAX_RESULTS
 
     @pytest.mark.asyncio
     async def test_extraction_sets_carry_quality(self):
         from app.services.chat_tools import list_extraction_sets
 
-        scored = MagicMock(uuid="ss-scored", title="NSF Award Extraction", verified=False, item_order=["a"], domain=None)
-        untested = MagicMock(uuid="ss-new", title="Budget Analyzer", verified=False, item_order=[], domain=None)
-        catalog = MagicMock(uuid="ss-cat", title="NOA Summary", verified=True, item_order=[], domain=None)
+        scored = MagicMock(id="o3", uuid="ss-scored", title="NSF Award Extraction", verified=False, item_order=["a"], domain=None)
+        untested = MagicMock(id="o1", uuid="ss-new", title="Budget Analyzer", verified=False, item_order=[], domain=None)
+        catalog = MagicMock(id="o2", uuid="ss-cat", title="NOA Summary", verified=True, item_order=[], domain=None)
         qualities = {
             "ss-new": dict(_UNTESTED),
             "ss-cat": {**_UNTESTED, "author_rating": "excellent"},
@@ -782,7 +848,13 @@ class TestListingQuality:
             result = await list_extraction_sets(ctx)
 
         # The catalog row is keyed by ObjectId, the runs by uuid.
-        assert lq.await_args.args == ("search_set", ["ss-new", "ss-cat", "ss-scored"], {"ss-new": "o1", "ss-cat": "o2", "ss-scored": "o3"})
+        first, shown = lq.await_args_list
+        assert first.args == ("search_set", ["ss-new", "ss-cat", "ss-scored"], {"ss-new": "o1", "ss-cat": "o2", "ss-scored": "o3"})
+        # The rows shown are checked again with the items, for the badge's
+        # outdated checks, as the person's next run would be read.
+        assert sorted(shown.args[1]) == ["ss-cat", "ss-new", "ss-scored"]
+        assert set(shown.kwargs["items"]) == {"ss-cat", "ss-new", "ss-scored"}
+        assert shown.kwargs["user_id"] == ctx.deps.user_id
         # The second fetch keeps the access filter.
         fetched = MockSS.find.call_args.args[0]
         assert fetched["uuid"] == {"$in": ["ss-scored", "ss-new", "ss-cat"]}

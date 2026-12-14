@@ -21,25 +21,29 @@ def _meta(score=None, tier="excellent"):
     )
 
 
-def _patches(meta, latest):
+def _patches(meta, latest, kind, item_id):
+    """The card's lookups, now in quality_service.item_quality_statuses."""
+    if meta is not None:
+        meta.item_id = item_id
     verified = MagicMock()
-    verified.find_one = AsyncMock(return_value=meta)
+    verified.find.return_value.to_list = AsyncMock(return_value=[meta] if meta is not None else [])
     return (
-        patch("app.models.verification.VerifiedItemMetadata", verified),
-        patch("app.services.quality_service.get_latest_validation", AsyncMock(return_value=latest)),
+        patch("app.services.quality_service.VerifiedItemMetadata", verified),
+        patch("app.services.quality_service.get_latest_validations",
+              AsyncMock(return_value={(kind, item_id): latest} if latest else {})),
     )
 
 
 async def _workflow_status(meta, latest=None):
-    p1, p2 = _patches(meta, latest)
-    wf = SimpleNamespace(validation_plan=[], steps=[])
+    p1, p2 = _patches(meta, latest, "workflow", "wf-1")
+    wf = SimpleNamespace(id="wf-1", validation_plan=[], steps=[])
     with p1, p2, patch.object(workflows_router, "get_authorized_workflow", AsyncMock(return_value=wf)):
         return await workflows_router.get_workflow_quality_status("wf-1", user=MagicMock())
 
 
 async def _extraction_status(meta, latest=None):
-    p1, p2 = _patches(meta, latest)
-    ss = SimpleNamespace(extraction_config={})
+    p1, p2 = _patches(meta, latest, "search_set", "ss-1")
+    ss = SimpleNamespace(uuid="ss-1", id=None, extraction_config={})
     with p1, p2, patch.object(extractions_router, "_get_search_set_or_404", AsyncMock(return_value=ss)):
         return await extractions_router.get_extraction_quality_status("ss-1", user=MagicMock())
 

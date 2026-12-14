@@ -736,12 +736,16 @@ async def get_latest_validation(
 
 
 
-async def get_latest_validations(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+async def get_latest_validations(
+    pairs: list[tuple[str, str]], *, scored_only: bool = False,
+) -> dict[tuple[str, str], dict]:
     """``get_latest_validation`` for many items in one aggregation.
 
     Keyed by ``(item_kind, item_id)``; items with no non-smoke-test run are
     absent. Same selection as the single-item form: newest ``created_at``
-    first, smoke-test runs skipped.
+    first, smoke-test runs skipped. ``scored_only`` also skips a run stored
+    with no score (older data: the model defaults it to 0), which cannot be
+    read as a ValidationRun and does not undo an earlier score.
     """
     wanted = {(k, i) for k, i in pairs if k and i}
     if not wanted:
@@ -754,6 +758,7 @@ async def get_latest_validations(pairs: list[tuple[str, str]]) -> dict[tuple[str
             "$and": [
                 NOT_SMOKE_TEST,
                 {"$or": [{"item_kind": k, "item_id": {"$in": ids}} for k, ids in by_kind.items()]},
+                *([{"score": {"$ne": None}}] if scored_only else []),
             ],
         }},
         # Same prefix as the (item_kind, item_id, created_at desc) index, so
@@ -1677,4 +1682,172 @@ def _question_set_summary(snapshot: object) -> Optional[dict]:
         "fingerprint": qs["fingerprint"],
         "count": qs.get("count"),
         "category_counts": qs.get("category_counts") or {},
+    }
+
+
+# ---------------------------------------------------------------------------
+# What an item's quality badge says
+# ---------------------------------------------------------------------------
+
+def _unvalidated(**extra: object) -> dict:
+    return {"status": "unvalidated", "score": None, "tier": None, "config_changed": False, "stale": False,
+            "last_validated_at": None, "regression_pending_review": False, **extra}
+
+
+def _quality_item_id(item_kind: str, item: Workflow | SearchSet) -> str:
+    """The ID an item's runs and its own metadata row are recorded under."""
+    return str(getattr(item, "uuid", None)) if item_kind == "search_set" else str(item.id)
+
+
+def _config_changed(item_kind: str, item: Workflow | SearchSet, latest: dict) -> bool:
+    """Whether what the latest run measured differs from the item now."""
+    last_config = latest.get("extraction_config", {})
+    current: object
+    if item_kind == "search_set":
+        current = getattr(item, "extraction_config", None) or {}
+        dumps = lambda v: json.dumps(v, sort_keys=True)  # noqa: E731
+    else:
+        current = {
+            # Exactly as the card hashed it before: None stays None.
+            "validation_plan": item.validation_plan if hasattr(item, "validation_plan") else [],
+            "steps": [str(s) for s in (getattr(item, "steps", None) or [])],
+        }
+        dumps = lambda v: json.dumps(v, sort_keys=True, default=str)  # noqa: E731
+    return hashlib.sha256(dumps(current).encode()).hexdigest() != hashlib.sha256(dumps(last_config).encode()).hexdigest()
+
+
+def _older_than_two_weeks(meta: VerifiedItemMetadata | None, latest: dict | None) -> bool:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if meta and meta.last_validated_at:
+        at = meta.last_validated_at
+    elif latest and latest.get("created_at"):
+        from dateutil.parser import isoparse
+
+        at = isoparse(latest["created_at"])
+    else:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=datetime.timezone.utc)
+    return (now - at).days > 14
+
+
+async def item_quality_statuses(
+    item_kind: str,
+    item_ids: Sequence[str],
+    *,
+    catalog_ids: dict[str, str] | None = None,
+    items: dict[str, Workflow | SearchSet] | None = None,
+    user_id: str | None = None,
+) -> dict[str, dict]:
+    """What the quality badge says for each extraction set or workflow: the
+    one answer the item's quality card, chat's listings and chat's
+    get_quality_info all give.
+
+    ``item_ids`` are the IDs runs are recorded under: a search set's uuid, a
+    workflow's ObjectId. ``catalog_ids`` maps a search set's uuid to its
+    ObjectId, which keys its catalog row while its runs land on the
+    uuid-keyed one; the two are merged as Explore merges them (a workflow's
+    are the same row). Score and tier come from a handful of queries for all
+    the items. The outdated checks (``config_changed``, ``stale``, model and
+    test-case drift) need the item itself, so they are added only for the
+    items in ``items``, read as ``user_id``'s next run would be.
+    """
+    from app.services.verification_service import with_measured_quality
+
+    ids = list(dict.fromkeys(i for i in item_ids if i))
+    if not ids:
+        return {}
+    catalog_ids = catalog_ids or {}
+    lookup = list(dict.fromkeys([*ids, *(catalog_ids[i] for i in ids if catalog_ids.get(i))]))
+    rows: dict[str, VerifiedItemMetadata] = {}
+    for m in await VerifiedItemMetadata.find({"item_kind": item_kind, "item_id": {"$in": lookup}}).to_list():
+        rows.setdefault(m.item_id, m)
+    latest_runs = await get_latest_validations([(item_kind, i) for i in ids], scored_only=True)
+    quality_config: dict | None = None
+
+    out: dict[str, dict] = {}
+    for item_id in ids:
+        own_row = rows.get(item_id)
+        catalog_row = rows.get(catalog_ids[item_id]) if catalog_ids.get(item_id) else None
+        meta = with_measured_quality(catalog_row, own_row) if catalog_row else own_row
+        # Monitoring flags a drop on whichever row holds the results.
+        flagged = any(r.regression_pending_review for r in (own_row, catalog_row) if r is not None)
+        latest = latest_runs.get((item_kind, item_id))
+        if not latest and not meta:
+            out[item_id] = _unvalidated()
+            continue
+        # A catalog tier with no score and no run behind it is the author's
+        # claim, not a measurement (#1013 §5): reported as unvalidated, with
+        # the claim passed separately so the card can say whose rating it is.
+        if not latest and meta and meta.quality_score is None:
+            out[item_id] = _unvalidated(tier_asserted=meta.quality_tier, regression_pending_review=flagged)
+            continue
+        score: float | None
+        tier: str | None
+        if meta is not None and meta.quality_score is not None:
+            score, tier = meta.quality_score, meta.quality_tier
+        else:
+            # A saved run can precede catalog metadata. Interpret it with the
+            # configured thresholds rather than presenting a missing tier as poor.
+            score = latest.get("score") if latest else None
+            if quality_config is None:
+                quality_config = (await SystemConfig.get_config()).get_quality_config()
+            tier = compute_quality_tier(score, quality_config)
+        last_at = (meta.last_validated_at.isoformat() if meta and meta.last_validated_at
+                   else latest.get("created_at") if latest else None)
+        status: dict = {
+            "status": "validated",
+            "score": score,
+            "tier": tier,
+            "last_validated_at": last_at,
+            "num_test_cases": latest.get("num_test_cases") if latest else None,
+            "num_runs": latest.get("num_runs") if latest else None,
+            "config_changed": False,
+            "stale": False,
+            # Monitoring already decided this item regressed and nobody has
+            # looked at it yet; the badge says so instead of the tier alone.
+            "regression_pending_review": flagged,
+        }
+        item = (items or {}).get(item_id)
+        if item is not None:
+            status["config_changed"] = bool(latest) and _config_changed(item_kind, item, latest)  # type: ignore[arg-type]
+            status["stale"] = _older_than_two_weeks(meta, latest)
+            status.update(await item_validation_drift(item_kind, latest, user_id=user_id or "", item=item))
+        out[item_id] = status
+    return out
+
+
+async def item_quality_status(item_kind: str, item: Workflow | SearchSet, *, user_id: str) -> dict:
+    """``item_quality_statuses`` for one item, outdated checks included: the
+    quality card's answer."""
+    item_id = _quality_item_id(item_kind, item)
+    catalog_ids = {item_id: str(item.id)} if item_kind == "search_set" and getattr(item, "id", None) else None
+    statuses = await item_quality_statuses(
+        item_kind, [item_id], catalog_ids=catalog_ids, items={item_id: item}, user_id=user_id,
+    )
+    return statuses[item_id]
+
+
+def badge_outdated(status: dict) -> bool:
+    """Whether the badge says "Evaluation outdated", as the card decides it."""
+    return bool(status.get("stale") or status.get("config_changed")
+                or status.get("model_changed") or status.get("test_cases_changed"))
+
+
+async def kb_quality_status(kb_uuid: str) -> dict:
+    """What a knowledge base's quality panel shows: its newest run (smoke
+    tests skipped) and the tier that run recorded, or nothing when that run
+    has no score."""
+    latest = await get_latest_validation("knowledge_base", kb_uuid)
+    if not latest or latest.get("score") is None:
+        return {"status": "unvalidated", "score": None, "tier": None, "last_validated_at": None}
+    raw_snapshot = latest.get("result_snapshot")
+    snapshot: dict = raw_snapshot if isinstance(raw_snapshot, dict) else {}
+    return {
+        "status": "validated",
+        "score": latest["score"],
+        "tier": snapshot.get("quality_tier"),
+        "last_validated_at": latest.get("created_at"),
+        # The panel's count: the history row carries num_queries_judged only.
+        "num_test_cases": latest.get("num_queries_judged"),
     }

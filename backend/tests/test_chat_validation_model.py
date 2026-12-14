@@ -88,6 +88,8 @@ class TestRunValidationModel:
     async def test_explicit_model_resolves_tag_and_is_forwarded(self):
         run = MagicMock(score=88.0, score_breakdown={}, model="local-llama")
         with (
+            # The configured tier cut-offs: not what this test is about.
+            patch("app.services.quality_service.compute_quality_tier", return_value="good"),
             patch.object(chat_tools, "SearchSet") as MockSS,
             patch.object(chat_tools, "ExtractionTestCase") as MockTC,
             patch.object(chat_tools, "ValidationRun") as MockVR,
@@ -119,6 +121,8 @@ class TestRunValidationModel:
         # would otherwise silently override an optimizer-applied config.
         run = MagicMock(score=88.0, score_breakdown={}, model="cfg-model")
         with (
+            patch("app.models.system_config.SystemConfig.get_config", AsyncMock(return_value=MagicMock())),
+            patch("app.services.quality_service.compute_quality_tier", return_value="good"),
             patch.object(chat_tools, "SearchSet") as MockSS,
             patch.object(chat_tools, "ExtractionTestCase") as MockTC,
             patch.object(chat_tools, "ValidationRun") as MockVR,
@@ -181,6 +185,8 @@ class TestQualityInfoModelComparison:
                 new_callable=AsyncMock, return_value=None,
             ),
             patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", None))),
+            patch("app.services.quality_service.kb_quality_status", AsyncMock(return_value={
+                "status": "validated", "score": 90.0, "tier": "excellent", "last_validated_at": None})),
         ):
             MockVR.find.return_value = find_chain
             MockQA.find.return_value = alert_chain

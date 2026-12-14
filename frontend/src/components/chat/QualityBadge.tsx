@@ -26,7 +26,10 @@ export function QualityBadge({ quality, showGrade = false }: { quality: QualityM
 
   const hasAlerts = (quality.active_alerts?.length ?? 0) > 0
   const hasCriticalAlert = (quality.active_alerts ?? []).some(a => a.severity === 'critical')
-  const presentation = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.plan_stale || !!quality.outdated || quality.active_alerts?.some(a => /stale/.test(a.type)), needsReview: hasCriticalAlert || !!quality.needs_review })
+  // The label is the item's own quality badge, as its card shows it: the
+  // backend decides outdated and needs review (quality_service.item_quality_status).
+  // A stale plan and alerts are listed below it, and a critical alert marks the icon.
+  const presentation = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.outdated, needsReview: !!quality.needs_review })
   const config = { ...presentation.colors, label: presentation.label }
   const IconComponent = hasCriticalAlert ? ShieldAlert : presentation.tone === 'strong' ? ShieldCheck : Shield
 
