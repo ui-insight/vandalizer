@@ -2,7 +2,7 @@
 
 import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -558,3 +558,16 @@ def test_a_quote_spanning_rows_needs_consecutive_table_rows():
     text = "Prime Award|NIFA-2025\nStart Date|March 1, 2026\n" + NIFA_MERGED
     assert service._row_holding(text, "Start Date March 1, 2026 End Date August 31, 2027") == (
         "Start Date|March 1, 2026\n" + NIFA_MERGED)
+
+
+@pytest.mark.asyncio
+async def test_a_trial_run_checks_proposals_without_a_project(project_env, monkeypatch):
+    """A trial run has no project yet: every check runs, the inbox is not read."""
+    project, user, read = project_env
+    with_project = await service.propose(project, user, [proposal(SEMIANNUAL, "Semi-annual results")])
+    inbox = MagicMock()
+    inbox.find.side_effect = AssertionError("a trial run has no inbox to read")
+    monkeypatch.setattr(service, "Obligation", inbox)
+    without = await service.propose(None, user, [proposal(SEMIANNUAL, "Semi-annual results"), {**proposal(), "sources": []}])
+    assert [a["clean"] for a in without["accepted"]] == [a["clean"] for a in with_project["accepted"]]
+    assert len(without["rejected"]) == 1

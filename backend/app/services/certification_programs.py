@@ -87,11 +87,15 @@ def current_credential_id(credential_id: str) -> str:
     return credential_id
 
 
-def earned_programs(progress: CertificationProgress) -> dict[CertificationProgramId, ProgramCredential]:
+def earned_programs(progress: CertificationProgress, *, award: bool = False) -> dict[CertificationProgramId, ProgramCredential]:
     """A saved statement is kept as it was earned: an Architect certificate
-    from when that program had eight modules stays an Architect certificate."""
+    from when that program had eight modules stays an Architect certificate.
+
+    An enrolled record's statements are read as saved, unless ``award`` says
+    the record is enrolled in the original course's frozen continuation (the
+    same eleven modules), where a completion still earns a program."""
     saved = dict(progress.program_credentials)
-    if progress.enrollment_id or progress.course_version:
+    if (progress.enrollment_id or progress.course_version) and not award:
         return saved
     for program_id, program in PROGRAMS.items():
         if program_id in saved:

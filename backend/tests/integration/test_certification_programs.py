@@ -163,7 +163,8 @@ async def test_program_history_survives_switch_and_versioned_enrollment(repo, mo
         initial = await asyncio.gather(*(client.get('/progress') for _ in range(4)))
         assert all(response.status_code == 200 for response in initial)
         versioned = initial[0].json()
-        assert versioned['enrollment_id'] and 'program_id' not in versioned
+        # The original course continues under its enrollment, and so do its programs.
+        assert versioned['enrollment_id'] and versioned['program_id'] == 'architect'
         assert {response.json()['enrollment_id'] for response in initial} == {versioned['enrollment_id']}
         # A versioned write may replace the shared progress fields. Historical
         # program downloads must read the frozen statement across that boundary.
@@ -191,3 +192,72 @@ async def test_empty_old_progress_does_not_qualify_for_original_award(repo, monk
     for module_id in service.MODULE_ORDER:
         await service.complete_module(learner, module_id)
     assert not (await service.get_progress_dict(learner))['legacy_certificate_available']
+
+
+async def test_programs_continue_under_an_enrollment_in_the_original_course(repo, monkeypatch):
+    monkeypatch.setattr(runtime, 'versioning_enabled', lambda: True)
+    monkeypatch.setattr(runtime, 'EnrollmentRepository', lambda: repo)
+    monkeypatch.setattr(service, 'validate_module', AsyncMock(return_value={'passed': True, 'stars': 1}))
+    notifications = AsyncMock()
+    monkeypatch.setattr(service, '_fire_certification_complete_hooks', notifications)
+    learner = 'enrolled-programs'
+    await repo.progress.insert_one({'user_id': learner, 'modules': {}})
+    async with client_for(learner) as client:
+        progress = (await client.get('/progress')).json()
+        enrollment_id = progress['enrollment_id']
+        assert enrollment_id and progress['program_id'] == 'ai_literacy' and progress['modules_total'] == 1
+        assert [program['program_id'] for program in progress['programs']] == list(PROGRAMS)
+
+        request_id = uuid4().hex
+        result = await service.complete_module(learner, 'ai_literacy', enrollment_id=enrollment_id, request_id=request_id)
+        assert result['program_awarded'] and result['program_id'] == 'ai_literacy' and result['course_title'] == 'AI Literacy'
+        notifications.assert_any_await(learner, program_id='ai_literacy')
+        # The eleven-module course certificate is not announced for one module.
+        assert all(call.kwargs.get('program_id') for call in notifications.await_args_list)
+        assert await service.complete_module(learner, 'ai_literacy', enrollment_id=enrollment_id, request_id=request_id) == result
+
+        progress = (await client.get('/progress')).json()
+        assert progress['certified'] and [program['certified'] for program in progress['programs']] == [True, False]
+        stored = await repo.progress.find_one({'user_id': learner})
+        assert stored['enrollment_id'] == enrollment_id and set(stored['program_credentials']) == {'ai_literacy'}
+        credentials = (await client.get('/credentials')).json()['credentials']
+        assert [(item['program_id'], item['course_title']) for item in credentials] == [('ai_literacy', 'AI Literacy')]
+        pdf = await client.get('/certificate', params={'program_id': 'ai_literacy'})
+        assert pdf.status_code == 200
+        with fitz.open(stream=pdf.content, filetype='pdf') as document:
+            assert 'AI Literacy' in document[0].get_text()
+
+        # Choosing Workflow Architect works under the enrollment too.
+        # As the panel sends it: the enrollment the choice belongs to.
+        assert (await client.put('/program/architect')).status_code == 409
+        chosen = await client.put('/program/architect', params={'enrollment_id': enrollment_id})
+        assert chosen.status_code == 200, chosen.text
+        progress = (await client.get('/progress')).json()
+        assert progress['program_id'] == 'architect' and not progress['certified']
+        assert (await service.guided_step(learner))['module_id'] == 'foundations'
+        chat = await chat_tools.get_certification_progress(SimpleNamespace(deps=SimpleNamespace(user_id=learner)))
+        assert chat['next_module_id'] == 'foundations' and chat['modules_total'] == 10
+
+
+async def test_a_program_held_on_another_row_is_not_awarded_or_saved_again(repo, monkeypatch):
+    monkeypatch.setattr(runtime, 'versioning_enabled', lambda: True)
+    monkeypatch.setattr(runtime, 'EnrollmentRepository', lambda: repo)
+    monkeypatch.setattr(service, 'validate_module', AsyncMock(return_value={'passed': True, 'stars': 1}))
+    notifications = AsyncMock()
+    monkeypatch.setattr(service, '_fire_certification_complete_hooks', notifications)
+    learner = 'held-elsewhere'
+    await repo.progress.insert_one({'user_id': learner, 'modules': {}})
+    async with client_for(learner) as client:
+        enrollment_id = (await client.get('/progress')).json()['enrollment_id']
+        # An earlier enrollment row already holds AI Literacy.
+        await repo.progress.insert_one({'user_id': learner, 'enrollment_id': 'e' * 32, 'course_version': 'earlier', 'modules': {},
+            'program_credentials': {'ai_literacy': {'course_title': 'AI Literacy', 'module_count': 1, 'level': 'novice',
+                                                    'certified_at': '2026-01-01T00:00:00+00:00'}}})
+        result = await service.complete_module(learner, 'ai_literacy', enrollment_id=enrollment_id, request_id=uuid4().hex)
+        assert result['certified'] and not result.get('program_awarded')
+        assert not notifications.await_args_list
+        current = await repo.progress.find_one({'user_id': learner, 'enrollment_id': enrollment_id})
+        assert current.get('program_credentials', {}) == {}
+        credentials = (await client.get('/credentials')).json()['credentials']
+        assert [item['program_id'] for item in credentials] == ['ai_literacy']
+        assert (await client.get('/certificate', params={'program_id': 'ai_literacy'})).status_code == 200

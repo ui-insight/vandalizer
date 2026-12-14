@@ -113,3 +113,67 @@ def test_cited_passages_are_capped_and_in_citation_order():
     picked = chat_tools._cited_passages(output, sources)
     assert len(picked) == chat_tools.CITED_PASSAGES_LIMIT
     assert picked[0] is sources[19]
+
+
+@pytest.mark.asyncio
+async def test_a_trial_run_says_what_it_passed_and_saved_nothing():
+    """Support ticket: someone trying New Subaward Intake didn't know what its review step was for."""
+    steps = {"Key details": {"step_name": "Extraction"}, "Review": {"step_name": "Approval", "trial_passed": True},
+             "Create project": {"step_name": "CreateProject"}}
+    done = _status("completed", 3, final_output={"output": "Would add 3 items."}, workflow_id="wf-1",
+                   trial_run=True, steps_output=steps)
+    result, _ = await _check([done])
+    assert result["trial_run"] is True
+    assert "Nothing was added" in result["note_trial_run"]
+    assert "stops there" in result["note_trial_run"]
+
+
+@pytest.mark.asyncio
+async def test_a_trial_hands_chat_the_inbox_list_not_only_the_last_step():
+    """The output is the last step's (the snapshot preview); the deadlines are the inbox step's."""
+    steps = {"Key details": {"step_name": "Extraction", "output": "FAIN 2026-67013-99999"},
+             "Add deadlines to RA inbox": {"step_name": "InboxDeadlines", "output": "- Dataset: 2026-12-15",
+                                           "warning": "1 item found but would not be added, for review: Quarterly"},
+             "Award snapshot page": {"step_name": "AwardSnapshotPage", "output": "Preview only: Would build..."}}
+    done = _status("completed", 3, final_output={"output": "Preview only: Would build..."}, workflow_id="wf-1",
+                   trial_run=True, steps_output=steps)
+    result, _ = await _check([done])
+    previews = result["trial_step_previews"]
+    assert [p["step"] for p in previews] == ["Add deadlines to RA inbox", "Award snapshot page"]
+    assert previews[0]["output"] == "- Dataset: 2026-12-15" and "Quarterly" in previews[0]["warning"]
+    assert "trial_step_previews" in result["note_trial_run"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trial, steps, says_review, says_saved", [
+    # No review step and no workspace step: nothing to explain.
+    (True, {"Summarize": {"step_name": "Prompt"}}, None, None),
+    # Workspace steps but no review: no review is promised.
+    (True, {"Create project": {"step_name": "CreateProject"}}, False, True),
+    # Not a trial.
+    (False, {"Review": {"step_name": "Approval", "trial_passed": True}}, None, None),
+])
+async def test_a_trial_note_names_only_what_the_run_had(trial, steps, says_review, says_saved):
+    done = _status("completed", 3, final_output={"output": "x"}, workflow_id="wf-1", trial_run=trial, steps_output=steps)
+    result, _ = await _check([done])
+    note = result.get("note_trial_run")
+    if says_review is None:
+        assert note is None
+    else:
+        assert ("stops there" in note) is says_review
+        assert ("Nothing was added" in note) is says_saved
+
+
+@pytest.mark.asyncio
+async def test_a_failed_trial_run_promises_nothing():
+    result, _ = await _check([_status("error", 1, error="Step 2 timed out", trial_run=True)])
+    assert "note_trial_run" not in result
+
+
+def test_a_trial_note_without_an_inbox_step_does_not_mention_one():
+    from app.services.chat_tools import _trial_run_note
+
+    note = _trial_run_note({"Create": {"step_name": "CreateProject", "output": "Would create project “X”"}})
+    assert "create a project" in note and "RA inbox" not in note
+    note = _trial_run_note({"Inbox": {"step_name": "InboxDeadlines", "output": "Trial run, nothing saved."}})
+    assert "RA inbox step lists" in note and "create a project" not in note
