@@ -604,6 +604,8 @@ export function getKBQuality(uuid: string) {
   return apiFetch<{
     history: Record<string, unknown>[]
     contract: Record<string, unknown>
+    /** What chat reports for this KB (quality_service.kb_quality_status). */
+    badge?: { score: number | null; tier: string | null }
   }>(`/api/knowledge/${uuid}/quality`)
 }
 

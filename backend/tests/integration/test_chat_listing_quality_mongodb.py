@@ -267,7 +267,8 @@ def _owner_context():
     return ctx
 
 
-@pytest.mark.parametrize("case", ["recorded_over_runs", "catalog_row_only", "below_fair", "config_changed", "flagged", "old"])
+@pytest.mark.parametrize("case", ["recorded_over_runs", "catalog_row_only", "below_fair", "config_changed", "flagged", "old",
+                                  "chosen_model", "fresh", "edited_after"])
 async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
     ss = await SearchSet(title="NSF Award Extraction", uuid=f"agree-{case}", set_type="extraction", status="active",
                          user_id="u1", extraction_config={"mode": "one_pass"}, created_at=NOW).insert()
@@ -297,36 +298,112 @@ async def test_the_card_and_chat_agree_on_a_template(mongo_client, case):
                                    regression_pending_review=True).insert()
     elif case == "old":
         await run(91, NOW - datetime.timedelta(days=30))
+    elif case == "chosen_model":
+        # Validated with a chosen model, which the run's config records.
+        await run(91, recent, config={"mode": "one_pass", "model": "m-2",
+                                      "two_pass": {"pass_1": {"model": "m-2"}, "pass_2": {"model": "m-2"}}})
+    elif case == "fresh":
+        await run(91, recent)
+    elif case == "edited_after":
+        # An edit to a verified template clears its record's date and keeps
+        # the score; the score was measured before the edit.
+        await run(91, recent - datetime.timedelta(days=1))
+        await VerifiedItemMetadata(item_kind="search_set", item_id=ss.uuid, quality_score=91.0, quality_tier="excellent",
+                                   last_validated_at=None, validation_run_count=1, updated_at=recent).insert()
 
     card, listed, info = await _surfaces("search_set", ss, _owner_context())
 
     _assert_agree(card, listed, info)
     expected = {"recorded_over_runs": (88.0, False), "catalog_row_only": (93.0, False), "below_fair": (30, False),
-                "config_changed": (91, True), "flagged": (94.0, False), "old": (91, True)}[case]
+                "config_changed": (91, True), "flagged": (94.0, False), "old": (91, True),
+                "chosen_model": (91, False), "fresh": (91, False), "edited_after": (91.0, True)}[case]
     assert (card["score"], bool(listed.get("outdated"))) == expected
     if case == "recorded_over_runs":
         assert info["latest_run_score"] == 40
 
 
-@pytest.mark.parametrize("case", ["recorded", "smoke_test_newer", "untested"])
+@pytest.mark.parametrize("case", ["recorded", "smoke_test_newer", "untested", "fresh", "definition_changed", "no_hash"])
 async def test_the_card_and_chat_agree_on_a_workflow(mongo_client, case):
+    """A workflow run records the definition it scored as definition_hash.
+    The card once hashed a field workflow runs never fill, so every
+    validated workflow read "Evaluation outdated"."""
+    from app.services.workflow_service import compute_workflow_definition_hash, get_workflow
+
     wf = await Workflow(name=f"Award Intake {case}", user_id="u1", created_at=NOW, updated_at=NOW).insert()
     recent = NOW - datetime.timedelta(days=1)
-    hashed = {"validation_plan": wf.validation_plan, "steps": []}
+    current = compute_workflow_definition_hash(await get_workflow(str(wf.id)))
+
+    async def run(score, at, definition_hash=current, source=None):
+        await ValidationRun(item_kind="workflow", item_id=str(wf.id), run_type="workflow", score=score, user_id="u1",
+                            definition_hash=definition_hash, source=source, created_at=at).insert()
+
     if case == "recorded":
         await VerifiedItemMetadata(item_kind="workflow", item_id=str(wf.id), quality_score=81.0, quality_tier="good",
                                    last_validated_at=recent).insert()
-    if case == "smoke_test_newer":
-        await ValidationRun(item_kind="workflow", item_id=str(wf.id), run_type="workflow", score=77, user_id="u1",
-                            extraction_config=hashed, created_at=recent).insert()
-        await ValidationRun(item_kind="workflow", item_id=str(wf.id), run_type="workflow", score=12, user_id="u1",
-                            extraction_config=hashed, source=SMOKE_TEST_SOURCE,
-                            created_at=recent + datetime.timedelta(hours=1)).insert()
+    elif case == "smoke_test_newer":
+        await run(77, recent)
+        await run(12, recent + datetime.timedelta(hours=1), source=SMOKE_TEST_SOURCE)
+    elif case == "fresh":
+        await run(84, recent)
+    elif case == "definition_changed":
+        await run(84, recent, definition_hash="an-earlier-definition")
+    elif case == "no_hash":
+        # A run from before the hash was stamped tells nothing.
+        await run(84, recent, definition_hash=None)
 
     card, listed, info = await _surfaces("workflow", wf, _owner_context())
 
     _assert_agree(card, listed, info)
-    assert card["score"] == {"recorded": 81.0, "smoke_test_newer": 77, "untested": None}[case]
+    assert (card["score"], bool(listed.get("outdated"))) == {
+        "recorded": (81.0, False), "smoke_test_newer": (77, False), "untested": (None, False),
+        "fresh": (84, False), "definition_changed": (84, True), "no_hash": (84, False)}[case]
+
+
+async def test_a_newer_measurement_is_not_marked_outdated_by_an_old_edit(mongo_client):
+    from app.services.quality_service import item_quality_statuses
+
+    ss = await SearchSet(title="Catalog template", uuid="cat-3", set_type="extraction", status="active",
+                         user_id="u1", created_at=NOW).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=90.0, quality_tier="excellent",
+                               last_validated_at=None, validation_run_count=2,
+                               updated_at=NOW - datetime.timedelta(days=5)).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="cat-3", quality_score=95.0, quality_tier="excellent",
+                               last_validated_at=NOW - datetime.timedelta(days=1), validation_run_count=3).insert()
+
+    status = (await item_quality_statuses("search_set", ["cat-3"], catalog_ids={"cat-3": str(ss.id)},
+                                          items={"cat-3": ss}, user_id="u1"))["cat-3"]
+
+    assert status["score"] == 95.0
+    assert status["config_changed"] is False
+
+
+async def test_a_knowledge_bases_tier_is_never_missing_for_a_score(mongo_client):
+    """A KB run's snapshot can lack its tier (set after the snapshot is
+    saved, and monthly checks store only the raw score)."""
+    from app.services.quality_service import kb_quality_status
+
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-1", run_type="knowledge_base", score=95, user_id="u1",
+                        result_snapshot={"raw_score": 95}, created_at=NOW).insert()
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-2", run_type="knowledge_base", score=95, user_id="u1",
+                        result_snapshot={"quality_tier": "good"}, created_at=NOW).insert()
+
+    assert (await kb_quality_status("kb-1"))["tier"] == "excellent"
+    # A tier the run recorded is the panel's, and kept.
+    assert (await kb_quality_status("kb-2"))["tier"] == "good"
+
+
+async def test_an_unreadable_older_run_does_not_break_a_listing(mongo_client):
+    """The scan reads a few fields of each run; one that can't be read whole
+    keeps its score and skips only the outdated checks."""
+    ss = await SearchSet(title="Legacy", uuid="legacy", set_type="extraction", status="active", user_id="u1",
+                         created_at=NOW).insert()
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "legacy", "score": 70.0, "created_at": NOW,
+         "num_checks": "not a number"})
+
+    listed = {r["uuid"]: r for r in await list_extraction_sets(_owner_context())}
+
+    assert listed[ss.uuid]["quality_score"] == 70.0
 
 
 async def test_a_run_saved_without_a_score_does_not_break_the_card(mongo_client):

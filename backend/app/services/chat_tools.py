@@ -124,6 +124,15 @@ def _resolve_doc_uuids(
     return deduped
 
 
+def _outdated_reasons(badge: dict) -> list[str]:
+    """Why an item's quality badge reads "Evaluation outdated"."""
+    return [
+        *(["validated more than two weeks ago"] if badge.get("stale") else []),
+        *(badge.get("change_reasons") or []),
+        *(badge.get("drift_reasons") or []),
+    ]
+
+
 async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: list) -> dict:
     """The quality sidecar a chat result card shows: the item's own quality
     badge (quality_service.item_quality_status), with the newest run's own
@@ -147,6 +156,7 @@ async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: lis
         "num_test_cases": badge.get("num_test_cases"),
         "num_runs": badge.get("num_runs"),
         "outdated": badge_outdated(badge),
+        "outdated_reasons": _outdated_reasons(badge),
         "needs_review": bool(badge.get("regression_pending_review")),
         "active_alerts": [{"type": a.alert_type, "severity": a.severity, "message": a.message} for a in alerts],
     }
@@ -315,51 +325,14 @@ async def _extraction_set_staleness(
     latest_run: ValidationRun | None,
     current_keys: Optional[set[str]] = None,
 ) -> tuple[bool, list[str]]:
-    """Whether *ss* has drifted from the config its latest validation measured.
-
-    Workflows already get a ``plan_stale`` check; extraction sets got nothing —
-    edit a template's fields or settings after validating and the quality badge
-    kept asserting a score for a configuration that no longer exists. Compares
-    the current effective extraction config hash and the current field set
-    against what the run recorded. Exception-safe: staleness detection failing
-    must never break quality reporting, so any error reports "not stale".
-    """
-    reasons: list[str] = []
+    """Whether *ss* changed since the config its latest validation measured
+    (quality_service.search_set_changes, the check its quality badge makes).
+    Exception-safe: an error reports "not stale"."""
     if latest_run is None:
-        return False, reasons
-    try:
-        from app.services.quality_service import compute_config_hash
-        from app.services.search_set_service import effective_extraction_config
+        return False, []
+    from app.services.quality_service import search_set_changes
 
-        if latest_run.config_hash:
-            current_hash = compute_config_hash(effective_extraction_config(ss) or {})
-            if current_hash != latest_run.config_hash:
-                reasons.append("extraction settings changed since the last validation run")
-
-        validated_fields: set[str] = set()
-        for tc in (latest_run.result_snapshot or {}).get("test_cases", []) or []:
-            for fr in tc.get("fields", []) or []:
-                name = fr.get("field_name") if isinstance(fr, dict) else None
-                if name:
-                    validated_fields.add(name)
-        if validated_fields:
-            if current_keys is None:
-                items = await ss.get_extraction_items()
-                current_keys = {i.searchphrase for i in items if i.searchphrase}
-            if current_keys != validated_fields:
-                added = sorted(current_keys - validated_fields)
-                removed = sorted(validated_fields - current_keys)
-                detail = []
-                if added:
-                    detail.append(f"added: {', '.join(added[:5])}")
-                if removed:
-                    detail.append(f"removed: {', '.join(removed[:5])}")
-                reasons.append(
-                    "fields changed since the last validation run"
-                    + (f" ({'; '.join(detail)})" if detail else "")
-                )
-    except Exception as e:
-        logger.warning("Extraction-set staleness check failed for %s: %s", ss.uuid, e)
+    reasons = await search_set_changes(ss, latest_run.extraction_config, latest_run.result_snapshot, current_keys)
     return bool(reasons), reasons
 
 
@@ -1782,10 +1755,14 @@ async def get_quality_info(
     # function decides it for the card, the listings and this tool.
     from app.services.quality_service import badge_outdated, item_quality_status, kb_quality_status
 
-    if item_kind == "knowledge_base":
-        badge = await kb_quality_status(item_uuid)
-    else:
-        badge = await item_quality_status(item_kind, item.doc, user_id=context.deps.user_id)  # type: ignore[arg-type]
+    try:
+        if item_kind == "knowledge_base":
+            badge = await kb_quality_status(item_uuid)
+        else:
+            badge = await item_quality_status(item_kind, item.doc, user_id=context.deps.user_id)  # type: ignore[arg-type]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Quality badge lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+        return {**result, "error": "This item's quality could not be read right now. Try again in a moment."}
     outdated = badge_outdated(badge)
     if badge.get("score") is not None:
         result["score"] = badge["score"]
@@ -1810,11 +1787,7 @@ async def get_quality_info(
         result["needs_review"] = True
     if outdated:
         result["outdated"] = True
-        reasons = [
-            *(["validated more than two weeks ago"] if badge.get("stale") else []),
-            *(["its configuration changed since"] if badge.get("config_changed") else []),
-            *(badge.get("drift_reasons") or []),
-        ]
+        reasons = _outdated_reasons(badge)
         result["outdated_reasons"] = reasons
         result["note_outdated"] = (
             f"Its quality badge reads \"Evaluation outdated\" ({'; '.join(reasons)}). The score describes "
@@ -1910,28 +1883,6 @@ async def get_quality_info(
             result["optimization"] = optimization_summary
     except Exception as e:
         logger.warning("Optimization lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-
-    # Extraction sets: surface config/field drift since the last validation —
-    # the score describes the configuration that was measured, and a template
-    # edited afterwards is wearing an unearned badge.
-    validation_stale = None
-    if item_kind == "search_set" and latest_run:
-        try:
-            ss = await SearchSet.find_one(SearchSet.uuid == item_uuid)
-            if ss:
-                validation_stale, stale_reasons = await _extraction_set_staleness(ss, latest_run)
-                if validation_stale:
-                    # What changed, in detail. Whether the score counts as
-                    # outdated is the badge's call, above.
-                    result["changed_since_validation"] = stale_reasons
-                    result["note_validation_stale"] = (
-                        "This extraction set changed after its last validation run "
-                        f"({'; '.join(stale_reasons)}). Mention the change beside the score, "
-                        "and offer to re-validate (run_validation). Call the score outdated "
-                        "only when outdated is set: that is what its quality badge says."
-                    )
-        except Exception as e:
-            logger.warning("Staleness lookup failed for search_set %s: %s", item_uuid, e)
 
     # Workflows: surface validation-plan staleness so the agent can offer the
     # one-click regenerate instead of validating against a drifted plan.
@@ -3119,12 +3070,6 @@ async def _execute_extraction(
         user_id, team_id, extraction_set_uuid, ss.title or extraction_set_uuid
     )
 
-    # Attach quality metadata as sidecar if validation data exists
-    latest_run = await ValidationRun.find(
-        ValidationRun.item_kind == "search_set",
-        ValidationRun.item_id == extraction_set_uuid,
-    ).sort("-created_at").first_or_none()
-
     docs_requested = len(document_uuids)
     docs_skipped = docs_requested - len(doc_names) - len(docs_unreadable)
 
@@ -3203,22 +3148,6 @@ async def _execute_extraction(
         response["note"] = " ".join(notes)
 
     # Quality sidecar — streaming layer strips "quality" key before LLM sees it
-    if latest_run and latest_run.score is not None:
-        # A badge for a configuration that no longer exists is worse than no
-        # badge — check whether the set drifted since this run was measured.
-        stale, stale_reasons = await _extraction_set_staleness(
-            ss, latest_run, current_keys=set(keys),
-        )
-        if stale:
-            # Model-visible (not stripped): the agent must caveat the score.
-            response["validation_stale"] = True
-            response["note_validation_stale"] = (
-                "The extraction set changed after its last validation run "
-                f"({'; '.join(stale_reasons)}). Its quality score describes "
-                "the previous configuration — mention the change beside the score and "
-                "recommend re-validating."
-            )
-
     try:
         alerts = await QualityAlert.find(
             QualityAlert.item_kind == "search_set",
@@ -3226,6 +3155,15 @@ async def _execute_extraction(
             QualityAlert.acknowledged != True,  # noqa: E712
         ).sort("-created_at").limit(3).to_list()
         response["quality"] = await _badge_sidecar("search_set", ss, user_id, alerts)
+        if response["quality"].get("outdated"):
+            # Model-visible (not stripped): the agent must caveat the score.
+            response["validation_stale"] = True
+            reasons = response["quality"].get("outdated_reasons") or []
+            response["note_validation_stale"] = (
+                "This template's quality badge reads \"Evaluation outdated\""
+                + (f" ({'; '.join(reasons)})" if reasons else "")
+                + ". Its score describes the template as it was measured: say so and recommend re-validating."
+            )
     except Exception:
         logger.exception("Quality badge failed for extraction set %s", extraction_set_uuid)
         response["quality"] = _unscored_quality()
