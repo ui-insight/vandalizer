@@ -346,20 +346,33 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     setShowScrollDown(distFromBottom > 80)
   }, [])
 
+  // A card can grow after it renders (a chat-started run's report arrives
+  // when its status loads), which the scroll checks below don't see.
+  //
+  // Reopening a conversation jumps to its newest message, then each earlier
+  // run card loads its report above it. Until the reader scrolls, clicks,
+  // taps or types in the conversation (or sends a message), the view stays
+  // pinned to the newest message; after that a card's growth only re-checks
+  // the scroll-down arrow, like any other incoming content.
+  const newestPin = useFollowCardResizes(scrollContainerRef, setShowScrollDown)
+
   // Hiding a panel can clamp its scroll position as its dimensions collapse.
   // Restore the last visible reading position when returning from a source or editor.
+  // While the view is pinned to the newest message, that is where it returns:
+  // reports that loaded while the chat was hidden grew it, and the old
+  // position would put the reader back above them (code review).
   useLayoutEffect(() => {
     const el = scrollContainerRef.current
     if (!el || el.offsetParent === null) return
-    const top = readingPosition.current
+    const target = () => newestPin.held() ? el.scrollHeight : readingPosition.current
     restoringReadingPosition.current = true
-    el.scrollTo({ top, behavior: 'instant' })
+    el.scrollTo({ top: target(), behavior: 'instant' })
     const frame = requestAnimationFrame(() => {
-      el.scrollTo({ top, behavior: 'instant' })
+      el.scrollTo({ top: target(), behavior: 'instant' })
       restoringReadingPosition.current = false
     })
     return () => { cancelAnimationFrame(frame); restoringReadingPosition.current = false }
-  }, [workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId])
+  }, [workspaceMode, activeRightTab, openWorkflowId, openExtractionId, openAutomationId, newestPin])
 
   // Incoming content never auto-scrolls the view — it accumulates below the
   // fold and the scroll-down arrow appears, so reading isn't interrupted.
@@ -372,15 +385,6 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   }, [messages, streamingContent, thinkingContent, segments])
 
-  // A card can grow after it renders (a chat-started run's report arrives
-  // when its status loads), which none of the dependencies above see.
-  //
-  // Reopening a conversation jumps to its newest message, then each earlier
-  // run card loads its report above it. Until the reader scrolls, clicks,
-  // taps or types in the conversation (or sends a message), the view stays
-  // pinned to the newest message; after that a card's growth only re-checks
-  // the scroll-down arrow, like any other incoming content.
-  const newestPin = useFollowCardResizes(scrollContainerRef, setShowScrollDown)
 
   const prevConvoRef = useRef(conversationUuid)
   useEffect(() => {

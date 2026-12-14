@@ -50,6 +50,8 @@ export interface NewestPin {
   arm(): () => void
   /** The reader took over, sent a message or switched conversation. */
   release(): void
+  /** Whether the view is pinned to the newest message now. */
+  held(): boolean
 }
 
 /**
@@ -86,6 +88,9 @@ export function useFollowCardResizes(
     release() {
       pinned.current = false
       generation.current += 1
+    },
+    held() {
+      return pinned.current
     },
   })
   useEffect(() => {

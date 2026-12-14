@@ -17,6 +17,7 @@ vi.mock('./announceResize', async importOriginal => {
       return useMemo(() => ({
         arm: () => { pinLog.push('arm'); const take = pin.arm(); return () => { pinLog.push('pinned'); take() } },
         release: () => { pinLog.push('release'); pin.release() },
+        held: () => pin.held(),
       }), [pin])
     },
   }
@@ -522,4 +523,43 @@ it('still releases the pin when the user sends a message after reopening', async
   mocks.messages = [...history, { role: 'user', content: 'And the indirect costs?' }] as ChatMessage[]
   view.rerender(panel())
   expect(pinLog).toEqual(['release'])
+})
+
+it('returns a pinned chat to its newest message when a pane closes over it', async () => {
+  // Code review: reports that loaded while a document pane hid the chat grew
+  // it, and closing the pane restored the position from before, above them.
+  const scrolledTo: number[] = []
+  const restore = [
+    Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent'),
+    Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight'),
+    Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo'),
+  ] as const
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body })
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 9000 })
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, writable: true, value(options: ScrollToOptions) { scrolledTo.push(options.top ?? 0) } })
+  try {
+    const client = new QueryClient()
+    const panel = () => <QueryClientProvider client={client}><ChatPanel conversationToLoad="reopened" /></QueryClientProvider>
+    const history = [{ role: 'assistant', content: 'Here is the report.' }] as ChatMessage[]
+    mocks.loadHistory.mockResolvedValue({ messages: history })
+    const view = render(panel())
+    mocks.messages = history
+    view.rerender(panel())
+    await waitFor(() => expect(pinLog).toContain('pinned'))
+    scrolledTo.length = 0
+    // A document pane opens and closes again.
+    ;(mocks.workspace as Record<string, unknown>).activeRightTab = 'document'
+    view.rerender(panel())
+    ;(mocks.workspace as Record<string, unknown>).activeRightTab = undefined
+    view.rerender(panel())
+    await waitFor(() => expect(scrolledTo.length).toBeGreaterThan(0))
+    expect(scrolledTo.every(top => top === 9000)).toBe(true)
+  } finally {
+    const names = ['offsetParent', 'scrollHeight', 'scrollTo'] as const
+    restore.forEach((descriptor, i) => {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, names[i], descriptor)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[names[i]]
+    })
+    delete (mocks.workspace as Record<string, unknown>).activeRightTab
+  }
 })

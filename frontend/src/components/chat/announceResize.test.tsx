@@ -91,6 +91,16 @@ describe('the chat follows the cards it was told about', () => {
     expect(setShowScrollDown).toHaveBeenLastCalledWith(false)
   })
 
+  it('says whether it holds the view', () => {
+    const { scroller } = setup({ scrollTop: 2300, scrollHeight: 5000 })
+    const pinToNewest = pin.arm()
+    expect(pin.held()).toBe(false)
+    pinToNewest()
+    expect(pin.held()).toBe(true)
+    fireEvent.wheel(scroller)
+    expect(pin.held()).toBe(false)
+  })
+
   it.each(['wheel', 'touchStart', 'pointerDown', 'keyDown'] as const)('lets go once the reader takes over (%s)', (input) => {
     const { scroller, grow } = setup({ scrollTop: 2300, scrollHeight: 5000 })
     pin.arm()()
