@@ -780,13 +780,25 @@ async def get_latest_validations(
         key = (row["_id"]["k"], row["_id"]["i"])
         if key not in wanted:
             continue
-        if light:
-            run = {f: row["run"].get(f) for f in _LIGHT_RUN_FIELDS}
-            if isinstance(run["created_at"], datetime.datetime):
-                run["created_at"] = run["created_at"].isoformat()
-            out[key] = run
-        else:
-            out[key] = _run_to_dict(ValidationRun.model_validate(row["run"]))
+        if not light:
+            try:
+                full = _run_to_dict(ValidationRun.model_validate(row["run"]))
+            except Exception as e:  # noqa: BLE001
+                # A run that can't be read whole (older data): its light
+                # fields, marked, so only this item loses what needs the rest.
+                logger.warning("Run for %s unreadable whole: %s", key, e)
+            else:
+                # Recorded as {} by today's runs of a template with no
+                # settings; absent from runs older than the field.
+                full["extraction_config_recorded"] = "extraction_config" in row["run"]
+                out[key] = full
+                continue
+        run = {f: row["run"].get(f) for f in _LIGHT_RUN_FIELDS}
+        if isinstance(run["created_at"], datetime.datetime):
+            run["created_at"] = run["created_at"].isoformat()
+        if not light:
+            run["unreadable"] = True
+        out[key] = run
     return out
 
 async def get_quality_summary() -> dict:
@@ -1718,6 +1730,7 @@ def _quality_item_id(item_kind: str, item: Workflow | SearchSet) -> str:
 async def search_set_changes(
     ss: SearchSet, run_config: dict | None, snapshot: dict | None,
     current_keys: set[str] | None = None, run_model: str | None = None, run_config_hash: str | None = None,
+    run_config_recorded: bool = True,
 ) -> list[str]:
     """What changed in an extraction set since a validation run measured it:
     its effective extraction settings, or its fields. A run made with a
@@ -1727,8 +1740,10 @@ async def search_set_changes(
     written over them count as unchanged. Any other model difference, a
     pinned model edited included, is a change. A run's ``config_hash`` is
     what it recorded when it has one (older runs may hold the hash without
-    the settings); otherwise its settings are compared. Exception-safe: any
-    error reports no change."""
+    the settings); otherwise its settings are compared, a recorded ``{}``
+    being a template with no settings (no hash is stored for those). A run
+    older than the field (``run_config_recorded`` False) tells nothing about
+    the settings. Exception-safe: any error reports no change."""
     from app.services.search_set_service import effective_extraction_config
 
     reasons: list[str] = []
@@ -1739,9 +1754,10 @@ async def search_set_changes(
         candidates = [current, *([_force_model_config(current or None, run_model)] if run_model else [])]
         if run_config_hash:
             unchanged = any(c and compute_config_hash(c) == run_config_hash for c in candidates)
+        elif not run_config_recorded:
+            unchanged = True
         else:
-            # A run from before settings were recorded tells nothing.
-            unchanged = not run_config or run_config in candidates
+            unchanged = (run_config or {}) in candidates
         if not unchanged:
             reasons.append("extraction settings changed since the last validation run")
         validated_fields: set[str] = set()
@@ -1771,7 +1787,8 @@ async def _item_changes(item_kind: str, item: Workflow | SearchSet, latest: dict
     if item_kind == "search_set":
         return await search_set_changes(item, latest.get("extraction_config"),
                                         latest.get("result_snapshot"), run_model=latest.get("model"),
-                                        run_config_hash=latest.get("config_hash"))
+                                        run_config_hash=latest.get("config_hash"),
+                                        run_config_recorded=latest.get("extraction_config_recorded", True))
     # A workflow run records the definition it scored as definition_hash (no
     # extraction_config: hashing that compared every run with {}). A run
     # from before the hash was stamped tells nothing.
@@ -1867,16 +1884,7 @@ async def item_quality_statuses(
         [(item_kind, i) for i in ids if i not in items], scored_only=True, light=True,
     ) if len(checked) < len(ids) else {}
     if checked:
-        pairs = [(item_kind, i) for i in checked]
-        try:
-            latest_runs.update(await get_latest_validations(pairs, scored_only=True))
-        except Exception as e:  # noqa: BLE001
-            # A run that can't be read whole (older data): the score stands,
-            # read lightly, and only the outdated checks are skipped.
-            logger.warning("Full latest runs unreadable for %s %s: %s", item_kind, checked, e)
-            latest_runs.update(await get_latest_validations(pairs, scored_only=True, light=True))
-            checked = []
-            items = {}
+        latest_runs.update(await get_latest_validations([(item_kind, i) for i in checked], scored_only=True))
     quality_config: dict | None = None
 
     out: dict[str, dict] = {}
@@ -1936,6 +1944,10 @@ async def item_quality_statuses(
 
     async def check(item_id: str, status: dict, meta: VerifiedItemMetadata | None,
                     present: list[VerifiedItemMetadata], latest: dict | None, measured_at: object) -> None:
+        if latest and latest.get("unreadable"):
+            # Its run can't be read whole: the score stands, whether it is
+            # outdated is unknown.
+            return
         try:
             item = items[item_id]
             reasons = await _item_changes(item_kind, item, latest) if latest else []

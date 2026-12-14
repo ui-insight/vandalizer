@@ -535,12 +535,52 @@ async def test_the_case_count_is_the_one_measured_with_the_score(mongo_client):
     assert status["score"] == 93.0 and status["num_test_cases"] == 6
 
 
-async def test_a_run_from_before_settings_were_recorded_tells_nothing(mongo_client):
-    """No hash and no recorded settings: unknown, not changed."""
-    from app.services.quality_service import search_set_changes
+async def test_settings_recorded_empty_are_compared_and_a_missing_field_tells_nothing(mongo_client):
+    """Today a template with no settings is validated with {} recorded and no
+    hash: settings added later are a change. A run older than the field
+    tells nothing about them."""
+    from app.services.chat_tools import _extraction_set_staleness
+    from app.services.quality_service import item_quality_status
 
-    ss = await SearchSet(title="Old", uuid="old-run", set_type="extraction", status="active", user_id="u1",
-                         extraction_config={"mode": "two_pass"}, created_at=NOW).insert()
+    later = {"mode": "two_pass"}
+    empty = await SearchSet(title="Empty then edited", uuid="empty-run", set_type="extraction", status="active",
+                            user_id="u1", extraction_config=later, created_at=NOW).insert()
+    await ValidationRun(item_kind="search_set", item_id="empty-run", run_type="extraction", score=80, user_id="u1",
+                        extraction_config={}, created_at=NOW).insert()
+    legacy = await SearchSet(title="Older than the field", uuid="legacy-run", set_type="extraction", status="active",
+                             user_id="u1", extraction_config=later, created_at=NOW).insert()
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "legacy-run", "run_type": "extraction", "user_id": "u1",
+         "score": 80.0, "created_at": NOW})
 
-    assert await search_set_changes(ss, {}, None) == []
-    assert await search_set_changes(ss, {"mode": "one_pass"}, None) == ["extraction settings changed since the last validation run"]
+    assert (await item_quality_status("search_set", empty, user_id="u1"))["config_changed"] is True
+    assert (await item_quality_status("search_set", legacy, user_id="u1"))["config_changed"] is False
+    # The same answer through the run as a document (catalog provenance's path).
+    for ss, stale in ((empty, True), (legacy, False)):
+        run = await ValidationRun.find_one({"item_id": ss.uuid})
+        assert (await _extraction_set_staleness(ss, run))[0] is stale
+
+
+async def test_one_unreadable_run_costs_only_its_own_row(mongo_client):
+    """A run that can't be read whole leaves its item's score; the other rows
+    keep their outdated checks."""
+    from app.services.chat_tools import _badge_sidecar
+    from app.services.quality_service import item_quality_statuses
+
+    bad = await SearchSet(title="Bad run", uuid="bad", set_type="extraction", status="active", user_id="u1",
+                          created_at=NOW).insert()
+    changed = await SearchSet(title="Changed", uuid="changed", set_type="extraction", status="active", user_id="u1",
+                              extraction_config={"mode": "two_pass"}, created_at=NOW).insert()
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "bad", "score": 70.0, "created_at": NOW, "num_checks": "not a number"})
+    await ValidationRun(item_kind="search_set", item_id="changed", run_type="extraction", score=90, user_id="u1",
+                        extraction_config={"mode": "one_pass"}, config_hash=None, created_at=NOW).insert()
+
+    statuses = await item_quality_statuses("search_set", ["bad", "changed"], items={"bad": bad, "changed": changed},
+                                           user_id="u1")
+
+    assert statuses["bad"]["score"] == 70.0 and statuses["bad"]["config_changed"] is False
+    assert statuses["changed"]["config_changed"] is True
+    # The chat badge after a run of it keeps the score, without the run's figures.
+    sidecar = await _badge_sidecar("search_set", bad, "u1", [])
+    assert sidecar["score"] == 70.0 and sidecar["grade"] is None

@@ -143,9 +143,14 @@ async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: lis
     if badge.get("score") is None:
         return _unscored_quality()
     run_id = str(item.uuid) if item_kind == "search_set" else str(item.id)  # type: ignore[attr-defined]
-    run = await ValidationRun.find({"$and": [
-        NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": run_id, "score": {"$ne": None}},
-    ]}).sort("-created_at").first_or_none()
+    try:
+        run = await ValidationRun.find({"$and": [
+            NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": run_id, "score": {"$ne": None}},
+        ]}).sort("-created_at").first_or_none()
+    except Exception as e:  # noqa: BLE001
+        # The badge stands; only the run's own figures are missing.
+        logger.warning("Run figures unreadable for %s %s: %s", item_kind, run_id, e)
+        run = None
     return {
         "score": badge["score"],
         # A score below the fair cut-off has no tier name; a null tier would
@@ -350,6 +355,8 @@ async def _extraction_set_staleness(
     reasons = await search_set_changes(
         ss, latest_run.extraction_config, latest_run.result_snapshot, current_keys, run_model=latest_run.model,
         run_config_hash=latest_run.config_hash,
+        # Absent from runs older than the field; {} for a template with no settings.
+        run_config_recorded="extraction_config" in latest_run.model_fields_set,
     )
     return bool(reasons), reasons
 
@@ -1501,8 +1508,11 @@ async def list_extraction_sets(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). needs_review or outdated mean the score should not be trusted as
-    it stands: say so rather than recommending the template. By default the
+    a test). needs_review means monitoring saw its score drop and nobody has
+    looked yet: say so rather than recommending the template. outdated means
+    its quality badge reads "Evaluation outdated" (evaluated over two weeks
+    ago, changed since, or measured on another model): report the score
+    with that caveat and suggest re-validating; it can still be recommended. By default the
     20 newest are listed, scored ones first.
 
     To say which templates are scored and which are untested, call this with
@@ -1584,8 +1594,11 @@ async def list_workflows(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). needs_review or outdated mean the score should not be trusted as
-    it stands: say so rather than recommending the workflow. By default the
+    a test). needs_review means monitoring saw its score drop and nobody has
+    looked yet: say so rather than recommending the workflow. outdated means
+    its quality badge reads "Evaluation outdated" (evaluated over two weeks
+    ago, changed since, or measured on another model): report the score
+    with that caveat and suggest re-validating; it can still be recommended. By default the
     20 most recently updated are listed, scored ones first.
 
     To say which workflows are scored and which are untested, call this with
