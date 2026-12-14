@@ -1423,8 +1423,12 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             allow_code_execution=is_admin,
             config_override=workflow_doc.get("config_override"),
             force_model=bool(result_doc.get("model_forced")),
-            # A real run: workspace steps (Create project, …) act.
+            # A real run: workspace steps (Create project, …) act. A trial
+            # run (someone trying a catalog workflow) passes its review
+            # steps and only describes what it would create.
             workspace_actions=True,
+            trial_run=bool(result_doc.get("trial_run")),
+            trial_user_id=(trigger_step_data or {}).get("user_id"),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(db, workflow_result_id, activity_id, str(e))
@@ -1673,7 +1677,8 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
     # Artifact delivery has its own deterministic per-run identity. Retry it
     # outside the legacy finalization claim so a worker restart can recover it.
     from app.services.artifacts import deliver_workflow_artifact, output_enabled
-    if output_enabled(workflow_doc.get("output_config")):
+    # A trial run (someone trying a catalog workflow) saves no Page either.
+    if output_enabled(workflow_doc.get("output_config")) and not (result_doc or {}).get("trial_run"):
         fresh_artifact_result = db.workflow_result.find_one({"_id": ObjectId(workflow_result_id)})
         if fresh_artifact_result and fresh_artifact_result.get("status") == "completed" and not fresh_artifact_result.get("is_passive"):
             deliver_workflow_artifact(db, fresh_artifact_result, _activity_owner(db, activity_id) or workflow_doc["user_id"])
@@ -1702,7 +1707,10 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
         {"_id": ObjectId(workflow_result_id), "finalized_at": None},
         {"$set": {"finalized_at": _dt.datetime.now(_dt.timezone.utc)}},
     )
-    if claimed.modified_count:
+    # A trial run (someone trying a catalog workflow) leaves no trace in the
+    # workflow's library, count or notifications.
+    trial_run = bool((result_doc or {}).get("trial_run"))
+    if claimed.modified_count and not trial_run:
         # Save output to library if configured. Manual runs don't go through
         # process_outputs (which also fires notifications/webhooks/chains for
         # passive runs); this targets storage only.
@@ -1746,7 +1754,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             {"$inc": {"num_executions": 1}},
         )
         _notify_run_completed(db, activity_id, workflow_doc, workflow_result_id)
-    else:
+    elif not trial_run:
         logger.info(
             "Workflow %s finalize side effects already ran; skipping on retry",
             workflow_result_id,
@@ -1785,7 +1793,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
                 {"_id": ObjectId(activity_id)},
                 {"tags": 1, "user_id": 1},
             )
-            if activity_doc and "chat" in (activity_doc.get("tags") or []):
+            if activity_doc and "chat" in (activity_doc.get("tags") or []) and not trial_run:
                 db.user.update_one(
                     {"user_id": activity_doc["user_id"]},
                     {"$inc": {"chat_workflow_count": 1}},
@@ -1795,9 +1803,11 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
         except Exception as e:
             logger.warning("Could not finalize activity for workflow %s: %s", workflow_id, e)
 
-    # Fire-and-forget auto-validation if validation plan exists
-    from app.tasks.quality_tasks import auto_validate_workflow
-    auto_validate_workflow.delay(workflow_id)
+    # Fire-and-forget auto-validation if validation plan exists. Not for a
+    # trial: it would grade the catalog workflow on a tester's try.
+    if not trial_run:
+        from app.tasks.quality_tasks import auto_validate_workflow
+        auto_validate_workflow.delay(workflow_id)
 
     return {
         "status": "completed",
@@ -2175,8 +2185,12 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             allow_code_execution=is_admin,
             config_override=workflow_doc.get("config_override"),
             force_model=bool(result_doc.get("model_forced")),
-            # A real run: workspace steps (Create project, …) act.
+            # A real run: workspace steps (Create project, …) act. A trial
+            # run that kept its review (it has a step acting outside the run)
+            # still saves nothing after the review.
             workspace_actions=True,
+            trial_run=bool(result_doc.get("trial_run")),
+            trial_user_id=((result_doc.get("input_context") or {}).get("user_id")),
         )
     except WorkflowStepError as e:
         _mark_workflow_failed(
@@ -2358,13 +2372,14 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
         {"_id": ObjectId(workflow_result_id), "finalized_at": None},
         {"$set": {"finalized_at": _dt.datetime.now(_dt.timezone.utc)}},
     )
-    if claimed.modified_count:
+    trial_run = bool((result_doc or {}).get("trial_run"))
+    if claimed.modified_count and not trial_run:
         db.workflow.update_one(
             {"_id": ObjectId(workflow_id)},
             {"$inc": {"num_executions": 1}},
         )
         _notify_run_completed(db, _act["_id"] if _act else None, workflow_doc, workflow_result_id)
-    else:
+    elif not trial_run:
         logger.info(
             "Approval-gated workflow %s finalize side effects already ran; "
             "skipping on retry", workflow_result_id,

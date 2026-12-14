@@ -956,9 +956,14 @@ class MultiTaskNode(Node):
         field_sources: list[dict] = []
         filled_values: dict = {}
         rule_checks: list[dict] = []
+        trial_passed = False
         for result in results:
             if result.get("_approval_pause"):
                 return result
+            # Before any skip below: a passed gate whose input was empty
+            # still passed.
+            if result.get("trial_passed"):
+                trial_passed = True
             # Citations, warnings, errors, and the API request preview must
             # survive the wrapper even when a task produced no output (e.g. a
             # failed KB lookup reports a warning, a blocked API call an error).
@@ -1020,6 +1025,9 @@ class MultiTaskNode(Node):
         final_output = collected[0] if len(collected) == 1 else collected
 
         out = {"input": inputs.get("input"), "output": final_output, "step_name": task_step_name}
+        if trial_passed:
+            # A review step a trial run passed (ApprovalNode, _pass_through).
+            out["trial_passed"] = True
         if merged_sources:
             out["retrieved_sources"] = merged_sources
         if warnings:
@@ -1856,12 +1864,13 @@ class APICallNode(Node):
         return result
 
     def has_side_effects(self) -> bool:
-        return self.data.get("method", "GET").upper() not in ("GET", "HEAD", "OPTIONS")
+        # Same reading as task_acts_outside_run: a blank method is a GET.
+        return str(self.data.get("method") or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
 
     def process(self, inputs: dict) -> dict:
         from app.utils import templating
 
-        method = self.data.get("method", "GET").upper()
+        method = str(self.data.get("method") or "GET").upper()
         auth_strategy = (self.data.get("auth_strategy") or "none").lower()
         credential_id = self.data.get("credential_id") or ""
 
@@ -2614,6 +2623,11 @@ class ApprovalNode(Node):
         self.data = data
 
     def process(self, inputs: dict) -> dict:
+        if self.data.get("_pass_through"):
+            # A trial run: the gate passes its input on, and its step says so
+            # (read by chat's get_workflow_status).
+            return {"output": inputs.get("output"), "input": inputs.get("output"), "step_name": self.name,
+                    "trial_passed": True}
         review_instructions = self.data.get("review_instructions", "Please review the workflow output.")
         return {
             "output": inputs.get("output"),
@@ -2653,7 +2667,7 @@ class CreateProjectNode(_ws._WorkspaceNode, Node):
         template = str(self.data.get("name_template") or "{document}")
         if not self.acting():
             title = _ws.project_title(template, _doc_titles(docs))
-            return _ws._preview(self.name, f"Would create project “{title}” and move {len(docs)} file(s) into it "
+            return _ws._preview(self.name, f"{_ws.WOULD_CREATE_PROJECT}“{title}” and move {len(docs)} file(s) into it "
                                            "(or reuse the project a file is already in).")
         self.report_progress("Creating the project")
 
@@ -2682,6 +2696,24 @@ class InboxDeadlinesNode(_ws._WorkspaceNode, Node):
     def process(self, inputs: dict) -> dict:
         docs = _ws.run_documents(inputs)
         project_uuid = _ws.run_project(inputs)
+        if self.previewing():
+            # A real run fails here without a project; so does the trial.
+            if not _ws.run_would_have_project(inputs):
+                return {"output": "", "step_name": self.name, "error": _NO_PROJECT}
+            self.report_progress("Reading the documents for deadlines")
+            model, sys_cfg = self.model, self._sys_cfg
+
+            async def look() -> dict:
+                return await _ws.preview_deadlines(await self._user(), docs, model, sys_cfg)
+            try:
+                found = _ws._run(look)
+            except RuntimeError as e:
+                return {"output": "", "step_name": self.name, "error": f"Add deadlines to RA inbox: {e}."}
+            text, warning = _ws.describe_deadline_preview(found)
+            out = {"output": text, "input": inputs.get("output"), "step_name": self.name}
+            if warning:
+                out["warning"] = warning
+            return out
         if not self.acting():
             return _ws._preview(self.name, f"Would read {len(docs)} file(s) for reporting deadlines, required material "
                                            "and sponsor limits, check each against its quoted page, and add the ones "
@@ -2711,6 +2743,8 @@ class AwardSnapshotPageNode(_ws._WorkspaceNode, Node):
 
     def process(self, inputs: dict) -> dict:
         project_uuid = _ws.run_project(inputs)
+        if self.previewing() and not _ws.run_would_have_project(inputs):
+            return {"output": "", "step_name": self.name, "error": _NO_PROJECT}
         if not self.acting():
             return _ws._preview(self.name, "Would build the project's award snapshot (key facts with their sources, "
                                            "deadlines, status) and save it as a project Page.")
@@ -3495,6 +3529,48 @@ _MODEL_TASKS = frozenset({
 })
 
 
+def task_acts_outside_run(task_name: str, data: dict | None) -> bool:
+    """Whether a saved task acts outside the run when it runs (a write
+    request, a browser, code): what its node's has_side_effects() says, read
+    from the definition before anything is built. Workspace steps are not
+    counted: a trial run turns them into previews."""
+    if task_name in ("CodeNode", "BrowserAutomation", "Browser"):
+        return True
+    if task_name == "APINode":
+        return str((data or {}).get("method") or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
+    return False
+
+
+# Tasks that reach outside Vandalizer when they run, even only to read: a
+# trial passes its review steps, so one after a review would send the run's
+# data out without the review its author put there.
+_OUTBOUND_TASKS = frozenset({
+    "APINode", "AddWebsite", "CrawlerNode", "ResearchNode", "WebSearch", "Browser", "BrowserAutomation", "CodeNode",
+})
+
+
+def trial_not_possible_message(blockers: list[str]) -> str:
+    names = ", ".join(f'"{n}"' for n in blockers)
+    return (f"This workflow can't be tried here: its step{'s' if len(blockers) > 1 else ''} {names} would send "
+            "data outside Vandalizer, drive a browser or run code without the review a real run has first, "
+            "and a trial can't do that safely.")
+
+
+def trial_blockers(steps: list[tuple[str, list[tuple[str, dict | None]]]]) -> list[str]:
+    """The steps, by name, that keep a workflow from running as a trial: one
+    that acts outside the run anywhere (task_acts_outside_run), or one that
+    reaches outside after a review step, which a trial passes. ``steps`` is
+    ``[(step name, [(task name, task data), ...]), ...]`` in order."""
+    blockers: list[str] = []
+    after_review = False
+    for name, tasks in steps:
+        if any(task_acts_outside_run(t, d) or (after_review and t in _OUTBOUND_TASKS) for t, d in tasks):
+            blockers.append(name)
+        if any(t == "Approval" for t, _ in tasks):
+            after_review = True
+    return blockers
+
+
 def build_workflow_engine(
     steps_data: list[dict],
     model: str,
@@ -3504,6 +3580,8 @@ def build_workflow_engine(
     config_override: dict | None = None,
     force_model: bool = False,
     workspace_actions: bool = False,
+    trial_run: bool = False,
+    trial_user_id: str | None = None,
 ) -> WorkflowEngine:
     """Build a WorkflowEngine from step data dicts.
 
@@ -3524,6 +3602,14 @@ def build_workflow_engine(
             to RA inbox, Award snapshot page) act. Only real runs set it;
             validation, step tests, the optimizer and certification get a
             description of what they would do.
+        trial_run: Someone trying a catalog workflow (``WorkflowResult.trial_run``):
+            workspace steps save nothing but show what they would add, and
+            Approval Gates pass their input on instead of pausing. A step
+            that acts outside the run (a write request, a browser, code)
+            makes the build fail: a trial can't run it without really
+            running it.
+        trial_user_id: Who started a trial run: its workspace previews read
+            the documents as them, not as the workflow's owner.
     """
     engine = WorkflowEngine()
     nodes: list[Node] = []
@@ -3640,10 +3726,15 @@ def build_workflow_engine(
                     n = WebSearchNode(data=task_data)
                     tasks.append(n)
                 elif task_name == "Approval":
+                    if trial_run:
+                        task_data["_pass_through"] = True
                     n = ApprovalNode(data=task_data)
                     tasks.append(n)
                 elif task_name in _ws.WORKSPACE_TASKS:
-                    task_data["_workspace_actions"] = workspace_actions
+                    task_data["_workspace_actions"] = workspace_actions and not trial_run
+                    task_data["_workspace_preview"] = trial_run
+                    if trial_run:
+                        task_data["_trial_user_id"] = trial_user_id
                     n = WORKSPACE_NODES[task_name](data=task_data)  # type: ignore[call-arg]
                     tasks.append(n)
                 else:
@@ -3675,6 +3766,19 @@ def build_workflow_engine(
             nodes.append(node)
 
         engine.add_node(node)
+
+    # A trial passes its review steps, so nothing in it may act outside the
+    # run: its workspace steps save nothing, but a write request, a browser or
+    # code would really run. Chat refuses such a trial before it starts; this
+    # catches a step added to the definition after that, failing the run
+    # rather than sending the tester back to a review they can't pass.
+    if trial_run:
+        blockers = trial_blockers([
+            (s.get("name", ""), [(t.get("name", ""), t.get("data")) for t in s.get("tasks") or []])
+            for s in steps_data
+        ])
+        if blockers:
+            raise WorkflowStepError(blockers[0], trial_not_possible_message(blockers))
 
     # Connect sequentially
     for i in range(1, len(nodes)):

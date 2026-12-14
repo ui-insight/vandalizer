@@ -139,7 +139,8 @@ async def propose_from_history(
     # Beanie ``init_db`` wiring (field-access form raises AttributeError when
     # models aren't registered).
     recent = await WorkflowResult.find(
-        {"workflow": wf.id, "status": "completed"},
+        # A trial run's output is a preview, not the workflow's real output.
+        {"workflow": wf.id, "status": "completed", "trial_run": {"$ne": True}},
     ).sort("-_id").limit(MAX_CANDIDATE_RESULTS).to_list()
 
     skipped = {"empty_or_error": 0, "too_short": 0, "duplicates": 0}
@@ -294,7 +295,7 @@ async def accept_proposals(
             continue
 
         wr = await WorkflowResult.find_one(
-            {"session_id": session_id, "workflow": wf.id, "status": "completed"},
+            {"session_id": session_id, "workflow": wf.id, "status": "completed", "trial_run": {"$ne": True}},
         )
         if not wr:
             skipped.append({"session_id": session_id, "reason": "result not found"})
