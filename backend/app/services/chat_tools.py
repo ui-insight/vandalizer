@@ -6,7 +6,7 @@ receives ``RunContext[AgenticChatDeps]`` for user-scoped authorization.
 Tools are exported as the ``TOOLS`` list for bulk registration.
 """
 from collections.abc import Awaitable, Callable
-from typing import cast, Concatenate, NotRequired, ParamSpec, Protocol, TypedDict
+from typing import cast, Concatenate, NamedTuple, NotRequired, ParamSpec, Protocol, TypedDict
 from beanie import PydanticObjectId
 from app.models.approval import ApprovalRequest
 from app.models.project import Project
@@ -154,6 +154,59 @@ async def _scan_accessible(collection: Any, filters: dict, sort_field: str, fiel
     return list(await cursor.to_list(length=None))
 
 
+_LISTING_FIELDS = ["_id", "user_id", "team_id", "verified", "is_global"]
+
+
+async def _catalog_hidden_ids(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict]) -> set[str]:
+    """The ``_id`` of each item in ``docs`` the person may see only for being
+    verified (not their own, not one of their teams', not global) whose
+    catalog entry is limited to organizations they are not in. The listings
+    leave these out and get_quality_info refuses them, so a listed item is
+    always one chat can check. A failed check hides all such items."""
+    from app.models.verification import VerifiedItemMetadata
+    from app.services import access_control
+
+    deps = context.deps
+    try:
+        team_access = await access_control.get_team_access_context(deps.user)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Team lookup failed for %s listing: %s", item_kind, e)
+        team_access = None
+    catalog_only = [
+        d for d in docs
+        if d.get("verified") and not d.get("is_global") and d.get("user_id") != deps.user_id
+        and not (team_access and access_control._has_team_membership(d.get("team_id"), team_access))
+        and not (team_access is None and deps.team_id and d.get("team_id") == deps.team_id)
+    ]
+    if not catalog_only:
+        return set()
+    try:
+        keys = {str(d["_id"]) for d in catalog_only} | {str(d["uuid"]) for d in catalog_only if d.get("uuid")}
+        rows = await VerifiedItemMetadata.find(
+            {"item_kind": item_kind, "item_id": {"$in": list(keys)}, "organization_ids": {"$nin": [None, []]}},
+        ).to_list()
+        if not rows:
+            return set()
+        from app.services import organization_service
+
+        ancestry = await organization_service.get_user_org_ancestry(deps.user)
+        scoped_out = {r.item_id for r in rows if not access_control._org_scope_allows(r.organization_ids, ancestry)}
+        return {
+            str(d["_id"]) for d in catalog_only
+            if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Catalog organization check failed for %s listing: %s", item_kind, e)
+        return {str(d["_id"]) for d in catalog_only}
+
+
+async def _visible_listing(context: RunContext[AgenticChatDeps], item_kind: str, docs: list[dict], limit: int) -> list[dict]:
+    """``docs`` less another organization's catalog items, cut to ``limit``
+    after they are left out so they take no one's place."""
+    hidden = await _catalog_hidden_ids(context, item_kind, docs)
+    return [d for d in docs if str(d.get("_id")) not in hidden][:limit]
+
+
 async def _listing_qualities(
     item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
 ) -> dict[str, dict]:
@@ -270,6 +323,19 @@ async def _listing_qualities(
     return out
 
 
+async def _pending_review(item_kind: str, item_ids: list[str | None]) -> bool:
+    """Whether monitoring flagged a score drop on any of an item's catalog
+    rows (uuid- or ObjectId-keyed), as the listings flag ``needs_review``."""
+    from app.models.verification import VerifiedItemMetadata
+
+    ids = list(dict.fromkeys(i for i in item_ids if i))
+    if not ids:
+        return False
+    return await VerifiedItemMetadata.find(
+        {"item_kind": item_kind, "item_id": {"$in": ids}, "regression_pending_review": True},
+    ).count() > 0
+
+
 def _aware(value: datetime.datetime) -> datetime.datetime:
     """``value`` with UTC assumed when Mongo handed it back naive."""
     return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
@@ -296,17 +362,27 @@ def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str
     return (scored + untested)[:MAX_RESULTS]
 
 
-def _score_to_tier(score: float | None) -> str | None:
-    """Map a numeric quality score to a tier label."""
+async def _quality_config() -> dict:
+    """The configured quality settings (tier cut-offs among them), or the
+    defaults when they can't be read: a tier name must never fail the
+    extraction or validation it labels."""
+    from app.models.system_config import DEFAULT_QUALITY_CONFIG, SystemConfig
+
+    try:
+        return (await SystemConfig.get_config()).get_quality_config()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Quality settings could not be read; using the defaults: %s", e)
+        return DEFAULT_QUALITY_CONFIG
+
+
+async def _score_to_tier(score: float | None) -> str | None:
+    """A score's tier with the configured cut-offs, as the listings and the
+    quality card name it; a score below the fair cut-off is "poor"."""
+    from app.services.quality_service import compute_quality_tier
+
     if score is None:
         return None
-    if score >= 90:
-        return "excellent"
-    if score >= 75:
-        return "good"
-    if score >= 50:
-        return "fair"
-    return "poor"
+    return compute_quality_tier(score, await _quality_config()) or "poor"
 
 
 async def _extraction_set_staleness(
@@ -1543,9 +1619,9 @@ async def list_extraction_sets(
     # get_quality_info, it helps the agent recommend trusted templates; the
     # anti-inflation strip only applies to per-result badges.
     docs = await _scan_accessible(
-        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", "_id"],
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS], _QUALITY_SCAN_LIMIT,
     )
+    docs = await _visible_listing(context, "search_set", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
     qualities = await _listing_qualities(
         "search_set", ids, {str(d["uuid"]): str(d["_id"]) for d in docs if d.get("uuid")},
@@ -1618,9 +1694,9 @@ async def list_workflows(
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
     docs = await _scan_accessible(
-        Workflow.get_motor_collection(), filters, "updated_at", ["_id"],
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS,
+        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS, _QUALITY_SCAN_LIMIT,
     )
+    docs = await _visible_listing(context, "workflow", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["_id"]) for d in docs]
     qualities = await _listing_qualities("workflow", ids)
     chosen = _select_listed(ids, qualities, quality)
@@ -1643,26 +1719,87 @@ async def list_workflows(
     ]
 
 
-async def _quality_item_title(context: RunContext[AgenticChatDeps], item_kind: str, item_uuid: str) -> str | None:
-    """The name of the template, workflow or KB get_quality_info was asked
-    about, only if the person may open it: an ID from another team must not
-    reveal its name. A failed lookup leaves the answer unnamed rather than
-    failing it. (Gating the quality data itself is a separate change.)"""
+async def _catalog_visible(context: RunContext[AgenticChatDeps], item_kind: str, item: object) -> bool:
+    """Whether a verified item the app's own check refused is one the
+    listings show: verified, and not limited to another organization."""
+    if not getattr(item, "verified", False):
+        return False
+    doc = {"_id": str(getattr(item, "id", "")), "uuid": getattr(item, "uuid", None), "verified": True,
+           "user_id": None, "team_id": None, "is_global": False}
+    return not await _catalog_hidden_ids(context, item_kind, [doc])
+
+
+class _QualityItem(NamedTuple):
+    title: str
+    # The ID its validation runs are recorded under: a search set's uuid
+    # (also when it was asked about by ObjectId), a workflow's ObjectId, a
+    # KB's uuid.
+    run_id: str
+    # A search set's or KB's ObjectId, under which catalog alerts (an edit
+    # to a verified item, a stale verified KB) are recorded.
+    object_id: str | None
+
+
+async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
+    """The template, workflow or KB get_quality_info was asked about, or None
+    when the person may not open it (or it does not exist, or the check
+    failed). The app's own access checks decide, and a verified catalog
+    item the listings show is admitted too, under the same organization
+    rule (_catalog_hidden_ids), so another team's or another organization's
+    item reveals nothing and a listed item is never refused. A search set or
+    KB is found by uuid or ObjectId, since search_library gives both."""
     from app.services import access_control
 
     user = context.deps.user
+    is_object_id = PydanticObjectId.is_valid(item_id)
     try:
         if item_kind == "search_set":
-            ss = await access_control.get_authorized_search_set(item_uuid, user, allow_admin=True)
-            return ss.title if ss else None
+            ss = await access_control.get_authorized_search_set(item_id, user, allow_admin=True)
+            if ss is None and is_object_id:
+                # Checked by its uuid: the by-id check leaves out the
+                # person's other teams.
+                by_id = await SearchSet.get(PydanticObjectId(item_id))
+                if by_id is not None and by_id.uuid:
+                    ss = await access_control.get_authorized_search_set(by_id.uuid, user, allow_admin=True)
+            if ss is None:
+                ss = await SearchSet.find_one(SearchSet.uuid == item_id)
+                if ss is None and is_object_id:
+                    ss = await SearchSet.get(PydanticObjectId(item_id))
+                # Only an extraction template, as list_extraction_sets lists.
+                if ss is not None and (
+                    ss.set_type not in ("extraction", None) or not await _catalog_visible(context, item_kind, ss)
+                ):
+                    ss = None
+            return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
         if item_kind == "workflow":
-            wf = await access_control.get_authorized_workflow(item_uuid, user, allow_admin=True)
-            return wf.name if wf else None
+            wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
+            if wf is None and is_object_id:
+                wf = await Workflow.get(PydanticObjectId(item_id))
+                if wf is not None and not await _catalog_visible(context, item_kind, wf):
+                    wf = None
+            return _QualityItem(wf.name, str(wf.id), None) if wf else None
         if item_kind == "knowledge_base":
-            kb = await access_control.get_authorized_knowledge_base(item_uuid, user, allow_admin=True)
-            return kb.title if kb else None
+            kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
+            if kb is None and is_object_id:
+                kb = await access_control.get_authorized_knowledge_base_by_id(item_id, user, allow_admin=True)
+            if kb is None:
+                # A project's own KB, which list_knowledge_bases lists for
+                # every project the person belongs to.
+                from app.services import project_service
+
+                project_kbs = {p.kb_uuid for p in await project_service.list_projects(user) if p.kb_uuid}
+                if item_id in project_kbs:
+                    kb = await KnowledgeBase.find_one(KnowledgeBase.uuid == item_id)
+                elif is_object_id and project_kbs:
+                    # Asked about by ObjectId, as search_library names it.
+                    by_id = await KnowledgeBase.get(PydanticObjectId(item_id))
+                    kb = by_id if by_id is not None and by_id.uuid in project_kbs else None
+            # Its runs are recorded under the uuid, its catalog alerts under
+            # the ObjectId: both are read.
+            return _QualityItem(kb.title, kb.uuid, str(kb.id)) if kb else None
     except Exception as e:  # noqa: BLE001
-        logger.warning("Quality item title lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+        # Fail closed: an unchecked item reveals nothing.
+        logger.warning("Quality item lookup failed for %s/%s: %s", item_kind, item_id, e)
     return None
 
 
@@ -1680,18 +1817,30 @@ async def get_quality_info(
     """
     from app.services.quality_service import NOT_SMOKE_TEST
 
+    item = await _quality_item(context, item_kind, item_uuid)
+    if item is None:
+        return {
+            "item_kind": item_kind,
+            "item_uuid": item_uuid,
+            "error": "That item was not found, or you don't have access to it.",
+        }
+    item_uuid = item.run_id
+
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
     latest_run = await ValidationRun.find({
         "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
     }).sort("-created_at").first_or_none()
 
-    # Active (unacknowledged) quality alerts
-    alerts = await QualityAlert.find(
-        QualityAlert.item_kind == item_kind,
-        QualityAlert.item_id == item_uuid,
-        QualityAlert.acknowledged != True,  # noqa: E712
-    ).sort("-created_at").limit(5).to_list()
+    # Active (unacknowledged) quality alerts. A search set's or KB's are
+    # recorded under its uuid, except the catalog's ("config_changed", a
+    # stale verified KB), recorded under the ObjectId: both are read.
+    alert_ids = list(dict.fromkeys(i for i in (item_uuid, item.object_id) if i))
+    alerts = await QualityAlert.find({
+        "item_kind": item_kind,
+        "item_id": {"$in": alert_ids},
+        "acknowledged": {"$ne": True},
+    }).sort("-created_at").limit(5).to_list()
 
     result: dict = {
         "item_kind": item_kind,
@@ -1699,9 +1848,7 @@ async def get_quality_info(
     }
     # The card and the copied conversation name the item: nineteen identical
     # "No validation runs found for this item." cards could not be told apart.
-    title = await _quality_item_title(context, item_kind, item_uuid)
-    if title:
-        result["item_title"] = title
+    result["item_title"] = item.title
 
     if latest_run:
         result["score"] = latest_run.score
@@ -1714,6 +1861,15 @@ async def get_quality_info(
         result["last_validated_at"] = latest_run.created_at.isoformat() if latest_run.created_at else None
         if latest_run.score_breakdown:
             result["score_breakdown"] = latest_run.score_breakdown
+        # Named as the listings name them, so the quality-check card reads
+        # the same tier and review flag as the item's row in a listing.
+        result["quality_tier"] = await _score_to_tier(latest_run.score)
+        try:
+            if await _pending_review(item_kind, [item_uuid, item.object_id]):
+                result["needs_review"] = True
+        except Exception as e:  # noqa: BLE001
+            # Best-effort like the other enrichment lookups: the score stands.
+            logger.warning("Review flag lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
         # Per-model comparison over this item's measured history — answers
         # "which model does best on THIS template" without leaving chat.
@@ -1722,10 +1878,11 @@ async def get_quality_info(
         # must not take down the main quality answer.
         try:
             model_scores: dict = {}
-            all_runs = await ValidationRun.find(
-                ValidationRun.item_kind == item_kind,
-                ValidationRun.item_id == item_uuid,
-            ).to_list()
+            # Smoke tests and unscored runs are left out, as for the score
+            # above: a smoke run's figure pulled a model's average down.
+            all_runs = await ValidationRun.find({
+                "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+            }).to_list()
             for r in all_runs:
                 if getattr(r, "source", None) == "demo_seed":
                     continue
@@ -1860,7 +2017,7 @@ async def get_quality_info(
     if latest_run and latest_run.score is not None:
         result["quality"] = {
             "score": latest_run.score,
-            "tier": _score_to_tier(latest_run.score),
+            "tier": await _score_to_tier(latest_run.score),
             "grade": latest_run.grade,
             "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
             "num_test_cases": latest_run.num_test_cases,
@@ -1869,6 +2026,7 @@ async def get_quality_info(
             "optimization": optimization_summary,
             "plan_stale": plan_stale,
             "stale": validation_stale if item_kind == "search_set" else plan_stale,
+            "needs_review": bool(result.get("needs_review")),
         }
 
     return result
@@ -3109,7 +3267,7 @@ async def _execute_extraction(
 
         response["quality"] = {
             "score": latest_run.score,
-            "tier": _score_to_tier(latest_run.score),
+            "tier": await _score_to_tier(latest_run.score),
             "grade": latest_run.grade,
             "accuracy": latest_run.accuracy,
             "consistency": latest_run.consistency,
@@ -3863,7 +4021,7 @@ async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[di
     ).sort("-created_at").limit(3).to_list()
     sidecar: dict = {
         "score": latest.score,
-        "tier": _score_to_tier(latest.score),
+        "tier": await _score_to_tier(latest.score),
         "grade": latest.grade,
         "accuracy": latest.accuracy,
         "consistency": latest.consistency,
@@ -4969,7 +5127,7 @@ async def run_validation(
         "accuracy": result.get("aggregate_accuracy"),
         "consistency": result.get("aggregate_consistency"),
         "score": score,
-        "tier": _score_to_tier(score),
+        "tier": await _score_to_tier(score),
         "challenging_fields": [
             {
                 "field": cf.get("field") or cf.get("key"),
@@ -4987,7 +5145,7 @@ async def run_validation(
     if score is not None:
         response["quality"] = {
             "score": score,
-            "tier": _score_to_tier(score),
+            "tier": await _score_to_tier(score),
             "accuracy": latest.accuracy if latest else None,
             "consistency": latest.consistency if latest else None,
             "num_test_cases": effective_count,
