@@ -819,3 +819,59 @@ def reap_stale_workflow_runs_task(self) -> None:
 
     if reaped:
         logger.info("Reaped %d stale workflow run(s)", reaped)
+
+    # Knowledge-base queries from the management API have the same exposure
+    # (a lost waiter or worker message) and no reaper of their own.
+    try:
+        reap_stale_kb_queries(db, now)
+    except Exception:
+        logger.exception("Failed to reap stale knowledge-base queries")
+
+
+# A query still waiting for its uploaded files well past the waiter's
+# deadline, or queued/running for longer than any answer takes (the worker's
+# own retries end within minutes; the hard time limit is about an hour).
+KB_QUERY_WAIT_GRACE_SECONDS = 30 * 60
+STALE_KB_QUERY_AGE_SECONDS = STALE_WORKFLOW_RUN_AGE_SECONDS
+
+
+def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
+    """Fail management API knowledge-base queries a lost message stranded.
+
+    Each is failed with a message saying to send it again, guarded on the
+    status it was found in so a query that finished meanwhile is left alone.
+    """
+    from app.config import Settings
+
+    wait_seconds = Settings().mgmt_upload_extraction_wait_minutes * 60
+    waiting_cutoff = now - datetime.timedelta(seconds=wait_seconds + KB_QUERY_WAIT_GRACE_SECONDS)
+    # created_at counts the wait for files too.
+    stale_cutoff = now - datetime.timedelta(seconds=wait_seconds + STALE_KB_QUERY_AGE_SECONDS)
+    messages = {
+        "waiting_for_documents": (
+            "The query did not start: its uploaded files were not checked in "
+            "time (the check stopped). Send the query again."
+        ),
+        "queued": "The query was never picked up by a worker. Send it again.",
+        "running": (
+            "The worker answering this query stopped before finishing (it "
+            "likely crashed or was restarted). Send the query again."
+        ),
+    }
+    stuck = list(db.knowledge_query.find(
+        {"$or": [
+            {"status": "waiting_for_documents", "created_at": {"$lt": waiting_cutoff}},
+            {"status": {"$in": ["queued", "running"]}, "created_at": {"$lt": stale_cutoff}},
+        ]},
+        {"uuid": 1, "status": 1},
+    ))
+    reaped = 0
+    for q in stuck:
+        flipped = db.knowledge_query.update_one(
+            {"uuid": q["uuid"], "status": q["status"]},
+            {"$set": {"status": "failed", "error": messages[q["status"]], "completed_at": now}},
+        )
+        reaped += flipped.modified_count
+    if reaped:
+        logger.info("Reaped %d stale knowledge-base quer(ies)", reaped)
+    return reaped

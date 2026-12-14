@@ -97,12 +97,16 @@ def document_text_state(doc: dict) -> str:
     (finished with no usable text), for a SmartDocument as a dict."""
     if doc.get("soft_deleted"):
         return "failed"
-    if doc.get("task_status") == "error":
-        return "failed"
     if doc.get("processing"):
         return "reading"
+    # Text read is text usable, whatever a later stage reported: the
+    # error handler also marks task_status "error" when semantic ingestion
+    # fails after raw_text was written, and the workflow engine and the KB
+    # worker both read such a document's text.
     if doc.get("raw_text"):
         return "ready"
+    if doc.get("task_status") == "error":
+        return "failed"
     if doc.get("task_status") in IN_PROGRESS_TASK_STATUSES:
         return "reading"
     return "failed"
@@ -399,27 +403,32 @@ async def store_uploads(
     stored: list[StoredUpload] = []
     try:
         for f in files:
-            stored.append(await _store_one(f, user=user, settings=settings, folder_uuid=folder_uuid))
+            one = await _store_one(f, user=user, settings=settings, folder_uuid=folder_uuid)
+            stored.append(one)
+            # One record per file as it is stored, so the files of a request
+            # that fails on a later file are on record too.
+            await audit_service.log_event(
+                action=f"mgmt.{UPLOAD_SCOPE}",
+                actor_user_id=str(api_key.id),
+                actor_type="api_key",
+                resource_type="document",
+                resource_id=one.uuid,
+                resource_name=one.title,
+                detail={
+                    "key_name": api_key.name,
+                    "folder_uuid": folder_uuid,
+                    "filename": (f.filename or "").strip(),
+                    "bytes": f.size or 0,
+                    "reused": one.reused,
+                },
+                ip_address=ip_address,
+            )
     except BaseException:
         # Nothing kept: the request does not count against the limits.
         if not stored:
             await release_volume(reservation)
         raise
 
-    await audit_service.log_event(
-        action=f"mgmt.{UPLOAD_SCOPE}",
-        actor_user_id=str(api_key.id),
-        actor_type="api_key",
-        resource_type="document",
-        resource_id=folder_uuid,
-        detail={
-            "key_name": api_key.name,
-            "files": len(files),
-            "bytes": total,
-            "document_uuids": [s.uuid for s in stored],
-        },
-        ip_address=ip_address,
-    )
     return stored
 
 

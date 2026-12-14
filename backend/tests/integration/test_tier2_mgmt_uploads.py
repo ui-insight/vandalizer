@@ -463,6 +463,107 @@ class TestSecondReviewFixes:
         assert await SmartDocument.find_all().count() == 0
 
 
+class TestThirdReviewFixes:
+    async def _waiting_run(self, env, sync_mongo, name="budget.pdf"):
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files(name),
+        )).json()
+        self.wf = wf
+        return token, out, env["celery"].send_task.call_args.kwargs["kwargs"]
+
+    async def test_waiter_died_after_claiming_is_taken_over_once(self, env, sync_mongo):
+        import datetime
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        token, out, waiter_kwargs = await self._waiting_run(env, sync_mongo)
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+        result_id = waiter_kwargs["record_id"]
+        from bson import ObjectId
+
+        # A delivery claimed it, then its worker died before sending.
+        assert t._claim(sync_mongo, "workflow", result_id)
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)  # the redelivery, inside the lease
+        assert got == "retry"
+        celery.send_task.assert_not_called()
+
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)}, {"$set": {"upload_dispatch.claimed_at": old}},
+        )
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+        celery.send_task.assert_called_once()
+        row = sync_mongo.workflow_result.find_one({"_id": ObjectId(result_id)})
+        assert row["upload_dispatch"]["sent_at"]
+
+        # Sent: no later delivery sends it again, whatever the claim's age.
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)}, {"$set": {"upload_dispatch.claimed_at": old}},
+        )
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+    async def test_ingestion_failure_after_text_still_runs(self, env, sync_mongo):
+        token, out, waiter_kwargs = await self._waiting_run(env, sync_mongo)
+        uuid = out["uploaded_documents"][0]["uuid"]
+        sync_mongo.smart_document.update_one({"uuid": uuid}, {"$set": {
+            "processing": False, "raw_text": "Total: $1,234", "task_status": "error",
+            "error_message": "Semantic ingestion failed",
+        }})
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+
+        # A resend of the same file reuses that document; its text is fine.
+        again = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{self.wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        assert again["uploaded_documents"] == [{"uuid": uuid, "title": "budget.pdf", "reused": True}]
+
+    async def test_each_stored_file_has_an_audit_record(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token},
+            files=[*_files("good.pdf"), ("files", ("bad.pdf", b"not a pdf", "application/pdf"))],
+        )
+        assert resp.status_code == 400
+        good = sync_mongo.smart_document.find_one({"title": "good.pdf"})
+        [entry] = list(sync_mongo.audit_log.find({"action": "mgmt.documents:upload"}))
+        assert entry["resource_id"] == good["uuid"]
+        assert entry["actor_type"] == "api_key"
+        assert entry["detail"]["filename"] == "good.pdf"
+
+    async def test_stale_kb_queries_are_failed_by_the_periodic_reaper(self, env, sync_mongo):
+        import datetime
+
+        from app.models.knowledge_query import KnowledgeQuery
+        from app.tasks import activity_tasks
+
+        long_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=6)
+        stale = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
+                               status="waiting_for_documents", created_at=long_ago)
+        fresh = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
+                               status="waiting_for_documents")
+        done = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
+                              status="completed", created_at=long_ago)
+        for q in (stale, fresh, done):
+            await q.insert()
+
+        with patch.object(activity_tasks, "_get_db", return_value=sync_mongo):
+            activity_tasks.reap_stale_workflow_runs_task.run()
+
+        rows = {r["uuid"]: r for r in sync_mongo.knowledge_query.find({})}
+        assert rows[stale.uuid]["status"] == "failed"
+        assert "Send the query again" in rows[stale.uuid]["error"]
+        assert rows[fresh.uuid]["status"] == "waiting_for_documents"
+        assert rows[done.uuid]["status"] == "completed"
+
+
 class TestKnowledgeQueryWithFiles:
     async def test_upload_wait_then_query(self, env, sync_mongo):
         from app.models.knowledge import KnowledgeBase

@@ -48,6 +48,11 @@ class KnowledgeQuery(Document):
     )
     completed_at: Optional[datetime.datetime] = None
     celery_task_id: Optional[str] = None
+    # When a worker first picked the query up, and (for queries with files
+    # sent through the management API) the waiter's dispatch claim
+    # ({token, claimed_at, sent_at}; tasks/mgmt_upload_tasks.py).
+    started_at: Optional[datetime.datetime] = None
+    upload_dispatch: Optional[dict] = None
     # Worker passes that hit a transient error (bounded in the task).
     attempts: int = 0
 

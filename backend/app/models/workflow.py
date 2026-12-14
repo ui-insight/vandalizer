@@ -120,6 +120,10 @@ class WorkflowResult(Document):
     # its worker is requeued with a fresh retry counter each time); see
     # MAX_DELIVERY_ATTEMPTS in workflow_tasks.
     delivery_attempts: int = 0
+    # Runs started with files sent through the management API: which waiter
+    # delivery claimed the dispatch and whether it went out
+    # ({token, claimed_at, sent_at}; tasks/mgmt_upload_tasks.py).
+    upload_dispatch: Optional[dict] = None
     error: Optional[str] = None
     # Outputs the run was configured to deliver that failed after completion
     # (library write, notification, webhook). A run with entries here

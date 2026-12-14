@@ -107,17 +107,53 @@ def _titles(names: list[str]) -> str:
     return shown
 
 
-def _still_waiting(db, kind: str, record_id: str) -> bool:
-    """False once the run left the waiting state (cancelled, or failed)."""
+# A claim that has not been marked sent within this long belongs to a waiter
+# that died between claiming and dispatching (or between dispatching and
+# saying so); a later delivery may take it over.
+CLAIM_LEASE_SECONDS = 120
+
+
+def _record(db, kind: str, record_id: str) -> dict | None:
     if kind == "workflow":
         from bson import ObjectId
 
-        row = db.workflow_result.find_one(
-            {"_id": ObjectId(record_id)}, {"status": 1, "current_step_name": 1},
+        return db.workflow_result.find_one(
+            {"_id": ObjectId(record_id)},
+            {"status": 1, "current_step_name": 1, "upload_dispatch": 1, "delivery_attempts": 1},
         )
-        return bool(row and row.get("status") == "queued" and row.get("current_step_name") == WAIT_STEP_NAME)
-    row = db.knowledge_query.find_one({"uuid": record_id}, {"status": 1})
-    return bool(row and row.get("status") == WAITING_STATUS)
+    return db.knowledge_query.find_one(
+        {"uuid": record_id},
+        {"status": 1, "upload_dispatch": 1, "started_at": 1, "attempts": 1},
+    )
+
+
+def _state(kind: str, row: dict | None) -> str:
+    """"waiting" (files still to check), "claimed" (a waiter took it to
+    dispatch and has not said it was sent), or "done" (sent, started,
+    cancelled, failed: nothing for this task to do)."""
+    if not row:
+        return "done"
+    if kind == "workflow":
+        if row.get("status") == "queued" and row.get("current_step_name") == WAIT_STEP_NAME:
+            return "waiting"
+        started = bool(row.get("delivery_attempts"))
+    else:
+        if row.get("status") == WAITING_STATUS:
+            return "waiting"
+        started = bool(row.get("started_at") or row.get("attempts"))
+    claim = row.get("upload_dispatch") or {}
+    if row.get("status") == "queued" and claim.get("token") and not claim.get("sent_at") and not started:
+        return "claimed"
+    return "done"
+
+
+def _claim_age_seconds(row: dict) -> float:
+    claimed_at = (row.get("upload_dispatch") or {}).get("claimed_at")
+    if not isinstance(claimed_at, datetime.datetime):
+        return float("inf")
+    if claimed_at.tzinfo is None:
+        claimed_at = claimed_at.replace(tzinfo=datetime.timezone.utc)
+    return (_now() - claimed_at).total_seconds()
 
 
 def _fail(db, kind: str, record_id: str, activity_id: str | None, message: str, code: str, docs: list[str]) -> bool:
@@ -170,41 +206,92 @@ def _heartbeat(db, kind: str, record_id: str, activity_id: str | None, reading: 
             logger.debug("Could not touch activity %s", activity_id, exc_info=True)
 
 
-def _claim(db, kind: str, record_id: str) -> bool:
-    """Move the record out of waiting, atomically, before dispatching.
+def _claim(db, kind: str, record_id: str, *, from_token: str | None = None) -> str | None:
+    """Take the record to dispatch it; returns the claim token, or None if
+    another delivery holds it or it moved on.
 
-    Only the delivery whose update matches dispatches: a redelivery of this
-    task (worker lost before the ack, or after the send) finds the record no
-    longer waiting and stops, so the run is never started twice.
+    From waiting (``from_token`` None), or over a stale claim holding
+    ``from_token``. The record stays the guard: only the delivery whose
+    guarded update matched dispatches, so a redelivered copy of this task
+    does not start the run twice.
     """
+    import uuid
+
+    token = uuid.uuid4().hex
+    claim = {"token": token, "claimed_at": _now()}
     if kind == "workflow":
         from bson import ObjectId
 
-        hit = db.workflow_result.update_one(
-            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
-            {"$set": {"current_step_name": None, "current_step_detail": None}},
-        )
+        filt: dict = {"_id": ObjectId(record_id), "status": "queued"}
+        if from_token is None:
+            filt["current_step_name"] = WAIT_STEP_NAME
+        else:
+            filt["upload_dispatch.token"] = from_token
+        hit = db.workflow_result.update_one(filt, {"$set": {
+            "current_step_name": None, "current_step_detail": None, "upload_dispatch": claim,
+        }})
     else:
-        hit = db.knowledge_query.update_one(
-            {"uuid": record_id, "status": WAITING_STATUS}, {"$set": {"status": "queued"}},
-        )
-    return bool(hit.matched_count)
+        if from_token is None:
+            filt = {"uuid": record_id, "status": WAITING_STATUS}
+        else:
+            filt = {"uuid": record_id, "status": "queued", "upload_dispatch.token": from_token}
+        hit = db.knowledge_query.update_one(filt, {"$set": {"status": "queued", "upload_dispatch": claim}})
+    return token if hit.matched_count else None
 
 
-def _unclaim(db, kind: str, record_id: str) -> None:
-    """Put a claimed record back to waiting after a dispatch that failed,
-    unless something (a cancel) has moved it on since."""
+def _collection(db, kind: str):
+    return db.workflow_result if kind == "workflow" else db.knowledge_query
+
+
+def _key(kind: str, record_id: str) -> dict:
     if kind == "workflow":
         from bson import ObjectId
 
-        db.workflow_result.update_one(
-            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": None},
-            {"$set": {"current_step_name": WAIT_STEP_NAME}},
+        return {"_id": ObjectId(record_id)}
+    return {"uuid": record_id}
+
+
+def _mark_sent(db, kind: str, record_id: str, token: str) -> None:
+    """Once the task is on the broker it is the broker's to deliver: no
+    later waiter may send it again."""
+    try:
+        _collection(db, kind).update_one(
+            {**_key(kind, record_id), "upload_dispatch.token": token},
+            {"$set": {"upload_dispatch.sent_at": _now()}},
         )
-        return
-    db.knowledge_query.update_one(
-        {"uuid": record_id, "status": "queued"}, {"$set": {"status": WAITING_STATUS}},
+    except Exception:
+        # Not fatal: the run's task marks the record started when it begins.
+        logger.warning("Could not mark the dispatch of %s %s sent", kind, record_id, exc_info=True)
+
+
+def _unclaim(db, kind: str, record_id: str, token: str) -> None:
+    """Put the record back to waiting after a dispatch that failed. If this
+    write fails too, the claim goes stale and a later delivery takes it."""
+    update: dict = {"$unset": {"upload_dispatch": ""}}
+    if kind == "workflow":
+        update["$set"] = {"current_step_name": WAIT_STEP_NAME}
+    else:
+        update["$set"] = {"status": WAITING_STATUS}
+    _collection(db, kind).update_one(
+        {**_key(kind, record_id), "status": "queued", "upload_dispatch.token": token}, update,
     )
+
+
+def _dispatch(db, kind: str, record_id: str, token: str, dispatch: dict) -> None:
+    try:
+        celery_app.send_task(
+            dispatch["name"],
+            kwargs=dispatch["kwargs"],
+            queue=dispatch["queue"],
+            task_id=dispatch["task_id"],
+        )
+    except BaseException:
+        try:
+            _unclaim(db, kind, record_id, token)
+        except Exception:
+            logger.warning("Could not return %s %s to waiting", kind, record_id, exc_info=True)
+        raise
+    _mark_sent(db, kind, record_id, token)
 
 
 @celery_app.task(bind=True, name=AWAIT_TASK, max_retries=None, acks_late=True)
@@ -223,8 +310,21 @@ def await_uploaded_documents(
     db = None
     try:
         db = _get_db()
-        if not _still_waiting(db, kind, record_id):
+        row = _record(db, kind, record_id)
+        state = _state(kind, row)
+        if state == "done":
             return {"status": "skipped"}
+        if state == "claimed":
+            # A delivery claimed it and never said it was sent: still
+            # sending (wait out the lease), or died doing so (take it over).
+            age = _claim_age_seconds(row or {})
+            if age < CLAIM_LEASE_SECONDS:
+                raise self.retry(countdown=int(CLAIM_LEASE_SECONDS - age) + 1)
+            token = _claim(db, kind, record_id, from_token=(row or {})["upload_dispatch"]["token"])
+            if not token:
+                return {"status": "skipped"}
+            _dispatch(db, kind, record_id, token, dispatch)
+            return {"status": "dispatched"}
 
         reading, failed = classify_uploads(db, document_uuids)
         if failed:
@@ -255,18 +355,10 @@ def await_uploaded_documents(
 
         # Claim, then dispatch: the record is the guard against a second
         # start. A dispatch that fails puts the record back and checks again.
-        if not _claim(db, kind, record_id):
+        token = _claim(db, kind, record_id)
+        if not token:
             return {"status": "skipped"}
-        try:
-            celery_app.send_task(
-                dispatch["name"],
-                kwargs=dispatch["kwargs"],
-                queue=dispatch["queue"],
-                task_id=dispatch["task_id"],
-            )
-        except BaseException:
-            _unclaim(db, kind, record_id)
-            raise
+        _dispatch(db, kind, record_id, token, dispatch)
     except Retry:
         raise
     except _TRANSIENT as e:

@@ -256,6 +256,50 @@ class TestValidation:
         assert stored.uuid == "NEW" and not stored.reused
         assert upload.call_args_list[1].kwargs["filename"].startswith("budget-")
 
+    async def test_same_file_with_text_but_failed_ingestion_is_reused(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
+                         return_value={"complete": True, "exists": True, "uuid": "OLD",
+                                       "changed": False}) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=_doc(
+                raw_text="read fine", processing=False, task_status="error",
+                error_message="Semantic ingestion failed"))
+            [stored] = await mgmt_uploads.store_uploads(
+                [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+            )
+        assert stored.uuid == "OLD" and stored.reused and upload.await_count == 1
+
+    async def test_each_stored_file_is_audited_even_if_a_later_one_fails(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
+                         side_effect=[{"complete": True, "uuid": "D1"},
+                                      {"complete": True, "uuid": "D2"},
+                                      ValueError("File content does not match its extension.")]),
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock) as audit,
+        ):
+            MockDoc.find_one = AsyncMock(return_value=None)
+            with pytest.raises(UploadError):
+                await mgmt_uploads.store_uploads(
+                    [_File("a.pdf"), _File("b.pdf"), _File("c.pdf")],
+                    api_key=_api_key(), user=_user(), settings=_settings(),
+                )
+        assert [c.kwargs["resource_id"] for c in audit.call_args_list] == ["D1", "D2"]
+        first = audit.call_args_list[0].kwargs
+        assert first["action"] == "mgmt.documents:upload"
+        assert first["actor_type"] == "api_key"
+        assert first["detail"]["filename"] == "a.pdf" and first["detail"]["folder_uuid"] == "F1"
+
     async def test_same_file_still_being_read_is_reused(self):
         with (
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
@@ -597,9 +641,14 @@ class TestWaiter:
         celery.send_task.assert_called_once_with(
             "tasks.workflow_next.execution", kwargs={"x": 1}, queue="workflows", task_id="exec-1",
         )
-        # Leaves the waiting state before the run's own task is queued.
-        set_fields = db.workflow_result.update_one.call_args.args[1]["$set"]
-        assert set_fields["current_step_name"] is None
+        # Claims the record (out of waiting, with a token) before dispatching,
+        # then marks the dispatch sent under that token.
+        claim, sent = [c.args for c in db.workflow_result.update_one.call_args_list]
+        assert claim[0]["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
+        assert claim[1]["$set"]["current_step_name"] is None
+        token = claim[1]["$set"]["upload_dispatch"]["token"]
+        assert sent[0]["upload_dispatch.token"] == token
+        assert "upload_dispatch.sent_at" in sent[1]["$set"]
 
     def test_checks_again_while_still_reading(self):
         db = _FakeDB({"D1": {"raw_text": "", "processing": True, "title": "a.pdf"}})
@@ -644,9 +693,10 @@ class TestWaiter:
                      kb_status=mgmt_uploads.WAITING_STATUS)
         out, celery, _ = _run_waiter(db, kind="kb_query")
         assert out == {"status": "dispatched"}
-        filt, update = db.knowledge_query.update_one.call_args.args
+        filt, update = db.knowledge_query.update_one.call_args_list[0].args
         assert filt["status"] == mgmt_uploads.WAITING_STATUS
         assert update["$set"]["status"] == "queued"
+        assert update["$set"]["upload_dispatch"]["token"]
 
     def test_kb_query_failure_is_recorded(self):
         db = _FakeDB({"D1": {"raw_text": "", "processing": False, "task_status": "error",
@@ -662,6 +712,90 @@ class TestWaiter:
         out, celery, _ = _run_waiter(db)
         assert out == {"status": "failed"}
         celery.send_task.assert_not_called()
+
+
+def _claimed_row(age_seconds, *, sent=False, attempts=0, status="queued"):
+    claimed_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age_seconds)
+    claim = {"token": "OLD", "claimed_at": claimed_at}
+    if sent:
+        claim["sent_at"] = claimed_at
+    return {"status": status, "current_step_name": None, "upload_dispatch": claim,
+            "delivery_attempts": attempts}
+
+
+class TestClaimLease:
+    """A delivery that claimed the run and died before saying it was sent."""
+
+    def test_fresh_claim_is_left_to_its_holder(self):
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        db.workflow_result.find_one = MagicMock(return_value=_claimed_row(30))
+        out, celery, retry = _run_waiter(db)
+        assert out == "retry"
+        assert 85 <= retry.call_args.kwargs["countdown"] <= 92  # until the lease ends
+        celery.send_task.assert_not_called()
+
+    def test_stale_unsent_claim_is_taken_over_and_dispatched(self):
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        db.workflow_result.find_one = MagicMock(return_value=_claimed_row(600))
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "dispatched"}
+        celery.send_task.assert_called_once()
+        reclaim = db.workflow_result.update_one.call_args_list[0].args
+        assert reclaim[0]["upload_dispatch.token"] == "OLD"  # guarded on the dead claim
+        assert reclaim[1]["$set"]["upload_dispatch"]["token"] != "OLD"
+
+    def test_stale_claim_taken_by_someone_else_meanwhile(self):
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        db.workflow_result.find_one = MagicMock(return_value=_claimed_row(600))
+        db.workflow_result.update_one = MagicMock(return_value=MagicMock(matched_count=0))
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+    @pytest.mark.parametrize("row", [
+        _claimed_row(600, sent=True),        # on the broker: its to deliver
+        _claimed_row(600, attempts=1),       # the run's task already began
+        _claimed_row(600, status="running"),
+        _claimed_row(600, status="canceled"),
+    ])
+    def test_sent_or_started_claim_is_never_sent_again(self, row):
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        db.workflow_result.find_one = MagicMock(return_value=row)
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+    def test_kb_query_started_marker_stops_a_resend(self):
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        row = _claimed_row(600)
+        row["started_at"] = datetime.datetime.now(datetime.timezone.utc)
+        db.knowledge_query.find_one = MagicMock(return_value=row)
+        out, celery, _ = _run_waiter(db, kind="kb_query")
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+
+class TestDocumentTextState:
+    @pytest.mark.parametrize(("doc", "state"), [
+        ({"raw_text": "t", "processing": False, "task_status": "complete"}, "ready"),
+        # Ingestion (ChromaDB) failed after the text was read: still usable.
+        ({"raw_text": "t", "processing": False, "task_status": "error",
+          "error_message": "Semantic ingestion failed"}, "ready"),
+        ({"raw_text": "", "processing": False, "task_status": "error"}, "failed"),
+        ({"raw_text": "", "processing": True, "task_status": "extracting"}, "reading"),
+        ({"raw_text": "", "processing": False, "task_status": "readying"}, "reading"),
+        ({"raw_text": "", "processing": False, "task_status": "complete"}, "failed"),
+        ({"raw_text": "t", "soft_deleted": True}, "failed"),
+    ])
+    def test_states(self, doc, state):
+        assert mgmt_uploads.document_text_state(doc) == state
+
+    def test_waiter_starts_on_text_whose_ingestion_failed(self):
+        db = _FakeDB({"D1": {"raw_text": "the text", "processing": False, "title": "a.pdf",
+                             "task_status": "error", "error_message": "Semantic ingestion failed"}})
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "dispatched"}
+        celery.send_task.assert_called_once()
 
 
 class TestWaiterRobustness:
@@ -700,9 +834,10 @@ class TestWaiterRobustness:
         # Claimed, then put back to waiting for the next check.
         claim, unclaim = [c.args for c in db.workflow_result.update_one.call_args_list]
         assert claim[0]["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
-        assert claim[1]["$set"]["current_step_name"] is None
-        assert unclaim[0]["current_step_name"] is None
+        token = claim[1]["$set"]["upload_dispatch"]["token"]
+        assert unclaim[0]["upload_dispatch.token"] == token  # only its own claim
         assert unclaim[1]["$set"]["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
+        assert unclaim[1]["$unset"] == {"upload_dispatch": ""}
 
     def test_redelivery_after_the_claim_does_not_dispatch_again(self):
         """acks_late redelivers when a worker dies after claiming: the record,
@@ -1098,3 +1233,53 @@ def test_scope_is_registered():
 
     assert mgmt_uploads.UPLOAD_SCOPE in MGMT_SCOPES
     require_mgmt_scope(mgmt_uploads.UPLOAD_SCOPE)  # a known scope: no ValueError
+
+
+class TestStrandedKnowledgeQueries:
+    def test_reaper_fails_stale_queries_guarded_on_status(self):
+        from app.tasks.activity_tasks import reap_stale_kb_queries
+
+        db = MagicMock()
+        db.knowledge_query.find = MagicMock(return_value=[
+            {"uuid": "q-wait", "status": "waiting_for_documents"},
+            {"uuid": "q-queued", "status": "queued"},
+            {"uuid": "q-run", "status": "running"},
+        ])
+        db.knowledge_query.update_one = MagicMock(return_value=MagicMock(modified_count=1))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        assert reap_stale_kb_queries(db, now) == 3
+        query = db.knowledge_query.find.call_args.args[0]
+        waiting, active = query["$or"]
+        # Past the waiter's own deadline (75 min) plus grace; longer still
+        # for a query that left waiting.
+        assert waiting["created_at"]["$lt"] < now - datetime.timedelta(minutes=75)
+        assert active["created_at"]["$lt"] < waiting["created_at"]["$lt"]
+        filt, update = db.knowledge_query.update_one.call_args_list[0].args
+        assert filt == {"uuid": "q-wait", "status": "waiting_for_documents"}
+        assert update["$set"]["status"] == "failed" and "Send the query again" in update["$set"]["error"]
+
+    def test_workflow_reaper_also_sweeps_kb_queries(self):
+        from app.tasks import activity_tasks
+
+        db = MagicMock()
+        db.workflow_result.find = MagicMock(return_value=[])
+        with (
+            patch.object(activity_tasks, "_get_db", return_value=db),
+            patch.object(activity_tasks, "reap_stale_kb_queries") as kb_reaper,
+        ):
+            activity_tasks.reap_stale_workflow_runs_task.run()
+        kb_reaper.assert_called_once()
+
+    def test_answer_task_marks_the_query_started(self):
+        from app.tasks import knowledge_query_tasks as kt
+
+        db = MagicMock()
+        db.knowledge_query.find_one = MagicMock(return_value={"uuid": "q-1", "status": "queued"})
+        with (
+            patch.object(kt, "_get_db", return_value=db),
+            patch.object(kt, "_answer", return_value=None),
+        ):
+            kt.answer_kb_query_task.run("q-1")
+        filt, update = db.knowledge_query.update_one.call_args_list[0].args
+        assert filt == {"uuid": "q-1", "started_at": None}
+        assert "started_at" in update["$set"]

@@ -135,6 +135,12 @@ def answer_kb_query_task(self, query_uuid: str):
     query = db.knowledge_query.find_one({"uuid": query_uuid})
     if not query or query.get("status") in ("completed", "failed"):
         return
+    if not query.get("started_at"):
+        # Picked up: a waiter must not dispatch this query again
+        # (tasks/mgmt_upload_tasks.py).
+        db.knowledge_query.update_one(
+            {"uuid": query_uuid, "started_at": None}, {"$set": {"started_at": _now()}},
+        )
 
     try:
         return _answer(self, db, query)

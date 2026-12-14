@@ -305,12 +305,16 @@ curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
   or reading takes longer than 75 minutes
   (`MGMT_UPLOAD_EXTRACTION_WAIT_MINUTES`), the run or query fails with an
   error naming the file. A workflow run shows `status: "error"`; a query shows
-  `status: "failed"`. A run cancelled while it waits stays `canceled`.
+  `status: "failed"`. A run cancelled while it waits stays `canceled`. A
+  file whose text was read counts as read even if a later indexing step
+  failed. A query stranded by a lost worker (still waiting, queued or running
+  hours later) is failed by a periodic sweep with a message to send it again.
 - The uploaded files are added to any `document_uuids` you send. With
   `batch_mode`, each uploaded file gets its own run.
 
-Every upload is recorded in the audit log as `mgmt.documents:upload`, with
-the file count, bytes and document ids.
+Every stored file is recorded in the audit log as `mgmt.documents:upload`
+as it is stored (document id, file name, bytes, whether it was reused), so the
+files a request stored before a later file was refused are on record too.
 
 Authorization for run/write endpoints uses the **issuing admin's** access scope. If that admin is later deleted, the key returns `403 API key issuer no longer exists; revoke this key.` — revoke and reissue.
 
