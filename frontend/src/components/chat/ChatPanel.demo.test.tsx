@@ -5,6 +5,23 @@ import { ChatPanel } from './ChatPanel'
 import type { ChatActivity, ChatMessage, StreamSegment, SkillSnapshot, ToolResultInfo } from '../../types/chat'
 import { pollStatus, searchDocuments, type SearchResult } from '../../api/documents'
 
+// The newest-message pin, recorded: the real hook, with arm and release logged.
+const pinLog = vi.hoisted(() => [] as string[])
+vi.mock('./announceResize', async importOriginal => {
+  const real = await importOriginal<typeof import('./announceResize')>()
+  const { useMemo } = await import('react')
+  return {
+    ...real,
+    useFollowCardResizes: (...args: Parameters<typeof real.useFollowCardResizes>) => {
+      const pin = real.useFollowCardResizes(...args)
+      return useMemo(() => ({
+        arm: () => { pinLog.push('arm'); const take = pin.arm(); return () => { pinLog.push('pinned'); take() } },
+        release: () => { pinLog.push('release'); pin.release() },
+      }), [pin])
+    },
+  }
+})
+
 vi.mock('../../hooks/useCoreSkills', () => ({ useCoreSkills: () => ({ page: null, error: '' }) }))
 
 const mocks = vi.hoisted(() => ({
@@ -459,4 +476,50 @@ it('explains why a queued edit waits and keeps Save available', () => {
   expect(screen.queryByRole('button', { name: 'Send queued messages' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Save new version' })).toBeEnabled()
   expect(screen.queryByText('Earlier action preview')).not.toBeInTheDocument()
+})
+
+describe('reopening a conversation', () => {
+  // Code review: loadHistory sets the messages just before it resolves, so a
+  // conversation ending with the user's message (an interrupted reply) read
+  // as a message just sent and released the pin before it took hold. Here
+  // React renders the history after the 50ms jump, the latest it can.
+  it('keeps the newest-message pin when the last saved message is the user\'s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const client = new QueryClient()
+      const panel = (conversation?: string) => <QueryClientProvider client={client}><ChatPanel conversationToLoad={conversation} /></QueryClientProvider>
+      const view = render(panel())
+      pinLog.length = 0
+      mocks.loadHistory.mockImplementation(async () => {
+        mocks.messages = [
+          { role: 'user', content: 'Summarize the NOA' },
+          { role: 'assistant', content: 'Here is the report.' },
+          { role: 'user', content: 'And the indirect costs?' },
+        ] as ChatMessage[]
+        view.rerender(panel('reopened'))
+        return { messages: mocks.messages } as never
+      })
+      view.rerender(panel('reopened'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(60) })
+      expect(pinLog).toEqual(['arm', 'pinned'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+it('still releases the pin when the user sends a message after reopening', async () => {
+  const client = new QueryClient()
+  const panel = () => <QueryClientProvider client={client}><ChatPanel conversationToLoad="reopened" /></QueryClientProvider>
+  const history = [{ role: 'assistant', content: 'Here is the report.' }] as ChatMessage[]
+  mocks.loadHistory.mockResolvedValue({ messages: history })
+  mocks.messages = []
+  const view = render(panel())
+  mocks.messages = history
+  view.rerender(panel())
+  await waitFor(() => expect(pinLog).toContain('pinned'))
+  pinLog.length = 0
+  mocks.messages = [...history, { role: 'user', content: 'And the indirect costs?' }] as ChatMessage[]
+  view.rerender(panel())
+  expect(pinLog).toEqual(['release'])
 })

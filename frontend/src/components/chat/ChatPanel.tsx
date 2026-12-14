@@ -398,9 +398,13 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     return () => setCurrentConversationUuid(null)
   }, [conversationUuid, setCurrentConversationUuid])
 
+  // The messages a reopened conversation's history brought (the same array
+  // useChat sets): they are not a message the user just sent, even when the
+  // last one is theirs (an interrupted reply), whenever React renders them.
+  const historyMessages = useRef<unknown[] | null>(null)
   const prevMsgCount = useRef(messages.length)
   useEffect(() => {
-    if (messages.length > prevMsgCount.current) {
+    if (messages.length > prevMsgCount.current && messages !== historyMessages.current) {
       const lastMsg = messages[messages.length - 1]
       if (lastMsg?.role === 'user') {
         newestPin.release()
@@ -445,6 +449,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       draftAttach.current = null
       loadHistory(conversationToLoad).then((data) => {
         if (data) {
+          historyMessages.current = data.messages
           // Re-attach what the conversation was asked against (support
           // ticket): without it a follow-up went out with no document context.
           setFileAttachments(data.file_attachments ?? [])
