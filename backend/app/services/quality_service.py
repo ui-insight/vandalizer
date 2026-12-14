@@ -740,7 +740,7 @@ _LIGHT_RUN_FIELDS = ("score", "created_at", "num_test_cases", "num_runs")
 
 
 async def get_latest_validations(
-    pairs: list[tuple[str, str]], *, scored_only: bool = False, light: bool = False,
+    pairs: list[tuple[str, str]], *, scored_only: bool = False, light: bool = False, measured_only: bool = False,
 ) -> dict[tuple[str, str], dict]:
     """``get_latest_validation`` for many items in one aggregation.
 
@@ -751,6 +751,8 @@ async def get_latest_validations(
     read as a ValidationRun and does not undo an earlier score. ``light``
     returns only score, created_at (ISO), num_test_cases and num_runs, for a
     scan of many items: no snapshot is read, and nothing is model-validated.
+    ``measured_only`` skips the run an optimizer apply records: it tested
+    nothing (catalog_provenance._measuring_run skips it too).
     """
     wanted = {(k, i) for k, i in pairs if k and i}
     if not wanted:
@@ -764,6 +766,7 @@ async def get_latest_validations(
                 NOT_SMOKE_TEST,
                 {"$or": [{"item_kind": k, "item_id": {"$in": ids}} for k, ids in by_kind.items()]},
                 *([{"score": {"$ne": None}}] if scored_only else []),
+                *([{"source": {"$ne": "optimizer_apply"}}] if measured_only else []),
             ],
         }},
         # Same prefix as the (item_kind, item_id, created_at desc) index, so
@@ -1879,16 +1882,18 @@ async def item_quality_statuses(
     rows: dict[str, VerifiedItemMetadata] = {}
     for m in await VerifiedItemMetadata.find({"item_kind": item_kind, "item_id": {"$in": lookup}}).to_list():
         rows.setdefault(m.item_id, m)
+    # The score's run, as the card has always read it. The outdated checks
+    # read the newest run that measured the item, whole, for the rows shown.
+    latest_runs = await get_latest_validations([(item_kind, i) for i in ids], scored_only=True, light=True)
     checked = [i for i in ids if i in items]
-    latest_runs = await get_latest_validations(
-        [(item_kind, i) for i in ids if i not in items], scored_only=True, light=True,
-    ) if len(checked) < len(ids) else {}
-    if checked:
-        latest_runs.update(await get_latest_validations([(item_kind, i) for i in checked], scored_only=True))
+    measured_runs = await get_latest_validations(
+        [(item_kind, i) for i in checked], scored_only=True, measured_only=True,
+    ) if checked else {}
     quality_config: dict | None = None
 
     out: dict[str, dict] = {}
-    to_check: list[tuple[str, dict, VerifiedItemMetadata | None, list[VerifiedItemMetadata], dict | None, object]] = []
+    to_check: list[tuple[str, dict, VerifiedItemMetadata | None, list[VerifiedItemMetadata], dict | None, object,
+                         dict | None]] = []
     for item_id in ids:
         own_row = rows.get(item_id)
         catalog_row = rows.get(catalog_ids[item_id]) if catalog_ids.get(item_id) else None
@@ -1940,23 +1945,24 @@ async def item_quality_statuses(
         }
         out[item_id] = status
         if item_id in items:
-            to_check.append((item_id, status, meta, present, latest, measured_at))
+            to_check.append((item_id, status, meta, present, latest, measured_at,
+                             measured_runs.get((item_kind, item_id))))
 
     async def check(item_id: str, status: dict, meta: VerifiedItemMetadata | None,
-                    present: list[VerifiedItemMetadata], latest: dict | None, measured_at: object) -> None:
-        if latest and latest.get("unreadable"):
-            # Its run can't be read whole: the score stands, whether it is
-            # outdated is unknown.
-            return
+                    present: list[VerifiedItemMetadata], latest: dict | None, measured_at: object,
+                    measured: dict | None) -> None:
         try:
-            item = items[item_id]
-            reasons = await _item_changes(item_kind, item, latest) if latest else []
-            if _edited_after_measurement(present, measured_at):
-                reasons.append("it was edited after it was validated")
+            # Age and an edit since need no more than the score's date.
+            reasons = ["it was edited after it was validated"] if _edited_after_measurement(present, measured_at) else []
+            status["stale"] = _older_than_two_weeks(meta, latest)
+            # What changed, and drift, need the measuring run whole; one that
+            # can't be read leaves them unknown.
+            if measured and not measured.get("unreadable"):
+                item = items[item_id]
+                reasons = [*await _item_changes(item_kind, item, measured), *reasons]
+                status.update(await item_validation_drift(item_kind, measured, user_id=user_id or "", item=item))
             status["config_changed"] = bool(reasons)
             status["change_reasons"] = reasons
-            status["stale"] = _older_than_two_weeks(meta, latest)
-            status.update(await item_validation_drift(item_kind, latest, user_id=user_id or "", item=item))
         except Exception as e:  # noqa: BLE001
             # The score stands; only whether it is outdated is unknown.
             logger.warning("Outdated checks failed for %s %s: %s", item_kind, item_id, e)

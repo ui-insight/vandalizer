@@ -584,3 +584,37 @@ async def test_one_unreadable_run_costs_only_its_own_row(mongo_client):
     # The chat badge after a run of it keeps the score, without the run's figures.
     sidecar = await _badge_sidecar("search_set", bad, "u1", [])
     assert sidecar["score"] == 70.0 and sidecar["grade"] is None
+
+
+async def test_an_optimizer_apply_is_not_what_the_outdated_checks_read(mongo_client):
+    """Applying an optimizer result records a scored run with no settings,
+    credited to the judge model: it tested nothing."""
+    from app.services.quality_service import badge_outdated, item_quality_status
+
+    ss = await SearchSet(title="Optimized", uuid="optimized", set_type="extraction", status="active", user_id="u1",
+                         extraction_config={"mode": "one_pass", "model": "m-1"}, created_at=NOW).insert()
+    await ValidationRun(item_kind="search_set", item_id="optimized", run_type="extraction", score=88, user_id="u1",
+                        model="m-1", extraction_config={"mode": "one_pass", "model": "m-1"},
+                        created_at=NOW - datetime.timedelta(hours=2)).insert()
+    await ValidationRun(item_kind="search_set", item_id="optimized", run_type="extraction", score=93, user_id="u1",
+                        model="judge-model", source="optimizer_apply", created_at=NOW).insert()
+
+    status = await item_quality_status("search_set", ss, user_id="u1")
+
+    # The score is the apply's, as the card has shown it; nothing is outdated.
+    assert status["score"] == 93
+    assert status["change_reasons"] == [] and not badge_outdated(status), status
+
+
+async def test_an_unreadable_old_run_still_reads_outdated_by_age(mongo_client):
+    from app.services.quality_service import item_quality_status
+
+    ss = await SearchSet(title="Old and unreadable", uuid="old-bad", set_type="extraction", status="active",
+                         user_id="u1", created_at=NOW).insert()
+    await ValidationRun.get_motor_collection().insert_one(
+        {"item_kind": "search_set", "item_id": "old-bad", "score": 70.0, "num_checks": "not a number",
+         "created_at": NOW - datetime.timedelta(days=60)})
+
+    status = await item_quality_status("search_set", ss, user_id="u1")
+
+    assert status["score"] == 70.0 and status["stale"] is True
