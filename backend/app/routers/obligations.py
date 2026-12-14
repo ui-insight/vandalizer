@@ -245,7 +245,8 @@ async def edit_by_hand(obligation_uuid: str, body: EditByHandRequest, user: User
         ob, user, title=body.title, due_date=body.due_date, source_note=body.source_note,
     )
     if edited is None:
-        raise HTTPException(status_code=422, detail=reason)
+        status = 409 if reason == obligation_service.NO_LONGER_EDITABLE else 422
+        raise HTTPException(status_code=status, detail=reason)
     return obligation_service.serialize(edited, user, project.title, can_manage=True)
 
 
@@ -253,7 +254,8 @@ async def edit_by_hand(obligation_uuid: str, body: EditByHandRequest, user: User
 async def delete_by_hand(obligation_uuid: str, user: User = Depends(get_current_user)) -> dict[str, bool]:
     """Delete a deadline that was added by hand, for everyone on the project (#1165)."""
     ob, _project = await _hand_entered_for(obligation_uuid, user)
-    await obligation_service.delete_by_hand(ob, user)
+    if not await obligation_service.delete_by_hand(ob, user):
+        raise HTTPException(status_code=409, detail=obligation_service.NO_LONGER_EDITABLE)
     return {"deleted": True}
 
 
