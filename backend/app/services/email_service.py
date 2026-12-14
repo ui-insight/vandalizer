@@ -1333,7 +1333,7 @@ def powerup_milestone_email(name: str, workflow_count: int, frontend_url: str) -
       <ul style="padding-left:20px;margin:16px 0;color:#d1d5db">
         <li style="margin-bottom:8px">Promote your most-used extractions into <strong style="color:#fff">validated templates</strong> with test cases. Every teammate who uses them gets the same quality signals you see.</li>
         <li style="margin-bottom:8px">Build a <strong style="color:#fff">team knowledge base</strong> from your OSP handbook so the agent can cite the right policy for every question.</li>
-        <li style="margin-bottom:8px">Finish the <strong style="color:#fff">Vandalizer Architect certification</strong> — the advanced modules cover multi-step orchestration and governance.</li>
+        <li style="margin-bottom:8px">Finish the <strong style="color:#fff">Workflow Architect certification</strong> — the advanced modules cover multi-step orchestration and governance.</li>
       </ul>
       <p style="margin-top:24px"><a class="btn" href="{frontend_url}/">Open Vandalizer</a></p>
       <div class="footer">Vandalizer 5.0 &middot; Power user tips</div>

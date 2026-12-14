@@ -23,7 +23,8 @@ export function CertificationPrograms({ progress, onSelect }: {
     setError('')
     setPending(true)
     try {
-      await selectCertificationProgram(programId)
+      // Under an enrollment in the original course, the choice is saved there.
+      await selectCertificationProgram(programId, progress.enrollment_id ?? undefined)
       try { localStorage.setItem(CERTIFICATION_PROGRAM_CHANGE, `${programId}:${Date.now()}`) } catch { /* The current window still refreshes. */ }
       await onSelect()
     } catch {
@@ -50,7 +51,7 @@ export function CertificationPrograms({ progress, onSelect }: {
             {selected && <Check size={13} strokeWidth={3} className="text-white" />}
           </span>
           <span className="col-span-2 text-sm leading-snug text-gray-700">{program.description}</span>
-          <span className="col-span-2 mt-1 text-xs font-medium text-gray-600">{program.certified ? 'Certified' : `${program.modules_completed} of ${program.module_ids.length} modules complete`}</span>
+          <span className="col-span-2 mt-1 text-xs font-medium text-gray-600">{program.certified ? 'Certified' : `${program.modules_completed} of ${program.module_ids.length} ${program.module_ids.length === 1 ? 'module' : 'modules'} complete`}</span>
         </button>
       })}
     </div>

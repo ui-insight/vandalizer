@@ -136,14 +136,14 @@ it('updates every surface after panel writes, graduation and a course switch', a
 
 it('refreshes the shared program when a pop-out changes the selection', async () => {
   server.progress = progress(v5, {}, {
-    enrollment_id: undefined, program_id: 'essentials', course_title: 'Vandalizer Essentials', modules_total: 3,
+    enrollment_id: undefined, program_id: 'ai_literacy', course_title: 'AI Literacy', modules_total: 1,
   })
   renderSurfaces()
-  await screen.findByRole('button', { name: 'Start Vandalizer Essentials' })
+  await screen.findByRole('button', { name: 'Start AI Literacy' })
 
-  server.progress = { ...server.progress, program_id: 'architect', course_title: 'Vandalizer Architect', modules_total: 8 }
+  server.progress = { ...server.progress, program_id: 'architect', course_title: 'Workflow Architect', modules_total: 10 }
   act(() => window.dispatchEvent(new StorageEvent('storage', { key: CERTIFICATION_PROGRAM_CHANGE, newValue: 'switch' })))
 
-  await screen.findByRole('button', { name: 'Start Vandalizer Architect' })
+  await screen.findByRole('button', { name: 'Start Workflow Architect' })
   expect(handle.current?.progress?.program_id).toBe('architect')
 })

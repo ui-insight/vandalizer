@@ -55,7 +55,7 @@ export interface CertificationLabStatus extends CourseIdentity {
   credit_changed: false
 }
 
-export type CertificationProgramId = 'essentials' | 'architect'
+export type CertificationProgramId = 'ai_literacy' | 'architect'
 
 export interface CertificationProgram {
   program_id: CertificationProgramId

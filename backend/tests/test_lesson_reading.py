@@ -99,7 +99,8 @@ async def test_the_lesson_tool_reports_what_is_unread_and_opening_does_not_read_
     ctx = MagicMock()
     ctx.deps = SimpleNamespace(user_id="user1", user=MagicMock(user_id="user1"), team_id=None)
     marked = AsyncMock(return_value=[real[0]["id"], real[1]["id"]])
-    with patch.object(svc, "mark_lessons_read", marked):
+    with patch.object(svc, "mark_lessons_read", marked), \
+         patch.object(svc, "lesson_gate", AsyncMock(return_value={"next_lesson": 2, "lesson_count": len(real), "unread_lessons": [2]})):
         result = await get_certification_lesson(ctx, "foundations", 2)
     # Lesson 2 has a knowledge check: opening it records nothing new.
     marked.assert_awaited_once_with("user1", "foundations", [])
@@ -184,3 +185,30 @@ def test_checks_are_required_except_for_unlocked_or_started_modules(checked_cour
     assert svc.lesson_checks_required(fresh) == {"foundations": True}
     assert svc.lesson_checks_required(started) == {"foundations": False}
     assert svc.lesson_checks_required(SimpleNamespace(modules={}, unlocked=True)) == {"foundations": False}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("progress, read", [
+    # Taking the module in order: opening a checked lesson reads nothing.
+    (SimpleNamespace(unlocked=False, modules={}), []),
+    # Already completed, or admin-unlocked: nothing records a practice check, so opening reads it.
+    (SimpleNamespace(unlocked=False, modules={"foundations": {"completed": True}}), ["checked"]),
+    (SimpleNamespace(unlocked=True, modules={}), ["checked"]),
+])
+async def test_opening_a_checked_lesson_reads_it_only_where_lessons_are_not_taken_in_order(progress, read):
+    lessons = {"lessons": [{"id": "checked", "knowledge_check": {"question": "Q?", "options": [{"text": "a", "correct": True}]}}]}
+    marked = AsyncMock(return_value=read)
+    with patch.object(svc, "get_lessons", return_value=lessons), patch.object(svc, "mark_lessons_read", marked), \
+         patch.object(svc, "get_progress", AsyncMock(return_value=progress)):
+        await svc.record_lessons_opened("user1", "foundations", ["checked"])
+    marked.assert_awaited_once_with("user1", "foundations", read)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_progress_read_never_reads_a_checked_lesson():
+    lessons = {"lessons": [{"id": "checked", "knowledge_check": {"question": "Q?", "options": [{"text": "a", "correct": True}]}}]}
+    marked = AsyncMock(return_value=[])
+    with patch.object(svc, "get_lessons", return_value=lessons), patch.object(svc, "mark_lessons_read", marked), \
+         patch.object(svc, "get_progress", AsyncMock(side_effect=RuntimeError("down"))):
+        await svc.record_lessons_opened("user1", "foundations", ["checked"])
+    marked.assert_awaited_once_with("user1", "foundations", [])

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from pydantic import ValidationError
 
 from app.models.certification import CertificationEnrollment, CertificationProgress
+from app.models.certification import RETIRED_PROGRAM_IDS
 from app.services.certification_programs import PROGRAMS, earned_programs
 from .enrollments import EnrollmentConflict, EnrollmentRepository
 from .catalog import CourseCatalogError
@@ -23,7 +24,8 @@ async def has_earned_certification(user_id: str) -> bool:
          **{f'modules.{mid}.completed': True for mid in program.module_ids}}
         for program in PROGRAMS.values()
     ]
-    recorded = [{f'program_credentials.{program_id}': {'$exists': True}} for program_id in PROGRAMS]
+    # A statement saved under a retired program id is still an earned one.
+    recorded = [{f'program_credentials.{program_id}': {'$exists': True}} for program_id in (*PROGRAMS, *RETIRED_PROGRAM_IDS)]
     return await CertificationProgress.find_one({'user_id': user_id, '$or': [{'certified': True}, *recorded, *program_credit]}) is not None
 
 
