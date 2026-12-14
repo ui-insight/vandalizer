@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from app.services.certification_versions.authoring import choose_default, publish, retire
+from app.services.certification_versions.authoring import choose_default, offer, publish, retire, withdraw_offer
 from app.services.certification_versions.catalog import CATALOG_ROOT, CourseCatalog, CourseCatalogError
 
 VERSION = 'legacy-2026-10-02.1'
@@ -52,6 +52,20 @@ def test_retirement_cannot_break_the_new_learner_default(catalog):
         retire(catalog, VERSION)
     assert catalog.load(VERSION, new_enrollment=True).entry.state == 'published'
     assert catalog.registry()['transition_policy'] == 'optional'
+
+
+def test_an_offer_needs_two_registered_courses_and_withdrawing_is_safe(catalog):
+    registry_before = (catalog.root / 'registry.json').read_bytes()
+    with pytest.raises(CourseCatalogError, match='Unknown source'):
+        offer(catalog, 'no-such-course', VERSION)
+    with pytest.raises(CourseCatalogError):
+        offer(catalog, VERSION, 'no-such-course')
+    with pytest.raises(CourseCatalogError, match='own learners'):
+        offer(catalog, VERSION, VERSION)
+    assert (catalog.root / 'registry.json').read_bytes() == registry_before
+    # Withdrawing an offer that was never made leaves no empty offer table.
+    assert withdraw_offer(catalog, VERSION, 'no-such-course') == []
+    assert 'optional_upgrade_offers' not in catalog.registry()
 
 
 def test_draft_cannot_be_selected_for_initialization(catalog):

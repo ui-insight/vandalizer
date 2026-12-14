@@ -236,6 +236,17 @@ async def get_course_definition(user_id: str, *, enrollment_id: str | None = Non
 # CRUD
 # ---------------------------------------------------------------------------
 
+def programs_apply(prog: CertificationProgress) -> bool:
+    """AI Literacy and Workflow Architect group the original eleven-module
+    course. They apply to its unversioned record and, once enrollments are on,
+    to an enrollment in its frozen continuation (the same modules, rubric and
+    credit). Never to an authored course such as Vandalizer 5 Essentials."""
+    operation = current_operation()
+    if operation is None:
+        return not getattr(prog, 'enrollment_id', None) and not getattr(prog, 'course_version', None)
+    return operation.package.manifest.historical_provenance == 'continuation-baseline'
+
+
 @course_operation()
 async def get_progress(user_id: str) -> CertificationProgress:
     operation = current_operation()
@@ -254,7 +265,7 @@ async def get_progress_dict(user_id: str) -> dict:
         from .certification_versions.attempts import AttemptRepository
         pending = await AttemptRepository().pending(operation)
     programs = {}
-    if not operation and not prog.enrollment_id and not prog.course_version:
+    if programs_apply(prog):
         programs = {key: program.progress(prog) for key, program in PROGRAMS.items()}
     return {
         **course_identity(),
@@ -489,7 +500,7 @@ async def guided_step(user_id: str) -> dict | None:
     position = getattr(prog, "learning_position", None)
     position = position if isinstance(position, dict) else {}
     module_id = position.get("module_id")
-    order = course_module_order() if current_operation() else PROGRAMS[prog.selected_program].module_ids
+    order = PROGRAMS[prog.selected_program].module_ids if programs_apply(prog) else course_module_order()
     if module_id not in order or (modules.get(module_id) or {}).get("completed"):
         module_id = next((m for m in order if not (modules.get(m) or {}).get("completed")), None)
     if module_id is None:
@@ -941,17 +952,22 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         "certified": prog.certified,
         "validation": validation,
     }
-    program = None if operation else program_for_module(module_id)
+    program = program_for_module(module_id) if programs_apply(prog) else None
+    # Another enrollment row may already hold a program; a learner holds each
+    # program once, so it is neither awarded again nor saved here.
+    held_elsewhere = await _programs_held_elsewhere(prog) if program and operation else set()
     if program:
         summary = program.progress(prog)
         result.update({key: summary[key] for key in ('program_id', 'course_title', 'modules_total', 'certified', 'level', 'total_xp')})
         result['level_up'] = summary['level'] != _compute_level(summary['total_xp'] - xp_earned)
         # Not a second award for a program whose certificate was already issued.
-        if summary['certified'] and not already_completed and program.id not in prog.program_credentials:
+        if (summary['certified'] and not already_completed and program.id not in prog.program_credentials
+                and program.id not in held_elsewhere):
             result['program_awarded'] = True
         if newly_certified:
             result['legacy_course_awarded'] = True
-        prog.program_credentials = earned_programs(prog)
+        prog.program_credentials = {key: value for key, value in earned_programs(prog, award=operation is not None).items()
+                                    if key in prog.program_credentials or key not in held_elsewhere}
     if attempt:
         result['attempt_id'] = attempt['uuid']
         if transferred:
@@ -974,9 +990,17 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
 
     if operation and prog.certified:
         await _fire_certification_complete_hooks(prog.user_id, enrollment_id=prog.enrollment_id)
-    elif program:
-        await _announce_unversioned_awards(user_id, result)
+    if program:
+        # Under an enrollment the course certificate is announced above, from
+        # its issuance record; only a program award is announced here.
+        await _announce_unversioned_awards(user_id, {**result, 'legacy_course_awarded': False, 'certified': False} if operation else result)
     return result
+
+
+async def _programs_held_elsewhere(progress: CertificationProgress) -> set[str]:
+    rows = await CertificationProgress.find(CertificationProgress.user_id == progress.user_id,
+                                            CertificationProgress.id != progress.id).to_list()
+    return {program_id for row in rows for program_id in earned_programs(row)}
 
 
 async def _finish_pending_credential(progress: CertificationProgress) -> None:
