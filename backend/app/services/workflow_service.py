@@ -119,7 +119,7 @@ async def create_workflow(name: str, user_id: str, description: str | None = Non
     return wf
 
 
-def _visible_workflows_query(
+async def _visible_workflows_query(
     user: User,
     scope: str | None = None,
     search: str | None = None,
@@ -132,6 +132,16 @@ def _visible_workflows_query(
     # Scope queries to the user's current team (matches Library behavior)
     current_team = str(user.current_team) if user.current_team else None
 
+    # Teammates' workflows follow the Library: those shared to the current
+    # team's library, plus the team's legacy ones (see team_visibility). The
+    # team stamp alone used to list a teammate's never-shared workflow (#1164).
+    from app.services import team_visibility
+
+    team_clauses = (
+        await team_visibility.team_visible_clauses(current_team, LibraryItemKind.WORKFLOW)
+        if scope != "mine" else []
+    )
+
     if scope == "mine":
         # User's own workflows within the current team
         query: dict = {"user_id": user.user_id}
@@ -140,13 +150,13 @@ def _visible_workflows_query(
     elif scope == "team":
         if not current_team:
             return None
-        query = {"team_id": current_team, "user_id": {"$ne": user.user_id}}
+        query = {"$or": team_clauses, "user_id": {"$ne": user.user_id}}
     else:
-        # Default: user's own (in current team) + all current team items
+        # Default: user's own (in current team) + what the team can see
         if current_team:
             conditions: list[dict] = [
                 {"user_id": user.user_id, "team_id": {"$in": [current_team, None]}},
-                {"team_id": current_team},
+                *team_clauses,
             ]
             query = {"$or": conditions}
         else:
@@ -166,7 +176,7 @@ async def list_workflows(
     scope: str | None = None,
     search: str | None = None,
 ) -> list[Workflow]:
-    query = _visible_workflows_query(user, scope=scope, search=search)
+    query = await _visible_workflows_query(user, scope=scope, search=search)
     if query is None:
         return []
     # Newest first. Unsorted, Mongo returns natural (insertion) order, so a
@@ -187,7 +197,7 @@ async def count_workflows(
     search: str | None = None,
 ) -> int:
     """Total workflows matching the same filter :func:`list_workflows` pages."""
-    query = _visible_workflows_query(user, scope=scope, search=search)
+    query = await _visible_workflows_query(user, scope=scope, search=search)
     if query is None:
         return 0
     return await Workflow.find(query).count()

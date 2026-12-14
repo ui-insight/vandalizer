@@ -275,6 +275,29 @@ async def _run_pre_index_migrations(db: AsyncIOMotorDatabase) -> None:
         )
 
 
+async def _run_startup_backfills(db: AsyncIOMotorDatabase) -> None:
+    """Idempotent data backfills that the web app applies once per startup.
+
+    Each step only touches documents an older release wrote, so after its
+    first run it is a no-op. Best-effort and logged: a step that cannot run
+    must not block startup.
+    """
+    from app.services.team_visibility import mark_legacy_team_visibility
+
+    try:
+        marked = await mark_legacy_team_visibility(db)
+        if any(marked.values()):
+            logger.info(
+                "Marked team-stamped items created before #1164 as legacy team-visible: %s",
+                marked,
+            )
+    except Exception:
+        # Unmarked items read as new ones: visible to their creator and team
+        # admins, and to teammates once shared. Nothing is exposed; the next
+        # startup retries.
+        logger.warning("Legacy team-visibility backfill failed", exc_info=True)
+
+
 async def init_db(
     settings: Settings, skip_indexes: bool = False, *, warm_pool: bool = False,
 ) -> None:
@@ -315,6 +338,7 @@ async def init_db(
         return
     if not effective_skip:
         await _run_pre_index_migrations(_client[settings.mongo_db])
+        await _run_startup_backfills(_client[settings.mongo_db])
     await init_beanie(
         database=_client[settings.mongo_db],
         document_models=ALL_MODELS,

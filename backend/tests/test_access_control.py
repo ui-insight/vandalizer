@@ -354,14 +354,25 @@ class TestCanViewWorkflow:
         access = _team_access()
         assert can_view_workflow(wf, user, access) is True
 
-    def test_team_member_can_view(self):
+    def test_team_member_can_view_a_legacy_workflow(self):
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-abc")
+        wf.legacy_team_visibility = True
         access = _team_access(
             team_uuids={"team-abc"},
             roles={"team-abc": "member"},
         )
         assert can_view_workflow(wf, user, access) is True
+
+    def test_team_member_cannot_view_a_newer_unshared_workflow(self):
+        """#1164: the team stamp alone; sharing to the team library lets them in."""
+        user = _make_user("member1")
+        wf = _make_workflow("owner1", team_id="team-abc")
+        wf.legacy_team_visibility = False
+        access = _team_access(team_uuids={"team-abc"}, roles={"team-abc": "member"})
+        assert can_view_workflow(wf, user, access) is False
+        admin = _team_access(team_uuids={"team-abc"}, roles={"team-abc": "admin"})
+        assert can_view_workflow(wf, user, admin) is True
 
     def test_non_member_cannot_view(self):
         user = _make_user("outsider")
@@ -379,6 +390,7 @@ class TestCanViewWorkflow:
     def test_team_object_id_membership_allows_view(self):
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-obj-1")
+        wf.legacy_team_visibility = True
         access = _team_access(
             team_object_ids={"team-obj-1"},
             object_roles={"team-obj-1": "member"},
@@ -429,6 +441,7 @@ class TestCanManageWorkflow:
     def test_team_object_id_admin_role_allows_manage(self):
         user = _make_user("team-admin")
         wf = _make_workflow("owner1", team_id="team-obj-1")
+        wf.legacy_team_visibility = True
         access = _team_access(
             team_object_ids={"team-obj-1"},
             object_roles={"team-obj-1": "admin"},
@@ -765,7 +778,11 @@ class TestCanManageSearchSet:
         ss.team_id = "team-1"
         member = _team_access(team_uuids={"team-1"}, roles={"team-1": "member"})
         assert can_manage_search_set(ss, user, team_access=member) is False
-        # ...but can still open and run it.
+        # ...nor, since the second half of #1164, open it until it is shared,
+        # unless it is a legacy item.
+        ss.legacy_team_visibility = False
+        assert can_view_search_set(ss, user, team_access=member) is False
+        ss.legacy_team_visibility = True
         assert can_view_search_set(ss, user, team_access=member) is True
 
     @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -1362,6 +1379,7 @@ class TestGetAuthorizedWorkflow:
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-abc")
         wf.id = "workflow-oid"
+        wf.legacy_team_visibility = True  # team-visible by its stamp
 
         with (
             patch("app.models.workflow.Workflow") as MockWF,

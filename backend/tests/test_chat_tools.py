@@ -10,6 +10,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_team_library_items():
+    """Listings ask which items the team's library holds (#1164); these tests
+    run without a database, so the team library is empty."""
+    with patch("app.services.team_visibility.team_shared_object_ids", AsyncMock(return_value=[])):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -868,7 +876,9 @@ class TestRunExtraction:
         ss.team_id = "other-team"
 
         ctx = _make_context(team_id="team1", user_id="user1")
-        with patch("app.services.chat_tools.SearchSet") as MockSS:
+        # The app's own view rule refuses it (another user's, another team's).
+        with patch("app.services.chat_tools.SearchSet") as MockSS, \
+             patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)):
             MockSS.find_one = AsyncMock(return_value=ss)
             result = await run_extraction(ctx, "ss-1", ["doc-1"])
 
@@ -1920,7 +1930,9 @@ class TestCheckCompliance:
         ss.team_id = "other-team"
 
         ctx = _make_context(team_id="team1", user_id="user1")
-        with patch("app.services.chat_tools.SearchSet") as MockSS:
+        # The app's own view rule refuses it (another user's, another team's).
+        with patch("app.services.chat_tools.SearchSet") as MockSS, \
+             patch("app.services.access_control.get_authorized_search_set", AsyncMock(return_value=None)):
             MockSS.find_one = AsyncMock(return_value=ss)
             result = await check_compliance(ctx, "ss-1", ["doc-1"])
 

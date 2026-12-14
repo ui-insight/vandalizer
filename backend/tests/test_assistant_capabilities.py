@@ -341,7 +341,9 @@ def _skill(uuid="s1", title="Award review", when="Reviewing a new award notice",
 def _doc(uuid, *, team="t1", when="Reviewing a new award notice", content="Check every deadline.", **extra):
     config = {"content": content, **({"when_to_use": when} if when else {})}
     return SimpleNamespace(**{"uuid": uuid, "title": f"Skill {uuid}", "set_type": "prompt", "extraction_config": config,
-                              "team_id": team, "is_global": False, "verified": False, "user_id": "someone", **extra})
+                              "team_id": team, "is_global": False, "verified": False, "user_id": "someone",
+                              # Team-visible by its stamp, as Skills created before #1164 are.
+                              "legacy_team_visibility": True, **extra})
 
 
 def _version(doc):

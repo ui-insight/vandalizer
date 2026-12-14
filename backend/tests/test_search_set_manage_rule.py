@@ -181,9 +181,17 @@ async def test_a_workflows_creator_and_its_team_admins_still_manage_it(who, acce
 
 
 @pytest.mark.asyncio
-async def test_a_member_can_still_open_it():
-    ss = _search_set()
+async def test_a_member_can_still_open_a_legacy_item():
+    ss = _search_set(legacy_team_visibility=True)
     assert await _authorized(_user(), ss, _access("member"), None, manage=False) is ss
+
+
+@pytest.mark.asyncio
+async def test_a_member_opens_a_newer_item_only_once_it_is_in_the_team_library():
+    # The team stamp alone no longer shows it to them (second half of #1164).
+    ss = _search_set()
+    assert await _authorized(_user(), ss, _access("member"), None, manage=False) is None
+    assert await _authorized(_user(), ss, _access("member"), TEAM, manage=False) is ss
 
 
 @pytest.mark.asyncio

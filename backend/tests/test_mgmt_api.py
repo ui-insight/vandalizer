@@ -446,6 +446,10 @@ class TestValidationWriteEndpoints:
             patch(
                 "app.routers.mgmt.ExtractionTestCase"
             ) as MockTC,
+            patch(
+                "app.services.access_control.get_authorized_search_set",
+                AsyncMock(return_value=MagicMock(uuid="ss-1")),
+            ) as authorize,
         ):
             MockKey.find_one = AsyncMock(return_value=key)
             MockUser.find_one = AsyncMock(return_value=actor)
@@ -480,6 +484,75 @@ class TestValidationWriteEndpoints:
         assert body["search_set_uuid"] == "ss-1"
         assert body["user_id"] == "admin-user"
         instance.insert.assert_awaited_once()
+        authorize.assert_awaited_once_with("ss-1", actor, manage=True, allow_admin=True)
+
+    @staticmethod
+    def _issuer():
+        key = _make_key(scopes=["validation:write"])
+        key.created_by = "former-admin"
+        actor = MagicMock()
+        actor.user_id = "former-admin"
+        actor.is_demo_user = False
+        actor.demo_status = None
+        return key, actor
+
+    @pytest.mark.asyncio
+    async def test_validation_writes_need_the_issuer_to_manage_the_item(self, client):
+        """An issuer who can no longer change an extraction (e.g. no longer an
+        admin) cannot change its test cases or cross-field rules (#1164)."""
+        key, actor = self._issuer()
+        tc = MagicMock(search_set_uuid="ss-1")
+        tc.delete = AsyncMock()
+        tc.save = AsyncMock()
+        with (
+            patch("app.dependencies.ApiKey") as MockKey,
+            patch("app.dependencies.audit_service.log_event", new_callable=AsyncMock),
+            patch("app.routers.mgmt.User") as MockUser,
+            patch("app.routers.mgmt.ExtractionTestCase") as MockTC,
+            patch(
+                "app.services.access_control.get_authorized_search_set",
+                AsyncMock(return_value=None),
+            ),
+        ):
+            MockKey.find_one = AsyncMock(return_value=key)
+            MockUser.find_one = AsyncMock(return_value=actor)
+            MockTC.find_one = AsyncMock(return_value=tc)
+            headers = {"X-API-Key": "vk_live_x"}
+            case = {"search_set_uuid": "ss-1", "label": "a", "source_type": "text", "source_text": "x", "expected_values": {}}
+            responses = [
+                await client.post("/api/mgmt/v1/validation/test-cases", headers=headers, json=case),
+                await client.post("/api/mgmt/v1/validation/test-cases/bulk", headers=headers, json={"cases": [case]}),
+                await client.put("/api/mgmt/v1/validation/test-cases/tc-1", headers=headers, json={"label": "b"}),
+                await client.delete("/api/mgmt/v1/validation/test-cases/tc-1", headers=headers),
+                await client.put(
+                    "/api/mgmt/v1/validation/extractions/ss-1/cross-field-rules", headers=headers, json={"rules": []},
+                ),
+            ]
+        assert [r.status_code for r in responses] == [404] * 5
+        MockTC.return_value.insert.assert_not_called()
+        tc.save.assert_not_called()
+        tc.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_workflow_plan_write_needs_the_issuer_to_manage_it(self, client):
+        key, actor = self._issuer()
+        with (
+            patch("app.dependencies.ApiKey") as MockKey,
+            patch("app.dependencies.audit_service.log_event", new_callable=AsyncMock),
+            patch("app.routers.mgmt.User") as MockUser,
+            patch(
+                "app.services.access_control.get_authorized_workflow", AsyncMock(return_value=None),
+            ) as authorize,
+        ):
+            MockKey.find_one = AsyncMock(return_value=key)
+            MockUser.find_one = AsyncMock(return_value=actor)
+            resp = await client.put(
+                "/api/mgmt/v1/validation/workflows/64b000000000000000000001/plan",
+                headers={"X-API-Key": "vk_live_x"},
+                json={"validation_plan": []},
+            )
+        assert resp.status_code == 404
+        authorize.assert_awaited_once_with("64b000000000000000000001", actor, validate=True, allow_admin=True)
 
 
 class TestRunEndpoints:

@@ -32,11 +32,13 @@ from app.models.document import SmartDocument
 from app.models.extraction_test_case import ExtractionTestCase
 from app.models.folder import SmartFolder
 from app.models.knowledge import KnowledgeBase, KnowledgeBaseSource
+from app.models.library import LibraryItemKind
 from app.models.quality_alert import QualityAlert
 from app.models.search_set import SearchSet
 from app.models.validation_run import ValidationRun
 from app.models.verification_session import VerificationField, VerificationSession
 from app.models.workflow import Workflow
+from app.services import team_visibility
 from app.services.chat_deps import AgenticChatDeps
 from app.services.context_budget import TOOL_RESULT_MIN_TOKENS, ToolResultBudget
 from app.services.doc_passages import (
@@ -1608,10 +1610,11 @@ async def list_extraction_sets(
         "$or": [
             {"user_id": user_id},
             {"verified": True},
+            # Teammates' templates only once shared to the team library, or
+            # legacy (team_visibility); not by team stamp alone (#1164).
+            *await team_visibility.team_visible_clauses(team_id, LibraryItemKind.SEARCH_SET),
         ]
     }
-    if team_id:
-        filters["$or"].append({"team_id": team_id})
     if search:
         filters["title"] = {"$regex": re.escape(search), "$options": "i"}
 
@@ -1686,10 +1689,10 @@ async def list_workflows(
         "$or": [
             {"user_id": user_id},
             {"verified": True},
+            # As list_extraction_sets: shared to the team library, or legacy.
+            *await team_visibility.team_visible_clauses(team_id, LibraryItemKind.WORKFLOW),
         ]
     }
-    if team_id:
-        filters["$or"].append({"team_id": team_id})
     if search:
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
@@ -3000,11 +3003,8 @@ async def run_extraction(
         )
 
     # Authorization: must be accessible to user
-    team_id = context.deps.team_id
-    user_id = context.deps.user_id
-    if not ss.verified and ss.user_id != user_id:
-        if not (team_id and ss.team_id == team_id):
-            return {"error": "You do not have access to this extraction set."}
+    if not await _can_view_extraction_set(context, ss):
+        return {"error": "You do not have access to this extraction set."}
 
     if isinstance(ss.set_type, str) and ss.set_type != "extraction":
         return _err("This Library item is not an extraction template.",
@@ -3340,11 +3340,8 @@ async def check_compliance(
         )
 
     # Authorization mirrors run_extraction.
-    team_id = context.deps.team_id
-    user_id = context.deps.user_id
-    if not ss.verified and ss.user_id != user_id:
-        if not (team_id and ss.team_id == team_id):
-            return {"error": "You do not have access to this extraction set."}
+    if not await _can_view_extraction_set(context, ss):
+        return {"error": "You do not have access to this extraction set."}
 
     rules = ss.normalized_cross_field_rules()
     active_rules = [
@@ -4660,11 +4657,8 @@ async def list_test_cases(
             ),
         )
 
-    team_id = context.deps.team_id
-    user_id = context.deps.user_id
-    if not ss.verified and ss.user_id != user_id:
-        if not (team_id and ss.team_id == team_id):
-            return {"error": "You do not have access to this extraction set."}
+    if not await _can_view_extraction_set(context, ss):
+        return {"error": "You do not have access to this extraction set."}
 
     test_cases = await ExtractionTestCase.find(
         ExtractionTestCase.search_set_uuid == extraction_set_uuid
@@ -5337,6 +5331,20 @@ _OPTIMIZE_KIND_ALIASES = {
     "search_set": "search_set",
     "workflow": "workflow",
 }
+
+
+async def _can_view_extraction_set(context: RunContext[AgenticChatDeps], ss: SearchSet) -> bool:
+    """Open or run: verified, its creator, or the app's own view rule.
+
+    The rule is ``access_control.get_authorized_search_set``: a teammate's
+    template counts once it is shared to the team library, or when it is a
+    legacy one. The team stamp alone used to be enough here (#1164).
+    """
+    if ss.verified or ss.user_id == context.deps.user_id:
+        return True
+    from app.services import access_control
+
+    return await access_control.get_authorized_search_set(ss.uuid, context.deps.user) is not None
 
 
 async def _can_manage_extraction_set(context: RunContext[AgenticChatDeps], ss: SearchSet) -> bool:

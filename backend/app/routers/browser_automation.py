@@ -44,8 +44,9 @@ async def _get_authorized_workflow_result(workflow_result_id: str, user: User) -
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow result not found")
 
-    team_access = await access_control.get_team_access_context(user)
-    if not access_control.can_view_workflow(workflow, user, team_access):
+    # The full view rule, library sharing included: a teammate's newer
+    # workflow is open to them once shared to the team library (#1164).
+    if not await access_control.get_authorized_workflow(str(workflow.id), user):
         raise HTTPException(status_code=404, detail="Workflow result not found")
 
     return result

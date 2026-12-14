@@ -57,6 +57,21 @@ def _team_role(team_id: str | None, team_access: TeamAccessContext) -> str | Non
     )
 
 
+def _team_stamp_grants_view(
+    team_id: str | None, legacy: bool, team_access: TeamAccessContext | None,
+) -> bool:
+    """Whether an item's team stamp alone lets *team_access* view it.
+
+    An owner or admin of the stamped team always may. A plain member may only
+    when the item is legacy (created before #1164); a newer one must be shared
+    to the team library first (``team_visibility``).
+    """
+    if not team_id or team_access is None or not _has_team_membership(team_id, team_access):
+        return False
+    # Only an explicit True: a missing or odd value reads as a new item.
+    return legacy is True or _team_role(team_id, team_access) in TEAM_MANAGE_ROLES
+
+
 def _org_scope_allows(
     organization_ids: list[str] | None,
     user_org_ancestry: list[str] | None,
@@ -588,11 +603,21 @@ def can_view_workflow(
     *,
     allow_admin: bool = False,
 ) -> bool:
+    """Open and run: the creator, an owner/admin of its team, or any member
+    of its team when the workflow is legacy (see ``team_visibility``).
+
+    A newer workflow reaches its other teammates only once it is shared to the
+    team library; ``get_authorized_workflow`` lets them in through that
+    bookmark (``has_library_backed_object_access``). The team stamp alone used
+    to be enough, so teammates could open a workflow never shared (#1164).
+    """
     if allow_admin and user.is_admin:
         return True
     if workflow.user_id == user.user_id:
         return True
-    return _has_team_membership(workflow.team_id, team_access)
+    return _team_stamp_grants_view(
+        workflow.team_id, getattr(workflow, "legacy_team_visibility", False), team_access,
+    )
 
 
 def can_manage_workflow(
@@ -890,10 +915,11 @@ def can_view_search_set(
         return True
     if search_set.is_global:
         return True
-    if search_set.team_id and team_access:
-        if search_set.team_id in team_access.team_uuids or search_set.team_id in team_access.team_object_ids:
-            return True
-    return False
+    # Same rule as can_view_workflow: a newer item reaches plain members only
+    # once it is shared to the team library (#1164).
+    return _team_stamp_grants_view(
+        search_set.team_id, getattr(search_set, "legacy_team_visibility", False), team_access,
+    )
 
 
 def can_manage_search_set(

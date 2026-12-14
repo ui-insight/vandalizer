@@ -466,6 +466,8 @@ class _RealAccessHarness:
 
         wf = SimpleNamespace(
             id=_WF_OID, user_id="victim", team_id="team-uuid", share_token=None,
+            # Team-visible by its stamp, as items created before #1164 are.
+            legacy_team_visibility=True,
             name="Victim proposal intake", config_override=None,
             config_override_set_at=None,
         )
@@ -476,7 +478,7 @@ class _RealAccessHarness:
         })
         ss = SimpleNamespace(**{
             "id": "ss-oid", "uuid": "ss-1", "user_id": "victim", "team_id": "team-uuid",
-            "is_global": False, "title": "Victim budget fields",
+            "is_global": False, "title": "Victim budget fields", "legacy_team_visibility": True,
             "extraction_config_override": None,
             "extraction_config_override_set_at": None, **self.ss_fields,
         })
