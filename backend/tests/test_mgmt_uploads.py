@@ -91,7 +91,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          return_value={"complete": True, "uuid": "D1"}) as upload,
             patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
             patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
@@ -138,7 +138,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release,
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          side_effect=ValueError("File content does not match its extension.")),
         ):
             with pytest.raises(UploadError) as err:
@@ -156,7 +156,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release,
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          side_effect=[{"complete": True, "uuid": "D1"},
                                       ValueError("File content does not match its extension.")]),
             patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
@@ -197,7 +197,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          side_effect=[
                              {"complete": True, "exists": True, "uuid": "OLD", "changed": True},
                              {"complete": True, "uuid": "NEW"},
@@ -218,7 +218,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          return_value={"complete": True, "exists": True, "uuid": "OLD",
                                        "changed": False}) as upload,
             patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
@@ -241,7 +241,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          side_effect=[
                              {"complete": True, "exists": True, "uuid": "OLD", "changed": False},
                              {"complete": True, "uuid": "NEW"},
@@ -261,7 +261,7 @@ class TestValidation:
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
-            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+            patch.object(mgmt_uploads.file_service, "upload_document_bytes", new_callable=AsyncMock,
                          return_value={"complete": True, "exists": True, "uuid": "OLD",
                                        "changed": False}) as upload,
             patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
@@ -272,6 +272,77 @@ class TestValidation:
                 [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
             )
         assert stored.uuid == "OLD" and upload.await_count == 1
+
+
+class TestBytesEntryPoint:
+    """The mgmt path hands upload_document its bytes: no base64 round trip,
+    same checks, the content check off the event loop."""
+
+    async def _upload(self, data, filename="a.pdf", existing=None):
+        from app.services import file_service as fs
+
+        storage = MagicMock()
+        storage.write = AsyncMock()
+        storage.read = AsyncMock(return_value=b"stored bytes")
+        storage.public_path = MagicMock(return_value="/tmp/x.pdf")
+        doc = MagicMock()
+        doc.insert = AsyncMock()
+        doc.save = AsyncMock()
+        with (
+            patch.object(fs, "SmartDocument") as MockDoc,
+            patch("app.services.storage.get_storage", return_value=storage),
+            patch("app.tasks.upload_tasks.dispatch_upload_tasks", return_value="t"),
+            patch.object(fs.base64, "b64decode", side_effect=AssertionError("decoded")),
+            patch.object(fs.asyncio, "to_thread", wraps=fs.asyncio.to_thread) as to_thread,
+        ):
+            MockDoc.find_one = AsyncMock(return_value=existing)
+            MockDoc.return_value = doc
+            result = await fs.upload_document_bytes(
+                data=data, filename=filename, raw_extension=filename.rsplit(".", 1)[-1],
+                user=_user(), settings=_settings(),
+            )
+        return result, storage, to_thread
+
+    async def test_stores_the_bytes_without_base64(self):
+        result, storage, to_thread = await self._upload(b"%PDF-1.4 body")
+        assert result["complete"] and "uuid" in result
+        assert storage.write.call_args.args[1] == b"%PDF-1.4 body"
+        assert any(c.args[0].__name__ == "is_valid_file_content" for c in to_thread.call_args_list)
+
+    async def test_same_checks_as_the_in_app_upload(self):
+        with pytest.raises(ValueError, match="does not match its extension"):
+            await self._upload(b"not a pdf")
+        with pytest.raises(ValueError, match="File too large: 2.0MB"):
+            await self._upload(b"%PDF" + b"x" * (2 * 1024 * 1024 - 4))
+
+    async def test_compares_with_the_stored_copy_from_bytes(self):
+        existing = MagicMock(uuid="OLD", path="p/old.pdf", downloadpath=None)
+        result, _, _ = await self._upload(b"stored bytes", existing=existing)
+        assert result == {"complete": True, "exists": True, "uuid": "OLD", "changed": False}
+
+    async def test_in_app_base64_path_still_decodes(self):
+        import base64
+
+        from app.services import file_service as fs
+
+        existing = MagicMock(uuid="OLD", path="p/old.pdf", downloadpath=None)
+        storage = MagicMock()
+        storage.read = AsyncMock(return_value=b"stored bytes")
+        with (
+            patch.object(fs, "SmartDocument") as MockDoc,
+            patch("app.services.storage.get_storage", return_value=storage),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=existing)
+            result = await fs.upload_document(
+                blob=base64.b64encode(b"other bytes").decode(), filename="a.pdf",
+                raw_extension="pdf", user=_user(), settings=_settings(),
+            )
+            assert result["changed"] is True
+            with pytest.raises(ValueError, match="Invalid base64"):
+                await fs.upload_document(
+                    blob="@@not base64@@", filename="a.pdf", raw_extension="pdf",
+                    user=_user(), settings=_settings(),
+                )
 
 
 def test_check_upload_allowed_is_what_upload_document_applies():
@@ -350,6 +421,24 @@ class TestVolumeLimits:
         release = coll.update_one.call_args_list[-1].args
         assert release[1] == {"$set": {"upload_lock_until": None}}
         assert "upload_lock_until" in release[0]  # only the holder's own lock
+
+    async def test_request_bigger_than_an_hours_files_is_413_not_429(self):
+        record, err = await self._reserve(used_files=0, used_bytes=0, files=6)
+        assert err is not None and err.status_code == 413
+        assert err.headers is None  # no Retry-After: waiting won't help
+        assert "larger than this API key may upload in an hour" in err.detail
+
+    async def test_request_bigger_than_an_hours_bytes_is_413(self):
+        record, err = await self._reserve(used_files=0, used_bytes=0, nbytes=3 * 1024 * 1024)
+        assert err is not None and err.status_code == 413
+        record.insert.assert_not_called()
+
+    async def test_precheck_413_for_a_body_bigger_than_an_hours_allowance(self):
+        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock) as usage:
+            with pytest.raises(UploadError) as err:
+                await mgmt_uploads.precheck_volume(_api_key(), 3 * 1024 * 1024, _settings())
+        assert err.value.status_code == 413
+        usage.assert_not_called()
 
     async def test_precheck_refuses_a_body_that_cannot_fit(self):
         with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
@@ -608,8 +697,22 @@ class TestWaiterRobustness:
             finally:
                 task.pop_request()
         retry.assert_called_once()
-        # The waiting state is cleared only after a dispatch that went out.
-        db.workflow_result.update_one.assert_not_called()
+        # Claimed, then put back to waiting for the next check.
+        claim, unclaim = [c.args for c in db.workflow_result.update_one.call_args_list]
+        assert claim[0]["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
+        assert claim[1]["$set"]["current_step_name"] is None
+        assert unclaim[0]["current_step_name"] is None
+        assert unclaim[1]["$set"]["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
+
+    def test_redelivery_after_the_claim_does_not_dispatch_again(self):
+        """acks_late redelivers when a worker dies after claiming: the record,
+        no longer waiting, stops the second copy."""
+        db = _FakeDB({"D1": {"raw_text": "hello", "processing": False}})
+        # Still looks waiting to the first read, but another delivery won the claim.
+        db.workflow_result.update_one = MagicMock(return_value=MagicMock(matched_count=0))
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
 
     def test_transient_error_past_the_deadline_fails(self):
         from pymongo.errors import AutoReconnect

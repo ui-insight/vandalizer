@@ -139,7 +139,8 @@ A throttled call returns `429 Rate limit exceeded`.
 
 Files sent with a run or query: at most 10 per request, and per key 100 files
 and 2048 MB per hour (server settings `MGMT_UPLOAD_MAX_*`); over the hourly
-limit is a `429` with `Retry-After`.
+limit is a `429` with `Retry-After`; one request bigger than a whole hour's
+allowance is a `413`.
 
 ### Documented mgmt endpoints (`tag: mgmt` in OpenAPI)
 

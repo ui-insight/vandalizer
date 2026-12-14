@@ -90,6 +90,8 @@ file already stored. A request refused before any file is stored (a bad file
 type, a file whose content doesn't match its extension, a document id you
 can't see) doesn't count. Going over an hourly limit returns `429` with a
 `Retry-After` header (seconds until the oldest upload in the window ages out).
+A single request with more files or bytes than a whole hour allows can never
+fit, so it gets `413` (no `Retry-After`): send fewer or smaller files.
 An upload must declare its size: a multipart request without a
 `Content-Length` header (chunked transfer) gets `411 Length Required`. curl
 and the common HTTP libraries send one for file uploads.

@@ -7,7 +7,8 @@ request and the run:
 
 - **Permission.** Sending files needs the ``documents:upload`` scope as well
   as the run or query scope.
-- **Validation.** Each file goes through ``file_service.upload_document``, the
+- **Validation.** Each file goes through ``file_service.upload_document_bytes``
+  (``upload_document`` without the base64 round trip), the
   same path as an in-app upload: the extension allow-list, the size limit,
   the content-matches-extension check. ``check_upload_allowed`` runs first on
   every file so one that would be refused is refused before any is stored.
@@ -24,7 +25,6 @@ request and the run:
 from __future__ import annotations
 
 import asyncio
-import base64
 import datetime
 import logging
 import time
@@ -153,12 +153,24 @@ def _limit_error(settings: Settings, oldest: datetime.datetime | None, what: str
     )
 
 
+def _too_large(settings: Settings, what: str) -> UploadError:
+    """A request bigger than a whole hour's allowance: waiting won't help."""
+    return UploadError(
+        413,
+        f"This request is larger than this API key may upload in an hour ({what}; "
+        f"the limits are {settings.mgmt_upload_max_files_per_hour} files and "
+        f"{settings.mgmt_upload_max_mb_per_hour} MB per hour). Send fewer or smaller files.",
+    )
+
+
 async def precheck_volume(api_key: ApiKey, incoming_bytes: int, settings: Settings) -> None:
     """Refuse a request whose declared size alone would pass the hourly byte
     limit, before its body is read. ``reserve_volume`` does the real count."""
     max_bytes = settings.mgmt_upload_max_mb_per_hour * 1024 * 1024
     if incoming_bytes <= 0:
         return
+    if incoming_bytes > max_bytes:
+        raise _too_large(settings, f"{incoming_bytes / (1024 * 1024):.1f} MB")
     since = datetime.datetime.now(datetime.timezone.utc) - USAGE_WINDOW
     _, used_bytes, oldest = await _window_usage(str(api_key.id), since)
     if used_bytes + incoming_bytes > max_bytes:
@@ -211,6 +223,10 @@ async def reserve_volume(api_key: ApiKey, files: int, nbytes: int, settings: Set
     Returns the usage record, which ``release_volume`` takes back out if the
     request fails before storing anything.
     """
+    if files > settings.mgmt_upload_max_files_per_hour:
+        raise _too_large(settings, f"{files} files")
+    if nbytes > settings.mgmt_upload_max_mb_per_hour * 1024 * 1024:
+        raise _too_large(settings, f"{nbytes / (1024 * 1024):.1f} MB")
     async with _upload_lock(api_key):
         now = datetime.datetime.now(datetime.timezone.utc)
         used_files, used_bytes, oldest = await _window_usage(str(api_key.id), now - USAGE_WINDOW)
@@ -304,11 +320,12 @@ def _renamed(filename: str) -> str:
 
 async def _store_one(f: IncomingFile, *, user: User, settings: Settings, folder_uuid: str) -> StoredUpload:
     name = (f.filename or "").strip()
+    # Starlette reads a spooled file in a worker thread; the bytes go
+    # straight to storage, with no base64 round trip.
     data = await f.read()
-    blob = base64.b64encode(data).decode("ascii")
     try:
-        result = await file_service.upload_document(
-            blob=blob, filename=name, raw_extension=_extension(name),
+        result = await file_service.upload_document_bytes(
+            data=data, filename=name, raw_extension=_extension(name),
             user=user, settings=settings, folder=folder_uuid,
         )
         doc = None
@@ -324,8 +341,8 @@ async def _store_one(f: IncomingFile, *, user: User, settings: Settings, folder_
             or doc is None
             or document_text_state(doc.model_dump()) == "failed"
         ):
-            result = await file_service.upload_document(
-                blob=blob, filename=_renamed(name), raw_extension=_extension(name),
+            result = await file_service.upload_document_bytes(
+                data=data, filename=_renamed(name), raw_extension=_extension(name),
                 user=user, settings=settings, folder=folder_uuid,
             )
     except ValueError as e:

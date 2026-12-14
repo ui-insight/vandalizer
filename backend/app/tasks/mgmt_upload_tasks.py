@@ -6,8 +6,9 @@ their text arrives minutes later. The request records the run (or query)
 straight away and queues this task, which checks the files every few seconds
 (a Celery retry with a countdown, so no worker sits blocked) and then:
 
-- every file has text: starts the run's own task, under the task id the run
-  record already holds (cancel revokes that id);
+- every file has text: claims the record (moves it out of waiting, so a
+  redelivered copy of this task does nothing) and starts the run's own task,
+  under the task id the run record already holds (cancel revokes that id);
 - a file finished with no text, or was deleted: fails the run, naming the
   file and the reason extraction gave;
 - the files are still being read at the deadline: fails the run, saying so.
@@ -169,18 +170,40 @@ def _heartbeat(db, kind: str, record_id: str, activity_id: str | None, reading: 
             logger.debug("Could not touch activity %s", activity_id, exc_info=True)
 
 
-def _release(db, kind: str, record_id: str) -> None:
-    """Leave the waiting state just before the run's own task is queued."""
+def _claim(db, kind: str, record_id: str) -> bool:
+    """Move the record out of waiting, atomically, before dispatching.
+
+    Only the delivery whose update matches dispatches: a redelivery of this
+    task (worker lost before the ack, or after the send) finds the record no
+    longer waiting and stops, so the run is never started twice.
+    """
+    if kind == "workflow":
+        from bson import ObjectId
+
+        hit = db.workflow_result.update_one(
+            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
+            {"$set": {"current_step_name": None, "current_step_detail": None}},
+        )
+    else:
+        hit = db.knowledge_query.update_one(
+            {"uuid": record_id, "status": WAITING_STATUS}, {"$set": {"status": "queued"}},
+        )
+    return bool(hit.matched_count)
+
+
+def _unclaim(db, kind: str, record_id: str) -> None:
+    """Put a claimed record back to waiting after a dispatch that failed,
+    unless something (a cancel) has moved it on since."""
     if kind == "workflow":
         from bson import ObjectId
 
         db.workflow_result.update_one(
-            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
-            {"$set": {"current_step_name": None, "current_step_detail": None}},
+            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": None},
+            {"$set": {"current_step_name": WAIT_STEP_NAME}},
         )
         return
     db.knowledge_query.update_one(
-        {"uuid": record_id, "status": WAITING_STATUS}, {"$set": {"status": "queued"}},
+        {"uuid": record_id, "status": "queued"}, {"$set": {"status": WAITING_STATUS}},
     )
 
 
@@ -230,15 +253,20 @@ def await_uploaded_documents(
             _heartbeat(db, kind, record_id, activity_id, reading, len(document_uuids))
             raise self.retry(countdown=_poll_delay(self.request.retries))
 
-        # Dispatch, then leave the waiting state. In this order a dispatch
-        # that fails (broker down) is retried with the run still waiting;
-        # once it has gone out nothing below may trigger a second one.
-        celery_app.send_task(
-            dispatch["name"],
-            kwargs=dispatch["kwargs"],
-            queue=dispatch["queue"],
-            task_id=dispatch["task_id"],
-        )
+        # Claim, then dispatch: the record is the guard against a second
+        # start. A dispatch that fails puts the record back and checks again.
+        if not _claim(db, kind, record_id):
+            return {"status": "skipped"}
+        try:
+            celery_app.send_task(
+                dispatch["name"],
+                kwargs=dispatch["kwargs"],
+                queue=dispatch["queue"],
+                task_id=dispatch["task_id"],
+            )
+        except BaseException:
+            _unclaim(db, kind, record_id)
+            raise
     except Retry:
         raise
     except _TRANSIENT as e:
@@ -252,11 +280,6 @@ def await_uploaded_documents(
         logger.exception("Waiting for uploaded documents failed (%s %s)", kind, record_id)
         return _fail_unexpected(db, kind, record_id, activity_id, what, e)
 
-    try:
-        _release(db, kind, record_id)
-    except Exception:
-        # The run's task is queued and moves the record on itself.
-        logger.warning("Could not clear the waiting state of %s %s", kind, record_id, exc_info=True)
     return {"status": "dispatched"}
 
 

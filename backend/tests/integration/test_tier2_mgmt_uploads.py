@@ -397,6 +397,72 @@ class TestReviewFixes:
         assert await SmartFolder.find(SmartFolder.user_id == ISSUER).count() == 1
 
 
+class TestSecondReviewFixes:
+    async def test_redelivered_waiter_dispatches_once(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+
+        first, celery_1 = _run_waiter(sync_mongo, waiter_kwargs)
+        # The same message delivered again (worker lost before the ack).
+        second, celery_2 = _run_waiter(sync_mongo, waiter_kwargs)
+        assert first == {"status": "dispatched"} and second == {"status": "skipped"}
+        assert celery_1.send_task.call_count == 1
+        celery_2.send_task.assert_not_called()
+
+    async def test_failed_dispatch_goes_back_to_waiting_then_dispatches(self, env, sync_mongo):
+        from kombu.exceptions import OperationalError
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+
+        task = t.await_uploaded_documents
+        with (
+            patch.object(t, "_get_db", return_value=sync_mongo),
+            patch.object(t, "celery_app") as celery,
+            patch.object(task, "retry", side_effect=Retry("retry")),
+        ):
+            celery.send_task.side_effect = OperationalError("broker down")
+            task.push_request(retries=0)
+            try:
+                with pytest.raises(Retry):
+                    task.run(**waiter_kwargs)
+            finally:
+                task.pop_request()
+        status = (await env["client"].get(
+            f"/api/mgmt/v1/workflows/runs/{out['session_id']}", headers={"X-API-Key": token},
+        )).json()
+        assert status["status"] == "waiting_for_documents"
+
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+        celery.send_task.assert_called_once()
+
+    async def test_request_bigger_than_the_hourly_allowance_is_413(self, env, sync_mongo):
+        from app.models.document import SmartDocument
+
+        token, _, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token},
+            files=_files("a.pdf", "b.pdf", "c.pdf", "d.pdf"),  # the hour allows 3
+        )
+        assert resp.status_code == 413
+        assert "retry-after" not in resp.headers
+        assert await SmartDocument.find_all().count() == 0
+
+
 class TestKnowledgeQueryWithFiles:
     async def test_upload_wait_then_query(self, env, sync_mongo):
         from app.models.knowledge import KnowledgeBase
