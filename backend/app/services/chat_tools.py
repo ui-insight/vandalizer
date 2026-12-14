@@ -323,6 +323,19 @@ async def _listing_qualities(
     return out
 
 
+async def _pending_review(item_kind: str, item_ids: list[str | None]) -> bool:
+    """Whether monitoring flagged a score drop on any of an item's catalog
+    rows (uuid- or ObjectId-keyed), as the listings flag ``needs_review``."""
+    from app.models.verification import VerifiedItemMetadata
+
+    ids = list(dict.fromkeys(i for i in item_ids if i))
+    if not ids:
+        return False
+    return await VerifiedItemMetadata.find(
+        {"item_kind": item_kind, "item_id": {"$in": ids}, "regression_pending_review": True},
+    ).count() > 0
+
+
 def _aware(value: datetime.datetime) -> datetime.datetime:
     """``value`` with UTC assumed when Mongo handed it back naive."""
     return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
@@ -349,17 +362,21 @@ def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str
     return (scored + untested)[:MAX_RESULTS]
 
 
-def _score_to_tier(score: float | None) -> str | None:
-    """Map a numeric quality score to a tier label."""
+async def _quality_config() -> dict:
+    """The configured quality settings (tier cut-offs among them)."""
+    from app.models.system_config import SystemConfig
+
+    return (await SystemConfig.get_config()).get_quality_config()
+
+
+async def _score_to_tier(score: float | None) -> str | None:
+    """A score's tier with the configured cut-offs, as the listings and the
+    quality card name it; a score below the fair cut-off is "poor"."""
+    from app.services.quality_service import compute_quality_tier
+
     if score is None:
         return None
-    if score >= 90:
-        return "excellent"
-    if score >= 75:
-        return "good"
-    if score >= 50:
-        return "fair"
-    return "poor"
+    return compute_quality_tier(score, await _quality_config()) or "poor"
 
 
 async def _extraction_set_staleness(
@@ -1831,6 +1848,11 @@ async def get_quality_info(
         result["last_validated_at"] = latest_run.created_at.isoformat() if latest_run.created_at else None
         if latest_run.score_breakdown:
             result["score_breakdown"] = latest_run.score_breakdown
+        # Named as the listings name them, so the quality-check card reads
+        # the same tier and review flag as the item's row in a listing.
+        result["quality_tier"] = await _score_to_tier(latest_run.score)
+        if await _pending_review(item_kind, [item_uuid, item.object_id]):
+            result["needs_review"] = True
 
         # Per-model comparison over this item's measured history — answers
         # "which model does best on THIS template" without leaving chat.
@@ -1839,10 +1861,11 @@ async def get_quality_info(
         # must not take down the main quality answer.
         try:
             model_scores: dict = {}
-            all_runs = await ValidationRun.find(
-                ValidationRun.item_kind == item_kind,
-                ValidationRun.item_id == item_uuid,
-            ).to_list()
+            # Smoke tests and unscored runs are left out, as for the score
+            # above: a smoke run's figure pulled a model's average down.
+            all_runs = await ValidationRun.find({
+                "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+            }).to_list()
             for r in all_runs:
                 if getattr(r, "source", None) == "demo_seed":
                     continue
@@ -1977,7 +2000,7 @@ async def get_quality_info(
     if latest_run and latest_run.score is not None:
         result["quality"] = {
             "score": latest_run.score,
-            "tier": _score_to_tier(latest_run.score),
+            "tier": await _score_to_tier(latest_run.score),
             "grade": latest_run.grade,
             "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
             "num_test_cases": latest_run.num_test_cases,
@@ -1986,6 +2009,7 @@ async def get_quality_info(
             "optimization": optimization_summary,
             "plan_stale": plan_stale,
             "stale": validation_stale if item_kind == "search_set" else plan_stale,
+            "needs_review": bool(result.get("needs_review")),
         }
 
     return result
@@ -3226,7 +3250,7 @@ async def _execute_extraction(
 
         response["quality"] = {
             "score": latest_run.score,
-            "tier": _score_to_tier(latest_run.score),
+            "tier": await _score_to_tier(latest_run.score),
             "grade": latest_run.grade,
             "accuracy": latest_run.accuracy,
             "consistency": latest_run.consistency,
@@ -3980,7 +4004,7 @@ async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[di
     ).sort("-created_at").limit(3).to_list()
     sidecar: dict = {
         "score": latest.score,
-        "tier": _score_to_tier(latest.score),
+        "tier": await _score_to_tier(latest.score),
         "grade": latest.grade,
         "accuracy": latest.accuracy,
         "consistency": latest.consistency,
@@ -5086,7 +5110,7 @@ async def run_validation(
         "accuracy": result.get("aggregate_accuracy"),
         "consistency": result.get("aggregate_consistency"),
         "score": score,
-        "tier": _score_to_tier(score),
+        "tier": await _score_to_tier(score),
         "challenging_fields": [
             {
                 "field": cf.get("field") or cf.get("key"),
@@ -5104,7 +5128,7 @@ async def run_validation(
     if score is not None:
         response["quality"] = {
             "score": score,
-            "tier": _score_to_tier(score),
+            "tier": await _score_to_tier(score),
             "accuracy": latest.accuracy if latest else None,
             "consistency": latest.consistency if latest else None,
             "num_test_cases": effective_count,
