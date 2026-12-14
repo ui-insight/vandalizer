@@ -544,24 +544,68 @@ class TestThirdReviewFixes:
         from app.models.knowledge_query import KnowledgeQuery
         from app.tasks import activity_tasks
 
-        long_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=6)
-        stale = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
-                               status="waiting_for_documents", created_at=long_ago)
-        fresh = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
-                               status="waiting_for_documents")
-        done = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
-                              status="completed", created_at=long_ago)
-        for q in (stale, fresh, done):
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def ago(**kw):
+            return now - datetime.timedelta(**kw)
+
+        cases = {
+            # An ordinary JSON query in a busy workflows queue: left alone.
+            "queued_4h": (dict(status="queued", created_at=ago(hours=4)), "queued"),
+            "queued_25h": (dict(status="queued", created_at=ago(hours=25)), "failed"),
+            # Waiting on its files (the waiter's own deadline fails these first).
+            "waiting_6h": (dict(status="waiting_for_documents", created_at=ago(hours=6)),
+                           "waiting_for_documents"),
+            "waiting_25h": (dict(status="waiting_for_documents", created_at=ago(hours=25)), "failed"),
+            # Picked up by a worker: judged from started_at.
+            "running_3h": (dict(status="running", created_at=ago(hours=5), started_at=ago(hours=3)),
+                           "failed"),
+            "running_30m": (dict(status="running", created_at=ago(hours=5), started_at=ago(minutes=30)),
+                            "running"),
+            "done": (dict(status="completed", created_at=ago(hours=30)), "completed"),
+        }
+        uuids = {}
+        for name, (fields, _) in cases.items():
+            q = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?", **fields)
             await q.insert()
+            uuids[name] = q.uuid
 
         with patch.object(activity_tasks, "_get_db", return_value=sync_mongo):
             activity_tasks.reap_stale_workflow_runs_task.run()
 
-        rows = {r["uuid"]: r for r in sync_mongo.knowledge_query.find({})}
-        assert rows[stale.uuid]["status"] == "failed"
-        assert "Send the query again" in rows[stale.uuid]["error"]
-        assert rows[fresh.uuid]["status"] == "waiting_for_documents"
-        assert rows[done.uuid]["status"] == "completed"
+        for name, (_, expected) in cases.items():
+            row = sync_mongo.knowledge_query.find_one({"uuid": uuids[name]})
+            assert row["status"] == expected, name
+        assert "Send it again" in sync_mongo.knowledge_query.find_one({"uuid": uuids["queued_25h"]})["error"]
+        assert "stopped before finishing" in sync_mongo.knowledge_query.find_one(
+            {"uuid": uuids["running_3h"]})["error"]
+
+    async def test_takeover_skips_a_claim_picked_up_since_the_read(self, env, sync_mongo):
+        import datetime
+
+        from bson import ObjectId
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        _, out, waiter_kwargs = await self._waiting_run(env, sync_mongo)
+        result_id = waiter_kwargs["record_id"]
+        old_token = t._claim(sync_mongo, "workflow", result_id)
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        # The claim looks dead, but the run's task begins before the takeover write.
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)},
+            {"$set": {"upload_dispatch.claimed_at": old, "delivery_attempts": 1}},
+        )
+        assert t._claim(sync_mongo, "workflow", result_id, from_token=old_token) is None
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)},
+            {"$set": {"delivery_attempts": 0, "upload_dispatch.sent_at": old}},
+        )
+        assert t._claim(sync_mongo, "workflow", result_id, from_token=old_token) is None
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)}, {"$unset": {"upload_dispatch.sent_at": ""}},
+        )
+        assert t._claim(sync_mongo, "workflow", result_id, from_token=old_token)
 
 
 class TestKnowledgeQueryWithFiles:

@@ -226,7 +226,13 @@ def _claim(db, kind: str, record_id: str, *, from_token: str | None = None) -> s
         if from_token is None:
             filt["current_step_name"] = WAIT_STEP_NAME
         else:
-            filt["upload_dispatch.token"] = from_token
+            # Still a dead claim at write time: not sent, and the run's task
+            # has not begun (it may have been picked up since the read).
+            filt.update({
+                "upload_dispatch.token": from_token,
+                "upload_dispatch.sent_at": None,
+                "delivery_attempts": {"$in": [0, None]},
+            })
         hit = db.workflow_result.update_one(filt, {"$set": {
             "current_step_name": None, "current_step_detail": None, "upload_dispatch": claim,
         }})
@@ -234,7 +240,11 @@ def _claim(db, kind: str, record_id: str, *, from_token: str | None = None) -> s
         if from_token is None:
             filt = {"uuid": record_id, "status": WAITING_STATUS}
         else:
-            filt = {"uuid": record_id, "status": "queued", "upload_dispatch.token": from_token}
+            filt = {
+                "uuid": record_id, "status": "queued", "upload_dispatch.token": from_token,
+                "upload_dispatch.sent_at": None, "started_at": None,
+                "attempts": {"$in": [0, None]},
+            }
         hit = db.knowledge_query.update_one(filt, {"$set": {"status": "queued", "upload_dispatch": claim}})
     return token if hit.matched_count else None
 

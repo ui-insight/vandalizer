@@ -775,6 +775,43 @@ class TestClaimLease:
         celery.send_task.assert_not_called()
 
 
+class TestTakeoverGuard:
+    """Taking over a stale claim re-checks, in the write, that it is still
+    dead: a worker may have picked the task up since the read."""
+
+    def test_workflow_takeover_filter(self):
+        from app.tasks import mgmt_upload_tasks as t
+
+        db = MagicMock()
+        db.workflow_result.update_one = MagicMock(return_value=MagicMock(matched_count=1))
+        assert t._claim(db, "workflow", "507f1f77bcf86cd799439012", from_token="OLD")
+        filt = db.workflow_result.update_one.call_args.args[0]
+        assert filt["upload_dispatch.token"] == "OLD"
+        assert filt["upload_dispatch.sent_at"] is None
+        assert filt["delivery_attempts"] == {"$in": [0, None]}
+        assert filt["status"] == "queued"
+
+    def test_kb_takeover_filter(self):
+        from app.tasks import mgmt_upload_tasks as t
+
+        db = MagicMock()
+        db.knowledge_query.update_one = MagicMock(return_value=MagicMock(matched_count=1))
+        assert t._claim(db, "kb_query", "q-1", from_token="OLD")
+        filt = db.knowledge_query.update_one.call_args.args[0]
+        assert filt["upload_dispatch.sent_at"] is None
+        assert filt["started_at"] is None
+        assert filt["attempts"] == {"$in": [0, None]}
+
+    def test_picked_up_between_read_and_write_is_not_sent(self):
+        """The read saw a dead claim; the guarded write no longer matches."""
+        db = _FakeDB({"D1": {"raw_text": "x"}})
+        db.workflow_result.find_one = MagicMock(return_value=_claimed_row(600))
+        db.workflow_result.update_one = MagicMock(return_value=MagicMock(matched_count=0))
+        out, celery, _ = _run_waiter(db)
+        assert out == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+
+
 class TestDocumentTextState:
     @pytest.mark.parametrize(("doc", "state"), [
         ({"raw_text": "t", "processing": False, "task_status": "complete"}, "ready"),
@@ -1236,27 +1273,38 @@ def test_scope_is_registered():
 
 
 class TestStrandedKnowledgeQueries:
-    def test_reaper_fails_stale_queries_guarded_on_status(self):
+    def test_reaper_thresholds(self):
+        from app.tasks.activity_tasks import reap_stale_kb_queries
+
+        db = MagicMock()
+        db.knowledge_query.find = MagicMock(return_value=[])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        reap_stale_kb_queries(db, now)
+        never_started, picked_up = db.knowledge_query.find.call_args.args[0]["$or"]
+        # Not picked up (a busy workflows queue, or still waiting): a full day.
+        assert never_started["started_at"] is None
+        assert set(never_started["status"]["$in"]) == {"waiting_for_documents", "queued", "running"}
+        assert never_started["created_at"]["$lt"] == now - datetime.timedelta(hours=24)
+        # Picked up: from started_at, twice the task hard time limit.
+        assert picked_up["started_at"]["$lt"] == now - datetime.timedelta(seconds=3660 * 2)
+        assert "created_at" not in picked_up
+
+    def test_reaper_messages_and_status_guard(self):
         from app.tasks.activity_tasks import reap_stale_kb_queries
 
         db = MagicMock()
         db.knowledge_query.find = MagicMock(return_value=[
             {"uuid": "q-wait", "status": "waiting_for_documents"},
             {"uuid": "q-queued", "status": "queued"},
-            {"uuid": "q-run", "status": "running"},
+            {"uuid": "q-run", "status": "running", "started_at": datetime.datetime.now()},
         ])
         db.knowledge_query.update_one = MagicMock(return_value=MagicMock(modified_count=1))
-        now = datetime.datetime.now(datetime.timezone.utc)
-        assert reap_stale_kb_queries(db, now) == 3
-        query = db.knowledge_query.find.call_args.args[0]
-        waiting, active = query["$or"]
-        # Past the waiter's own deadline (75 min) plus grace; longer still
-        # for a query that left waiting.
-        assert waiting["created_at"]["$lt"] < now - datetime.timedelta(minutes=75)
-        assert active["created_at"]["$lt"] < waiting["created_at"]["$lt"]
-        filt, update = db.knowledge_query.update_one.call_args_list[0].args
-        assert filt == {"uuid": "q-wait", "status": "waiting_for_documents"}
-        assert update["$set"]["status"] == "failed" and "Send the query again" in update["$set"]["error"]
+        assert reap_stale_kb_queries(db, datetime.datetime.now(datetime.timezone.utc)) == 3
+        calls = [c.args for c in db.knowledge_query.update_one.call_args_list]
+        assert calls[0][0] == {"uuid": "q-wait", "status": "waiting_for_documents"}
+        assert "never checked" in calls[0][1]["$set"]["error"]
+        assert "never picked up" in calls[1][1]["$set"]["error"]
+        assert "stopped before finishing" in calls[2][1]["$set"]["error"]
 
     def test_workflow_reaper_also_sweeps_kb_queries(self):
         from app.tasks import activity_tasks

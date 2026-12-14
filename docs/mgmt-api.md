@@ -307,8 +307,10 @@ curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
   error naming the file. A workflow run shows `status: "error"`; a query shows
   `status: "failed"`. A run cancelled while it waits stays `canceled`. A
   file whose text was read counts as read even if a later indexing step
-  failed. A query stranded by a lost worker (still waiting, queued or running
-  hours later) is failed by a periodic sweep with a message to send it again.
+  failed. A query stranded by a lost message is failed by a periodic sweep with a
+  message to send it again: one no worker picked up after a day (the queue it
+  shares with workflow runs can be busy for hours), or one a worker picked up
+  but did not finish within about two hours.
 - The uploaded files are added to any `document_uuids` you send. With
   `batch_mode`, each uploaded file gets its own run.
 

@@ -828,10 +828,14 @@ def reap_stale_workflow_runs_task(self) -> None:
         logger.exception("Failed to reap stale knowledge-base queries")
 
 
-# A query still waiting for its uploaded files well past the waiter's
-# deadline, or queued/running for longer than any answer takes (the worker's
-# own retries end within minutes; the hard time limit is about an hour).
-KB_QUERY_WAIT_GRACE_SECONDS = 30 * 60
+# Knowledge-base queries share the workflows queue with hour-long workflow
+# runs, so one that no worker has picked up yet may just be in a backlog: it
+# gets the never-started workflow run's full day, and so does one still
+# waiting for its uploaded files (the waiter fails those itself at its own
+# deadline; this only catches a waiter that is gone). One a worker picked up
+# (started_at) is judged from that moment, by the stale-run threshold: twice
+# the task hard time limit the answer task runs under.
+NEVER_STARTED_KB_QUERY_AGE_SECONDS = NEVER_STARTED_WORKFLOW_RUN_AGE_SECONDS
 STALE_KB_QUERY_AGE_SECONDS = STALE_WORKFLOW_RUN_AGE_SECONDS
 
 
@@ -841,35 +845,41 @@ def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
     Each is failed with a message saying to send it again, guarded on the
     status it was found in so a query that finished meanwhile is left alone.
     """
-    from app.config import Settings
-
-    wait_seconds = Settings().mgmt_upload_extraction_wait_minutes * 60
-    waiting_cutoff = now - datetime.timedelta(seconds=wait_seconds + KB_QUERY_WAIT_GRACE_SECONDS)
-    # created_at counts the wait for files too.
-    stale_cutoff = now - datetime.timedelta(seconds=wait_seconds + STALE_KB_QUERY_AGE_SECONDS)
+    never_started_cutoff = now - datetime.timedelta(seconds=NEVER_STARTED_KB_QUERY_AGE_SECONDS)
+    picked_up_cutoff = now - datetime.timedelta(seconds=STALE_KB_QUERY_AGE_SECONDS)
     messages = {
         "waiting_for_documents": (
-            "The query did not start: its uploaded files were not checked in "
-            "time (the check stopped). Send the query again."
+            "The query did not start: its uploaded files were never checked "
+            "(the check stopped). Send the query again."
         ),
         "queued": "The query was never picked up by a worker. Send it again.",
-        "running": (
+        "picked_up": (
             "The worker answering this query stopped before finishing (it "
             "likely crashed or was restarted). Send the query again."
         ),
     }
     stuck = list(db.knowledge_query.find(
         {"$or": [
-            {"status": "waiting_for_documents", "created_at": {"$lt": waiting_cutoff}},
-            {"status": {"$in": ["queued", "running"]}, "created_at": {"$lt": stale_cutoff}},
+            # Never picked up (``None`` matches a missing field: queries
+            # written before started_at existed land here too).
+            {
+                "status": {"$in": ["waiting_for_documents", "queued", "running"]},
+                "started_at": None,
+                "created_at": {"$lt": never_started_cutoff},
+            },
+            {"status": {"$in": ["queued", "running"]}, "started_at": {"$lt": picked_up_cutoff}},
         ]},
-        {"uuid": 1, "status": 1},
+        {"uuid": 1, "status": 1, "started_at": 1},
     ))
     reaped = 0
     for q in stuck:
+        if q.get("started_at") or q["status"] == "running":
+            message = messages["picked_up"]
+        else:
+            message = messages[q["status"]]
         flipped = db.knowledge_query.update_one(
             {"uuid": q["uuid"], "status": q["status"]},
-            {"$set": {"status": "failed", "error": messages[q["status"]], "completed_at": now}},
+            {"$set": {"status": "failed", "error": message, "completed_at": now}},
         )
         reaped += flipped.modified_count
     if reaped:
