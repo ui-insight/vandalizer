@@ -199,6 +199,12 @@ async def delete_search_set(search_set_uuid: str) -> bool:
         return False
     # Delete associated items
     await SearchSetItem.find(SearchSetItem.searchset == search_set_uuid).delete()
+    # ...and its test cases, which only mean something with their extraction:
+    # left behind, they could not be run and blocked nothing but the
+    # management API, which could no longer authorize changing them.
+    from app.models.extraction_test_case import ExtractionTestCase
+
+    await ExtractionTestCase.find(ExtractionTestCase.search_set_uuid == search_set_uuid).delete()
     await ss.delete()
     return True
 

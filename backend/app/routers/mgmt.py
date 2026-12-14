@@ -250,6 +250,26 @@ async def _managed_search_set(api_key: ApiKey, search_set_uuid: str) -> SearchSe
     return ss
 
 
+async def _authorize_test_case_write(api_key: ApiKey, tc: ExtractionTestCase, *, deleting: bool) -> None:
+    """Changing a test case needs manage on its extraction (_managed_search_set).
+
+    A test case whose extraction is gone (older deletes left them behind)
+    has nothing to manage: a site-admin key may delete it, and nobody may
+    update it, since it can no longer be run.
+    """
+    if await SearchSet.find_one(SearchSet.uuid == tc.search_set_uuid) is not None:
+        await _managed_search_set(api_key, tc.search_set_uuid)
+        return
+    user = await _user_for_key(api_key)
+    if not deleting:
+        raise HTTPException(
+            status_code=409,
+            detail="This test case's extraction was deleted, so it can't be updated. Delete it instead.",
+        )
+    if not user.is_admin:
+        raise HTTPException(status_code=404, detail="Test case not found")
+
+
 # ---------------------------------------------------------------------------
 # /stats
 # ---------------------------------------------------------------------------
@@ -1185,7 +1205,7 @@ async def update_test_case(
     tc = await ExtractionTestCase.find_one(ExtractionTestCase.uuid == uuid)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
-    await _managed_search_set(api_key, tc.search_set_uuid)
+    await _authorize_test_case_write(api_key, tc, deleting=False)
     updates = body.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(tc, field, value)
@@ -1201,7 +1221,7 @@ async def delete_test_case(
     tc = await ExtractionTestCase.find_one(ExtractionTestCase.uuid == uuid)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
-    await _managed_search_set(api_key, tc.search_set_uuid)
+    await _authorize_test_case_write(api_key, tc, deleting=True)
     await tc.delete()
     return {"uuid": uuid, "deleted": True}
 

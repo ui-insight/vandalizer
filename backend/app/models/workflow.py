@@ -45,9 +45,6 @@ class Workflow(Document):
     description: Optional[str] = None
     user_id: str
     team_id: Optional[str] = None
-    # Same rule as SearchSet.legacy_team_visibility: True only on workflows
-    # that existed before #1164, which stay visible to their stamped team.
-    legacy_team_visibility: bool = False
     created_at: datetime.datetime = Field(default_factory=lambda: datetime.datetime.now(tz=datetime.timezone.utc))
     updated_at: datetime.datetime = Field(default_factory=lambda: datetime.datetime.now(tz=datetime.timezone.utc))
     steps: list[PydanticObjectId] = []

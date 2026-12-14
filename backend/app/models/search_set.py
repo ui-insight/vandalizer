@@ -40,12 +40,6 @@ class SearchSet(Document):
     user_id: Optional[str] = None
     team_id: Optional[str] = None
     is_global: bool = False
-    # True only on items that existed before #1164, marked at startup by
-    # team_visibility.mark_legacy_team_visibility. Those stay visible to every
-    # member of the stamped team, as they always were. Every newer item
-    # reaches teammates only once it is shared to the team's library; the team
-    # stamp alone no longer shows it to them.
-    legacy_team_visibility: bool = False
     created_at: datetime.datetime = Field(default_factory=lambda: datetime.datetime.now(tz=datetime.timezone.utc))
     user: Optional[str] = None
     fillable_pdf_url: Optional[str] = None

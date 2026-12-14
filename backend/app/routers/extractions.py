@@ -121,7 +121,16 @@ async def _ss_response(ss: SearchSet, *, can_manage: bool = True) -> SearchSetRe
     )
 
 
-async def _get_search_set_or_404(uuid: str, user: User, *, manage: bool = False) -> SearchSet:
+async def _get_search_set_or_404(
+    uuid: str, user: User, *, manage: bool = False, workflow_id: str | None = None,
+) -> SearchSet:
+    """``workflow_id`` (view only) also admits someone who can open a
+    workflow whose steps link this item (``get_search_set_linked_by_workflow``)."""
+    if workflow_id and not manage:
+        ss = await access_control.get_search_set_linked_by_workflow(uuid, user, workflow_id)
+        if not ss:
+            raise HTTPException(status_code=404, detail="SearchSet not found")
+        return ss
     ss = await access_control.get_authorized_search_set(
         uuid,
         user,
@@ -200,8 +209,11 @@ async def list_search_sets(
 
 
 @router.get("/search-sets/{uuid}", response_model=SearchSetResponse)
-async def get_search_set(uuid: str, user: User = Depends(get_current_user)) -> SearchSetResponse:
-    ss = await _get_search_set_or_404(uuid, user)
+async def get_search_set(
+    uuid: str, workflow_id: str | None = None, user: User = Depends(get_current_user),
+) -> SearchSetResponse:
+    # workflow_id: read it as a step of that workflow uses it (view only).
+    ss = await _get_search_set_or_404(uuid, user, workflow_id=workflow_id)
     team_access = await access_control.get_team_access_context(user)
     can_manage = access_control.can_manage_search_set(
         ss, user, allow_admin=True, team_access=team_access,
@@ -988,8 +1000,10 @@ async def add_item(uuid: str, req: SearchSetItemRequest, user: User = Depends(ge
 
 
 @router.get("/search-sets/{uuid}/items", response_model=list[SearchSetItemResponse])
-async def list_items(uuid: str, user: User = Depends(get_current_user)) -> list[SearchSetItemResponse]:
-    await _get_search_set_or_404(uuid, user)
+async def list_items(
+    uuid: str, workflow_id: str | None = None, user: User = Depends(get_current_user),
+) -> list[SearchSetItemResponse]:
+    await _get_search_set_or_404(uuid, user, workflow_id=workflow_id)
     items = await svc.list_items(uuid)
     return [
         SearchSetItemResponse(

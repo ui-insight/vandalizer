@@ -221,11 +221,16 @@ class TestSearchSetCRUD:
         mock_find = MagicMock()
         mock_find.delete = AsyncMock()
 
+        cases = MagicMock()
+        cases.delete = AsyncMock()
+
         with (
             patch("app.services.search_set_service.get_search_set", new_callable=AsyncMock, return_value=ss),
             patch("app.services.search_set_service.SearchSetItem") as MockItem,
+            patch("app.models.extraction_test_case.ExtractionTestCase") as MockCase,
         ):
             MockItem.find.return_value = mock_find
+            MockCase.find.return_value = cases
 
             from app.services.search_set_service import delete_search_set
 
@@ -233,6 +238,8 @@ class TestSearchSetCRUD:
 
         assert result is True
         ss.delete.assert_awaited_once()
+        # Its test cases go with it, rather than being left behind unrunnable.
+        cases.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_delete_returns_false_when_not_found(self):

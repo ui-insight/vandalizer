@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,10 @@ class TeamAccessContext:
     team_object_ids: set[str] = field(default_factory=set)
     roles_by_uuid: dict[str, str] = field(default_factory=dict)
     roles_by_object_id: dict[str, str] = field(default_factory=dict)
+    # When the #1164 sharing rule began (team_visibility.get_cutoff). A
+    # team-stamped item made before it stays visible to its whole team. None
+    # (unknown, or a context built by hand) means no item counts as legacy.
+    legacy_cutoff: datetime.datetime | None = None
 
 
 def _has_team_membership(team_id: str | None, team_access: TeamAccessContext) -> bool:
@@ -57,19 +62,21 @@ def _team_role(team_id: str | None, team_access: TeamAccessContext) -> str | Non
     )
 
 
-def _team_stamp_grants_view(
-    team_id: str | None, legacy: bool, team_access: TeamAccessContext | None,
-) -> bool:
+def _team_stamp_grants_view(item: object, team_access: TeamAccessContext | None) -> bool:
     """Whether an item's team stamp alone lets *team_access* view it.
 
     An owner or admin of the stamped team always may. A plain member may only
-    when the item is legacy (created before #1164); a newer one must be shared
-    to the team library first (``team_visibility``).
+    when the item is legacy, i.e. made before the #1164 cutoff; a newer one
+    must be shared to the team library first (``team_visibility``).
     """
+    from app.services import team_visibility
+
+    team_id = getattr(item, "team_id", None)
     if not team_id or team_access is None or not _has_team_membership(team_id, team_access):
         return False
-    # Only an explicit True: a missing or odd value reads as a new item.
-    return legacy is True or _team_role(team_id, team_access) in TEAM_MANAGE_ROLES
+    if _team_role(team_id, team_access) in TEAM_MANAGE_ROLES:
+        return True
+    return team_visibility.is_legacy(item, team_access.legacy_cutoff)
 
 
 def _org_scope_allows(
@@ -119,11 +126,16 @@ async def get_team_access_context(user: User) -> TeamAccessContext:
             roles_by_uuid[team.uuid] = role
             roles_by_object_id[str(team.id)] = role
 
+    from app.services import team_visibility
+
     return TeamAccessContext(
         team_uuids=set(roles_by_uuid.keys()),
         team_object_ids=set(roles_by_object_id.keys()),
         roles_by_uuid=roles_by_uuid,
         roles_by_object_id=roles_by_object_id,
+        # Only a member of some team can be let in by a team stamp, so a
+        # person with no team never needs it.
+        legacy_cutoff=await team_visibility.get_cutoff(),
     )
 
 
@@ -615,9 +627,7 @@ def can_view_workflow(
         return True
     if workflow.user_id == user.user_id:
         return True
-    return _team_stamp_grants_view(
-        workflow.team_id, getattr(workflow, "legacy_team_visibility", False), team_access,
-    )
+    return _team_stamp_grants_view(workflow, team_access)
 
 
 def can_manage_workflow(
@@ -917,9 +927,7 @@ def can_view_search_set(
         return True
     # Same rule as can_view_workflow: a newer item reaches plain members only
     # once it is shared to the team library (#1164).
-    return _team_stamp_grants_view(
-        search_set.team_id, getattr(search_set, "legacy_team_visibility", False), team_access,
-    )
+    return _team_stamp_grants_view(search_set, team_access)
 
 
 def can_manage_search_set(
@@ -1042,3 +1050,50 @@ async def get_authorized_search_set_by_id(
     if not allowed and not manage:
         allowed = await has_open_verification_review_access("search_set", ss.id, user)
     return ss if allowed else None
+
+
+# Task settings in a workflow step that link a SearchSet (an extraction, or a
+# saved Library prompt or formatter).
+LINKED_SEARCH_SET_KEYS = ("search_set_uuid", "saved_prompt_uuid", "saved_formatter_uuid")
+
+
+async def workflow_links_search_set(workflow: "Workflow", search_set_uuid: str) -> bool:
+    """Whether a step of *workflow* links the SearchSet *search_set_uuid*."""
+    from app.models.workflow import WorkflowStep, WorkflowStepTask
+
+    if not workflow.steps:
+        return False
+    steps = await WorkflowStep.find({"_id": {"$in": list(workflow.steps)}}).to_list()
+    task_ids = [t for step in steps for t in (step.tasks or [])]
+    if not task_ids:
+        return False
+    for task in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list():
+        data = task.data or {}
+        if any(data.get(key) == search_set_uuid for key in LINKED_SEARCH_SET_KEYS):
+            return True
+    return False
+
+
+async def get_search_set_linked_by_workflow(
+    search_set_uuid: str,
+    user: User,
+    workflow_id: str | None,
+) -> "SearchSet | None":
+    """View-only access to *search_set_uuid* for someone who can open a workflow linking it.
+
+    A workflow shared to the team is a copy whose steps still name the
+    sharer's own extraction, prompt or formatter. Its runs read that item
+    directly, so anyone who may run the workflow must also be able to see
+    and test what its steps use, or the editor and Test step fail on a
+    workflow that runs (#1164). This never grants manage, and only for an
+    item the workflow actually links.
+    """
+    from app.models.search_set import SearchSet
+
+    ss = await get_authorized_search_set(search_set_uuid, user, allow_admin=True)
+    if ss is not None or not workflow_id:
+        return ss
+    wf = await get_authorized_workflow(workflow_id, user, allow_admin=True)
+    if wf is None or not await workflow_links_search_set(wf, search_set_uuid):
+        return None
+    return await SearchSet.find_one(SearchSet.uuid == search_set_uuid)

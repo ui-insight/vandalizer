@@ -28,7 +28,7 @@ from app.models.user import User
 from app.models.workflow_optimization_run import WorkflowOptimizationRun
 from app.services.extraction_dispatch import record_extraction_dispatch
 from app.services import access_control
-from app.services.access_control import get_authorized_search_set, get_authorized_workflow
+from app.services.access_control import get_authorized_workflow
 from app.schemas.workflows import (
     AddStepRequest,
     AddTaskRequest,
@@ -1290,7 +1290,11 @@ async def test_step(request: Request, req: TestStepRequest, user: User = Depends
     if req.task_name == "Extraction":
         search_set_uuid = (req.task_data or {}).get("search_set_uuid")
         if search_set_uuid:
-            ss = await get_authorized_search_set(search_set_uuid, user)
+            # As a run does: an extraction the workflow's step links is
+            # usable by anyone who can open the workflow (#1164).
+            ss = await access_control.get_search_set_linked_by_workflow(
+                search_set_uuid, user, req.workflow_id,
+            )
             if not ss:
                 raise HTTPException(status_code=404, detail="Search set not found")
     # Authorize the workflow before reading anything off it, so this cannot

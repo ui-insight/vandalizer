@@ -992,7 +992,7 @@ class TestTestStepRoute:
              patch("app.dependencies.User") as MockUser, \
              patch("app.routers.workflows.svc") as mock_svc, \
              patch("app.routers.workflows._authorize_documents", new_callable=AsyncMock, return_value=["doc1"]), \
-             patch("app.routers.workflows.get_authorized_search_set", new_callable=AsyncMock, return_value=mock_ss):
+             patch("app.routers.workflows.access_control.get_search_set_linked_by_workflow", new_callable=AsyncMock, return_value=mock_ss):
             MockUser.find_one = AsyncMock(return_value=user)
             mock_svc.test_step = AsyncMock(return_value="task-id")
 
@@ -1016,7 +1016,7 @@ class TestTestStepRoute:
              patch("app.dependencies.User") as MockUser, \
              patch("app.routers.workflows.svc") as mock_svc, \
              patch("app.routers.workflows._authorize_documents", new_callable=AsyncMock, return_value=["doc1"]), \
-             patch("app.routers.workflows.get_authorized_search_set", new_callable=AsyncMock, return_value=None):
+             patch("app.routers.workflows.access_control.get_search_set_linked_by_workflow", new_callable=AsyncMock, return_value=None):
             MockUser.find_one = AsyncMock(return_value=user)
 
             resp = await client.post(

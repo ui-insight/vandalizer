@@ -3501,12 +3501,12 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     }
     let cancelled = false
     setLinkedSetLoading(true)
-    listSearchSetItems(linkedSearchSetUuid)
+    listSearchSetItems(linkedSearchSetUuid, workflowId)
       .then(items => { if (!cancelled) setLinkedSetItems(items) })
       .catch(() => { if (!cancelled) setLinkedSetItems([]) })
       .finally(() => { if (!cancelled) setLinkedSetLoading(false) })
     return () => { cancelled = true }
-  }, [task.name, linkedSearchSetUuid])
+  }, [task.name, linkedSearchSetUuid, workflowId])
 
   // Saved Prompt / Formatter pickers. Prompt and Formatter steps can link a
   // standalone Library prompt/formatter (a SearchSet with set_type
@@ -3530,13 +3530,13 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
     // extraction_config.content (set at creation).
     ;(async () => {
       try {
-        const items = await listSearchSetItems(linkedSavedUuid)
+        const items = await listSearchSetItems(linkedSavedUuid, workflowId)
         if (cancelled) return
         if (items.length > 0 && items[0].searchphrase) {
           setLinkedSavedBody(items[0].searchphrase)
           return
         }
-        const ss = await getSearchSet(linkedSavedUuid)
+        const ss = await getSearchSet(linkedSavedUuid, workflowId)
         if (cancelled) return
         const content = (ss.extraction_config as Record<string, unknown> | undefined)?.content
         setLinkedSavedBody(typeof content === 'string' ? content : '')
@@ -3547,7 +3547,7 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
       }
     })()
     return () => { cancelled = true }
-  }, [linkedSavedUuid])
+  }, [linkedSavedUuid, workflowId])
 
   // Model override for LLM tasks
   const LLM_TASKS = ['Extraction', 'Prompt', 'Formatter', 'DescribeImage', 'ResearchNode', 'FormFiller', 'Browser']

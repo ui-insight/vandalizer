@@ -3,35 +3,40 @@
 A new item is stamped with its creator's current team whether or not it is
 shared. The stamp alone now lets in its creator and the team's owners and
 admins; plain members see it once it is shared to the team library, unless
-it is a legacy item (created before the change), which stays as it was.
-The library path and the real-Mongo listings are covered in
-tests/integration/test_unshared_library_access_mongodb.py.
+it is a legacy item: made (by its ObjectId) before the cutoff recorded once
+when this rule first ran. The library path and the real-Mongo listings are
+covered in tests/integration/test_unshared_library_access_mongodb.py.
 """
 
+import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from bson import ObjectId
 
 from app.models.library import LibraryItemKind
 from app.services import access_control as ac
 from app.services import team_visibility
 
 TEAM = "64b0000000000000000000aa"
+CUTOFF = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
+OLD_ID = ObjectId.from_datetime(CUTOFF - datetime.timedelta(days=30))
+NEW_ID = ObjectId.from_datetime(CUTOFF + datetime.timedelta(days=1))
 
 
 def _user(user_id: str, is_admin: bool = False):
     return SimpleNamespace(user_id=user_id, is_admin=is_admin)
 
 
-def _access(role: str | None):
+def _access(role: str | None, cutoff=CUTOFF):
     if role is None:
-        return ac.TeamAccessContext()
-    return ac.TeamAccessContext(team_object_ids={TEAM}, roles_by_object_id={TEAM: role})
+        return ac.TeamAccessContext(legacy_cutoff=cutoff)
+    return ac.TeamAccessContext(team_object_ids={TEAM}, roles_by_object_id={TEAM: role}, legacy_cutoff=cutoff)
 
 
 def _item(legacy: bool, **kw):
-    base = dict(user_id="author", team_id=TEAM, is_global=False, legacy_team_visibility=legacy)
+    base = dict(id=OLD_ID if legacy else NEW_ID, user_id="author", team_id=TEAM, is_global=False)
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -80,33 +85,125 @@ def test_an_unstamped_item_is_its_creators_only():
     assert not ac.can_view_workflow(item, _user("lead"), _access("admin"))
 
 
-def test_a_new_item_defaults_to_the_strict_rule():
-    """Every creation path gets the strict rule without opting in, so one that
-    is never told about it fails closed."""
+def test_without_a_cutoff_nothing_is_legacy():
+    """A context whose cutoff could not be read fails closed for members."""
+    assert not ac.can_view_search_set(_item(True), _user("mate"), team_access=_access("member", cutoff=None))
+    assert ac.can_view_search_set(_item(True), _user("lead"), team_access=_access("admin", cutoff=None))
+
+
+# ---------------------------------------------------------------------------
+# Review fixes (a) and (b): legacy is decided by the item's id and the
+# recorded cutoff, which no save, older replica or rollback can change.
+# ---------------------------------------------------------------------------
+
+
+def test_a_save_by_any_process_cannot_change_whether_an_item_is_legacy():
+    """(a) There is no stored flag a worker's save could write as False: the
+    answer comes from the item's _id, which a save never changes."""
     from app.models.search_set import SearchSet
     from app.models.workflow import Workflow
 
-    assert SearchSet.model_fields["legacy_team_visibility"].default is False
-    assert Workflow.model_fields["legacy_team_visibility"].default is False
+    assert "legacy_team_visibility" not in SearchSet.model_fields
+    assert "legacy_team_visibility" not in Workflow.model_fields
+    old = _item(True)
+    old.title = "edited and saved later"
+    assert team_visibility.is_legacy(old, CUTOFF)
+
+
+def test_an_item_created_after_the_cutoff_is_never_legacy():
+    """(b) An item made after the cutoff, e.g. by an older replica still
+    running during a deploy, or during a rollback, stays new however often
+    processes restart, because the cutoff is never moved."""
+    assert not team_visibility.is_legacy(_item(False), CUTOFF)
+    assert not team_visibility.is_legacy(SimpleNamespace(id=None, team_id=TEAM), CUTOFF)
+    assert not team_visibility.is_legacy(SimpleNamespace(id="not-an-oid", team_id=TEAM), CUTOFF)
+
+
+class _Migrations:
+    """An app_migrations collection with Mongo's $setOnInsert semantics."""
+
+    def __init__(self):
+        self.docs: dict = {}
+
+    async def update_one(self, flt, update, upsert=False):
+        if flt["_id"] not in self.docs and upsert:
+            self.docs[flt["_id"]] = {"_id": flt["_id"], **update["$setOnInsert"]}
+
+    async def find_one(self, flt):
+        return self.docs.get(flt["_id"])
 
 
 @pytest.mark.asyncio
-async def test_team_clauses_are_legacy_items_plus_what_the_team_library_holds():
+async def test_the_cutoff_is_recorded_once_and_never_moved(monkeypatch):
+    coll = _Migrations()
+    db = {team_visibility.MIGRATIONS_COLLECTION: coll}
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    first = await team_visibility.ensure_cutoff(db)
+
+    # A later process start (a fresh process: nothing cached) reads it back.
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    later = await team_visibility.ensure_cutoff(db)
+    assert later == first
+    assert list(coll.docs) == [team_visibility.CUTOFF_ID]
+
+    # A record another process wrote first wins.
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    coll.docs[team_visibility.CUTOFF_ID]["cutoff"] = CUTOFF.replace(tzinfo=None)  # Mongo returns naive UTC
+    assert await team_visibility.ensure_cutoff(db) == CUTOFF
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_cutoff_treats_nothing_as_legacy(monkeypatch):
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    with patch.object(team_visibility, "ensure_cutoff", AsyncMock(side_effect=RuntimeError("mongo down"))):
+        cutoff = await team_visibility.get_cutoff()
+    assert cutoff is None
+    assert not team_visibility.is_legacy(_item(True), cutoff)
+
+
+@pytest.mark.asyncio
+async def test_init_db_records_the_cutoff_in_every_process(monkeypatch):
+    """Web and Celery alike: workers call init_db(skip_indexes=True), and the
+    cutoff must exist before either creates an item."""
+    from app import database
+
+    ensure = AsyncMock()
+    monkeypatch.setattr(team_visibility, "ensure_cutoff", ensure)
+    monkeypatch.setattr(database, "_beanie_inited", True)
+    monkeypatch.setattr(database, "_rebind_models", lambda db: True)
+    settings = SimpleNamespace(mongo_host="mongodb://localhost:1", mongo_db="x")
+    with patch.object(database, "AsyncIOMotorClient", MagicMock()):
+        await database.init_db(settings, skip_indexes=True)
+    ensure.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Listings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_team_clauses_are_legacy_items_plus_what_the_team_library_holds(monkeypatch):
+    monkeypatch.setattr(team_visibility, "_cutoff", CUTOFF)
     shared = ["obj1", "obj2"]
     with patch.object(team_visibility, "team_shared_object_ids", AsyncMock(return_value=shared)):
         clauses = await team_visibility.team_visible_clauses(TEAM, LibraryItemKind.SEARCH_SET)
     assert clauses == [
-        {"team_id": TEAM, "legacy_team_visibility": True},
+        {"team_id": TEAM, "_id": {"$lt": ObjectId.from_datetime(CUTOFF)}},
         {"_id": {"$in": shared}},
     ]
     assert await team_visibility.team_visible_clauses(None, LibraryItemKind.WORKFLOW) == []
 
 
 @pytest.mark.asyncio
-async def test_team_clauses_without_shared_items_are_the_legacy_ones_only():
-    with patch.object(team_visibility, "team_shared_object_ids", AsyncMock(return_value=[])):
+async def test_team_clauses_without_a_cutoff_or_shared_items_match_nothing(monkeypatch):
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    with (
+        patch.object(team_visibility, "team_shared_object_ids", AsyncMock(return_value=[])),
+        patch.object(team_visibility, "ensure_cutoff", AsyncMock(side_effect=RuntimeError("down"))),
+    ):
         clauses = await team_visibility.team_visible_clauses(TEAM, LibraryItemKind.WORKFLOW)
-    assert clauses == [{"team_id": TEAM, "legacy_team_visibility": True}]
+    assert clauses == [{"_id": {"$in": []}}]
 
 
 @pytest.mark.asyncio
@@ -122,7 +219,7 @@ async def test_list_search_sets_no_longer_lists_by_team_stamp_alone():
         return q
 
     user = SimpleNamespace(user_id="mate", current_team=TEAM)
-    clauses = [{"team_id": TEAM, "legacy_team_visibility": True}, {"_id": {"$in": ["obj1"]}}]
+    clauses = [{"team_id": TEAM, "_id": {"$lt": OLD_ID}}, {"_id": {"$in": ["obj1"]}}]
     with (
         patch.object(team_visibility, "team_visible_clauses", AsyncMock(return_value=clauses)),
         patch.object(search_set_service, "SearchSet") as SS,
@@ -137,23 +234,13 @@ async def test_list_search_sets_no_longer_lists_by_team_stamp_alone():
 
 
 @pytest.mark.asyncio
-async def test_the_startup_backfill_marks_only_documents_without_the_field():
-    calls = []
-
-    class _Coll:
-        def __init__(self, name):
-            self.name = name
-
-        async def update_many(self, flt, update):
-            calls.append((self.name, flt, update))
-            return SimpleNamespace(modified_count=2)
-
-    db = {name: _Coll(name) for name in ("search_set", "workflow")}
-    counts = await team_visibility.mark_legacy_team_visibility(db)
-    assert counts == {"search_set": 2, "workflow": 2}
-    for name in ("search_set", "workflow"):
-        stamped, rest = [c for c in calls if c[0] == name]
-        assert stamped[1] == {"legacy_team_visibility": {"$exists": False}, "team_id": {"$nin": [None, ""]}}
-        assert stamped[2] == {"$set": {"legacy_team_visibility": True}}
-        assert rest[1] == {"legacy_team_visibility": {"$exists": False}}
-        assert rest[2] == {"$set": {"legacy_team_visibility": False}}
+async def test_an_item_made_in_the_same_second_as_the_cutoff_is_new(monkeypatch):
+    """An ObjectId keeps whole seconds; the cutoff is recorded the same way,
+    so an item made in the second the rule began is on the strict side."""
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    coll = _Migrations()
+    cutoff = await team_visibility.ensure_cutoff({team_visibility.MIGRATIONS_COLLECTION: coll})
+    assert cutoff.microsecond == 0
+    same_second = SimpleNamespace(id=ObjectId.from_datetime(cutoff), team_id=TEAM)
+    assert not team_visibility.is_legacy(same_second, cutoff)
+    monkeypatch.setattr(team_visibility, "_cutoff", None)

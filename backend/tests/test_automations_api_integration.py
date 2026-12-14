@@ -477,6 +477,7 @@ class TestTriggerTextInput:
              patch("app.routers.automations.SmartDocument", MockSmartDoc), \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event), \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto
@@ -634,6 +635,7 @@ class TestTriggerWorkflowAction:
              patch("app.routers.automations.SmartDocument.find") as mock_find, \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event) as mock_create_trigger, \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto
@@ -677,6 +679,7 @@ class TestTriggerWorkflowAction:
              patch("app.routers.automations.SmartDocument.find") as mock_find, \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event), \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto

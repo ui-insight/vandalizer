@@ -8,11 +8,21 @@ team when that team's library holds a bookmark pointing at it (Share files a
 copy there; removing that entry unshares it).
 
 Items that existed before this rule keep the old one, so nothing anyone uses
-today disappears. :func:`mark_legacy_team_visibility` marks them once, at web
-startup, with ``legacy_team_visibility=True``; every item created afterwards
-carries the model default ``False``, so a creation path that forgets about
-this rule fails closed (only its owner and team admins see it) rather than
-open.
+today disappears. Which items those are is decided from data no later code
+can change:
+
+* the **cutoff**, a time recorded once, by the first process that runs this
+  code (web or Celery, from ``init_db``), in the ``app_migrations``
+  collection, and never changed afterwards; and
+* the time in the item's own ``_id``: a Mongo ObjectId records when it was
+  made, and a clone, copy or import gets a new one.
+
+A team-stamped item whose id predates the cutoff is **legacy**: every member
+of its team sees it, as before. A save by any process, an older replica still
+running during a deploy, a rollback and a later re-upgrade all leave both
+values alone, so none of them can turn a legacy item into a new one or the
+other way round. An item an older replica creates after the cutoff is new,
+which is the strict side.
 
 Who sees an item, then:
 
@@ -30,41 +40,97 @@ still open it, but a picker follows the Library's Team tab.
 
 from __future__ import annotations
 
+import datetime
 import logging
+from typing import Any, cast
 
 from beanie import PydanticObjectId
 from beanie.operators import In
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
 
 from app.models.library import Library, LibraryItem, LibraryItemKind, LibraryScope
 
 logger = logging.getLogger(__name__)
 
-LEGACY_FIELD = "legacy_team_visibility"
+MIGRATIONS_COLLECTION = "app_migrations"
+CUTOFF_ID = "team_visibility_cutoff"
 
-# Collections whose documents carry the field (SearchSet / Workflow).
-_COLLECTIONS = ("search_set", "workflow")
+# The cutoff never changes once recorded, so a process keeps it after the
+# first read.
+_cutoff: datetime.datetime | None = None
 
 
-async def mark_legacy_team_visibility(db: AsyncIOMotorDatabase) -> dict[str, int]:
-    """Mark every workflow and SearchSet that predates the field.
+def _utc(value: datetime.datetime) -> datetime.datetime:
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
 
-    A document without the field was written before #1164 shipped (the model
-    writes the field on every save since), so it is legacy: team-stamped ones
-    get ``True`` and stay visible to their team, the rest ``False``.
-    Idempotent: a document that has the field is never touched again.
+
+async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
+    """Record the cutoff if no process has yet, and return the stored one.
+
+    ``$setOnInsert`` writes it only when the record does not exist, so every
+    later call, from any process, reads the first value back unchanged. Two
+    processes racing to create it both end up with the one that won.
     """
-    counts: dict[str, int] = {}
-    for name in _COLLECTIONS:
-        coll = db[name]
-        missing = {LEGACY_FIELD: {"$exists": False}}
-        stamped = await coll.update_many(
-            {**missing, "team_id": {"$nin": [None, ""]}},
-            {"$set": {LEGACY_FIELD: True}},
-        )
-        await coll.update_many(missing, {"$set": {LEGACY_FIELD: False}})
-        counts[name] = stamped.modified_count
-    return counts
+    global _cutoff
+    if _cutoff is not None:
+        return _cutoff
+    coll = db[MIGRATIONS_COLLECTION]
+    # Whole seconds, as an ObjectId records them: an item made in the same
+    # second as the cutoff then counts as new, the strict side.
+    now = datetime.datetime.now(tz=datetime.timezone.utc).replace(microsecond=0)
+    try:
+        await coll.update_one({"_id": CUTOFF_ID}, {"$setOnInsert": {"cutoff": now}}, upsert=True)
+    except DuplicateKeyError:
+        pass  # another process created it at the same moment; read theirs
+    record = await coll.find_one({"_id": CUTOFF_ID})
+    if not record:
+        raise RuntimeError("The team-visibility cutoff was not recorded")
+    _cutoff = _utc(record["cutoff"])
+    return _cutoff
+
+
+async def get_cutoff() -> datetime.datetime | None:
+    """The cutoff, or None when it cannot be read (then nothing is legacy).
+
+    ``init_db`` records it in every process before any request or task runs,
+    so this normally answers from the cache. None fails closed: teammates
+    lose legacy items until the database answers, but nothing is exposed.
+    """
+    if _cutoff is not None:
+        return _cutoff
+    try:
+        from app.models.search_set import SearchSet
+
+        db = cast(AsyncIOMotorDatabase, SearchSet.get_motor_collection().database)
+        return await ensure_cutoff(db)
+    except Exception:
+        logger.warning("Could not read the team-visibility cutoff; treating no item as legacy", exc_info=True)
+        return None
+
+
+def _object_time(object_id: Any) -> datetime.datetime | None:
+    if object_id is None:
+        return None
+    try:
+        oid = object_id if isinstance(object_id, ObjectId) else ObjectId(str(object_id))
+    except Exception:
+        return None
+    return oid.generation_time
+
+
+def is_legacy(item: Any, cutoff: datetime.datetime | None) -> bool:
+    """Whether a team-stamped *item* predates the cutoff (see module docstring)."""
+    if cutoff is None or not getattr(item, "team_id", None):
+        return False
+    made = _object_time(getattr(item, "id", None))
+    return made is not None and made < cutoff
+
+
+def legacy_id_bound(cutoff: datetime.datetime) -> ObjectId:
+    """Every ``_id`` below this was made before the cutoff."""
+    return ObjectId.from_datetime(cutoff)
 
 
 async def _team_oid(team_id: str) -> PydanticObjectId | None:
@@ -90,6 +156,25 @@ async def team_shared_object_ids(team_id: str | None, kind: LibraryItemKind) -> 
     return list(dict.fromkeys(r.item_id for r in rows))
 
 
+async def in_a_team_library_of(kind: LibraryItemKind, object_id: Any, team_object_ids: set[str]) -> bool:
+    """Whether the library of any of these teams holds a bookmark for the object."""
+    if not team_object_ids:
+        return False
+    try:
+        oid = PydanticObjectId(str(object_id))
+        teams = [PydanticObjectId(t) for t in team_object_ids]
+    except Exception:
+        return False
+    rows = await LibraryItem.find(LibraryItem.item_id == oid, LibraryItem.kind == kind).to_list()
+    if not rows:
+        return False
+    return await Library.find_one(
+        Library.scope == LibraryScope.TEAM,
+        In(Library.team, teams),
+        In(Library.items, [r.id for r in rows]),
+    ) is not None
+
+
 async def team_visible_clauses(team_id: str | None, kind: LibraryItemKind) -> list[dict]:
     """``$or`` clauses matching the *kind* items every member of the team sees.
 
@@ -98,8 +183,14 @@ async def team_visible_clauses(team_id: str | None, kind: LibraryItemKind) -> li
     """
     if not team_id:
         return []
-    clauses: list[dict] = [{"team_id": team_id, LEGACY_FIELD: True}]
+    clauses: list[dict] = []
+    cutoff = await get_cutoff()
+    if cutoff is not None:
+        clauses.append({"team_id": team_id, "_id": {"$lt": legacy_id_bound(cutoff)}})
     shared = await team_shared_object_ids(team_id, kind)
     if shared:
         clauses.append({"_id": {"$in": shared}})
+    if not clauses:
+        # Nothing the team sees; an empty $or is invalid in Mongo.
+        clauses.append({"_id": {"$in": []}})
     return clauses

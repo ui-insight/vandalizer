@@ -46,6 +46,7 @@ def _make_automation(action_type="extraction", action_id="search-set-1"):
     auto.action_type = action_type
     auto.action_id = action_id
     auto.output_config = {}
+    auto.user_id = "testuser"  # set up by the caller in these tests
     return auto
 
 

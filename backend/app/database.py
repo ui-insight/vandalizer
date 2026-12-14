@@ -275,27 +275,21 @@ async def _run_pre_index_migrations(db: AsyncIOMotorDatabase) -> None:
         )
 
 
-async def _run_startup_backfills(db: AsyncIOMotorDatabase) -> None:
-    """Idempotent data backfills that the web app applies once per startup.
+async def _ensure_team_visibility_cutoff(db: AsyncIOMotorDatabase) -> None:
+    """Record, once for the whole deployment, when the #1164 sharing rule began.
 
-    Each step only touches documents an older release wrote, so after its
-    first run it is a no-op. Best-effort and logged: a step that cannot run
-    must not block startup.
+    Every process does this before it serves a request or runs a task, web
+    and Celery alike, so no item is created before the cutoff exists and
+    every process reads the same one (``team_visibility``). It is cached per
+    process after the first call. A failure is logged and retried on first
+    use; meanwhile no item counts as legacy, which hides rather than exposes.
     """
-    from app.services.team_visibility import mark_legacy_team_visibility
+    from app.services.team_visibility import ensure_cutoff
 
     try:
-        marked = await mark_legacy_team_visibility(db)
-        if any(marked.values()):
-            logger.info(
-                "Marked team-stamped items created before #1164 as legacy team-visible: %s",
-                marked,
-            )
+        await ensure_cutoff(db)
     except Exception:
-        # Unmarked items read as new ones: visible to their creator and team
-        # admins, and to teammates once shared. Nothing is exposed; the next
-        # startup retries.
-        logger.warning("Legacy team-visibility backfill failed", exc_info=True)
+        logger.warning("Could not record the team-visibility cutoff", exc_info=True)
 
 
 async def init_db(
@@ -332,13 +326,13 @@ async def init_db(
         socketTimeoutMS=30000,
     )
     effective_skip = skip_indexes or _indexes_ensured
+    await _ensure_team_visibility_cutoff(_client[settings.mongo_db])
     # Rebinding is only a substitute for a run that would skip indexes anyway:
     # a default call in a process that has not ensured them still does.
     if effective_skip and _beanie_inited and _rebind_models(_client[settings.mongo_db]):
         return
     if not effective_skip:
         await _run_pre_index_migrations(_client[settings.mongo_db])
-        await _run_startup_backfills(_client[settings.mongo_db])
     await init_beanie(
         database=_client[settings.mongo_db],
         document_models=ALL_MODELS,

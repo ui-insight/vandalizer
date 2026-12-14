@@ -509,6 +509,7 @@ class TestValidationWriteEndpoints:
             patch("app.dependencies.audit_service.log_event", new_callable=AsyncMock),
             patch("app.routers.mgmt.User") as MockUser,
             patch("app.routers.mgmt.ExtractionTestCase") as MockTC,
+            patch("app.routers.mgmt.SearchSet") as MockSS,
             patch(
                 "app.services.access_control.get_authorized_search_set",
                 AsyncMock(return_value=None),
@@ -517,6 +518,7 @@ class TestValidationWriteEndpoints:
             MockKey.find_one = AsyncMock(return_value=key)
             MockUser.find_one = AsyncMock(return_value=actor)
             MockTC.find_one = AsyncMock(return_value=tc)
+            MockSS.find_one = AsyncMock(return_value=MagicMock(uuid="ss-1"))  # the extraction exists
             headers = {"X-API-Key": "vk_live_x"}
             case = {"search_set_uuid": "ss-1", "label": "a", "source_type": "text", "source_text": "x", "expected_values": {}}
             responses = [
@@ -532,6 +534,50 @@ class TestValidationWriteEndpoints:
         MockTC.return_value.insert.assert_not_called()
         tc.save.assert_not_called()
         tc.delete.assert_not_called()
+
+    async def _orphan_write(self, client, *, is_admin: bool, method: str):
+        """A test case whose extraction was deleted (they used to be left behind)."""
+        key, actor = self._issuer()
+        actor.is_admin = is_admin
+        tc = MagicMock(search_set_uuid="gone", uuid="tc-1")
+        tc.delete = AsyncMock()
+        tc.save = AsyncMock()
+        with (
+            patch("app.dependencies.ApiKey") as MockKey,
+            patch("app.dependencies.audit_service.log_event", new_callable=AsyncMock),
+            patch("app.routers.mgmt.User") as MockUser,
+            patch("app.routers.mgmt.ExtractionTestCase") as MockTC,
+            patch("app.routers.mgmt.SearchSet") as MockSS,
+        ):
+            MockKey.find_one = AsyncMock(return_value=key)
+            MockUser.find_one = AsyncMock(return_value=actor)
+            MockTC.find_one = AsyncMock(return_value=tc)
+            MockSS.find_one = AsyncMock(return_value=None)
+            headers = {"X-API-Key": "vk_live_x"}
+            if method == "delete":
+                resp = await client.delete("/api/mgmt/v1/validation/test-cases/tc-1", headers=headers)
+            else:
+                resp = await client.put("/api/mgmt/v1/validation/test-cases/tc-1", headers=headers, json={"label": "b"})
+        return resp, tc
+
+    @pytest.mark.asyncio
+    async def test_a_site_admin_key_deletes_an_orphaned_test_case(self, client):
+        resp, tc = await self._orphan_write(client, is_admin=True, method="delete")
+        assert resp.status_code == 200
+        tc.delete.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_an_orphaned_test_case_is_not_deleted_for_a_non_admin_issuer(self, client):
+        resp, tc = await self._orphan_write(client, is_admin=False, method="delete")
+        assert resp.status_code == 404
+        tc.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_updating_an_orphaned_test_case_is_refused_clearly(self, client):
+        resp, tc = await self._orphan_write(client, is_admin=True, method="put")
+        assert resp.status_code == 409
+        assert "deleted" in resp.json()["detail"]
+        tc.save.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_workflow_plan_write_needs_the_issuer_to_manage_it(self, client):
