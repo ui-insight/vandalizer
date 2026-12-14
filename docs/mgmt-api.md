@@ -86,8 +86,13 @@ Files sent with a run or query have their own per-key limits, by volume:
 | Size of one file | the in-app upload limit (500 MB) | `MAX_UPLOAD_SIZE_MB` |
 
 Every file received counts, including one that turns out to be a copy of a
-file already stored. Going over an hourly limit returns `429` with a
+file already stored. A request refused before any file is stored (a bad file
+type, a file whose content doesn't match its extension, a document id you
+can't see) doesn't count. Going over an hourly limit returns `429` with a
 `Retry-After` header (seconds until the oldest upload in the window ages out).
+An upload must declare its size: a multipart request without a
+`Content-Length` header (chunked transfer) gets `411 Length Required`. curl
+and the common HTTP libraries send one for file uploads.
 
 ## Endpoint reference
 
@@ -289,7 +294,8 @@ curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
   issuer's personal space, one per key, made on the key's first upload. Files
   stay there after the run or query; remove them in the app when they are no
   longer needed. A file with the same name and bytes as one already in the
-  folder is reused (`"reused": true`) and not read again; a different file
+  folder is reused (`"reused": true`) and not read again, unless reading
+  that copy failed: then the file is stored and read afresh. A different file
   with the same name is stored beside it under a new name.
 - **Waiting.** The request returns at once. The run or query reports
   `waiting_for_documents` until the files' text is read, then starts. If a
@@ -297,7 +303,7 @@ curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
   or reading takes longer than 75 minutes
   (`MGMT_UPLOAD_EXTRACTION_WAIT_MINUTES`), the run or query fails with an
   error naming the file. A workflow run shows `status: "error"`; a query shows
-  `status: "failed"`.
+  `status: "failed"`. A run cancelled while it waits stays `canceled`.
 - The uploaded files are added to any `document_uuids` you send. With
   `batch_mode`, each uploaded file gets its own run.
 

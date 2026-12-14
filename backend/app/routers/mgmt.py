@@ -1165,11 +1165,24 @@ async def _parse_run_request(
     settings = get_settings()
     try:
         require_upload_scope(api_key)
-        await precheck_volume(api_key, int(request.headers.get("content-length") or 0), settings)
     except UploadError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail, headers=e.headers)
+    # Without a declared length (chunked transfer) the size limits could only
+    # be applied after the whole body was spooled to disk.
+    raw_length = request.headers.get("content-length")
+    if raw_length is None:
+        raise HTTPException(
+            status_code=411,
+            detail="Send a Content-Length header with file uploads (chunked uploads are not accepted).",
+        )
+    try:
+        length = int(raw_length)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid Content-Length header")
+    try:
+        await precheck_volume(api_key, length, settings)
+    except UploadError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail, headers=e.headers)
 
     form = await request.form(
         max_files=settings.mgmt_upload_max_files_per_request,
@@ -1198,6 +1211,21 @@ async def _parse_run_request(
     except ValidationError as e:
         raise _body_errors(e, ("body", _BODY_FIELD))
     return body, files
+
+
+async def _authorize_documents(document_uuids: list[str], user: User) -> None:
+    """404 for a named document the issuer cannot see. Run before files are
+    stored, so a request that is going to be refused stores nothing; the
+    run/query services repeat the check."""
+    if not document_uuids:
+        return
+    from app.services.access_control import get_authorized_document, get_team_access_context
+
+    team_access = await get_team_access_context(user)
+    for doc_uuid in document_uuids:
+        doc = await get_authorized_document(doc_uuid, user, team_access=team_access, allow_admin=True)
+        if not doc:
+            raise HTTPException(status_code=404, detail=f"Document not found: {doc_uuid}")
 
 
 async def _store_request_files(
@@ -1322,6 +1350,8 @@ async def run_workflow_endpoint(
             status_code=404,
             detail="This workflow has no steps yet — add at least one step before running it.",
         )
+    if files:
+        await _authorize_documents(body.document_uuids, user)
     uploaded = await _store_request_files(request, files, api_key, user) if files else []
     uploaded_uuids = [u.uuid for u in uploaded]
     document_uuids = list(dict.fromkeys([*body.document_uuids, *uploaded_uuids]))
@@ -1539,6 +1569,7 @@ async def submit_knowledge_base_query(
             raise HTTPException(status_code=404, detail="Knowledge base not found")
         if kb.status == "empty":
             raise HTTPException(status_code=400, detail="This knowledge base has no content to search yet.")
+        await _authorize_documents(body.document_uuids, user)
         uploaded = await _store_request_files(request, files, api_key, user)
     uploaded_uuids = [u.uuid for u in uploaded]
     try:

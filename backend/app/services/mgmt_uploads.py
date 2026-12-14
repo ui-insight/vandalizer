@@ -23,11 +23,13 @@ request and the run:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime
 import logging
 import time
 import uuid as uuid_mod
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
@@ -84,6 +86,26 @@ class StoredUpload:
 
     def as_dict(self) -> dict[str, object]:
         return {"uuid": self.uuid, "title": self.title, "reused": self.reused}
+
+
+# The in-progress extraction stages (as the document reaper knows them).
+IN_PROGRESS_TASK_STATUSES = ("layout", "extracting", "ocr", "security", "readying")
+
+
+def document_text_state(doc: dict) -> str:
+    """"ready" (has text), "reading" (extraction still going) or "failed"
+    (finished with no usable text), for a SmartDocument as a dict."""
+    if doc.get("soft_deleted"):
+        return "failed"
+    if doc.get("task_status") == "error":
+        return "failed"
+    if doc.get("processing"):
+        return "reading"
+    if doc.get("raw_text"):
+        return "ready"
+    if doc.get("task_status") in IN_PROGRESS_TASK_STATUSES:
+        return "reading"
+    return "failed"
 
 
 def has_upload_scope(api_key: ApiKey) -> bool:
@@ -143,26 +165,72 @@ async def precheck_volume(api_key: ApiKey, incoming_bytes: int, settings: Settin
         raise _limit_error(settings, oldest, "this request would pass the hourly size limit")
 
 
+# How long one request may hold its key's upload lock (a crashed holder's
+# lock lapses after this), and how long another waits for it.
+_LOCK_TTL = datetime.timedelta(seconds=10)
+_LOCK_WAIT_SECONDS = 5.0
+
+
+@asynccontextmanager
+async def _upload_lock(api_key: ApiKey):
+    """Serialize one key's limit checks, so the count and the reservation
+    are one step: of requests racing for the last of the allowance, exactly
+    those that fit get it. Held on the key (``upload_lock_until``)."""
+    coll = ApiKey.get_motor_collection()
+    loop = asyncio.get_running_loop()
+    give_up = loop.time() + _LOCK_WAIT_SECONDS
+    while True:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        until = now + _LOCK_TTL
+        got = await coll.update_one(
+            {"_id": api_key.id, "$or": [
+                {"upload_lock_until": None}, {"upload_lock_until": {"$lt": now}},
+            ]},
+            {"$set": {"upload_lock_until": until}},
+        )
+        if got.modified_count == 1:
+            break
+        if loop.time() >= give_up:
+            raise UploadError(
+                429, "Another upload with this API key is being counted. Try again in a moment.",
+                headers={"Retry-After": "1"},
+            )
+        await asyncio.sleep(0.05)
+    try:
+        yield
+    finally:
+        await coll.update_one(
+            {"_id": api_key.id, "upload_lock_until": until},
+            {"$set": {"upload_lock_until": None}},
+        )
+
+
 async def reserve_volume(api_key: ApiKey, files: int, nbytes: int, settings: Settings) -> ApiUploadUsage:
     """Count this request's files against the key's hourly limits.
 
-    Records first, then sums, so two requests racing for the last of the
-    allowance cannot both pass: a request that finds the total over the
-    limit takes its own record back out and is refused.
+    Returns the usage record, which ``release_volume`` takes back out if the
+    request fails before storing anything.
     """
-    record = ApiUploadUsage(api_key_id=str(api_key.id), files=files, bytes=nbytes)
-    await record.insert()
-    since = record.created_at - USAGE_WINDOW
-    used_files, used_bytes, oldest = await _window_usage(str(api_key.id), since)
-    over_files = used_files > settings.mgmt_upload_max_files_per_hour
-    over_bytes = used_bytes > settings.mgmt_upload_max_mb_per_hour * 1024 * 1024
-    if over_files or over_bytes:
-        await record.delete()
-        raise _limit_error(
-            settings, oldest,
-            "too many files this hour" if over_files else "too much data this hour",
-        )
+    async with _upload_lock(api_key):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        used_files, used_bytes, oldest = await _window_usage(str(api_key.id), now - USAGE_WINDOW)
+        over_files = used_files + files > settings.mgmt_upload_max_files_per_hour
+        over_bytes = used_bytes + nbytes > settings.mgmt_upload_max_mb_per_hour * 1024 * 1024
+        if over_files or over_bytes:
+            raise _limit_error(
+                settings, oldest,
+                "too many files this hour" if over_files else "too much data this hour",
+            )
+        record = ApiUploadUsage(api_key_id=str(api_key.id), files=files, bytes=nbytes, created_at=now)
+        await record.insert()
     return record
+
+
+async def release_volume(record: ApiUploadUsage) -> None:
+    try:
+        await record.delete()
+    except Exception:
+        logger.warning("Could not release an upload reservation", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +251,10 @@ async def ensure_upload_folder(api_key: ApiKey, user: User) -> str:
     uploads settle on one folder: the key is updated only if it still holds
     the value this call read, and the loser removes the folder it made.
     """
-    current = api_key.upload_folder_uuid
+    # Read fresh: this request's copy of the key was loaded before any
+    # concurrent request set the folder.
+    fresh_key = await ApiKey.get(api_key.id)
+    current = fresh_key.upload_folder_uuid if fresh_key else api_key.upload_folder_uuid
     if current:
         folder = await SmartFolder.find_one(SmartFolder.uuid == current)
         if _usable(folder, user):
@@ -231,6 +302,42 @@ def _renamed(filename: str) -> str:
     return f"{path.stem}-{uuid_mod.uuid4().hex[:8]}{path.suffix}"
 
 
+async def _store_one(f: IncomingFile, *, user: User, settings: Settings, folder_uuid: str) -> StoredUpload:
+    name = (f.filename or "").strip()
+    data = await f.read()
+    blob = base64.b64encode(data).decode("ascii")
+    try:
+        result = await file_service.upload_document(
+            blob=blob, filename=name, raw_extension=_extension(name),
+            user=user, settings=settings, folder=folder_uuid,
+        )
+        doc = None
+        if result.get("exists") and result.get("changed") is False:
+            doc = await SmartDocument.find_one(SmartDocument.uuid == result["uuid"])
+        # Store this file beside the one of the same name when that one is
+        # a different file (or could not be compared: running on it would
+        # answer about the wrong file), or the same file whose reading
+        # failed: reusing it would fail every resend, e.g. after an OCR
+        # outage, so the copy is read afresh.
+        if result.get("exists") and (
+            result.get("changed") is not False
+            or doc is None
+            or document_text_state(doc.model_dump()) == "failed"
+        ):
+            result = await file_service.upload_document(
+                blob=blob, filename=_renamed(name), raw_extension=_extension(name),
+                user=user, settings=settings, folder=folder_uuid,
+            )
+    except ValueError as e:
+        raise UploadError(400, f"{name}: {e}")
+    doc = await SmartDocument.find_one(SmartDocument.uuid == result["uuid"])
+    return StoredUpload(
+        uuid=result["uuid"],
+        title=doc.title if doc else name,
+        reused=bool(result.get("exists")),
+    )
+
+
 async def store_uploads(
     files: list[IncomingFile],
     *,
@@ -245,7 +352,8 @@ async def store_uploads(
     and size rules and the request fits the key's limits. A file refused
     later (its bytes don't match its extension, a damaged workbook) fails the
     request; files before it in the same request are already stored and stay
-    in the folder.
+    in the folder. A request that stores nothing does not count against the
+    key's limits.
     """
     if not files:
         return []
@@ -268,35 +376,18 @@ async def store_uploads(
             raise UploadError(400, f"{name}: {e}")
         total += size
 
-    await reserve_volume(api_key, len(files), total, settings)
     folder_uuid = await ensure_upload_folder(api_key, user)
+    reservation = await reserve_volume(api_key, len(files), total, settings)
 
     stored: list[StoredUpload] = []
-    for f in files:
-        name = (f.filename or "").strip()
-        data = await f.read()
-        blob = base64.b64encode(data).decode("ascii")
-        try:
-            result = await file_service.upload_document(
-                blob=blob, filename=name, raw_extension=_extension(name),
-                user=user, settings=settings, folder=folder_uuid,
-            )
-            if result.get("exists") and result.get("changed") is not False:
-                # A different file (or one that could not be compared) has
-                # this name in the folder. Running on the stored copy would
-                # answer about the wrong file, so store this one beside it.
-                result = await file_service.upload_document(
-                    blob=blob, filename=_renamed(name), raw_extension=_extension(name),
-                    user=user, settings=settings, folder=folder_uuid,
-                )
-        except ValueError as e:
-            raise UploadError(400, f"{name}: {e}")
-        doc = await SmartDocument.find_one(SmartDocument.uuid == result["uuid"])
-        stored.append(StoredUpload(
-            uuid=result["uuid"],
-            title=doc.title if doc else name,
-            reused=bool(result.get("exists")),
-        ))
+    try:
+        for f in files:
+            stored.append(await _store_one(f, user=user, settings=settings, folder_uuid=folder_uuid))
+    except BaseException:
+        # Nothing kept: the request does not count against the limits.
+        if not stored:
+            await release_volume(reservation)
+        raise
 
     await audit_service.log_event(
         action=f"mgmt.{UPLOAD_SCOPE}",

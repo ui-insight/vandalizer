@@ -307,6 +307,96 @@ class TestWorkflowRunWithFiles:
         assert resp.status_code == 404
 
 
+class TestReviewFixes:
+    async def test_resend_after_failed_reading_is_read_afresh(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        first = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("scan.pdf"),
+        )).json()
+        old_uuid = first["uploaded_documents"][0]["uuid"]
+        _finish_extraction(sync_mongo, old_uuid, error="OCR service unavailable")
+
+        again = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("scan.pdf"),
+        )).json()
+        [up] = again["uploaded_documents"]
+        assert up["uuid"] != old_uuid and up["reused"] is False
+        assert env["extract"].call_count == 2  # read again
+        assert sync_mongo.smart_document.find_one({"uuid": up["uuid"]})["processing"] is True
+
+    async def test_concurrent_requests_exactly_the_ones_that_fit(self, env, sync_mongo):
+        import asyncio
+
+        from app.models.api_key import ApiKey
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.services.mgmt_uploads import UploadError, reserve_volume
+
+        _, key, _ = await _seed()
+        settings = env["settings"]  # 3 files per hour
+
+        async def one():
+            try:
+                await reserve_volume(await ApiKey.get(key.id), 1, 10, settings)
+                return "ok"
+            except UploadError as e:
+                return e.status_code
+
+        results = await asyncio.gather(*(one() for _ in range(5)))
+        assert results.count("ok") == 3
+        assert results.count(429) == 2
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 3
+        assert sync_mongo.api_key.find_one({"_id": key.id})["upload_lock_until"] is None
+
+    async def test_request_that_stores_nothing_is_not_counted(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+
+        token, key, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token},
+            files=[("files", ("fake.pdf", b"this is not a pdf", "application/pdf"))],
+        )
+        assert resp.status_code == 400
+        assert "does not match" in resp.json()["detail"]
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 0
+
+    async def test_unauthorized_document_stores_nothing(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.models.document import SmartDocument
+
+        token, _, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("budget.pdf"),
+            data={"body": json.dumps({"document_uuids": ["NOT-THERE"]})},
+        )
+        assert resp.status_code == 404
+        assert await SmartDocument.find_all().count() == 0
+        assert await ApiUploadUsage.find_all().count() == 0
+
+    async def test_folder_set_by_another_request_survives_this_requests_key_copy(self, env, sync_mongo):
+        import datetime
+
+        from app.models.api_key import ApiKey
+        from app.models.folder import SmartFolder
+        from app.models.user import User
+        from app.services.mgmt_uploads import ensure_upload_folder
+
+        _, key, _ = await _seed()
+        user = await User.find_one(User.user_id == ISSUER)
+        stale = await ApiKey.get(key.id)  # loaded before the other request
+        folder_uuid = await ensure_upload_folder(await ApiKey.get(key.id), user)
+
+        # What require_mgmt_scope now does with its copy of the key.
+        await stale.set({ApiKey.last_used_at: datetime.datetime.now(datetime.timezone.utc)})
+        assert (await ApiKey.get(key.id)).upload_folder_uuid == folder_uuid
+        # And a stale copy still finds the existing folder.
+        assert await ensure_upload_folder(stale, user) == folder_uuid
+        assert await SmartFolder.find(SmartFolder.user_id == ISSUER).count() == 1
+
+
 class TestKnowledgeQueryWithFiles:
     async def test_upload_wait_then_query(self, env, sync_mongo):
         from app.models.knowledge import KnowledgeBase

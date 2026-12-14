@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime
 import json
 import time
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -61,6 +62,14 @@ def _api_key(scopes=("workflows:run", "documents:upload"), folder=None):
     return key
 
 
+def _doc(**fields):
+    from app.models.document import SmartDocument
+
+    base = {"path": "p", "downloadpath": "p", "title": "budget.pdf", "uuid": "OLD", "user_id": "admin-user"}
+    base.update(fields)
+    return SmartDocument.model_construct(**base)
+
+
 class _File:
     def __init__(self, filename, data=b"%PDF-1.4 hello", size=None):
         self.filename = filename
@@ -79,6 +88,7 @@ class TestValidation:
     async def _store(self, files, **settings):
         with (
             patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock) as reserve,
+            patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock),
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
             patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
@@ -121,9 +131,11 @@ class TestValidation:
             await self._store([_File("")])
         assert err.value.status_code == 400
 
-    async def test_content_check_failure_names_the_file(self):
+    async def test_content_check_failure_names_the_file_and_releases_the_count(self):
         with (
-            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock,
+                         return_value="RESERVATION"),
+            patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release,
             patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
                          return_value="F1"),
             patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
@@ -136,6 +148,38 @@ class TestValidation:
                 )
         assert err.value.status_code == 400
         assert err.value.detail.startswith("fake.pdf:")
+        release.assert_awaited_once_with("RESERVATION")  # nothing stored, nothing counted
+
+    async def test_failure_after_a_file_was_stored_keeps_the_count(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release,
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         side_effect=[{"complete": True, "uuid": "D1"},
+                                      ValueError("File content does not match its extension.")]),
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+        ):
+            MockDoc.find_one = AsyncMock(return_value=None)
+            with pytest.raises(UploadError):
+                await mgmt_uploads.store_uploads(
+                    [_File("a.pdf"), _File("b.pdf")],
+                    api_key=_api_key(), user=_user(), settings=_settings(),
+                )
+        release.assert_not_called()
+
+    async def test_folder_failure_counts_nothing(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock) as reserve,
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         side_effect=UploadError(409, "changed")),
+        ):
+            with pytest.raises(UploadError):
+                await mgmt_uploads.store_uploads(
+                    [_File("a.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+                )
+        reserve.assert_not_called()
 
     async def test_valid_files_go_through_upload_document_into_the_key_folder(self):
         result, reserve, upload = await self._store([_File("budget.pdf")])
@@ -180,12 +224,54 @@ class TestValidation:
             patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
             patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
         ):
-            MockDoc.find_one = AsyncMock(return_value=None)
+            MockDoc.find_one = AsyncMock(return_value=_doc(raw_text="read already"))
             [stored] = await mgmt_uploads.store_uploads(
                 [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
             )
         assert stored.uuid == "OLD" and stored.reused
         assert upload.await_count == 1
+
+    @pytest.mark.parametrize("state", [
+        {"task_status": "error", "error_message": "OCR service unavailable"},
+        {"processing": False, "raw_text": "", "task_status": "complete"},
+    ])
+    async def test_same_file_whose_reading_failed_is_stored_afresh(self, state):
+        """A resend after an OCR outage must not reuse the failed copy."""
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         side_effect=[
+                             {"complete": True, "exists": True, "uuid": "OLD", "changed": False},
+                             {"complete": True, "uuid": "NEW"},
+                         ]) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=_doc(**state))
+            [stored] = await mgmt_uploads.store_uploads(
+                [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+            )
+        assert stored.uuid == "NEW" and not stored.reused
+        assert upload.call_args_list[1].kwargs["filename"].startswith("budget-")
+
+    async def test_same_file_still_being_read_is_reused(self):
+        with (
+            patch.object(mgmt_uploads, "reserve_volume", new_callable=AsyncMock),
+            patch.object(mgmt_uploads, "ensure_upload_folder", new_callable=AsyncMock,
+                         return_value="F1"),
+            patch.object(mgmt_uploads.file_service, "upload_document", new_callable=AsyncMock,
+                         return_value={"complete": True, "exists": True, "uuid": "OLD",
+                                       "changed": False}) as upload,
+            patch.object(mgmt_uploads, "SmartDocument") as MockDoc,
+            patch.object(mgmt_uploads.audit_service, "log_event", new_callable=AsyncMock),
+        ):
+            MockDoc.find_one = AsyncMock(return_value=_doc(processing=True, task_status="ocr"))
+            [stored] = await mgmt_uploads.store_uploads(
+                [_File("budget.pdf")], api_key=_api_key(), user=_user(), settings=_settings(),
+            )
+        assert stored.uuid == "OLD" and upload.await_count == 1
 
 
 def test_check_upload_allowed_is_what_upload_document_applies():
@@ -203,14 +289,18 @@ def test_check_upload_allowed_is_what_upload_document_applies():
 # Per-key limits by volume
 # ---------------------------------------------------------------------------
 
+@asynccontextmanager
+async def _no_lock(_key):
+    yield
+
+
 class TestVolumeLimits:
     async def _reserve(self, *, used_files, used_bytes, files=1, nbytes=10):
         record = MagicMock()
-        record.created_at = datetime.datetime.now(datetime.timezone.utc)
         record.insert = AsyncMock()
-        record.delete = AsyncMock()
-        oldest = record.created_at - datetime.timedelta(minutes=10)
+        oldest = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)
         with (
+            patch.object(mgmt_uploads, "_upload_lock", _no_lock),
             patch.object(mgmt_uploads, "ApiUploadUsage", return_value=record),
             patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
                          return_value=(used_files, used_bytes, oldest)),
@@ -221,24 +311,45 @@ class TestVolumeLimits:
             except UploadError as e:
                 return record, e
 
-    async def test_within_limits_keeps_the_record(self):
-        record, err = await self._reserve(used_files=3, used_bytes=1000)
+    async def test_within_limits_records_the_request(self):
+        record, err = await self._reserve(used_files=4, used_bytes=1000)
         assert err is None
         record.insert.assert_awaited_once()
-        record.delete.assert_not_called()
 
     async def test_too_many_files_this_hour(self):
-        record, err = await self._reserve(used_files=6, used_bytes=1000)
+        record, err = await self._reserve(used_files=5, used_bytes=1000)
         assert err is not None and err.status_code == 429
         assert "too many files" in err.detail
-        record.delete.assert_awaited_once()  # takes its own count back out
+        record.insert.assert_not_called()  # a refused request is not counted
         assert 0 < int(err.headers["Retry-After"]) <= 3600
 
     async def test_too_many_bytes_this_hour(self):
-        record, err = await self._reserve(used_files=1, used_bytes=3 * 1024 * 1024)
+        record, err = await self._reserve(used_files=1, used_bytes=2 * 1024 * 1024 - 5)
         assert err is not None and err.status_code == 429
         assert "too much data" in err.detail
-        record.delete.assert_awaited_once()
+        record.insert.assert_not_called()
+
+    async def test_lock_busy_is_a_429_with_retry_after(self):
+        coll = MagicMock()
+        coll.update_one = AsyncMock(return_value=MagicMock(modified_count=0))
+        with (
+            patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+            patch.object(mgmt_uploads, "_LOCK_WAIT_SECONDS", 0.1),
+        ):
+            with pytest.raises(UploadError) as err:
+                async with mgmt_uploads._upload_lock(_api_key()):
+                    pass
+        assert err.value.status_code == 429 and err.value.headers["Retry-After"] == "1"
+
+    async def test_lock_is_released(self):
+        coll = MagicMock()
+        coll.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+        with patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll):
+            async with mgmt_uploads._upload_lock(_api_key()):
+                pass
+        release = coll.update_one.call_args_list[-1].args
+        assert release[1] == {"$set": {"upload_lock_until": None}}
+        assert "upload_lock_until" in release[0]  # only the holder's own lock
 
     async def test_precheck_refuses_a_body_that_cannot_fit(self):
         with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
@@ -260,11 +371,28 @@ class TestVolumeLimits:
 class TestUploadFolder:
     async def test_existing_folder_is_reused_without_creating(self):
         folder = MagicMock(user_id="admin-user", team_id=None)
-        with patch.object(mgmt_uploads, "SmartFolder") as MockFolder:
+        with (
+            patch.object(mgmt_uploads, "SmartFolder") as MockFolder,
+            patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
+                         return_value=MagicMock(upload_folder_uuid="F1")),
+        ):
             MockFolder.find_one = AsyncMock(return_value=folder)
             got = await mgmt_uploads.ensure_upload_folder(_api_key(folder="F1"), _user())
         assert got == "F1"
         MockFolder.assert_not_called()  # no new folder built
+
+    async def test_reads_the_folder_fresh_not_from_the_requests_copy(self):
+        """Another request set the folder after this request loaded the key."""
+        folder = MagicMock(user_id="admin-user", team_id=None)
+        with (
+            patch.object(mgmt_uploads, "SmartFolder") as MockFolder,
+            patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
+                         return_value=MagicMock(upload_folder_uuid="SET-ELSEWHERE")),
+        ):
+            MockFolder.find_one = AsyncMock(return_value=folder)
+            got = await mgmt_uploads.ensure_upload_folder(_api_key(folder=None), _user())
+        assert got == "SET-ELSEWHERE"
+        MockFolder.assert_not_called()
 
     async def test_first_upload_creates_it_in_the_issuers_personal_space(self):
         created = MagicMock(uuid="NEWF")
@@ -275,6 +403,8 @@ class TestUploadFolder:
         with (
             patch.object(mgmt_uploads, "SmartFolder", return_value=created) as MockFolder,
             patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+            patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
+                         return_value=MagicMock(upload_folder_uuid=None)),
         ):
             got = await mgmt_uploads.ensure_upload_folder(key, _user())
         assert got == "NEWF"
@@ -296,6 +426,8 @@ class TestUploadFolder:
         with (
             patch.object(mgmt_uploads, "SmartFolder", return_value=created) as MockFolder,
             patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
+            patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
+                         return_value=MagicMock(upload_folder_uuid="OLDF")),
         ):
             MockFolder.find_one = AsyncMock(return_value=moved)
             got = await mgmt_uploads.ensure_upload_folder(_api_key(folder="OLDF"), _user())
@@ -313,7 +445,8 @@ class TestUploadFolder:
             patch.object(mgmt_uploads, "SmartFolder", return_value=mine) as MockFolder,
             patch.object(mgmt_uploads.ApiKey, "get_motor_collection", return_value=coll),
             patch.object(mgmt_uploads.ApiKey, "get", new_callable=AsyncMock,
-                         return_value=MagicMock(upload_folder_uuid="WIN")),
+                         side_effect=[MagicMock(upload_folder_uuid=None),
+                                      MagicMock(upload_folder_uuid="WIN")]),
         ):
             MockFolder.find_one = AsyncMock(return_value=winner_folder)
             got = await mgmt_uploads.ensure_upload_folder(_api_key(), _user())
@@ -442,6 +575,75 @@ class TestWaiter:
         celery.send_task.assert_not_called()
 
 
+class TestWaiterRobustness:
+    def test_transient_db_error_checks_again(self):
+        from pymongo.errors import AutoReconnect
+
+        db = _FakeDB({})
+        db.smart_document.find_one = MagicMock(side_effect=AutoReconnect("primary stepped down"))
+        out, celery, retry = _run_waiter(db, retries=1)
+        assert out == "retry"
+        assert retry.call_args.kwargs["countdown"] == 10
+        db.workflow_result.update_one.assert_not_called()  # not failed
+
+    def test_broker_refusing_the_dispatch_checks_again_with_the_run_still_waiting(self):
+        from kombu.exceptions import OperationalError
+
+        db = _FakeDB({"D1": {"raw_text": "hello", "processing": False}})
+        from app.tasks import mgmt_upload_tasks as t
+
+        task = t.await_uploaded_documents
+        with (
+            patch.object(t, "_get_db", return_value=db),
+            patch.object(t, "celery_app") as celery,
+            patch.object(task, "retry", side_effect=Retry("retry")) as retry,
+        ):
+            celery.send_task.side_effect = OperationalError("redis down")
+            task.push_request(retries=0)
+            try:
+                with pytest.raises(Retry):
+                    task.run(kind="workflow", record_id="507f1f77bcf86cd799439012",
+                             document_uuids=["D1"], deadline=time.time() + 600,
+                             dispatch={"name": "n", "kwargs": {}, "task_id": "t", "queue": "q"})
+            finally:
+                task.pop_request()
+        retry.assert_called_once()
+        # The waiting state is cleared only after a dispatch that went out.
+        db.workflow_result.update_one.assert_not_called()
+
+    def test_transient_error_past_the_deadline_fails(self):
+        from pymongo.errors import AutoReconnect
+
+        db = _FakeDB({})
+        db.smart_document.find_one = MagicMock(side_effect=AutoReconnect("down"))
+        out, celery, retry = _run_waiter(db, deadline=time.time() - 1)
+        assert out == {"status": "failed"}
+        retry.assert_not_called()
+
+    def test_run_cancelled_meanwhile_keeps_canceled_and_rings_no_bell(self):
+        from app.tasks import mgmt_upload_tasks as t
+
+        db = _FakeDB({"D1": {"raw_text": "", "processing": False, "task_status": "error",
+                             "title": "scan.pdf"}})
+        db.workflow_result.update_one = MagicMock(return_value=MagicMock(matched_count=0))
+        with patch("app.tasks.workflow_tasks._mark_workflow_failed") as mark:
+            failed = t._fail(db, "workflow", "507f1f77bcf86cd799439012", "A1", "msg", "code", [])
+        assert failed is False
+        mark.assert_not_called()
+        filt = db.workflow_result.update_one.call_args.args[0]
+        assert filt["status"] == "queued" and filt["current_step_name"] == mgmt_uploads.WAIT_STEP_NAME
+
+    def test_kb_failure_write_is_conditional(self):
+        from app.tasks import mgmt_upload_tasks as t
+
+        db = _FakeDB({})
+        db.knowledge_query.update_one = MagicMock(return_value=MagicMock(matched_count=0))
+        assert t._fail(db, "kb_query", "q-1", None, "msg", "code", []) is False
+        assert db.knowledge_query.update_one.call_args.args[0] == {
+            "uuid": "q-1", "status": mgmt_uploads.WAITING_STATUS,
+        }
+
+
 def test_dispatch_after_extraction_queues_the_waiter():
     with patch.object(mgmt_uploads, "celery_app") as mock_celery:
         mgmt_uploads.dispatch_after_extraction(
@@ -547,7 +749,7 @@ def _patches(key):
 
 class TestRunEndpoint:
     async def _post(self, client, key, *, files=None, data=None, json_body=None,  # noqa: F811
-                    stored=None):
+                    stored=None, visible_docs=("OLD",)):
         wf = MagicMock()
         wf.name = "WF"
         wf.steps = [1, 2]
@@ -569,6 +771,9 @@ class TestRunEndpoint:
             patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
             patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
                   return_value=stored) as mock_store,
+            patch("app.services.access_control.get_team_access_context", new_callable=AsyncMock),
+            patch("app.services.access_control.get_authorized_document", new_callable=AsyncMock,
+                  side_effect=lambda u, *a, **k: MagicMock(uuid=u) if u in visible_docs else None),
         ):
             kwargs = {"headers": {"X-API-Key": "vk_live_x"}}
             if json_body is not None:
@@ -676,6 +881,36 @@ class TestRunEndpoint:
         assert resp.headers["retry-after"] == "60"
         mock_run.assert_not_called()
 
+    async def test_unauthorized_document_refused_before_storing(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(),
+            files=[("files", ("budget.pdf", b"%PDF-1.4", "application/pdf"))],
+            data={"body": json.dumps({"document_uuids": ["SECRET"]})},
+            visible_docs=(),
+        )
+        assert resp.status_code == 404
+        assert "SECRET" in resp.json()["detail"]
+        mock_store.assert_not_called()
+        mock_run.assert_not_called()
+
+    async def test_chunked_upload_without_length_is_411(self, client):  # noqa: F811
+        async def chunks():
+            yield b"--x\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.pdf\"\r\n\r\n%PDF\r\n--x--\r\n"
+
+        p1, p2, p3 = _patches(_api_key())
+        with (
+            p1, p2, p3,
+            patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock) as mock_store,
+        ):
+            resp = await client.post(
+                f"/api/mgmt/v1/workflows/{WF_ID}/run",
+                headers={"X-API-Key": "vk_live_x", "Content-Type": "multipart/form-data; boundary=x"},
+                content=chunks(),
+            )
+        assert resp.status_code == 411
+        assert "Content-Length" in resp.json()["detail"]
+        mock_store.assert_not_called()
+
     async def test_status_reports_waiting(self, client):  # noqa: F811
         p1, p2, p3 = _patches(_api_key())
         with (
@@ -693,11 +928,14 @@ class TestRunEndpoint:
 
 
 class TestKBQueryEndpoint:
-    async def _post(self, client, key, *, body, kb_status="ready"):  # noqa: F811
+    async def _post(self, client, key, *, body, kb_status="ready", visible_docs=()):  # noqa: F811
         p1, p2, p3 = _patches(key)
         query = MagicMock(uuid="q-1", status=mgmt_uploads.WAITING_STATUS)
         with (
             p1, p2, p3,
+            patch("app.services.access_control.get_team_access_context", new_callable=AsyncMock),
+            patch("app.services.access_control.get_authorized_document", new_callable=AsyncMock,
+                  side_effect=lambda u, *a, **k: MagicMock(uuid=u) if u in visible_docs else None),
             patch("app.services.access_control.get_authorized_knowledge_base",
                   new_callable=AsyncMock, return_value=MagicMock(status=kb_status)),
             patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
@@ -732,6 +970,15 @@ class TestKBQueryEndpoint:
             body={"question": "   "},
         )
         assert resp.status_code == 400
+        mock_store.assert_not_called()
+        mock_submit.assert_not_called()
+
+    async def test_unauthorized_document_refused_before_storing(self, client):  # noqa: F811
+        resp, mock_store, mock_submit = await self._post(
+            client, _api_key(scopes=("knowledge:query", "documents:upload")),
+            body={"question": "Q?", "document_uuids": ["SECRET"]},
+        )
+        assert resp.status_code == 404
         mock_store.assert_not_called()
         mock_submit.assert_not_called()
 

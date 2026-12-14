@@ -25,13 +25,15 @@ import time
 from celery.exceptions import Retry
 
 from app.celery_app import celery_app
-from app.services.mgmt_uploads import AWAIT_TASK, WAIT_STEP_NAME, WAITING_STATUS
+from app.services.mgmt_uploads import (
+    AWAIT_TASK,
+    WAIT_STEP_NAME,
+    WAITING_STATUS,
+    document_text_state,
+)
+from app.tasks import TRANSIENT_EXCEPTIONS
 
 logger = logging.getLogger(__name__)
-
-# The same in-progress stages the document reaper watches.
-_IN_PROGRESS = ("layout", "extracting", "ocr", "security", "readying")
-
 
 def _get_db():
     from app.tasks import get_sync_db
@@ -45,6 +47,29 @@ def _now() -> datetime.datetime:
 
 def _poll_delay(retries: int) -> int:
     return min(5 * (retries + 1), 30)
+
+
+def _waiter_transient_exceptions() -> tuple[type[BaseException], ...]:
+    """Errors worth another check rather than a failed run: the task
+    package's transient set, plus a lost Mongo connection and a broker
+    that refused the dispatch."""
+    excs: list[type[BaseException]] = list(TRANSIENT_EXCEPTIONS)
+    try:
+        from pymongo.errors import ConnectionFailure
+
+        excs.append(ConnectionFailure)
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        from kombu.exceptions import OperationalError
+
+        excs.append(OperationalError)
+    except ImportError:  # pragma: no cover
+        pass
+    return tuple(excs)
+
+
+_TRANSIENT = _waiter_transient_exceptions()
 
 
 def classify_uploads(db, document_uuids: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -62,16 +87,15 @@ def classify_uploads(db, document_uuids: list[str]) -> tuple[list[str], list[tup
             failed.append((uuid, "the file was deleted before its text was read"))
             continue
         title = doc.get("title") or uuid
-        if doc.get("task_status") == "error":
-            failed.append((title, doc.get("error_message") or "text extraction failed"))
-        elif doc.get("processing"):
+        state = document_text_state(doc)
+        if state == "reading":
             reading.append(title)
-        elif doc.get("raw_text"):
-            continue
-        elif doc.get("task_status") in _IN_PROGRESS:
-            reading.append(title)
-        else:
-            failed.append((title, doc.get("error_message") or "no readable text was found in it"))
+        elif state == "failed":
+            reason = doc.get("error_message") or (
+                "text extraction failed" if doc.get("task_status") == "error"
+                else "no readable text was found in it"
+            )
+            failed.append((title, reason))
     return reading, failed
 
 
@@ -95,25 +119,33 @@ def _still_waiting(db, kind: str, record_id: str) -> bool:
     return bool(row and row.get("status") == WAITING_STATUS)
 
 
-def _fail(db, kind: str, record_id: str, activity_id: str | None, message: str, code: str, docs: list[str]) -> None:
+def _fail(db, kind: str, record_id: str, activity_id: str | None, message: str, code: str, docs: list[str]) -> bool:
+    """Fail the run or query, only if it is still waiting: a user who
+    cancelled it meanwhile keeps "canceled", and gets no failure bell.
+    Returns whether it was failed here."""
     if kind == "workflow":
-        from app.tasks.workflow_tasks import _mark_workflow_failed
-
-        _mark_workflow_failed(
-            db, record_id, activity_id, message,
-            error_payload={"code": code, "documents": docs[:20]},
-        )
         from bson import ObjectId
 
-        db.workflow_result.update_one(
-            {"_id": ObjectId(record_id)},
-            {"$set": {"current_step_name": None, "current_step_detail": None}},
+        payload = {"code": code, "documents": docs[:20]}
+        hit = db.workflow_result.update_one(
+            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
+            {"$set": {
+                "status": "error", "error": message, "error_payload": payload,
+                "current_step_name": None, "current_step_detail": None,
+            }},
         )
-        return
-    db.knowledge_query.update_one(
-        {"uuid": record_id},
+        if not hit.matched_count:
+            return False
+        # Now ours to report: the activity rail entry and the bell.
+        from app.tasks.workflow_tasks import _mark_workflow_failed
+
+        _mark_workflow_failed(db, record_id, activity_id, message, error_payload=payload)
+        return True
+    hit = db.knowledge_query.update_one(
+        {"uuid": record_id, "status": WAITING_STATUS},
         {"$set": {"status": "failed", "error": message, "completed_at": _now()}},
     )
+    return bool(hit.matched_count)
 
 
 def _heartbeat(db, kind: str, record_id: str, activity_id: str | None, reading: list[str], total: int) -> None:
@@ -143,7 +175,7 @@ def _release(db, kind: str, record_id: str) -> None:
         from bson import ObjectId
 
         db.workflow_result.update_one(
-            {"_id": ObjectId(record_id)},
+            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
             {"$set": {"current_step_name": None, "current_step_detail": None}},
         )
         return
@@ -165,8 +197,9 @@ def await_uploaded_documents(
     activity_id: str | None = None,
 ):
     what = "run" if kind == "workflow" else "query"
-    db = _get_db()
+    db = None
     try:
+        db = _get_db()
         if not _still_waiting(db, kind, record_id):
             return {"status": "skipped"}
 
@@ -197,26 +230,44 @@ def await_uploaded_documents(
             _heartbeat(db, kind, record_id, activity_id, reading, len(document_uuids))
             raise self.retry(countdown=_poll_delay(self.request.retries))
 
-        _release(db, kind, record_id)
+        # Dispatch, then leave the waiting state. In this order a dispatch
+        # that fails (broker down) is retried with the run still waiting;
+        # once it has gone out nothing below may trigger a second one.
         celery_app.send_task(
             dispatch["name"],
             kwargs=dispatch["kwargs"],
             queue=dispatch["queue"],
             task_id=dispatch["task_id"],
         )
-        return {"status": "dispatched"}
     except Retry:
         raise
+    except _TRANSIENT as e:
+        # A database or broker blip: check again, until the deadline.
+        if time.time() < deadline:
+            logger.warning("Waiting for uploads (%s %s) hit a transient error: %s", kind, record_id, e)
+            raise self.retry(countdown=_poll_delay(self.request.retries))
+        return _fail_unexpected(db, kind, record_id, activity_id, what, e)
     except Exception as e:
         # A waiter that dies leaves the run waiting for nothing: fail it.
         logger.exception("Waiting for uploaded documents failed (%s %s)", kind, record_id)
-        try:
-            _fail(
-                db, kind, record_id, activity_id,
-                f"The {what} did not start: checking the uploaded files failed ({e}). "
-                "Send the request again.",
-                "uploaded_documents_check_failed", [],
-            )
-        except Exception:
-            logger.exception("Could not mark %s %s failed", kind, record_id)
-        return {"status": "failed"}
+        return _fail_unexpected(db, kind, record_id, activity_id, what, e)
+
+    try:
+        _release(db, kind, record_id)
+    except Exception:
+        # The run's task is queued and moves the record on itself.
+        logger.warning("Could not clear the waiting state of %s %s", kind, record_id, exc_info=True)
+    return {"status": "dispatched"}
+
+
+def _fail_unexpected(db, kind, record_id, activity_id, what, e) -> dict:
+    try:
+        _fail(
+            db if db is not None else _get_db(), kind, record_id, activity_id,
+            f"The {what} did not start: checking the uploaded files failed ({e}). "
+            "Send the request again.",
+            "uploaded_documents_check_failed", [],
+        )
+    except Exception:
+        logger.exception("Could not mark %s %s failed", kind, record_id)
+    return {"status": "failed"}
