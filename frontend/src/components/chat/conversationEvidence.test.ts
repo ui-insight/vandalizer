@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { conversationEvidence } from './conversationEvidence'
 describe('conversation export evidence', () => {
+  it('keeps the notice a turn ended with, which only the banner showed', () => {
+    const text = conversationEvidence({ role: 'assistant', content: '', ended_with_error: 'This response hit its tool budget before finishing.' })
+    expect(text).toContain('Response ended early: This response hit its tool budget before finishing.')
+    expect(conversationEvidence({ role: 'assistant', content: 'Done.' })).not.toContain('ended early')
+  })
   it('exports recorded browser fields with their actual sources in streamed and saved messages', () => {
     const value = { recorded: true, label: 'Version', value: 'Synopsis 8', url: 'https://grants.example/opportunity', captured_at: '2026-11-23T20:00:00Z' }
     const results = [

@@ -25,6 +25,10 @@ export interface ChatMessage {
   decline_for?: string
   /** Local stream interruption; does not claim cancellation of server work. */
   interruption?: 'stopped' | 'connection'
+  /** The error the stream ended with (e.g. the tool-budget notice), kept so
+   * Copy carries what the banner said. Local only: a reload reads the note the
+   * server saved with the turn instead. */
+  ended_with_error?: string
   role: 'system' | 'user' | 'assistant'
   content: string
   thinking?: string
@@ -100,6 +104,10 @@ export interface QualityMeta {
   // Workflows only: the saved validation plan no longer matches the
   // workflow definition (regenerate before trusting validation results).
   plan_stale?: boolean | null
+  /** The item's saved quality record flags a score drop awaiting review. */
+  needs_review?: boolean
+  /** The item was edited after the validation behind this score. */
+  outdated?: boolean
 }
 
 export interface ToolResultInfo {
