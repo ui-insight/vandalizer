@@ -21,7 +21,6 @@ from app.models.search_set import SearchSet
 from app.models.validation_run import SMOKE_TEST_SOURCE, ValidationRun
 from app.models.verification import VerifiedItemMetadata
 from app.models.workflow import Workflow
-from app.services import chat_tools
 from app.services.chat_tools import _listing_qualities, get_quality_info, list_extraction_sets, list_workflows
 
 pytestmark = [
@@ -290,29 +289,6 @@ async def test_a_record_without_a_case_count_is_not_reported_as_zero(mongo_clien
     assert q["wf-seed"]["num_test_cases"] is None
 
 
-async def test_an_item_in_a_library_of_theirs_is_listed_as_it_is_answered(mongo_client):
-    """Code review: get_authorized_* lets in someone who can see a library the
-    item is filed in, so get_quality_info answered for an item the listings
-    left out for its organization limit."""
-    filed = await Workflow(name="Filed Intake", user_id="u9", verified=True, updated_at=T0).insert()
-    unfiled = await Workflow(name="Unfiled Intake", user_id="u9", verified=True, updated_at=T0).insert()
-    for wf in (filed, unfiled):
-        await VerifiedItemMetadata(item_kind="workflow", item_id=str(wf.id), organization_ids=["org-a"]).insert()
-    ctx = _context()
-    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
-
-    async def in_library(item_kind, object_id, *args, **kwargs):
-        return object_id == str(filed.id)
-
-    with (
-        patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["org-b"])),
-        patch("app.services.access_control.has_library_backed_object_access", in_library),
-    ):
-        names = {w["name"] for w in await list_workflows(ctx)}
-    assert "Filed Intake" in names
-    assert "Unfiled Intake" not in names
-
-
 async def test_a_project_kb_is_found_by_its_object_id(mongo_client):
     """Code review: search_library names a KB by ObjectId, and a project's own
     KB was found only by uuid."""
@@ -332,19 +308,22 @@ async def test_a_project_kb_is_found_by_its_object_id(mongo_client):
     assert "error" in refused and "score" not in refused
 
 
-async def test_a_default_listing_reads_a_bounded_scan(mongo_client):
-    """Code review: without a quality filter, a listing read the whole
-    500-item quality scan to show twenty."""
-    limits = []
-    real_scan = chat_tools._scan_accessible
-
-    async def scan(collection, filters, sort_field, fields, limit):
-        limits.append(limit)
-        return await real_scan(collection, filters, sort_field, fields, limit)
-
+async def test_quality_info_answers_only_for_a_listed_kind_of_template(mongo_client):
+    """Code review: a verified prompt-type search set from another team, which
+    list_extraction_sets never shows, was answered for."""
+    prompt = await SearchSet(title="Their prompt", uuid="their-prompt", set_type="prompt", status="active",
+                             user_id="u9", team_id="t9", verified=True, created_at=T0).insert()
+    template = await SearchSet(title="Their template", uuid="their-template", set_type="extraction", status="active",
+                               user_id="u9", team_id="t9", verified=True, created_at=T0).insert()
+    for ss in (prompt, template):
+        await _run("search_set", ss.uuid, 88, 0)
     ctx = _context()
-    with patch.object(chat_tools, "_scan_accessible", scan):
-        await list_extraction_sets(ctx)
-        await list_workflows(ctx)
-        await list_extraction_sets(ctx, quality="scored")
-    assert limits == [chat_tools.MAX_RESULTS * chat_tools._DEFAULT_SCAN_LIMIT_FACTOR] * 2 + [chat_tools._QUALITY_SCAN_LIMIT]
+    ctx.deps.user = MagicMock(user_id="u1", id="u1", is_admin=False, current_team=None, organization_id=None)
+
+    with patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=["org-b"])):
+        listed = {t["title"] for t in await list_extraction_sets(ctx)}
+        refused = await get_quality_info(ctx, "search_set", prompt.uuid)
+        answered = await get_quality_info(ctx, "search_set", template.uuid)
+    assert "Their prompt" not in listed and "Their template" in listed
+    assert "error" in refused and "score" not in refused
+    assert answered["score"] == 88

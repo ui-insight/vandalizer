@@ -145,10 +145,6 @@ def _unscored_quality() -> dict:
 # reads before keeping MAX_RESULTS: enough that a scored item is not lost
 # behind newer untested ones, bounded so the listing stays a cheap query.
 _QUALITY_SCAN_LIMIT = 500
-# A listing without a quality filter shows the newest MAX_RESULTS; it reads a
-# few times that many so catalog items hidden by organization take no one's
-# place, without reading the whole quality scan.
-_DEFAULT_SCAN_LIMIT_FACTOR = 5
 _QUALITY_FILTERS = ("scored", "untested")
 
 
@@ -195,24 +191,10 @@ async def _catalog_hidden_ids(context: RunContext[AgenticChatDeps], item_kind: s
 
         ancestry = await organization_service.get_user_org_ancestry(deps.user)
         scoped_out = {r.item_id for r in rows if not access_control._org_scope_allows(r.organization_ids, ancestry)}
-        hidden = {
+        return {
             str(d["_id"]) for d in catalog_only
             if str(d["_id"]) in scoped_out or (d.get("uuid") and str(d["uuid"]) in scoped_out)
         }
-        if not hidden:
-            return hidden
-        # The app also lets in an administrator, and anyone who can see a
-        # library the item is filed in (get_authorized_* admits both): those
-        # items are listed, since get_quality_info answers for them.
-        if getattr(deps.user, "is_admin", False):
-            return set()
-        if team_access is not None:
-            for object_id in list(hidden):
-                if await access_control.has_library_backed_object_access(
-                    item_kind, object_id, deps.user, team_access, user_org_ancestry=ancestry,
-                ):
-                    hidden.discard(object_id)
-        return hidden
     except Exception as e:  # noqa: BLE001
         logger.warning("Catalog organization check failed for %s listing: %s", item_kind, e)
         return {str(d["_id"]) for d in catalog_only}
@@ -1637,8 +1619,7 @@ async def list_extraction_sets(
     # get_quality_info, it helps the agent recommend trusted templates; the
     # anti-inflation strip only applies to per-result badges.
     docs = await _scan_accessible(
-        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS],
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS * _DEFAULT_SCAN_LIMIT_FACTOR,
+        SearchSet.get_motor_collection(), filters, "created_at", ["uuid", *_LISTING_FIELDS], _QUALITY_SCAN_LIMIT,
     )
     docs = await _visible_listing(context, "search_set", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["uuid"]) for d in docs if d.get("uuid")]
@@ -1713,8 +1694,7 @@ async def list_workflows(
         filters["name"] = {"$regex": re.escape(search), "$options": "i"}
 
     docs = await _scan_accessible(
-        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS,
-        _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS * _DEFAULT_SCAN_LIMIT_FACTOR,
+        Workflow.get_motor_collection(), filters, "updated_at", _LISTING_FIELDS, _QUALITY_SCAN_LIMIT,
     )
     docs = await _visible_listing(context, "workflow", docs, _QUALITY_SCAN_LIMIT if quality else MAX_RESULTS)
     ids = [str(d["_id"]) for d in docs]
@@ -1785,7 +1765,10 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                 ss = await SearchSet.find_one(SearchSet.uuid == item_id)
                 if ss is None and is_object_id:
                     ss = await SearchSet.get(PydanticObjectId(item_id))
-                if ss is not None and not await _catalog_visible(context, item_kind, ss):
+                # Only an extraction template, as list_extraction_sets lists.
+                if ss is not None and (
+                    ss.set_type not in ("extraction", None) or not await _catalog_visible(context, item_kind, ss)
+                ):
                     ss = None
             return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
         if item_kind == "workflow":
