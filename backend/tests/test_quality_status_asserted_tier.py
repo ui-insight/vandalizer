@@ -14,10 +14,10 @@ from app.routers import extractions as extractions_router
 from app.routers import workflows as workflows_router
 
 
-def _meta(score=None, tier="excellent"):
+def _meta(score=None, tier="excellent", test_case_count=0):
     return SimpleNamespace(
         quality_score=score, quality_tier=tier, last_validated_at=None,
-        regression_pending_review=False, validation_run_count=0,
+        regression_pending_review=False, validation_run_count=0, test_case_count=test_case_count,
     )
 
 
@@ -82,6 +82,12 @@ async def test_a_validation_run_is_still_validated(status_of):
 @pytest.mark.parametrize("status_of", [_workflow_status, _extraction_status])
 async def test_quality_status_preserves_sample_size_and_run_count(status_of):
     latest = {"score": 91.0, "num_test_cases": 2, "num_runs": 3, "extraction_config": {}}
-    result = await status_of(_meta(score=91.0), latest)
-    assert result["num_test_cases"] == 2
+    # The recorded score's own count, which validation writes with it.
+    result = await status_of(_meta(score=91.0, test_case_count=6), latest)
+    assert result["num_test_cases"] == 6
     assert result["num_runs"] == 3
+    # A score read from the run carries the run's count.
+    config = SimpleNamespace(get_quality_config=lambda: {})
+    with patch("app.models.system_config.SystemConfig.get_config", AsyncMock(return_value=config)):
+        result = await status_of(_meta(), latest)
+    assert result["num_test_cases"] == 2

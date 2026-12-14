@@ -260,7 +260,9 @@ def _assert_agree(card, listed, info):
     assert bool(listed.get("needs_review")) == bool(card["regression_pending_review"]) == bool(info.get("needs_review"))
     if card["score"] is not None:
         # The chat card's badge, as the item's card shows it.
-        assert info["quality"]["score"] == card["score"] and info["quality"]["tier"] == card["tier"]
+        # The card's null tier for a score below fair reads "Needs improvement",
+        # as "poor" does: the chat badge sends the name.
+        assert info["quality"]["score"] == card["score"] and info["quality"]["tier"] == (card["tier"] or "poor")
         assert info["quality"]["outdated"] == badge_outdated(card)
 
 
@@ -488,3 +490,57 @@ async def test_quality_info_answers_only_for_a_listed_kind_of_template(mongo_cli
     assert "Their prompt" not in listed and "Their template" in listed
     assert "error" in refused and "score" not in refused
     assert answered["score"] == 88
+
+
+async def test_a_score_below_fair_never_reaches_the_chat_badge_without_a_tier(mongo_client):
+    """With no tier, the badge let the run's letter grade decide: a B read
+    "Strong on tested examples" where the card read "Needs improvement"."""
+    from app.services.chat_tools import _badge_sidecar
+
+    ss = await SearchSet(title="Weak template", uuid="weak", set_type="extraction", status="active", user_id="u1",
+                         created_at=NOW).insert()
+    await ValidationRun(item_kind="search_set", item_id="weak", run_type="extraction", score=30, grade="B",
+                        user_id="u1", created_at=NOW).insert()
+
+    sidecar = await _badge_sidecar("search_set", ss, "u1", [])
+
+    assert sidecar["score"] == 30 and sidecar["tier"] == "poor"
+
+
+async def test_a_knowledge_base_with_a_stale_alert_reads_outdated(mongo_client):
+    from app.services.quality_service import badge_outdated, kb_quality_status
+
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-s", run_type="knowledge_base", score=90, user_id="u1",
+                        result_snapshot={"quality_tier": "excellent"}, created_at=NOW).insert()
+    assert not badge_outdated(await kb_quality_status("kb-s"))
+    await QualityAlert(item_kind="knowledge_base", item_id="kb-obj", item_name="KB", alert_type="stale",
+                       severity="warning", message="Sources changed").insert()
+
+    status = await kb_quality_status("kb-s", "kb-obj")
+
+    assert badge_outdated(status) and "monitoring" in status["stale_reason"]
+
+
+async def test_the_case_count_is_the_one_measured_with_the_score(mongo_client):
+    """A recorded score carries its own count; a later run's belongs to that run."""
+    from app.services.quality_service import item_quality_statuses
+
+    await VerifiedItemMetadata(item_kind="search_set", item_id="counted", quality_score=93.0, quality_tier="excellent",
+                               last_validated_at=NOW, test_case_count=6).insert()
+    await ValidationRun(item_kind="search_set", item_id="counted", run_type="extraction", score=40, num_test_cases=2,
+                        user_id="u1", created_at=NOW - datetime.timedelta(days=1)).insert()
+
+    status = (await item_quality_statuses("search_set", ["counted"]))["counted"]
+
+    assert status["score"] == 93.0 and status["num_test_cases"] == 6
+
+
+async def test_a_run_from_before_settings_were_recorded_tells_nothing(mongo_client):
+    """No hash and no recorded settings: unknown, not changed."""
+    from app.services.quality_service import search_set_changes
+
+    ss = await SearchSet(title="Old", uuid="old-run", set_type="extraction", status="active", user_id="u1",
+                         extraction_config={"mode": "two_pass"}, created_at=NOW).insert()
+
+    assert await search_set_changes(ss, {}, None) == []
+    assert await search_set_changes(ss, {"mode": "one_pass"}, None) == ["extraction settings changed since the last validation run"]

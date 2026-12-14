@@ -1,3 +1,4 @@
+import type { QualityMeta } from '../types/chat'
 /** Presentation only: use the server's configured tiers or workflow rubric.
  * Never derive a common percentage threshold for different evaluation types. */
 export interface QualityEvidence {
@@ -49,4 +50,18 @@ export function qualityPresentation(input: QualityEvidence) {
 
 export function assertedTierNote(tier: string | null | undefined): string | null {
   return tier ? 'Author rating · not evaluated here' : null
+}
+
+/**
+ * Outdated and needs review, as the item's own quality badge decides them
+ * (backend quality_service.item_quality_status): a stale plan and alerts are
+ * listed beside the label, and a critical alert marks the icon. A result
+ * saved before the backend sent ``outdated`` keeps the rule it was shown with.
+ */
+export function badgeFlags(quality: QualityMeta): { outdated: boolean; needsReview: boolean } {
+  if (quality.outdated !== undefined) return { outdated: !!quality.outdated, needsReview: !!quality.needs_review }
+  return {
+    outdated: !!quality.plan_stale || !!quality.stale || !!quality.active_alerts?.some(a => /stale/.test(a.type)),
+    needsReview: !!quality.needs_review || !!quality.active_alerts?.some(a => a.severity === 'critical'),
+  }
 }

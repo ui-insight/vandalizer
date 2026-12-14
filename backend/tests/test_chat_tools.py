@@ -584,7 +584,8 @@ class TestGetQualityInfo:
         assert result["num_test_cases"] == 6
         assert result["needs_review"] is True and result["outdated"] is True
         assert result["outdated_reasons"] == ["validated more than two weeks ago", "measured on a; new runs use b"]
-        assert result["quality"] == {**result["quality"], "score": 93.0, "tier": None, "outdated": True, "needs_review": True}
+        # Named "poor", never null: a null tier let the run's grade decide the label.
+        assert result["quality"] == {**result["quality"], "score": 93.0, "tier": "poor", "outdated": True, "needs_review": True}
 
     @pytest.mark.asyncio
     async def test_an_unreadable_badge_still_reports_the_run(self):

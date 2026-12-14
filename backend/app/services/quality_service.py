@@ -1740,7 +1740,8 @@ async def search_set_changes(
         if run_config_hash:
             unchanged = any(c and compute_config_hash(c) == run_config_hash for c in candidates)
         else:
-            unchanged = (run_config or {}) in candidates
+            # A run from before settings were recorded tells nothing.
+            unchanged = not run_config or run_config in candidates
         if not unchanged:
             reasons.append("extraction settings changed since the last validation run")
         validated_fields: set[str] = set()
@@ -1902,6 +1903,9 @@ async def item_quality_statuses(
         if meta is not None and meta.quality_score is not None:
             score, tier = meta.quality_score, meta.quality_tier
             measured_at: object = meta.last_validated_at
+            # The count measured with this score; 0 is a record that never
+            # recorded one.
+            cases = meta.test_case_count or None
         else:
             # A saved run can precede catalog metadata. Interpret it with the
             # configured thresholds rather than presenting a missing tier as poor.
@@ -1910,6 +1914,7 @@ async def item_quality_statuses(
                 quality_config = (await SystemConfig.get_config()).get_quality_config()
             tier = compute_quality_tier(score, quality_config)
             measured_at = latest.get("created_at") if latest else None
+            cases = latest.get("num_test_cases") if latest else None
         last_at = (meta.last_validated_at.isoformat() if meta and meta.last_validated_at
                    else latest.get("created_at") if latest else None)
         status: dict = {
@@ -1917,7 +1922,7 @@ async def item_quality_statuses(
             "score": score,
             "tier": tier,
             "last_validated_at": last_at,
-            "num_test_cases": latest.get("num_test_cases") if latest else None,
+            "num_test_cases": cases,
             "num_runs": latest.get("num_runs") if latest else None,
             "config_changed": False,
             "stale": False,
@@ -1965,6 +1970,21 @@ def badge_outdated(status: dict) -> bool:
                 or status.get("model_changed") or status.get("test_cases_changed"))
 
 
+async def _kb_stale(ids: list[str]) -> bool:
+    """Whether monitoring raised an unacknowledged "stale" alert for a KB
+    (its sources changed or its score aged), under either ID. Best-effort."""
+    from app.models.quality_alert import QualityAlert
+
+    try:
+        return await QualityAlert.find(
+            {"item_kind": "knowledge_base", "item_id": {"$in": ids}, "alert_type": "stale",
+             "acknowledged": {"$ne": True}},
+        ).count() > 0
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Stale alert lookup failed for knowledge base %s: %s", ids, e)
+        return False
+
+
 async def _kb_pending_review(ids: list[str]) -> bool:
     """Whether monitoring flagged a score drop on a KB's record, under its
     uuid or its ObjectId. Best-effort: a failed lookup reports no flag."""
@@ -2000,4 +2020,7 @@ async def kb_quality_status(kb_uuid: str, object_id: str | None = None) -> dict:
         # The panel's count: the history row carries num_queries_judged only.
         "num_test_cases": latest.get("num_queries_judged"),
         "regression_pending_review": await _kb_pending_review([i for i in (kb_uuid, object_id) if i]),
+        # What made the chat badge read "Evaluation outdated" for a KB.
+        "stale": await _kb_stale([i for i in (kb_uuid, object_id) if i]),
+        "stale_reason": "monitoring flagged its result as stale (its sources changed, or the result aged)",
     }

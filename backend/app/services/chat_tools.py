@@ -127,7 +127,7 @@ def _resolve_doc_uuids(
 def _outdated_reasons(badge: dict) -> list[str]:
     """Why an item's quality badge reads "Evaluation outdated"."""
     return [
-        *(["validated more than two weeks ago"] if badge.get("stale") else []),
+        *([badge.get("stale_reason") or "validated more than two weeks ago"] if badge.get("stale") else []),
         *(badge.get("change_reasons") or []),
         *(badge.get("drift_reasons") or []),
     ]
@@ -148,7 +148,9 @@ async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: lis
     ]}).sort("-created_at").first_or_none()
     return {
         "score": badge["score"],
-        "tier": badge.get("tier"),
+        # A score below the fair cut-off has no tier name; a null tier would
+        # let the run's letter grade decide the label instead.
+        "tier": badge.get("tier") or "poor",
         "grade": run.grade if run else None,
         "accuracy": run.accuracy if run else None,
         "consistency": run.consistency if run else None,
@@ -1962,7 +1964,7 @@ async def get_quality_info(
         # when it couldn't be read: a score with no tier reads "Needs improvement".
         result["quality"] = {
             "score": result["score"],
-            "tier": badge.get("tier"),
+            "tier": result["quality_tier"],
             "grade": latest_run.grade if latest_run else None,
             "last_validated_at": result.get("last_validated_at"),
             "num_test_cases": result.get("num_test_cases"),
@@ -5055,7 +5057,7 @@ async def run_validation(
     if score is not None:
         response["quality"] = {
             "score": score,
-            "tier": tier,
+            "tier": tier or "poor",
             "accuracy": latest.accuracy if latest else None,
             "consistency": latest.consistency if latest else None,
             "num_test_cases": effective_count,

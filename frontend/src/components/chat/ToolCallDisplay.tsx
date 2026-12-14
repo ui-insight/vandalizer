@@ -3,7 +3,7 @@ import { BrowserRun } from './BrowserRun'
 import { browserSite } from './BrowserActivity'
 import { groupBrowserSegments, isBrowserTool } from './browserToolGroups'
 import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource, sourceName, sourceLabel, OPEN_SOURCE } from './toolActivity'
-import { qualityPresentation } from '../../lib/qualityLabels'
+import { qualityPresentation, badgeFlags } from '../../lib/qualityLabels'
 import { completedSkillSelection } from '../../lib/skillSelection'
 import { SkillInstructions } from '../assistant/SkillInstructions'
 import { AssistantSettingsAnchor } from '../assistant/AssistantSettingsLink'
@@ -353,7 +353,7 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       // runs found for this item." nineteen times over).
       const title = typeof obj.item_title === 'string' && obj.item_title ? `${obj.item_title} · ` : ''
       // The same label as the badge: the configured tier, and the record's flags.
-      if (obj.score != null) return { text: title + qualityPresentation({ score: obj.score as number, tier: typeof obj.quality_tier === 'string' ? obj.quality_tier : typeof obj.tier === 'string' ? obj.tier : undefined, outdated: !!obj.outdated, needsReview: !!obj.needs_review }).label, qualityHint }
+      if (obj.score != null) return { text: title + qualityPresentation({ score: obj.score as number, tier: typeof obj.quality_tier === 'string' ? obj.quality_tier : typeof obj.tier === 'string' ? obj.tier : undefined, outdated: !!obj.outdated || !!obj.validation_stale, needsReview: !!obj.needs_review }).label, qualityHint }
       if (title) return { text: `${title}Not evaluated`, qualityHint: '' }
       return { text: obj.note ? String(obj.note) : 'No validation data', qualityHint: '' }
     }
@@ -611,9 +611,7 @@ export function toolResultExportText(toolName: string, content: unknown): string
 
 function formatQualityHint(quality: QualityMeta | null): string {
   if (!quality) return ''
-  // The item's own quality badge decides outdated and needs review (backend
-  // quality_service.item_quality_status), so the label matches its card.
-  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.outdated, needsReview: !!quality.needs_review })
+  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, ...badgeFlags(quality) })
   return `${status.label} · ${status.evidence}`
 }
 
@@ -648,6 +646,8 @@ function qualityCaveats(obj: Record<string, unknown>): string {
   const notes: string[] = []
   if (obj.needs_review) notes.push('needs review')
   if (obj.outdated) notes.push('evaluation outdated')
+  // A result saved before get_quality_info reported outdated.
+  else if (obj.validation_stale) notes.push('changed since validated')
   if (obj.validation_plan_stale) notes.push('validation plan outdated')
   const alerts = Array.isArray(obj.active_alerts) ? obj.active_alerts.length : 0
   if (alerts) notes.push(`${alerts} active alert${alerts === 1 ? '' : 's'}`)
