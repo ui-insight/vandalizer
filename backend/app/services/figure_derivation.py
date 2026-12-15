@@ -118,7 +118,13 @@ def _match(target: Figure, candidates: list[tuple[float, str]]) -> str | None:
     return None
 
 
-def _candidates(target: Figure, money: list[Figure], pct: list[Figure]) -> list[tuple[float, str]]:
+# Words that say the sentence subtracts, so equal figures may cancel to $0.
+_SUBTRACTS = re.compile(r"\s[−–-]\s|\b(?:minus|less|leaves|left|remain(?:s|ing)?|balance)\b", re.IGNORECASE)
+
+
+def _candidates(
+    target: Figure, money: list[Figure], pct: list[Figure], subtracts: bool = False,
+) -> list[tuple[float, str]]:
     out: list[tuple[float, str]] = []
     ops = money[:_MAX_OPERANDS]
     sums: list[tuple[float, str]] = []
@@ -137,7 +143,9 @@ def _candidates(target: Figure, money: list[Figure], pct: list[Figure]) -> list[
         return out
     out += [(total, expr) for total, expr in sums if "+" in expr]
     for a, b in itertools.permutations(ops, 2):
-        if a.value != b.value:
+        # Equal figures cancel only to a stated zero: two mentions of the
+        # same amount ("$50,000 − $50,000 = $0") are a remaining balance.
+        if a.value != b.value or (target.value == 0 and subtracts):
             out.append((a.value - b.value, f"{a.label} − {b.label}"))
     for p in pct:
         for total, expr in sums:
@@ -167,6 +175,7 @@ def derive_figures(answer: str, source_money: set[float], source_pct: set[float]
                 ]
                 formula = _match(target, _candidates(
                     target, [f for f in operands if not f.percent], [f for f in operands if f.percent],
+                    subtracts=bool(_SUBTRACTS.search(segment)),
                 ))
                 if formula:
                     found[target.label] = Derivation(target.label, target.value, target.percent, formula)

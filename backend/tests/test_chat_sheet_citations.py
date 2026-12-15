@@ -177,3 +177,38 @@ def test_duplicate_compact_labels_fall_back_to_full_identity_without_guessing():
     assert [(chip["document_uuid"], chip["document_title"], chip["document_display_title"], chip["grounding"]) for chip in chips] == [
         ("first", first_title, first_title, "found"),
     ]
+
+
+def _sheets_workbook(*sections):
+    raw, markers = "", []
+    for name, rows in sections:
+        markers.append({"kind": "sheet", "value": name, "char_offset": len(raw)})
+        raw += f"## {name}\n" + "".join(f"| {label} | {value} |\n" for label, value in rows)
+    return SimpleNamespace(
+        uuid="book", title="budget.xlsx", raw_text=raw, text_markers=markers,
+        extraction_nonletter_ratio=0.0, text_layer_rejected=False,
+    )
+
+
+def test_a_short_sheet_name_does_not_capture_part_of_a_longer_one():
+    # "Budget" is listed first so plain dict order would match it first.
+    book = _sheets_workbook(
+        ("Budget", [("Personnel", 90000)]),
+        ("Draft Budget", [("Personnel", 120000)]),
+    )
+    chips = derive_document_citations("The Draft Budget sheet lists Personnel $120,000.", [book])
+    assert [(c["sheet"], c["grounding"]) for c in chips] == [("Draft Budget", "found")]
+
+
+def test_year_1_is_not_matched_inside_year_10():
+    book = _sheets_workbook(
+        ("Year 1", [("Travel", 5000)]),
+        ("Year 10", [("Travel", 9000)]),
+    )
+    for answer in ("The Year 10 sheet lists Travel $9,000.", "On the sheet Year 10, Travel is $9,000."):
+        chips = derive_document_citations(answer, [book])
+        assert [(c["sheet"], c["grounding"]) for c in chips] == [("Year 10", "found")], answer
+    both = derive_document_citations(
+        "The Year 1 sheet lists Travel $5,000 and the Year 10 sheet lists Travel $9,000.", [book],
+    )
+    assert [c["sheet"] for c in both] == ["Year 1", "Year 10"]
