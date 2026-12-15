@@ -85,42 +85,71 @@ def _row_label(line: str) -> set[str]:
 
 
 def _zero_labels(snippets: str) -> list[set[str]]:
-    """For each bare zero in *snippets*, the label words of its line."""
-    labels = []
-    for m in _ZERO_RE.finditer(snippets):
-        line_start = snippets.rfind("\n", 0, m.start()) + 1
-        before = snippets[max(line_start, m.start() - 48):m.start()]
-        # Stop at the previous figure: in "Travel 5000 Equipment 0" the zero
-        # is Equipment's. With only a figure between ("| Equipment | 12000
-        # | 0 |"), the zero belongs to the row's own label.
-        words = _label_words(re.split(r"\d", before)[-1])
-        if not words:
-            line_end = snippets.find("\n", m.end())
-            words = _row_label(snippets[line_start:line_end if line_end >= 0 else len(snippets)])
-        labels.append(words)
+    """The distinct label-word sets of the zeros in *snippets* (bare, "$0" or
+    "0%"), each the words before the zero on its line.
+
+    One pass over the lines; a line's row label is worked out once, however
+    many zeros it holds (a large JSON tool result is one line).
+    """
+    labels: list[set[str]] = []
+    seen: set[frozenset[str]] = set()
+    for line in snippets.split("\n"):
+        row: set[str] | None = None
+        for m in _ZERO_RE.finditer(line):
+            # Stop at the previous figure: in "Travel 5000 Equipment 0" the
+            # zero is Equipment's. With only a figure between ("| Equipment |
+            # 12000 | 0 |"), the zero belongs to the row's own label.
+            words = _label_words(re.split(r"\d", line[max(0, m.start() - 48):m.start()])[-1])
+            if not words:
+                if row is None:
+                    row = _row_label(line)
+                words = row
+            key = frozenset(words)
+            if key not in seen:
+                seen.add(key)
+                labels.append(words)
     return labels
 
 
-def _zero_supported(answer: str, pattern: re.Pattern, snippet_zero_labels: list[set[str]]) -> bool:
+def _zero_supported(
+    answer: str, pattern: re.Pattern, snippet_zero_labels: list[set[str]], explicit: bool = False,
+) -> bool:
     """Whether every zero figure *pattern* finds in *answer* is a line the
-    snippets also give as zero ("Equipment: $0" against "| Equipment | 0 |")."""
+    snippets also give as zero ("Equipment: $0" against "| Equipment | 0 |").
+
+    A zero the answer names no line for (a "+ $0 +" term in a sum) can't be
+    matched to one; it passes only when the snippets state an *explicit*
+    "$0" or "0%" of the same unit.
+    """
     if not snippet_zero_labels:
         return False
     for m in pattern.finditer(answer):
-        fraction = (m.group(2) or "") if pattern.groups >= 2 else ""
-        if float(m.group(1).replace(",", "") + fraction) != 0:
+        if not _is_zero(m, pattern):
             continue
-        before = re.split(r"\d", answer[max(0, m.start() - 48):m.start()])[-1]
+        # Only this clause or line names the zero: "Subawards are listed
+        # below.\nEquipment: $0" is Equipment's.
+        clause_start = max(answer.rfind(sep, 0, m.start()) for sep in ("\n", ". ", "; ")) + 1
+        before = re.split(r"\d", answer[max(clause_start, m.start() - 48):m.start()])[-1]
         after = re.split(r"[\d.;\n]", answer[m.end():m.end() + 32])[0]
         # Mirror the row label: "Equipment is $12,000 in Year 1 and $0 in
         # Year 2" gives the zero to Equipment, the clause's own label.
-        clause_start = max(answer.rfind(sep, 0, m.start()) for sep in ("\n", ". ", "; ")) + 1
         clause = _row_label(answer[clause_start:m.start()])
         words = _label_words(before) or clause or _label_words(after)
-        # A zero with nothing naming its line can't be matched to one.
-        if not words or not any(words & label for label in snippet_zero_labels):
+        if not words:
+            if explicit:
+                continue
+            return False
+        if not any(words & label for label in snippet_zero_labels):
             return False
     return True
+
+
+def _is_zero(m: re.Match, pattern: re.Pattern) -> bool:
+    fraction = (m.group(2) or "") if pattern.groups >= 2 else ""
+    try:
+        return float(m.group(1).replace(",", "") + fraction) == 0
+    except ValueError:
+        return False
 
 
 def _money_values(text: str) -> dict[float, str]:
@@ -251,18 +280,21 @@ def check_figures(answer: str, snippets: str) -> tuple[list[str], list["Derivati
         return [], []
     snippet_money = set(_money_values(snippets or ""))
     snippet_pct = set(_percent_values(snippets or ""))
-    zero_labels = _zero_labels(snippets or "")
+    # A zero is checked by its line, never by value alone: "Subawards: $0"
+    # in a source puts 0 among its figures but says nothing about Equipment.
+    answer_money, answer_pct = _money_values(answer), _percent_values(answer)
+    zero_labels = _zero_labels(snippets or "") if 0 in answer_money or 0 in answer_pct else []
     calculated = derive_figures(answer, snippet_money, snippet_pct)
     derived = {d.label for d in calculated}
     missing = [
-        label for value, label in _money_values(answer).items()
-        if value not in snippet_money and label not in derived
-        and not (value == 0 and _zero_supported(answer, _MONEY_RE, zero_labels))
+        label for value, label in answer_money.items()
+        if (not _zero_supported(answer, _MONEY_RE, zero_labels, 0 in snippet_money) if value == 0
+            else value not in snippet_money and label not in derived)
     ]
     missing += [
-        label for value, label in _percent_values(answer).items()
-        if value not in snippet_pct and label not in derived
-        and not (value == 0 and _zero_supported(answer, _PERCENT_RE, zero_labels))
+        label for value, label in answer_pct.items()
+        if (not _zero_supported(answer, _PERCENT_RE, zero_labels, 0 in snippet_pct) if value == 0
+            else value not in snippet_pct and label not in derived)
     ]
     order = {label: answer.find(label) for label in missing}
     return sorted(missing, key=lambda label: order[label]), calculated

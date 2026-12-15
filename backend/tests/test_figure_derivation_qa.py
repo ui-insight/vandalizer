@@ -62,3 +62,31 @@ def test_zero_money_does_not_borrow_a_small_ratio_formula():
     }]})
     assert calculation_formulas(["$0"], [ratio]) == {}
     assert calculation_formulas(["$0"], [zero]) == {"$0": "Equipment: 0 = 0"}
+
+
+def test_an_explicit_zero_for_another_line_does_not_back_this_lines_zero():
+    assert unsupported_figures("Equipment: $0.", "Subawards: $0") == ["$0"]
+    assert unsupported_figures("Equipment: 0%.", "Subawards: 0%") == ["0%"]
+    assert unsupported_figures("Equipment: $0.", "Equipment: $0") == []
+    assert unsupported_figures("Equipment: 0%.", "Equipment: 0%") == []
+    # A zero term in a sum names no line; an explicit $0 in the source backs it.
+    assert unsupported_figures("$120,000 + $0 = $120,000", "Personnel $120,000\nEquipment $0") == []
+    assert unsupported_figures("$120,000 + $0 = $120,000", "Personnel $120,000\nEquipment 0") == ["$0"]
+
+
+def test_the_answers_zero_is_labelled_by_its_own_line():
+    answer = "Subawards are listed below.\nEquipment: $0"
+    assert unsupported_figures(answer, "Subawards 0") == ["$0"]
+    assert unsupported_figures("Subawards are listed below. Equipment: $0", "Subawards 0") == ["$0"]
+
+
+def test_a_large_single_line_result_full_of_zeros_is_checked_quickly():
+    import time
+
+    rows = ",".join(f'{{"field_{i}": 0, "count": 10{i}}}' for i in range(20000))
+    blob = "[" + rows + ', {"equipment": 0}]'
+    assert len(blob) > 500_000
+    start = time.perf_counter()
+    assert unsupported_figures("Equipment: $0.", blob) == []
+    assert unsupported_figures("Personnel: $0.", blob) == ["$0"]
+    assert time.perf_counter() - start < 2.0

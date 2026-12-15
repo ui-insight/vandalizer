@@ -185,6 +185,16 @@ def test_comparison_whose_page_states_one_operand_is_unchecked():
     assert chip["grounding"] == "unchecked"
 
 
+@pytest.mark.parametrize("answer,page", [
+    ("In Year 1, Travel is only $30,000 (p. 1).", "Year 1 Travel: $20,000"),
+    ("On November 12, 2026 the cap only rises to $30,000 (p. 1).", "November 12, 2026: the cap is $20,000."),
+])
+def test_a_shared_year_or_date_does_not_make_a_made_up_figure_unchecked(answer, page):
+    doc = SimpleNamespace(uuid="p", title="page.pdf", raw_text=page,
+                          text_markers=[{"kind": "page", "value": 1, "char_offset": 0}])
+    assert _chip(answer, doc)["grounding"] == "not_found"
+
+
 def test_comparison_whose_page_states_none_of_its_figures_is_not_found():
     chip = _chip("Your draft totals $250,000, which exceeds the $180,000 maximum (p. 2).", _proposal())
     assert chip["grounding"] == "not_found"
