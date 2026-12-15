@@ -11,11 +11,31 @@ interface SpreadsheetViewerProps {
   docUuid: string
   processing?: boolean
   taskStatus?: string | null
+  highlightSheet?: string | null
+  highlightTerms?: string[]
+}
+
+function citationSearchTerms(terms: string[]): string[] {
+  const out = terms.flatMap(term => term.includes('|')
+    ? term.split('|').map(part => part.trim()).filter(part => part && !/^[-:\s]+$/.test(part))
+    : [term.trim()],
+  )
+  return [...new Set(out.filter(Boolean))]
+}
+
+function normalizedCellText(text: string): string {
+  return text.toLowerCase().replace(/[$,\s]/g, '')
+}
+
+// A citation's short or numeric term ("$0", "25%", "Y1") is a whole cell:
+// as a substring "0" is in every amount with a zero in it.
+function wholeCellTerm(term: string): boolean {
+  return term.length <= 3 || /^[-+]?[\d.]+%?$/.test(term)
 }
 
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus }: SpreadsheetViewerProps) {
+export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus, highlightSheet = null, highlightTerms = [] }: SpreadsheetViewerProps) {
   const [zoom, setZoom] = useState(2)
   const [headers, setHeaders] = useState<string[]>([])
   const [rows, setRows] = useState<string[][]>([])
@@ -23,6 +43,7 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
   const [activeSheet, setActiveSheet] = useState(0)
   const [serverSheets, setServerSheets] = useState<ServerSheet[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sheetError, setSheetError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadAttempt, setLoadAttempt] = useState(0)
 
@@ -49,27 +70,59 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
   }, [])
   useFindInDocumentHotkey(rootRef, searchOpen, openSearch, closeSearch)
 
-  // Compute matches across the active sheet (header row uses r = -1).
+  // Compute matches across the active sheet (header row uses r = -1). Typed
+  // Find uses its query; a citation instead uses cell-level preview terms.
   const matches = useMemo(() => {
-    if (!searchOpen) return [] as Array<{ r: number; c: number }>
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return [] as Array<{ r: number; c: number }>
-    const out: Array<{ r: number; c: number }> = []
+    const terms = searchOpen ? [searchQuery.trim()] : citationSearchTerms(highlightTerms)
+    const queries = [...new Set(terms.filter(Boolean).map(normalizedCellText))].filter(Boolean)
+    if (!queries.length) return [] as Array<{ r: number; c: number; terms: number[] }>
+    const hits = (cell: string): number[] => {
+      const normalized = normalizedCellText(cell)
+      return queries.flatMap((query, t) => {
+        const hit = !searchOpen && wholeCellTerm(query) ? normalized === query : normalized.includes(query)
+        return hit ? [t] : []
+      })
+    }
+    const out: Array<{ r: number; c: number; terms: number[] }> = []
     headers.forEach((h, c) => {
-      if (h.toLowerCase().includes(q)) out.push({ r: -1, c })
+      const t = hits(h)
+      if (t.length) out.push({ r: -1, c, terms: t })
     })
     rows.forEach((row, r) => {
       row.forEach((cell, c) => {
-        if (cell.toLowerCase().includes(q)) out.push({ r, c })
+        const t = hits(cell)
+        if (t.length) out.push({ r, c, terms: t })
       })
     })
     return out
-  }, [searchOpen, searchQuery, headers, rows])
+  }, [searchOpen, searchQuery, highlightTerms, headers, rows])
 
-  // Reset cursor when match set changes.
-  useEffect(() => {
-    setCurrentMatchIdx(0)
+  // A citation lands on the row that matches the most of its terms (label
+  // and value: "| Equipment | $0 |" is the Equipment row), on that row's last
+  // match, which favors the supporting value over its label.
+  const citationMatchIdx = useMemo(() => {
+    if (!matches.length) return 0
+    const byRow = new Map<number, Set<number>>()
+    for (const m of matches) {
+      const seen = byRow.get(m.r) ?? new Set<number>()
+      m.terms.forEach(t => seen.add(t))
+      byRow.set(m.r, seen)
+    }
+    let best = 0
+    let bestCount = 0
+    matches.forEach((m, i) => {
+      const count = byRow.get(m.r)!.size
+      if (count >= bestCount) {
+        best = i
+        bestCount = count
+      }
+    })
+    return best
   }, [matches])
+
+  useEffect(() => {
+    setCurrentMatchIdx(searchOpen ? 0 : citationMatchIdx)
+  }, [matches, searchOpen, citationMatchIdx])
 
   // Map (r,c) → match index for fast cell lookup during render.
   const matchIndexByKey = useMemo(() => {
@@ -138,6 +191,22 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
     return () => { cancelled = true }
   }, [docUuid, loadAttempt, reloadKey])
 
+  // A citation chooses only its named worksheet. A missing sheet is disclosed;
+  // it never triggers a search through unrelated tabs.
+  useEffect(() => {
+    if (!serverSheets) return
+    const index = highlightSheet
+      ? serverSheets.findIndex(sheet => sheet.name.toLowerCase() === highlightSheet.toLowerCase())
+      : 0
+    if (index < 0) {
+      setSheetError(`Sheet “${highlightSheet}” was not found in this workbook.`)
+      showServerSheet(serverSheets, 0)
+      return
+    }
+    setSheetError(null)
+    showServerSheet(serverSheets, index)
+  }, [highlightSheet, serverSheets])
+
   useEffect(() => {
     if (processing) return
     let cancelled = false
@@ -180,6 +249,14 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
       setRetrying(false)
     }
   }, [docUuid])
+
+  const requestedSheetSelected = !highlightSheet
+    || sheets[activeSheet]?.toLowerCase() === highlightSheet.toLowerCase()
+  const citationWarning = sheetError ?? (
+    requestedSheetSelected && !searchOpen && highlightTerms.length > 0 && matches.length === 0
+      ? `The cited passage was not found in ${sheets[activeSheet] || 'this sheet'}. The saved preview may describe an earlier version.`
+      : null
+  )
 
   const retryButton = (
     <button
@@ -304,6 +381,17 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
             <strong>Text extraction failed</strong> &mdash; chat and extraction can&rsquo;t read this spreadsheet. {extractionFailure.message}
           </span>
           {extractionFailure.retryable && retryButton}
+        </div>
+      )}
+
+      {citationWarning && (
+        <div role="alert" style={{
+          display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
+          padding: '10px 12px', fontSize: 13, lineHeight: 1.4, color: '#92400e',
+          backgroundColor: '#fffbeb', borderBottom: '1px solid #fde68a',
+        }}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} aria-hidden="true" />
+          <span>{citationWarning}</span>
         </div>
       )}
 

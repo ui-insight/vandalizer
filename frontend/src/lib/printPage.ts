@@ -1,3 +1,16 @@
+/** Convert the small LaTeX subset used by chat arithmetic into readable text. */
+export function readableMathMarkup(text: string): string {
+  return text
+    .replace(/\s*\\text\{([^{}]*)\}/g, '$1')
+    .replace(/\\(?:times|cdot)\b/g, '×')
+    .replace(/\\(?:le|leq)\b/g, '≤')
+    .replace(/\\(?:ge|geq)\b/g, '≥')
+    .replace(/\\div\b/g, '÷')
+    .replace(/\\%/g, '%')
+    .replace(/\\\$/g, '$')
+    .replace(/\$\$/g, '')
+}
+
 const HINT = '<p class="print-hint">To save as PDF, use your browser’s Print (Ctrl+P or ⌘P) and choose Save as PDF.</p>'
 const HINT_STYLE = '<style>.print-hint{font:13px sans-serif;color:#4b5563;background:#fef9c3;padding:8px 12px;border-radius:6px}@media print{.print-hint{display:none}}</style>'
 const PRINT_ON_LOAD = '<script>addEventListener("load",function(){print()})</script>'
@@ -7,7 +20,10 @@ const PRINT_ON_LOAD = '<script>addEventListener("load",function(){print()})</scr
  * it if a content policy stops that script.
  */
 export function withPrintOnLoad(html: string): string {
-  return html
+  const withCharset = /<meta\s+charset\s*=/i.test(html)
+    ? html
+    : html.replace(/<head([^>]*)>/, '<head$1><meta charset="utf-8">')
+  return withCharset
     .replace('</head>', `${HINT_STYLE}</head>`)
     .replace(/<body([^>]*)>/, `<body$1>${HINT}`)
     .replace('</body>', `${PRINT_ON_LOAD}</body>`)

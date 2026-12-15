@@ -25,6 +25,9 @@ export function FileProcessingCell({ docs }: Props) {
 
   const anyProcessing = docs.some(d => d.phase === 'processing')
   const anyError = docs.some(d => d.phase === 'error')
+  // Ready state already lives on the attachment chips. Do not add a second
+  // "Ready to continue" card after the assistant's answer.
+  if (!anyProcessing && !anyError) return null
   const count = docs.length
 
   const headline = anyProcessing

@@ -58,8 +58,8 @@ export function stageCopy(taskStatus: string | null | undefined): StageCopy {
 // A doc is fully ready when its background processing has finished AND
 // retrieval indexing has too. `processing` flips off after text extraction,
 // but `task_status` continues through "readying" while RAG indexing runs.
-export function isDocReady(doc: { processing?: boolean; task_status?: string | null }): boolean {
+export function isDocReady(doc: { processing?: boolean; task_status?: string | null; status?: string | null }): boolean {
   if (doc.processing) return false
-  const status = doc.task_status
+  const status = doc.task_status ?? doc.status
   return !status || status === 'complete' || status === 'error'
 }

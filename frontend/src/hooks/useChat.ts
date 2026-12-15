@@ -9,6 +9,7 @@ import { MissingDocumentsError } from '../api/chatErrors'
 import type { CardDecision, ChatActivity, SkillSnapshot } from '../types/chat'
 import { expandSnippetRefs, markUsed } from '../utils/snippetRefs'
 import { completedSkillSelection } from '../lib/skillSelection'
+import { chatQaTrace } from '../lib/chatQaTrace'
 import type { AnswerCheck, ChatMessage, Citation, ClaimChecks, ContextBudgetPlan, ContextMeterInfo, OversizeDocument, PlanTask, StreamChunk, StreamSegment, SuggestedModel, ToolCallInfo, ToolResultInfo } from '../types/chat'
 
 export interface ContextNotice {
@@ -37,7 +38,7 @@ const THINK_TRAILING_RE = /<think(?:ing)?>[\s\S]*$/
 function citationKey(c: Citation): string {
   return (
     c.chunk_id ||
-    `${c.document_id ?? ''}|${c.page ?? ''}|${c.sheet ?? ''}|${(c.content_preview ?? '').slice(0, 40)}`
+    `${c.document_uuid ?? c.document_id ?? ''}|${c.page ?? ''}|${c.sheet ?? ''}|${(c.content_preview ?? '').slice(0, 40)}`
   )
 }
 
@@ -294,12 +295,22 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
 
   const send = useCallback(
     async (message: string, documentUuids: string[] = [], model?: string, knowledgeBaseUuids?: string[], includeOnboardingContext?: boolean, folderUuids?: string[], isFirstSession?: boolean, runDemo?: boolean, projectUuid?: string, skillUuid?: string, pageApproval?: string, cardDecision?: CardDecision, retry = false) => {
+      chatQaTrace('send-enter', {
+        retry, hasAbort: !!abortRef.current, awaitingPageApproval, isLoadingHistory,
+        isSelectingSkill, projectSkillBlocked, hasConversation: !!conversationUuid,
+        hasActivity: !!activityId, messageChars: message.length,
+      })
       if (abortRef.current || (awaitingPageApproval && !pageApproval && !pageDecision(message) && !retry)) {
+        chatQaTrace('send-queued', { retry, hasAbort: !!abortRef.current, awaitingPageApproval })
         await queueMessage(message, documentUuids, model, knowledgeBaseUuids, includeOnboardingContext, folderUuids, isFirstSession, runDemo, projectUuid, skillUuid, pageApproval, cardDecision)
         return
       }
-      if (isLoadingHistory || isSelectingSkill || (projectSkillBlocked && !skillUuid)) return
+      if (isLoadingHistory || isSelectingSkill || (projectSkillBlocked && !skillUuid)) {
+        chatQaTrace('send-blocked', { reason: 'loading-or-skill', isLoadingHistory, isSelectingSkill, projectSkillBlocked })
+        return
+      }
       if (conversationUuid && !activityId) {
+        chatQaTrace('send-blocked', { reason: 'missing-activity' })
         setError('This conversation could not be resumed. Reopen it from Activity before sending.')
         return
       }
@@ -452,6 +463,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
       let browserConversation = conversationUuid || undefined
       let browserQueue: Promise<unknown> = Promise.resolve()
       try {
+        chatQaTrace('stream-start', { retry, acceptedBeforeStart: lastSendAcceptedRef.current })
         const result = await streamChat(
           message,
           documentUuids,
@@ -623,6 +635,12 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
             } else if (chunk.kind === 'error') {
               streamErrorRef.current = chunk.content
               setError(chunk.content)
+              if (chunk.code === 'context_over_budget_convertible') {
+                // The conversion card is the recovery UI. Do not leave a 100%
+                // meter describing the same rejected request beside it.
+                setContextMeter(null)
+                setContextTokens(0)
+              }
               setErrorDetails({
                 message: chunk.content,
                 code: chunk.code,
@@ -642,6 +660,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
           identity => {
             browserConversation = identity.conversationUuid
             if (controller.signal.aborted || !ownsView()) return
+            chatQaTrace('stream-identity', { retry })
             lastSendAcceptedRef.current = true
             setConversationUuid(identity.conversationUuid)
             setActivityId(identity.activityId)
@@ -662,6 +681,10 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
         // Add assistant message from accumulated stream
         commitAssistantMessage()
       } catch (e) {
+        chatQaTrace('stream-error', {
+          retry, ownsView: ownsView(), errorName: e instanceof Error ? e.name : typeof e,
+          accepted: lastSendAcceptedRef.current,
+        })
         if (!ownsView()) return
         const wasAborted =
           (e instanceof DOMException && e.name === 'AbortError') ||
@@ -685,6 +708,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
           setErrorDetails({ message: friendly })
         }
       } finally {
+        chatQaTrace('stream-finally', { retry, ownsView: ownsView() })
         if (ownsView()) clearLiveTurn()
       }
     },
@@ -814,6 +838,7 @@ export function useChat({ onLiveToolResult }: ChatEvents = {}) {
   /** Re-send without discarding a partial reply or its completed artifacts. */
   const retry = useCallback(() => {
     const args = lastSendArgsRef.current
+    chatQaTrace('retry-click', { hasArgs: !!args, hasAbort: !!abortRef.current })
     if (!args) return
     void send(...args, true)
   }, [send])

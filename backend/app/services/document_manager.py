@@ -124,6 +124,12 @@ def _is_already_exists(exc: BaseException) -> bool:
     return "UniqueConstraintError" in text or "already exists" in text
 
 
+def _is_missing_collection_error(exc: BaseException) -> bool:
+    """Only Chroma's collection-absence outcome, never an outage or bad route."""
+    text = str(exc).lower()
+    return "does not exist" in text or "unknown collection" in text
+
+
 def get_chroma_client(persist_directory: str | None = None) -> chromadb.ClientAPI:
     """Create a ChromaDB client — HttpClient if CHROMADB_HOST is set, else PersistentClient.
 
@@ -680,8 +686,10 @@ class DocumentManager:
                 name=collection_name,
                 embedding_function=self.embedding_function,
             )
-        except Exception:
-            return None
+        except Exception as exc:
+            if _is_missing_collection_error(exc):
+                return None
+            raise
 
     def _stamp_kb_revision(self, collection: chromadb.Collection) -> None:
         """Give a KB collection a new :data:`KB_REVISION_KEY` after its chunks
@@ -845,10 +853,10 @@ class DocumentManager:
         ``score``/``similarity`` left ``None`` (there is no distance for a
         lexical hit). Order is ChromaDB's storage order, not relevance.
         """
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None:
-            return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             results = collection.get(
                 where_document={"$contains": substring}, limit=limit,
             )
@@ -878,10 +886,12 @@ class DocumentManager:
         reads the chunks that follow one it retrieved — the rest of a section
         whose heading closed that chunk. Same shape as :meth:`query_kb`, with
         no score. A failed read returns ``[]``."""
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None or not ids:
+        if not ids:
             return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             results = collection.get(ids=list(ids), include=[IncludeEnum.documents, IncludeEnum.metadatas])
         except Exception as e:
             logger.debug("KB chunk read failed for kb=%s ids=%s: %s", kb_uuid, ids[:3], e)
@@ -905,10 +915,10 @@ class DocumentManager:
         Returns ``[]`` for a base that was never ingested, a failed read, or
         one larger than ``limit`` (an index over it would not be worth the
         memory)."""
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None:
-            return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             if collection.count() > limit:
                 return []
             results = collection.get(include=[IncludeEnum.documents, IncludeEnum.metadatas])

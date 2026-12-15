@@ -97,13 +97,18 @@ class KbReport:
 
 def _indexed(dm: DocumentManager, kb_uuid: str, source_id: str) -> Optional[list[dict]]:
     """The metadata of a source's indexed chunks; None when the base has no
-    collection."""
-    collection = dm.get_kb_collection_readonly(kb_uuid)
-    if collection is None:
-        return None
+    collection. A failed read returns [] (nothing to re-cut), so one store
+    error skips the source instead of stopping the whole run."""
     from chromadb.api.types import IncludeEnum
 
-    got = collection.get(where={"source_id": source_id}, include=[IncludeEnum.metadatas])
+    try:
+        collection = dm.get_kb_collection_readonly(kb_uuid)
+        if collection is None:
+            return None
+        got = collection.get(where={"source_id": source_id}, include=[IncludeEnum.metadatas])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Indexed-chunk read failed for kb=%s source=%s: %s", kb_uuid, source_id, e)
+        return []
     return [dict(m) if m else {} for m in (got.get("metadatas") or [])]
 
 

@@ -87,3 +87,84 @@ describe('SpreadsheetViewer extraction failures', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+const TWO_SHEETS = {
+  sheets: [
+    {
+      name: 'Draft Budget',
+      headers: ['Cost category', 'Amount USD'],
+      rows: [['Direct-cost total', '200000'], ['Equipment', '0']],
+    },
+    {
+      name: 'Sponsor Rules',
+      headers: ['Rule', 'Value'],
+      rows: [['Maximum direct-cost request', '180000'], ['Maximum indirect rate', '0.25']],
+    },
+  ],
+}
+
+describe('SpreadsheetViewer citation highlights', () => {
+  beforeEach(() => {
+    vi.mocked(pollStatus).mockReset()
+    vi.mocked(fetchSheetJson).mockReset()
+    vi.mocked(pollStatus).mockResolvedValue(status())
+    vi.mocked(fetchSheetJson).mockResolvedValue(TWO_SHEETS as never)
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  it('selects the cited sheet and highlights the supporting value, then moves without stale matches', async () => {
+    const view = render(
+      <SpreadsheetViewer
+        docUuid="doc-1"
+        highlightSheet="Sponsor Rules"
+        highlightTerms={['| Maximum direct-cost request | $180000 |']}
+      />,
+    )
+
+    const value = await screen.findByText('180000')
+    await waitFor(() => expect(value).toHaveStyle({ backgroundColor: '#fbbf24' }))
+    expect(screen.getByRole('button', { name: 'Sponsor Rules' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Draft Budget' })).toHaveAttribute('aria-pressed', 'false')
+
+    view.rerender(
+      <SpreadsheetViewer
+        docUuid="doc-1"
+        highlightSheet="Draft Budget"
+        highlightTerms={['| Direct-cost total | $200000 |']}
+      />,
+    )
+    const direct = await screen.findByText('200000')
+    await waitFor(() => expect(direct).toHaveStyle({ backgroundColor: '#fbbf24' }))
+    expect(screen.getByRole('button', { name: 'Draft Budget' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('180000')).toBeNull()
+  })
+
+  it('lands a short value on the row that has its label, not on any cell containing it', async () => {
+    vi.mocked(fetchSheetJson).mockResolvedValue({
+      sheets: [{
+        name: 'Draft Budget',
+        headers: ['Cost category', 'Amount USD'],
+        rows: [['Direct-cost total', '200000'], ['Equipment', '0'], ['Travel', '10000']],
+      }],
+    } as never)
+    render(<SpreadsheetViewer docUuid="doc-1" highlightSheet="Draft Budget" highlightTerms={['| Equipment | $0 |']} />)
+
+    const zero = await screen.findByText('0')
+    await waitFor(() => expect(zero).toHaveStyle({ backgroundColor: '#fbbf24' }))
+    expect(screen.getByText('10000')).not.toHaveStyle({ backgroundColor: '#fbbf24' })
+    expect(screen.getByText('200000')).not.toHaveStyle({ backgroundColor: '#fde68a' })
+  })
+
+  it('discloses a missing worksheet instead of searching another tab', async () => {
+    render(<SpreadsheetViewer docUuid="doc-1" highlightSheet="Missing Sheet" highlightTerms={['180000']} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sheet “Missing Sheet” was not found in this workbook.')
+    expect(screen.getByRole('button', { name: 'Sponsor Rules' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('discloses a passage that no longer matches the cited sheet', async () => {
+    render(<SpreadsheetViewer docUuid="doc-1" highlightSheet="Sponsor Rules" highlightTerms={['999999']} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The cited passage was not found in Sponsor Rules.')
+  })
+})

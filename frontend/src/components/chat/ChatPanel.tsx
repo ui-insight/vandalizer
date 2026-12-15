@@ -61,6 +61,8 @@ import { stageCopy, isDocReady } from '../../utils/processingStatus'
 import { partitionNewFiles } from './attachmentDedup'
 import { missingFilesMessage } from './missingFiles'
 import { shouldAutoContinueAfterAttach } from './autoContinue'
+import { chatQaTrace } from '../../lib/chatQaTrace'
+import { ApiError } from '../../api/client'
 
 interface ChatPanelProps {
   workspaceLabel?: string
@@ -72,6 +74,10 @@ interface ChatPanelProps {
 }
 
 export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, onDraftChange, workspaceLabel }: ChatPanelProps) {
+  useEffect(() => {
+    chatQaTrace('panel-mount')
+    return () => chatQaTrace('panel-unmount')
+  }, [])
   const coreSkills = useCoreSkills()
   const certification = useCertificationPanelOptional()
   const announceChatWrite = useChatWriteAnnouncer()
@@ -532,10 +538,16 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   // For the banner / pills: prefer the doc the user is actively viewing, but
   // fall back to any selected-but-still-processing doc so the chat doesn't
   // claim "ready for analysis" while OCR/indexing is still in flight.
+  // Only a dropped file still attached counts: a deselected or deleted one
+  // must not hold the banner (and with it the returning home) on "processing".
+  const attachedDroppedUuids = [...justDroppedUuids].filter(u => selectedDocUuids.includes(u))
+  const firstDroppedUuid = attachedDroppedUuids[0]
   const bannerProcessingDoc = processingDoc ?? (selectedDocsProcessing.length > 0
     ? { title: selectedDocsProcessing[0].title, status: selectedDocsProcessing[0].status }
-    : null)
-  const processingCount = processingDoc ? 1 : selectedDocsProcessing.length
+    : firstDroppedUuid
+      ? { title: selectedDocNames[firstDroppedUuid] || 'Document', status: 'processing' }
+      : null)
+  const processingCount = processingDoc ? 1 : Math.max(selectedDocsProcessing.length, attachedDroppedUuids.length)
 
   // Per-document readiness: a selected doc is "processing" if FileBrowser
   // reports it not-ready, or it was just dropped and hasn't been reported yet.
@@ -565,6 +577,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   }
   for (const [u, phase] of Object.entries(recentlyReady)) {
+    // Extraction failures already have a quiet attachment state, the assistant's
+    // answer, and a Files retry path. Do not add a generic processing card and
+    // a repeated red alert for the same failure.
+    if (phase === 'error') continue
     if (!processingByUuid[u] && selectedDocUuids.includes(u) && !processingCellDocs.some(d => d.uuid === u)) {
       processingCellDocs.push({ uuid: u, name: selectedDocNames[u] || 'Document', status: statusFor(u), phase })
     }
@@ -573,6 +589,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   // Poll just-dropped docs to authoritative readiness. FileBrowser only reports
   // status for docs selected *in the browser*, so a chat-dropped doc may never
   // appear in selectedDocsProcessing — poll_status is the source of truth here.
+  // A file removed from the chat is no longer waited on.
+  useEffect(() => {
+    setJustDroppedUuids(prev => {
+      const kept = [...prev].filter(u => selectedDocUuids.includes(u))
+      return kept.length === prev.size ? prev : new Set(kept)
+    })
+  }, [selectedDocUuids])
+
   // Clears each uuid once text extraction completes (or fails), which both
   // stops its chip spinning and releases any held message.
   useEffect(() => {
@@ -580,10 +604,22 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     let cancelled = false
     const tick = async () => {
       const uuids = [...justDroppedUuids]
+      const gone: string[] = []
       const results = await Promise.all(
-        uuids.map(u => pollStatus(u).then(r => ({ u, r })).catch(() => null)),
+        uuids.map(u => pollStatus(u).then(r => ({ u, r })).catch((err: unknown) => {
+          // A deleted document never finishes: stop waiting for it.
+          if (err instanceof ApiError && err.status === 404) gone.push(u)
+          return null
+        })),
       )
       if (cancelled) return
+      if (gone.length) {
+        setJustDroppedUuids(prev => {
+          const next = new Set(prev)
+          gone.forEach(u => next.delete(u))
+          return next
+        })
+      }
       const ok = results.filter(
         (x): x is { u: string; r: Awaited<ReturnType<typeof pollStatus>> } => x !== null,
       )
@@ -1080,7 +1116,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           contextNearLimit={contextMeter?.state ? contextMeter.state !== 'ok' : contextWindow > 0 && contextTokens / contextWindow >= 0.7}
           moreAttention={pendingApprovals.length > 0 || !!coreSkills.error || coreSkillsNeedingAttention(coreSkills.page).length > 0}
           contextMeter={
-            messages.length > 0 && (contextMeter || contextTokens > 0) ? (
+            messages.length > 0 && errorDetails?.code !== 'context_over_budget_convertible' && (contextMeter || contextTokens > 0) ? (
               <ContextMeter
                 tokensUsed={contextMeter?.estimated_tokens ?? contextTokens}
                 contextWindow={contextMeter?.context_window ?? contextWindow}
@@ -1463,7 +1499,12 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         {error && (
           <div role="alert" className="mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 border border-red-200">
             <div className="flex items-start gap-2">
-              <div className="flex-1">{missingFilesNotice ?? error}</div>
+              <div className="flex-1">
+                {missingFilesNotice ?? error}
+                {errorDetails?.code === 'context_over_budget_convertible' && contextNotices
+                  .filter(n => n.action === 'model_routed' || n.action === 'model_not_routed')
+                  .map((n, i) => <div key={i} className="mt-1 text-xs text-red-600/80">{n.detail}</div>)}
+              </div>
               <button
                 onClick={clearError}
                 aria-label="Dismiss error"
@@ -1538,7 +1579,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             ) : (
               <div className="mt-2">
                 <button
-                  onClick={retry}
+                  onClick={() => { chatQaTrace('panel-retry-click'); retry() }}
                   className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
                 >
                   Retry
@@ -1611,29 +1652,48 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             bucket rather than borrowing the compaction heading. */}
         {(() => {
           const notReady = contextNotices.filter(n => n.action === 'documents_not_ready')
-          const failed = contextNotices.filter(n => n.action === 'documents_extraction_failed')
+          // A failed file whose chip already says so needs no second alert;
+          // one reached through a folder has no chip, so the notice is its
+          // only report. The notice names a count, not uuids: show it when it
+          // reports more failures than the chips do.
+          const chipFailures = selectedDocUuids.filter(u => (
+            documentErrors[u] || documentStates[u] === 'failed' || documentStates[u] === 'stopped'
+          )).length
+          const failed = contextNotices.filter(n => {
+            if (n.action !== 'documents_extraction_failed') return false
+            const reported = Number(/^\s*(\d+)\s/.exec(n.detail)?.[1] ?? NaN)
+            return !Number.isFinite(reported) || reported > chipFailures
+          })
           const lowQuality = contextNotices.filter(n => n.action === 'documents_low_quality')
           const kbFailed = contextNotices.filter(n => n.action === 'kb_retrieval_failed')
           const builtin = contextNotices.filter(n => n.action === 'builtin_kbs_consulted')
-          const routing = contextNotices.filter(
-            n => n.action === 'model_routed' || n.action === 'model_not_routed',
-          )
+          const routing = errorDetails?.code === 'context_over_budget_convertible'
+            ? []
+            : contextNotices.filter(
+              n => n.action === 'model_routed' || n.action === 'model_not_routed',
+            )
           const partlySent = contextNotices.filter(
             n => n.action === 'documents_trimmed' || n.action === 'attachments_trimmed',
           )
           const COMPACTION_ACTIONS = new Set([
-            'auto_compacted', 'autocompact_unavailable', 'history_trimmed', 'over_budget',
+            'auto_compacted', 'autocompact_unavailable', 'history_trimmed',
           ])
           const HANDLED = new Set([
             'documents_not_ready', 'documents_extraction_failed',
             'documents_low_quality', 'kb_retrieval_failed',
             'model_routed', 'model_not_routed',
-            'documents_trimmed', 'attachments_trimmed', 'builtin_kbs_consulted',
+            'documents_trimmed', 'attachments_trimmed', 'builtin_kbs_consulted', 'over_budget',
           ])
-          const compacted = contextNotices.filter(n => COMPACTION_ACTIONS.has(n.action))
-          const other = contextNotices.filter(
-            n => !HANDLED.has(n.action) && !COMPACTION_ACTIONS.has(n.action),
-          )
+          const compacted = contextNotices.filter(n => (
+            COMPACTION_ACTIONS.has(n.action) && (n.action === 'auto_compacted' || n.tokens_dropped > 0)
+          ))
+          const overBudget = errorDetails?.code === 'context_over_budget_convertible'
+            ? []
+            : contextNotices.filter(n => n.action === 'over_budget')
+          const other = contextNotices.filter(n => (
+            (!HANDLED.has(n.action) && !COMPACTION_ACTIONS.has(n.action))
+            || (COMPACTION_ACTIONS.has(n.action) && n.action !== 'auto_compacted' && n.tokens_dropped <= 0)
+          ))
           return (
             <>
               {notReady.length > 0 && (
@@ -1703,6 +1763,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                   <div className="font-medium mb-1">Only part of a large file was sent</div>
                   <ul className="list-disc pl-4 space-y-0.5">
                     {partlySent.map((n, i) => <li key={i}>{n.detail}</li>)}
+                  </ul>
+                </div>
+              )}
+              {overBudget.length > 0 && (
+                <div className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 border border-amber-200">
+                  <div className="font-medium mb-1">Request exceeds this model's context</div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {overBudget.map((n, i) => <li key={i}>{n.detail}</li>)}
                   </ul>
                 </div>
               )}

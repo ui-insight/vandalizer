@@ -25,13 +25,23 @@ MIME_TYPES = {
 }
 
 
+def _readable_math(text: str) -> str:
+    """Convert the small LaTeX subset used in chat arithmetic to plain text."""
+    text = re.sub(r"\s*\\text\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"\\(?:times|cdot)\b", "×", text)
+    text = re.sub(r"\\(?:le|leq)\b", "≤", text)
+    text = re.sub(r"\\(?:ge|geq)\b", "≥", text)
+    text = re.sub(r"\\div\b", "÷", text)
+    return text.replace(r"\%", "%").replace(r"\$", "$").replace("$$", "")
+
+
 def _message_html(message: ExportMessage) -> str:
     # Raw HTML is displayed as text. Images never cause external requests.
     md = MarkdownIt("commonmark", {"html": False}).enable("table")
     md.add_render_rule("image", lambda renderer, tokens, idx, options, env: escape(tokens[idx].content))
-    body = md.render(message.content)
+    body = md.render(_readable_math(message.content))
     tools = "".join(f'<p class="tool">{escape(t)}</p>' for t in message.tools)
-    evidence = f'<pre class="evidence">{escape(message.evidence)}</pre>' if message.evidence else ""
+    evidence = f'<div class="evidence">{md.render(_readable_math(message.evidence))}</div>' if message.evidence else ""
     return f'<section><h2>{message.role.title()}</h2>{body}{tools}{evidence}</section>'
 
 

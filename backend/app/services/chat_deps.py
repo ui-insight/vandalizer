@@ -75,6 +75,13 @@ class AgenticChatDeps:
     # rationale as quality_annotations: citation plumbing (chunk ids, scores)
     # stays out of the LLM context.
     citation_annotations: dict[str, list[dict]] = field(default_factory=dict)
+    # Pre-fetched KB snippets with full evidence for output validation. Kept
+    # separate from citation_annotations, which the streaming layer consumes.
+    kb_evidence_citations: list[dict] = field(default_factory=list)
+    # Citations a search_knowledge_base / web tool emitted this turn, copied
+    # when the streaming layer pops them from citation_annotations, so output
+    # validation still sees agentic KB evidence after the chips are sent.
+    streamed_kb_citations: list[dict] = field(default_factory=list)
     # The last snippet number given out this turn. Each citation a KB search
     # returns takes the next one, after the pre-fetched snippets' [S1]..[Sn],
     # so the finished answer can mark which of them it used (#993).
@@ -127,12 +134,38 @@ class AgenticChatDeps:
     approval_card_retry_used: bool = False
 
     # The same once-only flag for a reply that ends by announcing a step it
-    # never took (approval_claims.require_announced_action).
+    # never took (approval_claims.require_announced_action), and for an explicit
+    # save request answered with handwritten preview prose but no tool call.
     announced_action_retry_used: bool = False
+    requested_save_retry_used: bool = False
+    requested_extraction_retry_used: bool = False
+    requested_workflow_retry_used: bool = False
+    extraction_count_retry_used: bool = False
+    workflow_status_retry_used: bool = False
+    # Once-only send-backs for wording checks that never edit the reply:
+    # narrated corrections, a document history the sources don't give, general
+    # recall in a sources-only answer, and run plumbing in a run summary.
+    correction_history_retry_used: bool = False
+    source_history_retry_used: bool = False
+    source_only_retry_used: bool = False
+    run_plumbing_retry_used: bool = False
+    # Once-only flags for checks that match the reply's wording and so send it
+    # back rather than edit it (answer_sources.retry_once): a waiver or
+    # citizenship overclaim or a missing sponsor-guidance step, an unrequested
+    # offer to create or save something, and a run refused for edit access.
+    sponsor_guidance_retry_used: bool = False
+    write_offer_retry_used: bool = False
+    permission_denied_retry_used: bool = False
 
     # Once-only flag for calculation_claims.require_calculated_figures: a
-    # reply stating figures about a document that it never calculated.
+    # reply stating figures about a document that it never calculated, and for
+    # date_claims.require_supported_day_counts: unsupported mental date arithmetic.
     calculation_retry_used: bool = False
+    overage_retry_used: bool = False
+    citation_retry_used: bool = False
+    exact_quote_retry_used: bool = False
+    kb_citation_retry_used: bool = False
+    date_arithmetic_retry_used: bool = False
     # Once-only flag for chat_spreadsheet_figures.require_spreadsheet_figures:
     # a yearly figure that contradicts the spreadsheet row and year it names.
     spreadsheet_retry_used: bool = False

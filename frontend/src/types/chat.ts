@@ -226,6 +226,8 @@ export interface Citation {
    *  stay preview-only because there is nothing to open. */
   document_uuid?: string | null
   document_title: string
+  /** Collision-safe compact label for chips; document_title stays full for Preview/Open. */
+  document_display_title?: string | null
   page?: number | null
   /** Last page of a chunk that crosses page breaks, when the cited passage
    *  could not be pinned to one page; rendered as "p. 2–3". */

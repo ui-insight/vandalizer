@@ -22,6 +22,45 @@ import type { ReactNode } from 'react'
 import { formatPageLocator } from '../../utils/pageLocator'
 import { citationAnchor } from '../../utils/textMatch'
 import { isUsedCitation } from '../../utils/snippetRefs'
+import { semanticSourceTitle } from '../../utils/sourceLabels'
+
+type IndexedCitation = { c: Citation; i: number }
+
+/** Collapse only visual duplicates; the complete citation list is untouched. */
+function collapseCitationChips(items: IndexedCitation[]): IndexedCitation[] {
+  const groups = new Map<string, { item: IndexedCitation; kbTitles: Set<string> }>()
+  for (const item of items) {
+    const c = item.c
+    const key = [
+      c.document_uuid ?? c.document_id ?? item.i,
+      c.page ?? '',
+      c.page_end ?? '',
+      c.page_approximate ? 'approx' : 'exact',
+      c.sheet ?? '',
+      c.grounding ?? '',
+      // Two passages of one page are two sources; the same passage indexed
+      // in several KBs is one chip (it lists the KBs).
+      (c.content_preview ?? '').replace(/\s+/g, ' ').trim(),
+    ].join('|')
+    const existing = groups.get(key)
+    if (existing) {
+      if (c.kb_title) existing.kbTitles.add(c.kb_title)
+      if (!existing.item.c.content_preview && c.content_preview) {
+        existing.item.c.content_preview = c.content_preview
+      }
+      continue
+    }
+    const kbTitles = new Set<string>(c.kb_title ? [c.kb_title] : [])
+    groups.set(key, { item: { ...item, c: { ...c } }, kbTitles })
+  }
+  return [...groups.values()].map(({ item, kbTitles }) => {
+    const titles = [...kbTitles]
+    if (titles.length > 1) {
+      item.c.kb_title = `${titles.length} KBs`
+    }
+    return item
+  })
+}
 
 function CitationMenuItem({ icon, label, onClick }: {
   icon: ReactNode
@@ -106,11 +145,14 @@ export function menuAlignmentFor(
  *  sits ("Subpart E · § 200.423", "… · part 3") so two passages of one eCFR
  *  subpart or web page read differently. Answers saved before it was sent
  *  rebuild it from the title and page or sheet. */
-function sourceLine(c: Citation): string {
+function sourceLine(c: Citation, fullTitle = false): string {
   const label = c.label?.trim()
   if (label) return label
   const locator = formatPageLocator(c.page, c.page_approximate, c.page_end) ?? (c.sheet || null)
-  return locator ? `${c.document_title} · ${locator}` : c.document_title
+  // A chip shows the shortened name chat lists the file under; Preview and
+  // Open (fullTitle) keep the full one, so two similar files stay apart.
+  const title = (!fullTitle && c.document_display_title) || c.document_title
+  return locator ? `${title} · ${locator}` : title
 }
 
 // The whole passage can run to 5,000 characters: it scrolls inside the
@@ -267,6 +309,7 @@ export function ChatMessage({
       // Same reason as the extraction path: the chip says "p. ~N" for an
       // interpolated page, so the viewer's fallback must not drop the hedge.
       pageApproximate: citation.page_approximate ?? false,
+      sheet: citation.sheet ?? null,
     }, { preserveChatScope: true })
   }
 
@@ -347,6 +390,20 @@ export function ChatMessage({
     return supersededCallIds(order, resultMap)
   }, [segments, resultMap, suppressedConfirmCallIds])
 
+  const presentationSegments = useMemo(() => {
+    if (!segments) return segments
+    const primary: StreamSegment[] = []
+    const passiveReceipts: StreamSegment[] = []
+    for (const seg of segments) {
+      const result = seg.kind === 'tool_call' ? resultMap.get(seg.call.tool_call_id) : null
+      const needsConfirmation = result && (result.content as Record<string, unknown> | undefined)?.needs_confirmation === true
+      if (seg.kind === 'tool_call' && result && !needsConfirmation) passiveReceipts.push(seg)
+      else primary.push(seg)
+    }
+    return [...primary, ...passiveReceipts]
+  }, [segments, resultMap])
+  const workflowResultAlreadyShown = presentationSegments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
+
   return (
     <div
       className={isUser ? 'chat-user-message' : Array.from(resultMap.values()).some(result => result.tool_name.includes('certification')) ? 'cert-chat-message' : undefined}
@@ -378,9 +435,9 @@ export function ChatMessage({
           )}
 
           {/* Interleaved segment rendering (streaming + persisted) */}
-          {segments && segments.length > 0 ? (
+          {presentationSegments && presentationSegments.length > 0 ? (
             <div ref={contentRef} onClick={handleActionClick}>
-              {groupBrowserSegments(segments, resultMap).map((seg, i) => {
+              {groupBrowserSegments(presentationSegments, resultMap).map((seg, i) => {
                 if (seg.kind === 'browser_group') return <BrowserRun key={seg.calls[0].tool_call_id} calls={seg.calls} results={resultMap} running={isStreamingProp || seg.calls.some(call => activeCallIds.has(call.tool_call_id))} />
                 if (seg.kind === 'text') {
                   const cleaned = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
@@ -417,7 +474,7 @@ export function ChatMessage({
                   const isActive = !result && (isStreamingProp || activeCallIds.has(seg.call.tool_call_id))
                   return (
                     <div key={i} style={{ margin: "var(--workspace-space-4) 0" }}>
-                      <ToolStatusLine names={exportNames} call={seg.call} result={result} isActive={isActive} onConfirm={onSendMessage} approvalHistory={approvalHistory?.[seg.call.tool_call_id]} recovered={recoveredIds.has(seg.call.tool_call_id)} superseded={supersededIds.has(seg.call.tool_call_id)} />
+                      <ToolStatusLine names={exportNames} call={seg.call} result={result} isActive={isActive} onConfirm={onSendMessage} approvalHistory={approvalHistory?.[seg.call.tool_call_id]} recovered={recoveredIds.has(seg.call.tool_call_id)} superseded={supersededIds.has(seg.call.tool_call_id)} workflowResultAlreadyShown={workflowResultAlreadyShown} />
                     </div>
                   )
                 }
@@ -426,7 +483,7 @@ export function ChatMessage({
               })}
               {/* Show any active tool calls that haven't appeared in segments yet */}
               {activeToolCalls && activeToolCalls.filter(
-                (c) => !segments.some((s) => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
+                (c) => !presentationSegments.some((s) => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
               ).map((c) => (
                 <div key={c.tool_call_id} style={{ margin: "var(--workspace-space-4) 0" }}>
                   <ToolStatusLine names={exportNames} call={c} isActive />
@@ -591,13 +648,13 @@ export function ChatMessage({
             // sources made "the KB doesn't cover this" look sourced (support
             // ticket). They stay one click away for anyone checking.
             const indexed = citations.map((c, i) => ({ c, i }))
-            const used = indexed.filter(({ c }) => isUsedCitation(c))
-            const unused = indexed.filter(({ c }) => !isUsedCitation(c))
+            const used = collapseCitationChips(indexed.filter(({ c }) => isUsedCitation(c)))
+            const unused = collapseCitationChips(indexed.filter(({ c }) => !isUsedCitation(c)))
             const renderChip = (c: Citation, i: number, muted: boolean) => {
                     const base = sourceLine(c)
                     // With several knowledge bases attached, the filename
                     // alone doesn't say which one a claim came from.
-                    const labelled = c.kb_title ? `${base} · ${c.kb_title}` : base
+                    const labelled = c.kb_title ? `${base} · ${semanticSourceTitle(c.kb_title)}` : base
                     // A page number the model wrote, not a retrieved passage:
                     // never dress it as a source unless the cited sentence
                     // was found on that page (#998).
@@ -645,7 +702,7 @@ export function ChatMessage({
                       >
                         <button
                           type="button"
-                          title={preview}
+                          title={`${c.document_title}${preview ? `\n\n${preview}` : ''}`}
                           ref={node => { if (node) citationButtons.current.set(i, node); else citationButtons.current.delete(i) }}
                           aria-haspopup={offersOpen ? 'menu' : undefined}
                           aria-expanded={offersOpen ? menuOpen : isOpen}
@@ -695,7 +752,7 @@ export function ChatMessage({
                             />
                             <CitationMenuItem
                               icon={<FileText size={12} />}
-                              label={typeof c.page === 'number' ? `Open at ${formatPageLocator(c.page, c.page_approximate, c.page_end)}` : 'Open document'}
+                              label={c.sheet ? `Open sheet ${c.sheet}` : typeof c.page === 'number' ? `Open at ${formatPageLocator(c.page, c.page_approximate, c.page_end)}` : 'Open document'}
                               onClick={() => openCitedDocument(c)}
                             />
                           </div>
@@ -742,7 +799,7 @@ export function ChatMessage({
                     whiteSpace: 'pre-wrap' as const,
                   }}>
                     <div style={{ fontSize: 'var(--workspace-font-meta)', fontWeight: 600, color: '#6b7280', marginBottom: 'var(--workspace-space-4)' }}>
-                      {sourceLine(open)}
+                      {sourceLine(open, true)}
                     </div>
                     {open.attribution === 'content' && (
                       <p role="note" style={{ margin: '0 0 var(--workspace-space-6)', color: '#526071' }}>

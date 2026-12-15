@@ -5,11 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.messages import RetryPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-from app.services.calculation_claims import require_calculated_figures
+from app.services.calculation_claims import CALCULATION_RETRY_INSTRUCTION, require_calculated_figures
 from app.services.chat_calculator import Calculation, run
 from app.services.kb_answer_grounding import calculated_only, calculation_formulas, unsupported_figures
 
@@ -162,6 +162,12 @@ CALCULATED = "Calculated from the table: Y1 direct $253,000 (all five rows), so 
 FROM_SHEET = "Y1 totals $304,000 and the budget totals $1,250,000, as stated in the sheet."
 
 
+def test_calculation_retry_requires_the_complete_revised_answer():
+    assert "complete revised reply" in CALCULATION_RETRY_INSTRUCTION
+    assert "preserving every supported section" in CALCULATION_RETRY_INSTRUCTION
+    assert "Do not repeat your previous reply" not in CALCULATION_RETRY_INSTRUCTION
+
+
 @pytest.mark.asyncio
 async def test_head_arithmetic_about_a_document_is_sent_back_once():
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[SHEET])):
@@ -202,3 +208,243 @@ def test_a_share_the_tool_returned_as_a_fraction_matches_its_percentage():
     # A step that already scales its share is compared as written.
     scaled = json.dumps(run([Calculation(label="Share", expression="625000 / 1250000 * 100")]))
     assert calculation_formulas(["50%", "5000%"], [scaled]) == {"50%": "Share: 625000 / 1250000 * 100 = 50"}
+@pytest.mark.asyncio
+async def test_deterministically_derived_conditional_figure_does_not_retry():
+    document = "The maximum direct-cost request is $180,000. Indirect costs may not exceed 25% of direct costs."
+    reply = "If direct costs were reduced to $180,000, indirect costs would be $45,000 (25% × $180,000)."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[document])):
+        assert await _run(_agent([reply, "retried"]), _deps()) == reply
+
+
+@pytest.mark.asyncio
+async def test_overage_explanation_requires_the_explicit_subtraction():
+    document = "Direct-cost total: $200,000. Maximum direct-cost request: $180,000."
+    incomplete = "The overage is $20,000, calculated by comparing the proposal and cap."
+    complete = "The overage is $200,000 − $180,000 = $20,000."
+    deps = _deps()
+    deps.user_message = "Explain exactly how the direct-cost overage was calculated."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[document])):
+        assert await _run(_agent([incomplete, complete]), deps) == complete
+
+
+@pytest.mark.asyncio
+async def test_overage_equation_is_still_required_after_an_arithmetic_retry():
+    document = "Direct-cost total: $200,000. Maximum direct-cost request: $180,000."
+    incomplete = "The proposal exceeds the cap by $20,000."
+    deps = _deps()
+    deps.user_message = "Explain exactly how the direct-cost overage was calculated without running another tool."
+    deps.calculation_retry_used = True
+    deps.overage_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[document])):
+        with pytest.raises(ModelRetry, match="omits the explicit subtraction"):
+            await require_calculated_figures(ctx, incomplete)
+        assert deps.overage_retry_used is True
+
+
+@pytest.mark.asyncio
+async def test_hyphenated_words_do_not_count_as_an_overage_subtraction():
+    document = "Direct-cost total: $200,000. Maximum direct-cost request: $180,000."
+    incomplete = "The direct-cost overage = proposed-cap; the result is $20,000."
+    complete = "The overage is $200,000 − $180,000 = $20,000."
+    deps = _deps()
+    deps.user_message = "Explain exactly how the direct-cost overage was calculated."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[document])):
+        assert await _run(_agent([incomplete, complete]), deps) == complete
+
+
+@pytest.mark.asyncio
+async def test_multi_document_money_claims_require_page_citations():
+    documents = ["Direct-cost total: $200,000", "Maximum direct-cost request: $180,000"]
+    uncited = "**Total Direct Costs:** $200,000\n**Allowed Cap:** $180,000"
+    cited = (
+        "**Total Direct Costs:** $200,000 [proposal-draft.pdf, p. 2]\n"
+        "**Allowed Cap:** $180,000 [sponsor-notice.pdf, p. 3]"
+    )
+    deps = _deps()
+    deps.context_document_uuids = ["proposal", "notice"]
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
+        with pytest.raises(ModelRetry, match="money, percentage, and document-date claim"):
+            await require_calculated_figures(ctx, uncited)
+        assert deps.citation_retry_used is True
+        assert await require_calculated_figures(ctx, uncited) == uncited
+        deps.citation_retry_used = False
+        assert await require_calculated_figures(ctx, cited) == cited
+        wrong_source = "The draft requests $200,000 [sponsor-notice.pdf, p. 3]."
+        with pytest.raises(ModelRetry, match="money, percentage, and document-date claim"):
+            await require_calculated_figures(ctx, wrong_source)
+        deps.citation_retry_used = False
+        uncited_date = "The original sponsor notice listed November 12, 2026."
+        with pytest.raises(ModelRetry, match="document-date claim"):
+            await require_calculated_figures(ctx, uncited_date)
+        cited_date = "The original sponsor notice listed November 12, 2026 [sponsor-notice.pdf, p. 2]."
+        assert await require_calculated_figures(ctx, cited_date) == cited_date
+        assert await require_calculated_figures(ctx, uncited_date) == "The cited sources do not support that answer.\n"
+
+
+@pytest.mark.asyncio
+async def test_kb_proposal_date_requires_the_proposal_snippet():
+    documents = ["Direct-cost total: $200,000", "Maximum direct-cost request: $180,000"]
+    deps = _deps()
+    deps.context_document_uuids = []
+    deps.citation_retry_used = False
+    deps.citation_annotations = {
+        "kb-1": [
+            {"ref": 1, "document_title": "sponsor-notice.pdf", "evidence_text": "Maximum direct-cost request: $180,000"},
+            {"ref": 4, "document_title": "proposal-draft.pdf", "evidence_text": "Internal tracking deadline: November 12, 2026"},
+        ],
+    }
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    uncited = "The proposal draft shows November 12, 2026 [S1]."
+    cited = "The proposal draft shows November 12, 2026 [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
+        with pytest.raises(ModelRetry, match="document-date claim"):
+            await require_calculated_figures(ctx, uncited)
+        # Sent back once; a cited line is never dropped (its citation is the
+        # citation checks' to judge), so it is kept as written.
+        assert await require_calculated_figures(ctx, uncited) == uncited
+        assert await require_calculated_figures(ctx, cited) == cited
+
+
+@pytest.mark.asyncio
+async def test_prefetched_kb_evidence_also_requires_the_proposal_snippet():
+    documents = ["Direct-cost total: $200,000", "Maximum direct-cost request: $180,000"]
+    deps = _deps()
+    deps.context_document_uuids = []
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = [
+        {"ref": 4, "document_title": "sponsor-notice.pdf", "evidence_text": "Maximum direct-cost request: $180,000"},
+    ]
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    uncited = "The proposal draft lists November 12, 2026 [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
+        with pytest.raises(ModelRetry, match="document-date claim"):
+            await require_calculated_figures(ctx, uncited)
+        assert await require_calculated_figures(ctx, uncited) == uncited
+
+
+@pytest.mark.asyncio
+async def test_prefetched_kb_evidence_counts_as_the_proposal_snippet():
+    # [S4] resolves through kb_citations, so a pre-fetched proposal snippet
+    # cites the proposal's own date (review finding 3).
+    documents = ["Direct-cost total: $200,000"]
+    deps = _deps()
+    deps.context_document_uuids = []
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = [
+        {"ref": 4, "document_title": "proposal-draft.pdf", "evidence_text": "Internal tracking deadline: November 12, 2026"},
+    ]
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    cited = "The proposal draft lists November 12, 2026 [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
+        assert await require_calculated_figures(ctx, cited) == cited
+    assert deps.citation_retry_used is False
+
+
+@pytest.mark.asyncio
+async def test_a_sponsor_deadline_in_a_line_about_the_proposal_is_not_a_proposal_date():
+    # "The proposal is due …" is the sponsor's deadline: any cited page backs
+    # it, and the line is never sent back or dropped (review finding 2).
+    deps = _deps()
+    deps.context_document_uuids = ["notice", "draft"]
+    deps.citation_annotations = {}
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    reply = "The proposal is due March 5, 2027 (sponsor-notice.pdf, p. 2)."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Proposals are due March 5, 2027."])):
+        assert await require_calculated_figures(ctx, reply) == reply
+    assert deps.citation_retry_used is False
+
+
+@pytest.mark.asyncio
+async def test_kb_evidence_supports_a_documented_percentage_without_documents():
+    deps = _deps()
+    deps.context_document_uuids = []
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = [
+        {
+            "ref": 4,
+            "document_title": "sponsor-notice.pdf",
+            "cite_label": "sponsor-notice.pdf, p. 3",
+            "evidence_text": "Indirect costs may not exceed 25% of direct costs.",
+        },
+    ]
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    reply = "The sponsor's limit for this opportunity is 25% of direct costs [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[])):
+        assert await require_calculated_figures(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_kb_passage_counts_as_evidence():
+    """The streaming layer pops a KB search's citations from
+    citation_annotations once its chips are sent; the copy it keeps in
+    streamed_kb_citations is still evidence for the figures."""
+    deps = _deps()
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = []
+    deps.citation_retry_used = False
+    deps.streamed_kb_citations = [
+        {"ref": 4, "document_title": "sponsor-notice.pdf", "cite_label": "sponsor-notice.pdf, p. 3",
+         "evidence_text": "Maximum direct-cost request: $180,000 per year."},
+    ]
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    reply = "The sponsor caps direct costs at $180,000 per year [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Travel: $5,000"])):
+        assert await require_calculated_figures(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_altered_exact_quote_is_retried_then_downgraded_to_paraphrase():
+    document = "This notice does not give an exception or waiver process."
+    altered = 'The notice states, "This notice does not specify an exception or waiver process."'
+    supported = 'The notice states, "This notice does not give an exception or waiver process."'
+    deps = _deps()
+    deps.calculation_retry_used = True  # Quote checks still run after arithmetic.
+    deps.exact_quote_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=[document])):
+        with pytest.raises(ModelRetry, match="does not appear verbatim"):
+            await require_calculated_figures(ctx, altered)
+        paraphrased = await require_calculated_figures(ctx, altered)
+        assert '"This notice does not specify' not in paraphrased
+        assert "This notice does not specify an exception or waiver process." in paraphrased
+        assert await require_calculated_figures(ctx, supported) == supported
+
+
+@pytest.mark.asyncio
+async def test_quote_of_a_document_tool_result_is_not_unquoted_by_the_figures_check():
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    deps = _deps()
+    deps.calculation_retry_used = True
+    deps.exact_quote_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, deps=deps, messages=[ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_document_text", tool_call_id="s1",
+        content={"text": "Overall readiness: Needs Work — the budget justification is missing."},
+    )])])
+    reply = 'The review concluded "Overall readiness: Needs Work — the budget justification is missing."'
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Unrelated budget text."])):
+        assert await require_calculated_figures(ctx, reply) == reply
+    assert deps.exact_quote_retry_used is False
+
+
+async def test_a_workflow_outputs_text_is_not_a_quote_source():
+    from pydantic_ai import ModelRetry
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    deps = _deps()
+    deps.calculation_retry_used = True
+    deps.exact_quote_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, deps=deps, messages=[ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="s1",
+        content={"output": "Overall readiness: Needs Work — the budget justification is missing."},
+    )])])
+    reply = 'The notice says "Overall readiness: Needs Work — the budget justification is missing."'
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Unrelated budget text."])):
+        with pytest.raises(ModelRetry):
+            await require_calculated_figures(ctx, reply)

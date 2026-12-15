@@ -1290,11 +1290,19 @@ def create_agentic_chat_agent(
         # send it back while the run has a retry left. First, so the checks
         # below never spend that retry on markup.
         from app.services.tool_call_markup import require_no_tool_call_markup
+        # Every reply check shares the turn's output retries; wrapped, none
+        # sends a reply back once only the reserve is left, so a turn whose
+        # checks keep firing still ends in an answer rather than an error.
+        from app.services.answer_sources import within_retry_budget
 
-        agent.output_validator(unseen_draft_retry(require_no_tool_call_markup))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_no_tool_call_markup)))
         from app.services.approval_claims import (
             require_announced_action,
             require_approval_card,
+            require_requested_save,
+            require_requested_extraction,
+            require_requested_workflow,
+            require_workflow_status,
             require_course_read,
             require_available_nodes,
             require_lessons_in_order,
@@ -1303,36 +1311,67 @@ def create_agentic_chat_agent(
             require_honest_validation,
             require_learner_route,
         )
-        agent.output_validator(unseen_draft_retry(require_approval_card))
-        agent.output_validator(unseen_draft_retry(require_announced_action))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_approval_card)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_announced_action)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_save)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_extraction)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_workflow)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_workflow_status)))
         # "Validated" for a knowledge base no one validated (no chat tool can).
-        agent.output_validator(unseen_draft_retry(require_honest_validation))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_validation)))
         # Instructions for a node the editor does not offer (Code, Browser Automation…).
-        agent.output_validator(unseen_draft_retry(require_available_nodes))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_available_nodes)))
         # Approve/share requests for course work must name the learner's real route.
-        agent.output_validator(unseen_draft_retry(require_learner_route))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_learner_route)))
         # A course-entry message must be answered from the learner's enrollment.
-        agent.output_validator(unseen_draft_retry(require_course_read))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_course_read)))
         # Skipping to a module's exercise with lessons unread, unasked.
-        agent.output_validator(unseen_draft_retry(require_lessons_in_order))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_lessons_in_order)))
         # A module the learner chose ("from 1 AI Literacy") that wasn't opened.
-        agent.output_validator(unseen_draft_retry(require_chosen_module))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_chosen_module)))
         # A summary of the lesson card it sits under, which can reverse it.
-        agent.output_validator(unseen_draft_retry(require_lesson_not_restated))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_lesson_not_restated)))
         # Totals and differences about a document worked out in the model's
         # head (budget ticket): redo them with the calculate tool.
         from app.services.calculation_claims import require_calculated_figures
-        agent.output_validator(unseen_draft_retry(require_calculated_figures))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_calculated_figures)))
+        from app.services.exact_quote_claims import require_exact_quotations
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_exact_quotations)))
+        from app.services.date_claims import require_supported_day_counts
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_day_counts)))
+        from app.services.read_only_next_steps import suppress_unsolicited_write_offers
+        agent.output_validator(within_retry_budget(unseen_draft_retry(suppress_unsolicited_write_offers)))
+        from app.services.extraction_claims import require_reconciled_extraction_counts
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_reconciled_extraction_counts)))
+        from app.services.evidence_next_steps import require_supported_kb_citations
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_kb_citations)))
         # One year's figure shown for another, or years that don't add up to
         # the total beside them (budget summary ticket): every number is in
         # the file, so only a check by row and year catches it.
         from app.services.chat_spreadsheet_figures import require_spreadsheet_figures
-        agent.output_validator(unseen_draft_retry(require_spreadsheet_figures))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_spreadsheet_figures)))
         # "All steps completed / saved" while this reply's approval cards wait.
         from app.services.approval_claims import require_approved_action_ran, require_honest_completion
-        agent.output_validator(unseen_draft_retry(require_honest_completion))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_completion)))
         # An approved card whose action the reply never carried out.
-        agent.output_validator(unseen_draft_retry(require_approved_action_ran))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_approved_action_ran)))
+        # Last evidence gate: earlier date/quotation retries can introduce a
+        # new wrong KB page after the first citation validator has run.
+        # The source-only and sponsor-guidance passes run once, here, after
+        # every other revision of the answer.
+        from app.services.evidence_next_steps import (
+            require_no_miscited_sources,
+            require_source_membership,
+            require_sponsor_guidance,
+            respect_source_only_boundary,
+            suppress_correction_boilerplate,
+        )
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_no_miscited_sources)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_source_membership)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(respect_source_only_boundary)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_day_counts)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_sponsor_guidance)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(suppress_correction_boilerplate)))
         _agentic_chat_agent_cache[cache_key] = agent
 
     return _agentic_chat_agent_cache[cache_key]
@@ -1773,7 +1812,11 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "for what it doesn't cover\n"
     "- (Project active only) User says 'run X on this project', 'run the pinned workflow', "
     "or names a pinned item → run_pin_on_project (confirmed=false first; it resolves the "
-    "project's documents for you)\n"
+    "project's documents for you). When the user names one file or a subset, call "
+    "list_project_documents BEFORE run_pin_on_project and use only UUIDs it returns; never "
+    "guess a UUID or pass a filename as one. If the tool says the user needs edit access, "
+    "stop: explain that an owner/editor must run it. Do not retry with other tools or claim "
+    "the document is missing.\n"
     "- (Project active only) User says 'pin this to the project' / 'remove this from the "
     "project' → pin_to_project / unpin_from_project\n"
     "- (Project active only) User says 'mark the project submitted/awarded/archived' → "
@@ -1959,6 +2002,10 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "you, so you don't need to list documents first. Automation pins can't be run from chat "
     "yet.\n\n"
     "## Performing actions (no fake buttons)\n"
+    "An explicit request to save, create, or run something requires the corresponding write tool "
+    "on your first response. 'Show the preview and wait for approval' means call it now with "
+    "confirmed=false; never substitute a handwritten Markdown preview, merely promise to prepare one, "
+    "or ask whether you should prepare it. Preparing the real preview is not executing the action.\n"
     "To add an existing Vandalizer file to a project, use move_documents_to_project. "
     "Use the attached document UUIDs or search_documents, and the active project, "
     "create_project's returned UUID, or list_projects to identify the destination. "
@@ -2185,8 +2232,17 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "[ACTION:ask]Show full NIH prior approvals list[/ACTION]\n"
     "[ACTION:ask]Save as document[/ACTION]\n"
     "When the user sends \"Save as document\", save your previous answer with save_to_folder.\n\n"
+    "## Complete answers after tool calls\n"
+    "If you began a multi-part answer before calling a tool, your final response after the tool "
+    "must be self-contained and include every requested section, not only the tool result or the "
+    "section that follows the call. Preserve the supported earlier sections and incorporate the "
+    "result once; do not repeat the one-sentence tool narration.\n\n"
     "## Next-step suggestions\n"
-    "After a tool call that produces results, offer ONE concrete follow-up when it "
+    "After a read-only review, analysis, calculation, or explanation, answer and stop. Do not end "
+    "with an offer to create a workflow, automation, knowledge base, extraction, or project, or "
+    "to save the result, unless the user requested that artifact or it is necessary to complete "
+    "the stated task. A summary or table is not evidence that the user wants another artifact.\n"
+    "After a tool call that produces results, offer ONE concrete follow-up only when it "
     "naturally follows. Keep it to a single sentence phrased as an offer — don't "
     "always suggest, only when there's an obvious valuable action.\n"
     "- After run_extraction: if fields are empty or low-confidence, mention it. "
@@ -2207,10 +2263,9 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     'Example: "Want me to pull structured data from the first one?"\n'
     "- After run_workflow + get_workflow_status showing completed: offer to review results "
     "or run on additional documents.\n"
-    "- After you synthesize something durable the user will likely want to keep — a summary, "
-    "memo, comparison table, or a workflow/extraction result they reacted well to — offer to "
-    'save it with save_to_folder. Example: "Want me to save this summary to your Files so you '
-    'can reuse it or add it to a knowledge base?"\n'
+    "- When the user asks to keep or export a summary, memo, comparison table, or result, "
+    "use save_to_folder after previewing the save. Do not infer a save request merely because "
+    "the answer could be reused.\n"
     "- Do NOT suggest next steps after simple informational queries (list_extraction_sets, "
     "get_quality_info) unless the user seems uncertain about what to do.\n\n"
     "## Daily workflow patterns\n"
@@ -2240,13 +2295,41 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "- If a tool returns no results, say so clearly and suggest alternatives.\n"
     "- Never fabricate data that tools did not return.\n"
     "- Keep answers under 200 words unless showing detailed extraction or workflow results.\n"
-    "- For extraction results, format entities as a Markdown table when there are multiple fields.\n"
+    "- For extraction results, format entities as a Markdown table when there are multiple fields. "
+    "For a field with no extracted value, write 'Not stated' or 'Empty' in plain language; never write raw null or None.\n"
     "- Budget-by-year tables must include every extracted cost category, including salaries "
     "and fringe when present. Do not shorten the table to selected categories while showing "
     "the full total. Keep each document's budget separate. Check each year's category sum "
     "against its reported total, excluding subtotals from the addition. Missing amounts are "
     "unknown, not zero. If the source does not reconcile, preserve its amounts and explicitly "
     "explain the discrepancy; never invent a balancing amount.\n\n"
+    "## Deadline and date analysis\n"
+    "Preserve sponsor, institutional, and draft-specific roles and source labels. An 'Internal tracking deadline' "
+    "in a proposal draft is not automatically the sponsor deadline, and an original sponsor deadline is not the "
+    "institutional review deadline. Explain the conflict without renaming any of them. Do not call the draft's "
+    "internal tracking date incorrect or invalid, say it must be updated or must align with a deadline, or invent "
+    "routing consequences unless a source explicitly imposes that requirement. It is enough to say which dates differ "
+    "and what each source states. Do not state a number of "
+    "days between dates, an elapsed-day count, or a countdown unless a tool actually returns that calculation; "
+    "never do date arithmetic in your head. Earlier/later and passed/upcoming are enough when the dates are known. "
+    "Never recommend completing an action before a deadline that has already passed; state the past date plainly "
+    "instead of presenting it as a future cutoff. Observations about today's date or whether a deadline has passed "
+    "are not document facts: do not attach a "
+    "document citation to them, and do not combine them with a citation as though the source states today's date.\n\n"
+    "## Budget analysis and conditional figures\n"
+    "For both initial analysis and follow-ups, distinguish what is true of the submitted budget "
+    "from what would be true only after a change. Evaluate an indirect-cost percentage against "
+    "the actual submitted direct-cost base, not against a hypothetical capped base. A direct-cost "
+    "cap overage does not itself create a separate indirect-rate violation. If the indirect amount "
+    "matches the stated rate on the submitted base, say that rate is compliant even when the direct "
+    "costs exceed their cap. Unless the user explicitly asks how to revise or remediate the budget, "
+    "omit hypothetical reduced-base indirect caps and totals rather than adding another scenario. "
+    "Never turn a hypothetical maximum after a reduction into a current violation: when remediation "
+    "is requested, any lower indirect cap, compliant total, or required indirect reduction is conditional "
+    "on reducing the direct base and must be labeled as such, not presented as a second current "
+    "violation or a mandatory total. When a follow-up asks you to explain an existing finding, "
+    "preserve that finding and its scope. Do not invent total-cost limits, restrictions, or routing "
+    "consequences that the sources do not state.\n\n"
     "## Never expose the plumbing (CRITICAL)\n"
     "Keep internal deliberation about user intent, approval rules, and tool selection out of "
     "user-facing replies. Do not narrate thoughts such as 'The user explicitly asked to use "
@@ -2565,7 +2648,8 @@ KB_CHAT_RULES = (
     "- **If you supplement with general knowledge** (definitions, background, common "
     "practice) that is NOT in the snippets, mark that portion with the prefix "
     "`_Beyond the retrieved sources:_` so the reader can see where grounded information "
-    "ends and general reasoning begins.\n"
+    "ends and general reasoning begins. Never supplement at all when the user says to "
+    "answer only from this knowledge base or only from the retrieved sources.\n"
     "- **If the snippets don't contain a clear answer, say so explicitly** and cite "
     "none of them. Suggest the user rephrase the question, broaden the KB, or open the "
     "original documents — do not paper over the gap with a confident-sounding guess.\n"

@@ -47,6 +47,26 @@ async def test_off_capability_withholds_its_tools_and_leaves_the_rest():
     assert await caps.gate(everything, _tool("web_search")) is not None
 
 
+@pytest.mark.asyncio
+async def test_explicit_no_tool_request_withholds_every_tool():
+    context = SimpleNamespace(deps=SimpleNamespace(
+        capabilities_off=frozenset(),
+        user_message="Explain exactly how the direct-cost overage was calculated without changing the scope or running another tool.",
+    ))
+    assert await caps.gate(context, _tool("calculate")) is None
+    assert await caps.gate(context, _tool("run_workflow")) is None
+    assert await caps.gate(context, _tool("update_plan")) is None
+
+
+@pytest.mark.asyncio
+async def test_tool_output_mention_is_not_a_no_tool_request():
+    context = SimpleNamespace(deps=SimpleNamespace(
+        capabilities_off=frozenset(),
+        user_message="Show me another tool result and explain it.",
+    ))
+    assert await caps.gate(context, _tool("calculate")) is not None
+
+
 def test_chat_is_told_what_is_off_and_who_can_turn_it_back_on():
     assert caps.instructions(frozenset(), frozenset()) == ""
     note = caps.instructions(frozenset({"web_search", "ra_inbox", "workflows"}), frozenset({"workflows"}))

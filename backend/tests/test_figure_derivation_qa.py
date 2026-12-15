@@ -1,0 +1,40 @@
+"""QA regressions for budget-derived figures and conditional arithmetic."""
+import json
+
+from app.services.figure_derivation import derive_figures
+from app.services.kb_answer_grounding import calculation_formulas, unsupported_figures
+
+
+SOURCES = """The maximum direct-cost request is $180,000. Indirect costs are additional and
+may not exceed 25% of direct costs. Direct-cost total: $200,000. Indirect costs: $50,000.
+Total request: $250,000. Equipment: $0."""
+
+
+def test_conditional_indirect_cap_is_derived_not_flagged_as_general_knowledge():
+    answer = """Maximum indirect on capped direct costs: $180,000 × 25% = $45,000.
+    The submitted indirect amount of $50,000 is exactly 25% of the submitted $200,000 direct base.
+    """
+    assert unsupported_figures(answer, SOURCES) == []
+
+
+def test_conditional_total_is_not_a_second_current_violation():
+    answer = """If direct costs were reduced to $180,000, the 25% indirect would be capped at $45,000.
+    That conditional total would be $180,000 + $45,000 = $225,000, not the current $250,000 request.
+    """
+    assert unsupported_figures(answer, SOURCES) == []
+
+
+def test_zero_is_not_derived_by_subtracting_an_amount_from_itself():
+    answer = "Equipment: $0."
+    assert derive_figures(answer, {30000.0, 200000.0}, set()) == []
+
+
+def test_zero_money_does_not_borrow_a_small_ratio_formula():
+    ratio = json.dumps({"steps": [{
+        "label": "Indirect rate", "expression": "50000 / 200000", "result": "0.25",
+    }]})
+    zero = json.dumps({"steps": [{
+        "label": "Equipment", "expression": "0", "result": "0",
+    }]})
+    assert calculation_formulas(["$0"], [ratio]) == {}
+    assert calculation_formulas(["$0"], [zero]) == {"$0": "Equipment: 0 = 0"}

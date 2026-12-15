@@ -199,3 +199,10 @@ def test_written_working_is_evaluated_as_written(answer, figure, formula):
     assert check_figures(answer, sources)[0] == []
     assert _formulas(answer, sources) == {figure: formula}
 
+def test_a_negative_claim_with_no_figures_is_unchecked_not_not_found():
+    from app.services.citation_grounding import UNCHECKED
+
+    page = "This page covers indirect costs and budgets."
+    assert _judge('The notice does not mention "cost sharing"', page) == UNCHECKED
+    # A comparison whose figure is on no page is still not found.
+    assert _judge("$30,000 exceeds the cap", "The cap is $20,000.") == NOT_FOUND

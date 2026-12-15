@@ -194,6 +194,21 @@ describe('workflow run recovery', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     } finally { vi.useRealTimers() }
   })
+  it('keeps completed workflow output opt-in and hides the default model alias', async () => {
+    vi.mocked(getWorkflowStatus).mockResolvedValue(status({
+      status: 'completed',
+      model: 'default-llm-large',
+      models_used: ['default-llm-large'],
+      final_output: { output: 'Readiness result' },
+    }))
+    render(<WorkflowProgress sessionId="session-model" />)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Workflow complete'))
+    expect(screen.queryByText('Model: default-llm-large')).not.toBeInTheDocument()
+    const details = screen.getByText('View workflow result').closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(screen.getByText('View workflow result'))
+    expect(details.open).toBe(true)
+  })
   it('labels a run waiting at an approval gate instead of showing the raw status', async () => {
     vi.mocked(getWorkflowStatus).mockResolvedValue(status({status:'pending_approval',num_steps_completed:1,num_steps_total:2,current_step_name:'Approval'}))
     render(<WorkflowProgress sessionId="session-4" />)
@@ -208,6 +223,23 @@ describe('workflow run recovery', () => {
     fireEvent.click(screen.getByRole('button',{name:'Copy workflow output'}))
     await waitFor(()=>expect(screen.getByText('Copy workflow output: copied')).toBeInTheDocument())
   })
+})
+
+it('keeps the extracted field table collapsed until requested', () => {
+  const extractionCall = { tool_name: 'run_extraction', tool_call_id: 'extract-1', args: {} }
+  render(<ToolStatusLine
+    call={extractionCall}
+    result={{
+      tool_name: 'run_extraction',
+      tool_call_id: 'extract-1',
+      quality: null,
+      content: { fields: ['PI Name'], entities: [{ 'PI Name': 'Avery Example' }], documents: [], sources: [] },
+    }}
+  />)
+  const details = screen.getByText('View extracted fields').closest('details')!
+  expect(details.open).toBe(false)
+  fireEvent.click(screen.getByText('View extracted fields'))
+  expect(details.open).toBe(true)
 })
 
 it('renders a historical approval as a nonactionable record even when a callback exists', () => {
