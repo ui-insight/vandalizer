@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.dependencies import get_current_user
+from app.models.document import SmartDocument
 from app.models.notification import Notification
 from app.models.obligation import Obligation, ObligationReminder, ObligationSource
 from app.models.project import Project, ProjectMembership
@@ -67,6 +68,10 @@ async def _setup():
     await Project(uuid="proj-old", title="Closed award", owner_user_id="ra-owner",
                   root_folder_uuid="root-2", state="archived").insert()
 
+    # The file the deadlines cite. Without it every item counts as having
+    # lost its source and sends no reminders (awaiting_source_decision).
+    await SmartDocument(uuid="subaward", title="Subaward.pdf", path="x", downloadpath="x",
+                        user_id="ra-owner", folder="root-1", raw_text="", token_count=0).insert()
     d = datetime.timedelta
     await _deadline("results-1", "Semi-annual results", datetime.date(2026, 7, 30))  # 14 days out
     await _deadline("results-2", "Semi-annual results", datetime.date(2027, 1, 30))  # far out
