@@ -145,3 +145,30 @@ async def test_excel_page_reply_stream_and_saved_content_do_not_invent_docx_or_s
     assert saved.args[1] == answer
     assert saved.kwargs["segments"][-1] == {"kind": "text", "content": answer}
     assert len(saved.kwargs["tool_results"]) == 2
+
+
+def test_long_run_prefixed_attachment_is_readable_under_its_short_label():
+    """A >36-char filename is labelled by its shortened display title in the
+    prompt; that must still count as read, and citing the short name or the
+    unprefixed name must match it."""
+    from app.services.chat_service import build_document_segments, source_aliases
+
+    title = "chat-1765-a2-3-NSF-Collaborative-Research-Budget-Justification-Year-1.pdf"
+    book = SimpleNamespace(title="FCOI.xlsx", extension=".xlsx", uuid="book",
+                           raw_text="Disclosures", task_status="complete", text_markers=None,
+                          extraction_nonletter_ratio=0.0)
+    doc = SimpleNamespace(title=title, extension=".pdf", uuid="long",
+                          raw_text="Budget justification text.", task_status="complete", text_markers=None,
+                          extraction_nonletter_ratio=0.0)
+    segments, *_ = build_document_segments([book, doc])
+    assert "doc:" + title not in {s.label for s in segments}  # the label is shortened
+
+    scope = attachment_sources([book, doc], [], segments, [], aliases=source_aliases([book, doc]))
+    assert [s.readable for s in scope] == [True, True]
+
+    claim = "I cross-checked the spreadsheet against the attached PDF reference documents."
+    assert ground_source_checks(claim, scope, []) == claim
+    short = next(s.label for s in segments if s.label != "doc:FCOI.xlsx")[len("doc:"):]
+    for cited in (short, title[len("chat-1765-a2-3-"):], short.rsplit("…", 1)[1]):
+        named = f'I verified the spreadsheet against the attached "{cited}".'
+        assert ground_source_checks(named, scope, []) == named, cited

@@ -174,16 +174,44 @@ def test_identify_limit_heading_inherits_the_following_source_statement():
     assert chip["grounding"] == "found"
 
 
-def test_comparison_with_other_operand_elsewhere_is_unchecked_not_false_not_found():
-    proposal = SimpleNamespace(
+def _proposal():
+    return SimpleNamespace(
         uuid="proposal-1",
         title="proposal-draft.pdf",
         raw_text="Direct-cost total: $200,000",
         text_markers=[{"kind": "page", "value": 2, "char_offset": 0}],
     )
-    chip = _chip("Your draft totals $200,000, which exceeds the $180,000 maximum (p. 2).", proposal)
+
+
+def test_comparison_with_other_operand_on_another_cited_page_is_unchecked_not_false_not_found():
+    answer = (
+        "Your draft totals $200,000, which exceeds the $180,000 maximum (proposal-draft.pdf, p. 2). "
+        "The sponsor sets that maximum direct-cost request (notice-v1.pdf, p. 3)."
+    )
+    chips = derive_document_citations(answer, [_proposal(), _notice()])
+    chip = next(c for c in chips if c["document_uuid"] == "proposal-1")
     assert chip["grounding"] == "unchecked"
     assert "$200,000" in chip["content_preview"]
+
+
+def test_comparison_with_other_operand_on_no_cited_page_is_not_found():
+    # Previously "unchecked": a comparison word was enough to hide a figure
+    # that no cited page states.
+    chip = _chip("Your draft totals $200,000, which exceeds the $180,000 maximum (p. 2).", _proposal())
+    assert chip["grounding"] == "not_found"
+
+
+@pytest.mark.parametrize("answer", [
+    "Travel is only $30,000 (p. 1).",
+    "Travel of $30,000 exceeds the supplies line (p. 1).",
+    "Travel does not change from $30,000 (p. 1).",
+])
+def test_a_made_up_figure_with_a_comparison_word_is_not_found(answer):
+    budget = SimpleNamespace(
+        uuid="budget-1", title="budget.pdf", raw_text="Travel: $20,000. Supplies: $20,000.",
+        text_markers=[{"kind": "page", "value": 1, "char_offset": 0}],
+    )
+    assert _chip(answer, budget)["grounding"] == "not_found"
 
 
 def test_source_only_attribution_inherits_the_preceding_deadline():

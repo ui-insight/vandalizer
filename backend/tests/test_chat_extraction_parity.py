@@ -254,12 +254,55 @@ class TestWorkflowUnscored:
         assert quality["tier"] == "unscored"
         assert quality["score"] is None
 
+    @staticmethod
+    async def _sidecar(latest):
+        from app.services import chat_tools
+
+        chain = MagicMock()
+        chain.sort.return_value.first_or_none = AsyncMock(return_value=latest)
+        alerts = MagicMock()
+        alerts.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+        with (
+            patch.object(chat_tools, "ValidationRun") as MockRun,
+            patch.object(chat_tools, "QualityAlert") as MockAlert,
+            patch("app.services.workflow_service.get_validation_plan", AsyncMock(return_value={"plan_stale": False})),
+        ):
+            MockRun.find.return_value = chain
+            MockAlert.find.return_value = alerts
+            return await chat_tools._workflow_quality_sidecar("wf-1", MagicMock())
+
+    @pytest.mark.asyncio
+    async def test_a_graded_workflow_validation_is_scored_without_test_cases(self):
+        # Workflow validations record checks and a grade, never test cases or
+        # accuracy; requiring those left every workflow run "unscored".
+        latest = MagicMock(
+            run_type="workflow", score=88, grade="B", accuracy=None, consistency=0.9,
+            num_test_cases=0, num_checks=5, num_runs=3, created_at=None,
+        )
+        quality = await self._sidecar(latest)
+        assert quality["score"] == 88
+        assert quality["grade"] == "B"
+        assert quality["tier"] != "unscored"
+
+    @pytest.mark.asyncio
+    async def test_a_workflow_row_without_grade_or_checks_is_unscored(self):
+        for missing in ({"grade": None}, {"num_checks": 0}):
+            latest = MagicMock(**{
+                "run_type": "workflow", "score": 100, "grade": "A", "accuracy": None,
+                "consistency": None, "num_test_cases": 0, "num_checks": 4, "num_runs": 3,
+                "created_at": None, **missing,
+            })
+            quality = await self._sidecar(latest)
+            assert quality["tier"] == "unscored", missing
+            assert quality["score"] is None
+
     @pytest.mark.asyncio
     async def test_zero_case_score_is_not_presented_as_measured_quality(self):
         from app.services import chat_tools
 
+        # A legacy (non-workflow) row: zero test cases and no accuracy.
         latest = MagicMock(
-            score=100, grade="A", accuracy=None, consistency=None,
+            run_type="extraction", score=100, grade="A", accuracy=None, consistency=None,
             num_test_cases=0, num_runs=3, created_at=None,
         )
         chain = MagicMock()
