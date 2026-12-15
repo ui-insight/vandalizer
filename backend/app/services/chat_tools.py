@@ -124,6 +124,52 @@ def _resolve_doc_uuids(
     return deduped
 
 
+def _outdated_reasons(badge: dict) -> list[str]:
+    """Why an item's quality badge reads "Evaluation outdated"."""
+    return [
+        *([badge.get("stale_reason") or "validated more than two weeks ago"] if badge.get("stale") else []),
+        *(badge.get("change_reasons") or []),
+        *(badge.get("drift_reasons") or []),
+    ]
+
+
+async def _badge_sidecar(item_kind: str, item: object, user_id: str, alerts: list) -> dict:
+    """The quality sidecar a chat result card shows: the item's own quality
+    badge (quality_service.item_quality_status), with the newest run's own
+    figures beside it, or the Unscored badge when the badge has no score."""
+    from app.services.quality_service import NOT_SMOKE_TEST, badge_outdated, item_quality_status
+
+    badge = await item_quality_status(item_kind, item, user_id=user_id)  # type: ignore[arg-type]
+    if badge.get("score") is None:
+        return _unscored_quality()
+    run_id = str(item.uuid) if item_kind == "search_set" else str(item.id)  # type: ignore[attr-defined]
+    try:
+        run = await ValidationRun.find({"$and": [
+            NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": run_id, "score": {"$ne": None},
+                             "source": {"$ne": "optimizer_apply"}},
+        ]}).sort("-created_at").first_or_none()
+    except Exception as e:  # noqa: BLE001
+        # The badge stands; only the run's own figures are missing.
+        logger.warning("Run figures unreadable for %s %s: %s", item_kind, run_id, e)
+        run = None
+    return {
+        "score": badge["score"],
+        # A score below the fair cut-off has no tier name; a null tier would
+        # let the run's letter grade decide the label instead.
+        "tier": badge.get("tier") or "poor",
+        "grade": run.grade if run else None,
+        "accuracy": run.accuracy if run else None,
+        "consistency": run.consistency if run else None,
+        "last_validated_at": badge.get("last_validated_at"),
+        "num_test_cases": badge.get("num_test_cases"),
+        "num_runs": badge.get("num_runs"),
+        "outdated": badge_outdated(badge),
+        "outdated_reasons": _outdated_reasons(badge),
+        "needs_review": bool(badge.get("regression_pending_review")),
+        "active_alerts": [{"type": a.alert_type, "severity": a.severity, "message": a.message} for a in alerts],
+    }
+
+
 def _unscored_quality() -> dict:
     """Quality sidecar for an extraction or workflow with no validation score.
 
@@ -208,137 +254,57 @@ async def _visible_listing(context: RunContext[AgenticChatDeps], item_kind: str,
 
 
 async def _listing_qualities(
-    item_kind: str, item_ids: list[str], catalog_ids: dict[str, str] | None = None,
+    item_kind: str,
+    item_ids: list[str],
+    catalog_ids: dict[str, str] | None = None,
+    items: dict | None = None,
+    user_id: str | None = None,
 ) -> dict[str, dict]:
-    """Quality fields for rows of list_extraction_sets / list_workflows.
-
-    The same answer the item's quality card gives: a measured catalog score
-    first, then the newest scored validation run (smoke tests skipped), with
-    the configured tier cut-offs. ``catalog_ids`` maps a search set's uuid to
-    its ObjectId, which keys its catalog row while its runs land on a
-    uuid-keyed one; the two are merged as Explore merges them.
+    """Quality fields for rows of list_extraction_sets / list_workflows: the
+    item's quality badge (quality_service.item_quality_statuses), put in the
+    listing's terms. ``catalog_ids`` maps a search set's uuid to its
+    ObjectId. Outdated is checked only for the items in ``items``, the rows
+    the listing shows.
 
     An untested item says so: a row that only omitted the score left the
     model unable to tell "never validated" from "not reported", so asked which
     templates and workflows had scores, it called get_quality_info once per
     item and ran out of tool calls.
     """
-    from app.models.system_config import SystemConfig
-    from app.models.verification import VerifiedItemMetadata
-    from app.services.quality_service import NOT_SMOKE_TEST, compute_quality_tier
-    from app.services.verification_service import with_measured_quality
+    from app.services.quality_service import item_quality_statuses
 
-    if not item_ids:
-        return {}
-    catalog_ids = catalog_ids or {}
-    lookup = list(dict.fromkeys([*item_ids, *(catalog_ids.get(i) for i in item_ids if catalog_ids.get(i))]))
-    rows: dict[str, VerifiedItemMetadata] = {}
-    for m in await VerifiedItemMetadata.find({"item_kind": item_kind, "item_id": {"$in": lookup}}).to_list():
-        rows.setdefault(m.item_id, m)
-    metas: dict[str, VerifiedItemMetadata] = {}
-    # Flags read from every row an item has, as catalog_provenance reads them:
-    # monitoring flags a drop, and an edit clears the date, on whichever row
-    # holds the results (the uuid-keyed one for an extraction), which the
-    # merge below may not keep.
-    flagged: set[str] = set()
-    # When each item was last edited after a validation: an edit to a
-    # verified item clears its row's date and stamps updated_at
-    # (check_and_flag_stale_verification). A score measured before that is
-    # outdated; one measured after it, merged over the row, is not.
-    edited_at: dict[str, datetime.datetime] = {}
-    for item_id in item_ids:
-        own_row = rows.get(item_id)
-        catalog_row = rows.get(catalog_ids[item_id]) if item_id in catalog_ids else None
-        meta = with_measured_quality(catalog_row, own_row) if catalog_row else own_row
-        if meta is not None:
-            metas[item_id] = meta
-        present = [r for r in (own_row, catalog_row) if r is not None]
-        if any(r.regression_pending_review for r in present):
-            flagged.add(item_id)
-        edits = [
-            _aware(r.updated_at) for r in present
-            if r.quality_score is not None and r.last_validated_at is None and r.validation_run_count > 0
-        ]
-        if edits:
-            edited_at[item_id] = max(edits)
-    unmeasured = [i for i in item_ids if not (i in metas and metas[i].quality_score is not None)]
-    runs: dict[str, dict] = {}
-    if unmeasured:
-        pipeline: list[dict] = [
-            {"$match": {"$and": [
-                NOT_SMOKE_TEST,
-                # A run that recorded no score does not undo an earlier one.
-                {"item_kind": item_kind, "item_id": {"$in": unmeasured}, "score": {"$ne": None}},
-            ]}},
-            # The (item_kind, item_id, created_at desc) index serves this sort.
-            {"$sort": {"item_kind": 1, "item_id": 1, "created_at": -1}},
-            {"$group": {
-                "_id": "$item_id",
-                "score": {"$first": "$score"},
-                "created_at": {"$first": "$created_at"},
-                "num_test_cases": {"$first": "$num_test_cases"},
-            }},
-        ]
-        for row in await ValidationRun.get_motor_collection().aggregate(pipeline).to_list(length=None):
-            runs[row["_id"]] = row
-    quality_config = (await SystemConfig.get_config()).get_quality_config() if runs else {}
-
-    def _day(value: object) -> str | None:
-        return value.date().isoformat() if isinstance(value, datetime.datetime) else None
-
-    out: dict[str, dict] = {}
-    for item_id in item_ids:
-        meta = metas.get(item_id)
-        run = runs.get(item_id)
-        if meta is not None and meta.quality_score is not None:
-            # A measured score below the fair cut-off has no tier name.
-            row = {"quality_score": meta.quality_score, "quality_tier": meta.quality_tier or "poor",
-                   "last_validated": _day(meta.last_validated_at),
-                   # 0 is the default of a row that never recorded a count.
-                   "num_test_cases": meta.test_case_count or None}
-            # As the quality card and Explore flag them: a score drop awaiting
-            # review, or an edit since validation (which clears the date and
-            # keeps the score).
-        elif run is not None:
-            row = {"quality_score": run["score"],
-                   "quality_tier": compute_quality_tier(run["score"], quality_config) or "poor",
-                   "last_validated": _day(run.get("created_at")), "num_test_cases": run.get("num_test_cases")}
-        else:
-            row = None
-        if row is not None:
-            if item_id in flagged:
-                row["needs_review"] = True
-            measured_at = (
-                meta.last_validated_at if meta is not None and meta.quality_score is not None
-                else run.get("created_at") if run is not None else None
-            )
-            if item_id in edited_at and (measured_at is None or _aware(measured_at) < edited_at[item_id]):
-                row["outdated"] = True
-        else:
-            row = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
-            if meta is not None and meta.quality_tier:
-                # The catalog author's claim, never a measurement (#1013).
-                row["author_rating"] = meta.quality_tier
-        out[item_id] = row
-    return out
+    statuses = await item_quality_statuses(
+        item_kind, item_ids, catalog_ids=catalog_ids, items=items, user_id=user_id,
+    )
+    return {item_id: _listing_quality(statuses[item_id]) for item_id in item_ids if item_id in statuses}
 
 
-async def _pending_review(item_kind: str, item_ids: list[str | None]) -> bool:
-    """Whether monitoring flagged a score drop on any of an item's catalog
-    rows (uuid- or ObjectId-keyed), as the listings flag ``needs_review``."""
-    from app.models.verification import VerifiedItemMetadata
+def _listing_quality(status: dict) -> dict:
+    """One listing row's quality fields, from the item's badge status."""
+    from app.services.quality_service import badge_outdated
 
-    ids = list(dict.fromkeys(i for i in item_ids if i))
-    if not ids:
-        return False
-    return await VerifiedItemMetadata.find(
-        {"item_kind": item_kind, "item_id": {"$in": ids}, "regression_pending_review": True},
-    ).count() > 0
-
-
-def _aware(value: datetime.datetime) -> datetime.datetime:
-    """``value`` with UTC assumed when Mongo handed it back naive."""
-    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+    if status.get("score") is None:
+        # The badge reads "Not evaluated".
+        row: dict = {"quality_score": None, "quality_tier": "untested", "last_validated": None}
+        if status.get("tier_asserted"):
+            # The catalog author's claim, never a measurement (#1013).
+            row["author_rating"] = status["tier_asserted"]
+    else:
+        last = status.get("last_validated_at")
+        row = {
+            "quality_score": status["score"],
+            # A measured score below the fair cut-off has no tier name: the
+            # badge reads "Needs improvement".
+            "quality_tier": status.get("tier") or "poor",
+            "last_validated": last[:10] if isinstance(last, str) else None,
+        }
+        if status.get("num_test_cases"):
+            row["num_test_cases"] = status["num_test_cases"]
+        if badge_outdated(status):
+            row["outdated"] = True
+    if status.get("regression_pending_review"):
+        row["needs_review"] = True
+    return row
 
 
 def _select_listed(item_ids: list[str], qualities: dict[str, dict], quality: str | None) -> list[str]:
@@ -375,66 +341,24 @@ async def _quality_config() -> dict:
         return DEFAULT_QUALITY_CONFIG
 
 
-async def _score_to_tier(score: float | None) -> str | None:
-    """A score's tier with the configured cut-offs, as the listings and the
-    quality card name it; a score below the fair cut-off is "poor"."""
-    from app.services.quality_service import compute_quality_tier
-
-    if score is None:
-        return None
-    return compute_quality_tier(score, await _quality_config()) or "poor"
-
-
 async def _extraction_set_staleness(
     ss: "SearchSet",
     latest_run: ValidationRun | None,
     current_keys: Optional[set[str]] = None,
 ) -> tuple[bool, list[str]]:
-    """Whether *ss* has drifted from the config its latest validation measured.
-
-    Workflows already get a ``plan_stale`` check; extraction sets got nothing —
-    edit a template's fields or settings after validating and the quality badge
-    kept asserting a score for a configuration that no longer exists. Compares
-    the current effective extraction config hash and the current field set
-    against what the run recorded. Exception-safe: staleness detection failing
-    must never break quality reporting, so any error reports "not stale".
-    """
-    reasons: list[str] = []
+    """Whether *ss* changed since the config its latest validation measured
+    (quality_service.search_set_changes, the check its quality badge makes).
+    Exception-safe: an error reports "not stale"."""
     if latest_run is None:
-        return False, reasons
-    try:
-        from app.services.quality_service import compute_config_hash
-        from app.services.search_set_service import effective_extraction_config
+        return False, []
+    from app.services.quality_service import search_set_changes
 
-        if latest_run.config_hash:
-            current_hash = compute_config_hash(effective_extraction_config(ss) or {})
-            if current_hash != latest_run.config_hash:
-                reasons.append("extraction settings changed since the last validation run")
-
-        validated_fields: set[str] = set()
-        for tc in (latest_run.result_snapshot or {}).get("test_cases", []) or []:
-            for fr in tc.get("fields", []) or []:
-                name = fr.get("field_name") if isinstance(fr, dict) else None
-                if name:
-                    validated_fields.add(name)
-        if validated_fields:
-            if current_keys is None:
-                items = await ss.get_extraction_items()
-                current_keys = {i.searchphrase for i in items if i.searchphrase}
-            if current_keys != validated_fields:
-                added = sorted(current_keys - validated_fields)
-                removed = sorted(validated_fields - current_keys)
-                detail = []
-                if added:
-                    detail.append(f"added: {', '.join(added[:5])}")
-                if removed:
-                    detail.append(f"removed: {', '.join(removed[:5])}")
-                reasons.append(
-                    "fields changed since the last validation run"
-                    + (f" ({'; '.join(detail)})" if detail else "")
-                )
-    except Exception as e:
-        logger.warning("Extraction-set staleness check failed for %s: %s", ss.uuid, e)
+    reasons = await search_set_changes(
+        ss, latest_run.extraction_config, latest_run.result_snapshot, current_keys, run_model=latest_run.model,
+        run_config_hash=latest_run.config_hash,
+        # Absent from runs older than the field; {} for a template with no settings.
+        run_config_recorded="extraction_config" in latest_run.model_fields_set,
+    )
     return bool(reasons), reasons
 
 
@@ -1585,8 +1509,11 @@ async def list_extraction_sets(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). needs_review or outdated mean the score should not be trusted as
-    it stands: say so rather than recommending the template. By default the
+    a test). needs_review means monitoring saw its score drop and nobody has
+    looked yet: say so rather than recommending the template. outdated means
+    its quality badge reads "Evaluation outdated" (evaluated over two weeks
+    ago, changed since, or measured on another model): report the score
+    with that caveat and suggest re-validating; it can still be recommended. By default the
     20 newest are listed, scored ones first.
 
     To say which templates are scored and which are untested, call this with
@@ -1629,6 +1556,11 @@ async def list_extraction_sets(
     chosen = _select_listed(ids, qualities, quality)
     found = await SearchSet.find({**filters, "uuid": {"$in": chosen}}).to_list() if chosen else []
     by_uuid = {ss.uuid: ss for ss in found}
+    # The shown rows, with the badge's outdated checks too.
+    qualities.update(await _listing_qualities(
+        "search_set", list(by_uuid), {u: str(ss.id) for u, ss in by_uuid.items()},
+        items=dict(by_uuid), user_id=context.deps.user_id,
+    ))
 
     results: list[ExtractionSetListing] = []
     for uuid in chosen:
@@ -1663,8 +1595,11 @@ async def list_workflows(
     Every entry carries quality_score, quality_tier and last_validated, the
     same as its quality card. quality_tier "untested" means it has never been
     validated (author_rating, when present, is the catalog author's claim, not
-    a test). needs_review or outdated mean the score should not be trusted as
-    it stands: say so rather than recommending the workflow. By default the
+    a test). needs_review means monitoring saw its score drop and nobody has
+    looked yet: say so rather than recommending the workflow. outdated means
+    its quality badge reads "Evaluation outdated" (evaluated over two weeks
+    ago, changed since, or measured on another model): report the score
+    with that caveat and suggest re-validating; it can still be recommended. By default the
     20 most recently updated are listed, scored ones first.
 
     To say which workflows are scored and which are untested, call this with
@@ -1705,6 +1640,8 @@ async def list_workflows(
         if chosen else []
     )
     by_id = {str(w.id): w for w in found}
+    # The shown rows, with the badge's outdated checks too.
+    qualities.update(await _listing_qualities("workflow", list(by_id), items=dict(by_id), user_id=context.deps.user_id))
     return [
         {
             "id": wf_id,
@@ -1738,6 +1675,9 @@ class _QualityItem(NamedTuple):
     # A search set's or KB's ObjectId, under which catalog alerts (an edit
     # to a verified item, a stale verified KB) are recorded.
     object_id: str | None
+    # The search set or workflow itself, which its badge's outdated checks
+    # read; None for a KB.
+    doc: object = None
 
 
 async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, item_id: str) -> _QualityItem | None:
@@ -1770,14 +1710,14 @@ async def _quality_item(context: RunContext[AgenticChatDeps], item_kind: str, it
                     ss.set_type not in ("extraction", None) or not await _catalog_visible(context, item_kind, ss)
                 ):
                     ss = None
-            return _QualityItem(ss.title, ss.uuid, str(ss.id)) if ss else None
+            return _QualityItem(ss.title, ss.uuid, str(ss.id), ss) if ss else None
         if item_kind == "workflow":
             wf = await access_control.get_authorized_workflow(item_id, user, allow_admin=True)
             if wf is None and is_object_id:
                 wf = await Workflow.get(PydanticObjectId(item_id))
                 if wf is not None and not await _catalog_visible(context, item_kind, wf):
                     wf = None
-            return _QualityItem(wf.name, str(wf.id), None) if wf else None
+            return _QualityItem(wf.name, str(wf.id), None, wf) if wf else None
         if item_kind == "knowledge_base":
             kb = await access_control.get_authorized_knowledge_base(item_id, user, allow_admin=True)
             if kb is None and is_object_id:
@@ -1829,7 +1769,10 @@ async def get_quality_info(
     # Latest validation run with a score, smoke tests skipped: the run the
     # listings and the quality card report.
     latest_run = await ValidationRun.find({
-        "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None}}],
+        # The run that measured it: an optimizer apply's record tested
+        # nothing and names the judge model.
+        "$and": [NOT_SMOKE_TEST, {"item_kind": item_kind, "item_id": item_uuid, "score": {"$ne": None},
+                                  "source": {"$ne": "optimizer_apply"}}],
     }).sort("-created_at").first_or_none()
 
     # Active (unacknowledged) quality alerts. A search set's or KB's are
@@ -1850,26 +1793,73 @@ async def get_quality_info(
     # "No validation runs found for this item." cards could not be told apart.
     result["item_title"] = item.title
 
+    # The headline is what the item's own quality badge says: the same
+    # function decides it for the card, the listings and this tool.
+    from app.services.quality_service import badge_outdated, item_quality_status, kb_quality_status
+
+    try:
+        if item_kind == "knowledge_base":
+            badge = await kb_quality_status(item_uuid, item.object_id)
+        else:
+            badge = await item_quality_status(item_kind, item.doc, user_id=context.deps.user_id)  # type: ignore[arg-type]
+    except Exception as e:  # noqa: BLE001
+        # The rest of the answer stands: the newest run's own figures, its
+        # alerts and history. Only what the badge would add is unknown.
+        logger.warning("Quality badge lookup failed for %s/%s: %s", item_kind, item_uuid, e)
+        badge = {"score": latest_run.score if latest_run else None, "tier": None,
+                 "last_validated_at": latest_run.created_at.isoformat() if latest_run and latest_run.created_at else None,
+                 "num_test_cases": latest_run.num_test_cases if latest_run else None, "_unread": True}
+        result["note_badge_unread"] = (
+            "Its quality badge could not be read right now, so this reports the newest validation run's own "
+            "score, with no tier and no outdated or review flags. Say so if you report it."
+        )
+    outdated = badge_outdated(badge)
+    if badge.get("score") is not None:
+        result["score"] = badge["score"]
+        # A measured score below the fair cut-off has no tier name: the badge
+        # reads "Needs improvement". Unknown when the badge couldn't be read.
+        result["quality_tier"] = "unknown" if badge.get("_unread") else badge.get("tier") or "poor"
+        result["last_validated_at"] = badge.get("last_validated_at")
+        if badge.get("num_test_cases"):
+            result["num_test_cases"] = badge["num_test_cases"]
+    else:
+        result["score"] = None
+        result["quality_tier"] = "untested"
+        result["last_validated_at"] = None
+        result["note"] = "No validation runs found for this item."
+        if badge.get("tier_asserted"):
+            result["author_rating"] = badge["tier_asserted"]
+            result["note"] = (
+                "Not evaluated here. Its catalog author rated it "
+                f"{badge['tier_asserted']}: that is the author's claim, not a measurement."
+            )
+    if badge.get("regression_pending_review"):
+        result["needs_review"] = True
+    if outdated:
+        result["outdated"] = True
+        reasons = _outdated_reasons(badge)
+        result["outdated_reasons"] = reasons
+        result["note_outdated"] = (
+            f"Its quality badge reads \"Evaluation outdated\" ({'; '.join(reasons)}). The score describes "
+            "the item as it was measured: recommend re-validating "
+            # run_validation takes an extraction template only.
+            + ("(run_validation) " if item_kind == "search_set" else "it from its Validate tab ")
+            + "before relying on it."
+        )
+
     if latest_run:
-        result["score"] = latest_run.score
+        # The run's own figures. The headline score above can come from the
+        # item's recorded result instead of this run.
+        if latest_run.score != result.get("score"):
+            result["latest_run_score"] = latest_run.score
         result["accuracy"] = latest_run.accuracy
         result["consistency"] = latest_run.consistency
         result["grade"] = latest_run.grade
-        result["num_test_cases"] = latest_run.num_test_cases
+        result.setdefault("num_test_cases", latest_run.num_test_cases)
         result["num_runs"] = latest_run.num_runs
         result["model"] = latest_run.model
-        result["last_validated_at"] = latest_run.created_at.isoformat() if latest_run.created_at else None
         if latest_run.score_breakdown:
             result["score_breakdown"] = latest_run.score_breakdown
-        # Named as the listings name them, so the quality-check card reads
-        # the same tier and review flag as the item's row in a listing.
-        result["quality_tier"] = await _score_to_tier(latest_run.score)
-        try:
-            if await _pending_review(item_kind, [item_uuid, item.object_id]):
-                result["needs_review"] = True
-        except Exception as e:  # noqa: BLE001
-            # Best-effort like the other enrichment lookups: the score stands.
-            logger.warning("Review flag lookup failed for %s/%s: %s", item_kind, item_uuid, e)
 
         # Per-model comparison over this item's measured history — answers
         # "which model does best on THIS template" without leaving chat.
@@ -1907,10 +1897,6 @@ async def get_quality_info(
             logger.warning(
                 "Model comparison lookup failed for %s/%s: %s", item_kind, item_uuid, e,
             )
-    else:
-        result["score"] = None
-        result["last_validated_at"] = None
-        result["note"] = "No validation runs found for this item."
 
     alert_list = [
         {
@@ -1951,27 +1937,6 @@ async def get_quality_info(
             result["optimization"] = optimization_summary
     except Exception as e:
         logger.warning("Optimization lookup failed for %s/%s: %s", item_kind, item_uuid, e)
-
-    # Extraction sets: surface config/field drift since the last validation —
-    # the score describes the configuration that was measured, and a template
-    # edited afterwards is wearing an unearned badge.
-    validation_stale = None
-    if item_kind == "search_set" and latest_run:
-        try:
-            ss = await SearchSet.find_one(SearchSet.uuid == item_uuid)
-            if ss:
-                validation_stale, stale_reasons = await _extraction_set_staleness(ss, latest_run)
-                result["validation_stale"] = validation_stale
-                if validation_stale:
-                    result["validation_stale_reasons"] = stale_reasons
-                    result["note_validation_stale"] = (
-                        "This extraction set changed after its last validation run "
-                        f"({'; '.join(stale_reasons)}). The quality score describes "
-                        "the previous configuration — recommend re-validating "
-                        "(run_validation) before relying on the score."
-                    )
-        except Exception as e:
-            logger.warning("Staleness lookup failed for search_set %s: %s", item_uuid, e)
 
     # Workflows: surface validation-plan staleness so the agent can offer the
     # one-click regenerate instead of validating against a drifted plan.
@@ -2014,19 +1979,21 @@ async def get_quality_info(
             logger.warning("Plan staleness lookup failed for workflow %s: %s", item_uuid, e)
 
     # Emit quality sidecar — streaming layer strips this and sends to frontend
-    if latest_run and latest_run.score is not None:
+    if result.get("score") is not None and not badge.get("_unread"):
+        # The badge the chat card shows: the item's own quality badge. None
+        # when it couldn't be read: a score with no tier reads "Needs improvement".
         result["quality"] = {
-            "score": latest_run.score,
-            "tier": await _score_to_tier(latest_run.score),
-            "grade": latest_run.grade,
-            "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
-            "num_test_cases": latest_run.num_test_cases,
-            "num_runs": latest_run.num_runs,
+            "score": result["score"],
+            "tier": result["quality_tier"],
+            "grade": latest_run.grade if latest_run else None,
+            "last_validated_at": result.get("last_validated_at"),
+            "num_test_cases": result.get("num_test_cases"),
+            "num_runs": latest_run.num_runs if latest_run else None,
             "active_alerts": alert_list,
             "optimization": optimization_summary,
             "plan_stale": plan_stale,
-            "stale": validation_stale if item_kind == "search_set" else plan_stale,
-            "needs_review": bool(result.get("needs_review")),
+            "outdated": outdated,
+            "needs_review": bool(badge.get("regression_pending_review")),
         }
 
     return result
@@ -3158,12 +3125,6 @@ async def _execute_extraction(
         user_id, team_id, extraction_set_uuid, ss.title or extraction_set_uuid
     )
 
-    # Attach quality metadata as sidecar if validation data exists
-    latest_run = await ValidationRun.find(
-        ValidationRun.item_kind == "search_set",
-        ValidationRun.item_id == extraction_set_uuid,
-    ).sort("-created_at").first_or_none()
-
     docs_requested = len(document_uuids)
     docs_skipped = docs_requested - len(doc_names) - len(docs_unreadable)
 
@@ -3242,46 +3203,27 @@ async def _execute_extraction(
         response["note"] = " ".join(notes)
 
     # Quality sidecar — streaming layer strips "quality" key before LLM sees it
-    if latest_run and latest_run.score is not None:
-        # Check for active alerts on this extraction set
+    try:
         alerts = await QualityAlert.find(
             QualityAlert.item_kind == "search_set",
             QualityAlert.item_id == extraction_set_uuid,
             QualityAlert.acknowledged != True,  # noqa: E712
         ).sort("-created_at").limit(3).to_list()
-
-        # A badge for a configuration that no longer exists is worse than no
-        # badge — check whether the set drifted since this run was measured.
-        stale, stale_reasons = await _extraction_set_staleness(
-            ss, latest_run, current_keys=set(keys),
-        )
-        if stale:
+        response["quality"] = await _badge_sidecar("search_set", ss, user_id, alerts)
+        if response["quality"].get("outdated"):
             # Model-visible (not stripped): the agent must caveat the score.
             response["validation_stale"] = True
+            reasons = response["quality"].get("outdated_reasons") or []
             response["note_validation_stale"] = (
-                "The extraction set changed after its last validation run "
-                f"({'; '.join(stale_reasons)}). Its quality score describes "
-                "the previous configuration — present it as outdated and "
-                "recommend re-validating."
+                "This template's quality badge reads \"Evaluation outdated\""
+                + (f" ({'; '.join(reasons)})" if reasons else "")
+                + ". Its score describes the template as it was measured: say so and recommend re-validating."
             )
-
-        response["quality"] = {
-            "score": latest_run.score,
-            "tier": await _score_to_tier(latest_run.score),
-            "grade": latest_run.grade,
-            "accuracy": latest_run.accuracy,
-            "consistency": latest_run.consistency,
-            "last_validated_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
-            "num_test_cases": latest_run.num_test_cases,
-            "num_runs": latest_run.num_runs,
-            "stale": stale,
-            "active_alerts": [
-                {"type": a.alert_type, "severity": a.severity, "message": a.message}
-                for a in alerts
-            ],
-        }
-    else:
-        response["quality"] = _unscored_quality()
+    except Exception:
+        # No badge rather than "Unscored": the template may well be validated
+        # (get_quality_info does the same).
+        logger.exception("Quality badge failed for extraction set %s", extraction_set_uuid)
+        response.pop("quality", None)
 
     # What is known about the template itself, beside what it just produced:
     # the same pill an approval card carries.
@@ -4101,36 +4043,22 @@ def _workflow_started(session_id: str, run_model: str | None) -> dict:
 
 
 async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[dict]:
-    """Quality sidecar for a completed workflow run, from the workflow's own
-    latest ValidationRun — QUALITY_SIGNALS_EXPLAINED.md promises signals on
-    workflow results. Same contract as run_extraction's sidecar: the streaming
-    layer strips the "quality" key before the model sees it.
+    """Quality sidecar for a completed workflow run: the workflow's own
+    quality badge (_badge_sidecar) — QUALITY_SIGNALS_EXPLAINED.md promises
+    signals on workflow results. Same contract as run_extraction's sidecar:
+    the streaming layer strips the "quality" key before the model sees it.
     """
-    latest = await ValidationRun.find(
-        ValidationRun.item_kind == "workflow",
-        ValidationRun.item_id == workflow_id,
-    ).sort("-created_at").first_or_none()
-    if not latest or latest.score is None:
+    wf = await Workflow.get(PydanticObjectId(workflow_id)) if PydanticObjectId.is_valid(workflow_id) else None
+    if wf is None:
         return _unscored_quality()
     alerts = await QualityAlert.find(
         QualityAlert.item_kind == "workflow",
         QualityAlert.item_id == workflow_id,
         QualityAlert.acknowledged != True,  # noqa: E712
     ).sort("-created_at").limit(3).to_list()
-    sidecar: dict = {
-        "score": latest.score,
-        "tier": await _score_to_tier(latest.score),
-        "grade": latest.grade,
-        "accuracy": latest.accuracy,
-        "consistency": latest.consistency,
-        "last_validated_at": latest.created_at.isoformat() if latest.created_at else None,
-        "num_test_cases": latest.num_test_cases,
-        "num_runs": latest.num_runs,
-        "active_alerts": [
-            {"type": a.alert_type, "severity": a.severity, "message": a.message}
-            for a in alerts
-        ],
-    }
+    sidecar = await _badge_sidecar("workflow", wf, user.user_id, alerts)
+    if sidecar.get("score") is None:
+        return sidecar
     try:
         from app.services import workflow_service
 
@@ -5267,6 +5195,10 @@ async def run_validation(
     ).sort("-created_at").first_or_none()
 
     score = latest.score if latest else None
+    # The configured cut-offs the item's quality badge uses.
+    from app.services.quality_service import compute_quality_tier
+
+    tier = compute_quality_tier(score, await _quality_config()) if score is not None else None
     response: dict = {
         "extraction_set": ss.title,
         "extraction_set_uuid": extraction_set_uuid,
@@ -5279,7 +5211,9 @@ async def run_validation(
         "accuracy": result.get("aggregate_accuracy"),
         "consistency": result.get("aggregate_consistency"),
         "score": score,
-        "tier": await _score_to_tier(score),
+        # A measured score below the fair cut-off has no tier name: the badge
+        # reads "Needs improvement".
+        "tier": (tier or "poor") if score is not None else None,
         "challenging_fields": [
             {
                 "field": cf.get("field") or cf.get("key"),
@@ -5297,7 +5231,7 @@ async def run_validation(
     if score is not None:
         response["quality"] = {
             "score": score,
-            "tier": await _score_to_tier(score),
+            "tier": tier or "poor",
             "accuracy": latest.accuracy if latest else None,
             "consistency": latest.consistency if latest else None,
             "num_test_cases": effective_count,

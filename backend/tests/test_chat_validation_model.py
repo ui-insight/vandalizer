@@ -23,10 +23,7 @@ def _default_quality_settings():
     """The default tier cut-offs and no catalog review flag, without a database."""
     from app.models.system_config import DEFAULT_QUALITY_CONFIG
 
-    with (
-        patch.object(chat_tools, "_quality_config", AsyncMock(return_value=DEFAULT_QUALITY_CONFIG)),
-        patch.object(chat_tools, "_pending_review", AsyncMock(return_value=False)),
-    ):
+    with patch.object(chat_tools, "_quality_config", AsyncMock(return_value=DEFAULT_QUALITY_CONFIG)):
         yield
 
 
@@ -103,6 +100,8 @@ class TestRunValidationModel:
     async def test_explicit_model_resolves_tag_and_is_forwarded(self):
         run = MagicMock(score=88.0, score_breakdown={}, model="local-llama")
         with (
+            # The configured tier cut-offs: not what this test is about.
+            patch("app.services.quality_service.compute_quality_tier", return_value="good"),
             patch.object(chat_tools, "SearchSet") as MockSS,
             patch.object(chat_tools, "ExtractionTestCase") as MockTC,
             patch.object(chat_tools, "ValidationRun") as MockVR,
@@ -134,6 +133,8 @@ class TestRunValidationModel:
         # would otherwise silently override an optimizer-applied config.
         run = MagicMock(score=88.0, score_breakdown={}, model="cfg-model")
         with (
+            patch("app.models.system_config.SystemConfig.get_config", AsyncMock(return_value=MagicMock())),
+            patch("app.services.quality_service.compute_quality_tier", return_value="good"),
             patch.object(chat_tools, "SearchSet") as MockSS,
             patch.object(chat_tools, "ExtractionTestCase") as MockTC,
             patch.object(chat_tools, "ValidationRun") as MockVR,
@@ -196,6 +197,8 @@ class TestQualityInfoModelComparison:
                 new_callable=AsyncMock, return_value=None,
             ),
             patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", None))),
+            patch("app.services.quality_service.kb_quality_status", AsyncMock(return_value={
+                "status": "validated", "score": 90.0, "tier": "excellent", "last_validated_at": None})),
         ):
             MockVR.find.return_value = find_chain
             MockQA.find.return_value = alert_chain
@@ -231,7 +234,9 @@ class TestQualityInfoMatchesListings:
         latest.score_breakdown = None
         return latest
 
-    async def _quality_info(self, score, *, quality_config=None, pending=False):
+    async def _quality_info(self, score, *, quality_config=None, pending=False, flag_lookup=None):
+        """get_quality_info for a KB, its badge read by quality_service with
+        only the database stood in for."""
         from app.models.system_config import DEFAULT_QUALITY_CONFIG
 
         find_chain = MagicMock()
@@ -239,19 +244,24 @@ class TestQualityInfoMatchesListings:
         find_chain.to_list = AsyncMock(return_value=[])
         alert_chain = MagicMock()
         alert_chain.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
-        pending_review = AsyncMock(return_value=pending)
+        run = {"score": score, "result_snapshot": {}, "created_at": None, "num_queries_judged": 3}
+        config = MagicMock(get_quality_config=MagicMock(return_value=quality_config or DEFAULT_QUALITY_CONFIG))
+        flags = MagicMock()
+        flags.find.return_value.count = flag_lookup or AsyncMock(return_value=1 if pending else 0)
         with (
             patch.object(chat_tools, "ValidationRun") as MockVR,
             patch.object(chat_tools, "QualityAlert") as MockQA,
             patch("app.services.optimization_summary.latest_optimization_summary", new_callable=AsyncMock, return_value=None),
             patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", "65f0c0ffee0000000000abcd"))),
-            patch.object(chat_tools, "_quality_config", AsyncMock(return_value=quality_config or DEFAULT_QUALITY_CONFIG)),
-            patch.object(chat_tools, "_pending_review", pending_review),
+            patch("app.services.quality_service.get_latest_validations",
+                  AsyncMock(return_value={("knowledge_base", "kb-1"): run})),
+            patch("app.services.quality_service.SystemConfig.get_config", AsyncMock(return_value=config)),
+            patch("app.services.quality_service.VerifiedItemMetadata", flags),
         ):
             MockVR.find.return_value = find_chain
             MockQA.find.return_value = alert_chain
             result = await chat_tools.get_quality_info(_ctx(), "knowledge_base", "kb-1")
-        return result, pending_review
+        return result, flags
 
     @pytest.mark.asyncio
     async def test_tier_uses_the_configured_cut_offs(self):
@@ -268,10 +278,10 @@ class TestQualityInfoMatchesListings:
 
     @pytest.mark.asyncio
     async def test_flags_a_score_drop_awaiting_review_by_either_id(self):
-        result, pending_review = await self._quality_info(92.0, pending=True)
+        result, flags = await self._quality_info(92.0, pending=True)
         assert result["needs_review"] is True
         assert result["quality"]["needs_review"] is True  # the badge reads it here
-        pending_review.assert_awaited_once_with("knowledge_base", ["kb-1", "65f0c0ffee0000000000abcd"])
+        assert flags.find.call_args.args[0]["item_id"] == {"$in": ["kb-1", "65f0c0ffee0000000000abcd"]}
         result, _ = await self._quality_info(92.0, pending=False)
         assert "needs_review" not in result
 
@@ -291,22 +301,8 @@ class TestQualityLookupsNeverFailTheAnswer:
 
     @pytest.mark.asyncio
     async def test_a_failed_review_flag_lookup_keeps_the_score(self):
-        latest = TestQualityInfoMatchesListings._latest(92.0)
-        find_chain = MagicMock()
-        find_chain.sort.return_value.first_or_none = AsyncMock(return_value=latest)
-        find_chain.to_list = AsyncMock(return_value=[])
-        alert_chain = MagicMock()
-        alert_chain.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
-        with (
-            patch.object(chat_tools, "ValidationRun") as MockVR,
-            patch.object(chat_tools, "QualityAlert") as MockQA,
-            patch("app.services.optimization_summary.latest_optimization_summary", new_callable=AsyncMock, return_value=None),
-            patch.object(chat_tools, "_quality_item", AsyncMock(return_value=chat_tools._QualityItem("KB", "kb-1", None))),
-            patch.object(chat_tools, "_pending_review", AsyncMock(side_effect=RuntimeError("mongo timeout"))),
-        ):
-            MockVR.find.return_value = find_chain
-            MockQA.find.return_value = alert_chain
-            result = await chat_tools.get_quality_info(_ctx(), "knowledge_base", "kb-1")
+        result, _ = await TestQualityInfoMatchesListings()._quality_info(
+            92.0, flag_lookup=AsyncMock(side_effect=RuntimeError("mongo timeout")))
         assert result["score"] == 92.0
         assert result["quality_tier"] == "excellent"
         assert "needs_review" not in result

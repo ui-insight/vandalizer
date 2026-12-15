@@ -1681,7 +1681,9 @@ async def get_kb_quality(uuid: str, user: User = Depends(get_current_user)) -> d
     from app.services import quality_service
     history = await quality_service.get_quality_history("knowledge_base", kb.uuid)
     contract = await quality_service.get_quality_contract_status("knowledge_base", kb.uuid)
-    return {"history": history, "contract": contract}
+    # The tier the panel and chat show, from the same function.
+    badge = await quality_service.kb_quality_status(kb.uuid)
+    return {"history": history, "contract": contract, "badge": badge}
 
 
 @router.get("/{uuid}/validation-runs/{run_uuid}/export", response_model=None)

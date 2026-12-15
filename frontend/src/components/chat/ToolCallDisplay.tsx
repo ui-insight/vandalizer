@@ -3,7 +3,7 @@ import { BrowserRun } from './BrowserRun'
 import { browserSite } from './BrowserActivity'
 import { groupBrowserSegments, isBrowserTool } from './browserToolGroups'
 import { getToolMeta as getMeta, TOOL_META, toolTarget, activeToolLabel, externalSource, sourceName, sourceLabel, OPEN_SOURCE } from './toolActivity'
-import { qualityPresentation } from '../../lib/qualityLabels'
+import { qualityPresentation, badgeFlags } from '../../lib/qualityLabels'
 import { completedSkillSelection } from '../../lib/skillSelection'
 import { SkillInstructions } from '../assistant/SkillInstructions'
 import { AssistantSettingsAnchor } from '../assistant/AssistantSettingsLink'
@@ -612,7 +612,7 @@ export function toolResultExportText(toolName: string, content: unknown): string
 
 function formatQualityHint(quality: QualityMeta | null): string {
   if (!quality) return ''
-  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, outdated: !!quality.plan_stale || !!quality.outdated, needsReview: !!quality.needs_review || quality.active_alerts?.some(a => a.severity === 'critical') })
+  const status = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, ...badgeFlags(quality) })
   return `${status.label} · ${status.evidence}`
 }
 
@@ -646,7 +646,9 @@ function validatedOn(value: unknown): string {
 function qualityCaveats(obj: Record<string, unknown>): string {
   const notes: string[] = []
   if (obj.needs_review) notes.push('needs review')
-  if (obj.outdated || obj.validation_stale) notes.push('changed since validated')
+  if (obj.outdated) notes.push('evaluation outdated')
+  // A result saved before get_quality_info reported outdated.
+  else if (obj.validation_stale) notes.push('changed since validated')
   if (obj.validation_plan_stale) notes.push('validation plan outdated')
   const alerts = Array.isArray(obj.active_alerts) ? obj.active_alerts.length : 0
   if (alerts) notes.push(`${alerts} active alert${alerts === 1 ? '' : 's'}`)

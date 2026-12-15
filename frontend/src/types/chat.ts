@@ -104,9 +104,12 @@ export interface QualityMeta {
   // Workflows only: the saved validation plan no longer matches the
   // workflow definition (regenerate before trusting validation results).
   plan_stale?: boolean | null
+  /** Sent before ``outdated`` was: read only for a result saved then. */
+  stale?: boolean | null
   /** The item's saved quality record flags a score drop awaiting review. */
   needs_review?: boolean
-  /** The item was edited after the validation behind this score. */
+  /** The item's quality badge reads "Evaluation outdated": validated over two
+   * weeks ago, or its configuration, model or test cases changed since. */
   outdated?: boolean
 }
 

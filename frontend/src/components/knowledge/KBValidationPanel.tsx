@@ -133,8 +133,11 @@ export function KBValidationPanel({ kbUuid, kbReady, canManage, kbHasSources = t
     }
   }, [kbUuid])
 
+  // The tier chat reports for this KB: a run's snapshot can lack one.
+  const badgeTier = useRef<string | null>(null)
   const fetchHistory = useCallback(async (): Promise<KBHistoryItem[]> => {
     const out = await getKBQuality(kbUuid)
+    badgeTier.current = out.badge?.tier ?? null
     return (out.history as KBHistoryItem[]) ?? []
   }, [kbUuid])
 
@@ -143,7 +146,7 @@ export function KBValidationPanel({ kbUuid, kbReady, canManage, kbHasSources = t
     const snap = last?.result_snapshot ?? null
     setLatestQuality(last?.score != null ? {
       score: Number(last.score),
-      tier: snap?.quality_tier,
+      tier: snap?.quality_tier ?? badgeTier.current ?? undefined,
       limitedEvidence: !!snap?.score_breakdown?.sample_size_penalty,
       breakdown: snap ? describeKBScoreWithValues(explainKBScore(snap).components) : null,
       answerAccuracy: snap?.retrieval_precision?.avg_judge_score ?? null,

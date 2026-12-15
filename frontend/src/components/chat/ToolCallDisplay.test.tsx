@@ -419,10 +419,10 @@ describe('quality checks and listings', () => {
   })
 
   it('copies what the card says about trusting a score', () => {
-    expect(toolResultToText('get_quality_info', { ...scored, validation_stale: true, active_alerts: [{ type: 'regression' }] }))
-      .toBe('Quality · NSF Award Extraction: 92/100, 3 test cases, validated 2026-09-08 (changed since validated; 1 active alert)')
+    expect(toolResultToText('get_quality_info', { ...scored, outdated: true, active_alerts: [{ type: 'regression' }] }))
+      .toBe('Quality · NSF Award Extraction: 92/100, 3 test cases, validated 2026-09-08 (evaluation outdated; 1 active alert)')
     expect(toolResultToText('list_extraction_sets', [{ uuid: 'a', title: 'NOA Summary', quality_score: 94, quality_tier: 'excellent', last_validated: null, num_test_cases: 6, needs_review: true, outdated: true }]))
-      .toBe('NOA Summary · 94/100, 6 test cases (needs review; changed since validated)')
+      .toBe('NOA Summary · 94/100, 6 test cases (needs review; evaluation outdated)')
     expect(toolResultToText('get_quality_info', { ...untested, author_rating: 'excellent' })).toBe('Quality · Budget Analyzer: not evaluated (author rating: excellent)')
   })
 

@@ -140,15 +140,16 @@ async def test_quality_status_route_returns_drift():
         "test_cases_changed": False, "drift_reasons": ["measured on a; new runs use b"],
     }
     verified = MagicMock()
-    verified.find_one = AsyncMock(return_value=None)
+    verified.find.return_value.to_list = AsyncMock(return_value=[])
     with (
-        patch("app.models.verification.VerifiedItemMetadata", verified),
-        patch("app.services.quality_service.get_latest_validation", AsyncMock(return_value=latest)),
+        patch("app.services.quality_service.VerifiedItemMetadata", verified),
+        patch("app.services.quality_service.get_latest_validations",
+              AsyncMock(return_value={("workflow", "wf-1"): latest})),
         patch("app.services.quality_service.item_validation_drift", AsyncMock(return_value=drift)),
         patch("app.models.system_config.SystemConfig.get_config", AsyncMock(
             return_value=SimpleNamespace(get_quality_config=lambda: {}))),
         patch.object(workflows_router, "get_authorized_workflow",
-                     AsyncMock(return_value=SimpleNamespace(validation_plan=[], steps=[], input_config={}))),
+                     AsyncMock(return_value=SimpleNamespace(id="wf-1", validation_plan=[], steps=[], input_config={}))),
     ):
         result = await workflows_router.get_workflow_quality_status("wf-1", user=MagicMock())
     assert result["model_changed"] is True

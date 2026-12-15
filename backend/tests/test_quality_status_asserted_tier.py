@@ -14,32 +14,36 @@ from app.routers import extractions as extractions_router
 from app.routers import workflows as workflows_router
 
 
-def _meta(score=None, tier="excellent"):
+def _meta(score=None, tier="excellent", test_case_count=0):
     return SimpleNamespace(
         quality_score=score, quality_tier=tier, last_validated_at=None,
-        regression_pending_review=False, validation_run_count=0,
+        regression_pending_review=False, validation_run_count=0, test_case_count=test_case_count,
     )
 
 
-def _patches(meta, latest):
+def _patches(meta, latest, kind, item_id):
+    """The card's lookups, now in quality_service.item_quality_statuses."""
+    if meta is not None:
+        meta.item_id = item_id
     verified = MagicMock()
-    verified.find_one = AsyncMock(return_value=meta)
+    verified.find.return_value.to_list = AsyncMock(return_value=[meta] if meta is not None else [])
     return (
-        patch("app.models.verification.VerifiedItemMetadata", verified),
-        patch("app.services.quality_service.get_latest_validation", AsyncMock(return_value=latest)),
+        patch("app.services.quality_service.VerifiedItemMetadata", verified),
+        patch("app.services.quality_service.get_latest_validations",
+              AsyncMock(return_value={(kind, item_id): latest} if latest else {})),
     )
 
 
 async def _workflow_status(meta, latest=None):
-    p1, p2 = _patches(meta, latest)
-    wf = SimpleNamespace(validation_plan=[], steps=[])
+    p1, p2 = _patches(meta, latest, "workflow", "wf-1")
+    wf = SimpleNamespace(id="wf-1", validation_plan=[], steps=[])
     with p1, p2, patch.object(workflows_router, "get_authorized_workflow", AsyncMock(return_value=wf)):
         return await workflows_router.get_workflow_quality_status("wf-1", user=MagicMock())
 
 
 async def _extraction_status(meta, latest=None):
-    p1, p2 = _patches(meta, latest)
-    ss = SimpleNamespace(extraction_config={})
+    p1, p2 = _patches(meta, latest, "search_set", "ss-1")
+    ss = SimpleNamespace(uuid="ss-1", id=None, extraction_config={})
     with p1, p2, patch.object(extractions_router, "_get_search_set_or_404", AsyncMock(return_value=ss)):
         return await extractions_router.get_extraction_quality_status("ss-1", user=MagicMock())
 
@@ -78,6 +82,12 @@ async def test_a_validation_run_is_still_validated(status_of):
 @pytest.mark.parametrize("status_of", [_workflow_status, _extraction_status])
 async def test_quality_status_preserves_sample_size_and_run_count(status_of):
     latest = {"score": 91.0, "num_test_cases": 2, "num_runs": 3, "extraction_config": {}}
-    result = await status_of(_meta(score=91.0), latest)
-    assert result["num_test_cases"] == 2
+    # The recorded score's own count, which validation writes with it.
+    result = await status_of(_meta(score=91.0, test_case_count=6), latest)
+    assert result["num_test_cases"] == 6
     assert result["num_runs"] == 3
+    # A score read from the run carries the run's count.
+    config = SimpleNamespace(get_quality_config=lambda: {})
+    with patch("app.models.system_config.SystemConfig.get_config", AsyncMock(return_value=config)):
+        result = await status_of(_meta(), latest)
+    assert result["num_test_cases"] == 2
