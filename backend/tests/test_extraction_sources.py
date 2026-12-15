@@ -565,19 +565,20 @@ class TestSameValue:
             False, "no_match",
         )
 
-    def test_requirement_only_presence_value_is_ignored_not_asserted(self):
+    def test_requirement_only_presence_value_is_flagged_not_changed(self):
         quote = "Include a budget justification with the application."
         entities = [{
             "Budget Justification Present": "yes",
             SOURCE_KEY: {"Budget Justification Present": {"quote": quote}},
         }]
         resolve_entity_sources(entities, quote, {})
-        assert entities[0]["Budget Justification Present"] is None
+        # The extracted value is kept; only its source sidecar says it is unsupported.
+        assert entities[0]["Budget Justification Present"] == "yes"
         src = entities[0][SOURCE_KEY]["Budget Justification Present"]
         assert src["verified"] is True
-        assert src["value_supported"] is None
-        assert src["value_support_method"] == "unsupported_presence_value_ignored"
-        assert src["support"] == "unassessed"
+        assert src["value_supported"] is False
+        assert src["value_support_method"] == "unsupported_presence_value"
+        assert src["support"] == "quote_unsupported"
 
     def test_requirement_sentence_is_not_attachment_presence(self):
         quote = "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter."
@@ -586,11 +587,11 @@ class TestSameValue:
             SOURCE_KEY: {"Budget Justification Present": {"quote": quote}},
         }]
         resolve_entity_sources(entities, quote, {})
-        assert entities[0]["Budget Justification Present"] is None
+        assert entities[0]["Budget Justification Present"] == quote
         src = entities[0][SOURCE_KEY]["Budget Justification Present"]
-        assert src["value_supported"] is None
-        assert src["value_support_method"] == "unsupported_presence_value_ignored"
-        assert src["support"] == "unassessed"
+        assert src["value_supported"] is False
+        assert src["value_support_method"] == "unsupported_presence_value"
+        assert src["support"] == "quote_unsupported"
 
 
 class TestLiteralMatchBoundaries:
@@ -727,9 +728,9 @@ class TestReviewRegressions:
         assert value_supported_by_quote("No", quote, field="Human Subjects Considerations") == (False, "literal")
         assert value_supported_by_quote("Yes", quote, field="Human Subjects Considerations") == (True, "literal")
 
-    def test_true_presence_without_presence_wording_is_dropped(self):
+    def test_true_presence_without_presence_wording_is_flagged_not_dropped(self):
         quote = "Include a budget justification with the application."
         entities = [{"Budget Justification Present": True, SOURCE_KEY: {"Budget Justification Present": {"quote": quote}}}]
         resolve_entity_sources(entities, quote, {})
-        assert entities[0]["Budget Justification Present"] is None
-        assert entities[0][SOURCE_KEY]["Budget Justification Present"]["value_support_method"] == "unsupported_presence_value_ignored"
+        assert entities[0]["Budget Justification Present"] is True
+        assert entities[0][SOURCE_KEY]["Budget Justification Present"]["value_support_method"] == "unsupported_presence_value"

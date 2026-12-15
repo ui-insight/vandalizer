@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { expandSnippetRefs, markUsed } from './snippetRefs'
+import { expandSnippetRefs, markUsed, normalizeHybridRefs, snippetNumbers } from './snippetRefs'
 import type { Citation } from '../types/chat'
 
 const cites: Citation[] = [
@@ -57,5 +57,21 @@ describe('markUsed', () => {
 
   it('marks everything unused when nothing was cited', () => {
     expect(markUsed(cites, []).every(c => c.used === false)).toBe(true)
+  })
+})
+
+describe('snippet numbers (#1268 review)', () => {
+  it('reads a page inside a ref as a page, not a snippet number', () => {
+    expect(snippetNumbers('[S1, p. 2]')).toEqual([1])
+    expect(expandSnippetRefs('Cap [S1, p. 2].', cites)).toBe('Cap [Source: PAPPG.pdf, p. ~54].')
+  })
+
+  it('keeps a bare number after a separator as the next snippet', () => {
+    expect(snippetNumbers('[S1, 3]')).toEqual([1, 3])
+    expect(expandSnippetRefs('Both [S1, 3].', cites)).toBe('Both [Source: PAPPG.pdf, p. ~54; NIH_GPS.pdf, p. 88].')
+  })
+
+  it('keeps every ref of a hybrid group', () => {
+    expect(normalizeHybridRefs('Cap [S1: PAPPG.pdf, p. 54; S3: NIH_GPS.pdf].')).toBe('Cap [S1, S3].')
   })
 })

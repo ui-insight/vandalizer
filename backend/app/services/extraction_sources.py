@@ -643,9 +643,10 @@ def resolve_entity_sources(
                 "value_support_method": method,
                 "support": support_state(offset is not None, supported),
             }
-            # A sponsor requirement is not supplied content. Never present an
-            # unsupported "… Present: yes" value as an extraction result: drop
-            # the value while retaining the located quote as unassessed evidence.
+            # A sponsor requirement is not supplied content. An unsupported
+            # "… Present: yes" is flagged as not backed by its quote. The value
+            # itself is the extraction's and is never changed here: source
+            # resolution reports on values, it does not rewrite them.
             presence_unsupported = (
                 supported is False
                 or method == "non_boolean_presence_value"
@@ -654,10 +655,9 @@ def resolve_entity_sources(
                 or (entity.get(field) is True and method == "non_scalar_value")
             )
             if field.casefold().endswith("present") and presence_unsupported:
-                entity[field] = None
-                sidecar[field]["value_supported"] = None
-                sidecar[field]["value_support_method"] = "unsupported_presence_value_ignored"
-                sidecar[field]["support"] = SUPPORT_UNASSESSED
+                sidecar[field]["value_supported"] = False
+                sidecar[field]["value_support_method"] = "unsupported_presence_value"
+                sidecar[field]["support"] = support_state(offset is not None, False)
             # Set only when true, so sidecars for measured pages keep the shape
             # they have always had and existing results stay comparable.
             if page_marker and page_marker.get("approximate"):

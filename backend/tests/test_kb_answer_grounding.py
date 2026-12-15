@@ -479,3 +479,27 @@ def test_direct_filename_citation_is_checked_for_page_support():
         "chat-07-a1-sponsor-notice.pdf, p. 2": "The sponsor deadline is November 12, 2026.",
     }
     assert unsupported_citations(answer, texts) == ["chat-07-a1-proposal-draft.pdf, p. 3"]
+
+
+_REF_SOURCES = [
+    {"ref": 1, "document_title": "a.pdf", "cite_label": "a.pdf, p. 2"},
+    {"ref": 2, "document_title": "b.pdf", "cite_label": "b.pdf"},
+    {"ref": 3, "document_title": "c.pdf", "cite_label": "c.pdf"},
+]
+
+
+def test_a_page_number_inside_a_hybrid_ref_is_not_a_snippet_number():
+    # "[S1: a.pdf, p. 2]" cites snippet 1 on page 2, not snippets 1 and 2.
+    assert used_snippet_refs("Cap [S1: a.pdf, p. 2].", _REF_SOURCES) == [1]
+
+
+def test_a_bare_number_after_a_comma_still_continues_the_ref_list():
+    assert used_snippet_refs("Cap [S1, 3].", _REF_SOURCES) == [1, 3]
+
+
+def test_a_hybrid_ref_group_keeps_every_snippet():
+    from app.services.kb_answer_grounding import _normalize_hybrid_snippet_refs
+
+    answer = "Cap [S1: a.pdf, p. 2; S3: c.pdf]."
+    assert _normalize_hybrid_snippet_refs(answer) == "Cap [S1, S3]."
+    assert used_snippet_refs(answer, _REF_SOURCES) == [1, 3]
