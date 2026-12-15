@@ -185,3 +185,24 @@ def test_historical_cards_without_attempt_counter_remain_readable():
     value = {'modules': [row], 'total_xp': 0, 'level': 'novice', 'certified': False,
              'modules_completed': 0, 'modules_total': 1, 'next_module_id': 'one'}
     assert ProgressResult.model_validate(value).modules[0].attempts is None
+
+
+@pytest.mark.asyncio
+async def test_a_failing_completion_check_names_the_course_of_its_module():
+    # course_identity(module_id): a module of another course than the
+    # learner's current one is reported under its own course (v5's base).
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services import chat_tools
+
+    cert_svc = MagicMock()
+    cert_svc.course_module_titles.return_value = {"m-2": "Module 2"}
+    cert_svc.validate_module = AsyncMock(return_value={"passed": False})
+    cert_svc.course_identity.side_effect = lambda module_id=None: {"course": f"course-of-{module_id}"}
+    context = MagicMock()
+    context.deps.user_id = "learner"
+
+    result = await chat_tools._completion_approval(context, cert_svc, "m-2", None, False)
+
+    cert_svc.course_identity.assert_called_once_with("m-2")
+    assert result["course"] == "course-of-m-2"
