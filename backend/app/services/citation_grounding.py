@@ -137,11 +137,9 @@ def _quote_present(quote: str, page_n: str) -> bool:
     return True
 
 
-def _missing_anchors(claim: str, page: str) -> tuple[int, int]:
-    """(anchors in the claim, anchors missing from the page)."""
-    page_n = _norm(page)
+def _missing_figures(claim: str, page: str) -> tuple[int, int]:
+    """(money/percent figures in the claim, those missing from the page)."""
     total = missing = 0
-
     page_money, page_pct = set(_money_values(page)), set(_percent_values(page))
     # A figure the claim worked out from figures the page states ("$50,000 ÷
     # $200,000 = 25%" in #1005 run 4; "52% × $253,000 = $131,560", a budget
@@ -153,6 +151,13 @@ def _missing_anchors(claim: str, page: str) -> tuple[int, int]:
     for value, label in _percent_values(claim).items():
         total += 1
         missing += value not in page_pct and label not in derived
+    return total, missing
+
+
+def _missing_anchors(claim: str, page: str) -> tuple[int, int]:
+    """(anchors in the claim, anchors missing from the page)."""
+    page_n = _norm(page)
+    total, missing = _missing_figures(claim, page)
 
     page_dates = _dates(page)
     for date in _dates(claim):
@@ -186,8 +191,13 @@ def _judge(claim: str, page: str, title: str = "", elsewhere: str = "") -> str:
         # passage is absent. A comparison whose figures are on neither is:
         # "$30,000 exceeds the cap" against a page saying $20,000 stays
         # not_found, whatever comparison word it uses.
+        # "Some of its figures" counts money and percentages only: a "Year 1"
+        # or a date the page shares doesn't make "$30,000" a comparison
+        # operand, and only a missing figure can be the other operand.
+        figures, figures_missing = _missing_figures(claim, page)
+        partial = figures_missing < figures and missing == figures_missing
         if anchors and _INFERENTIAL_CLAIM.search(claim) and (
-            missing < anchors
+            partial
             or (elsewhere and not _missing_anchors(claim, page + "\n" + elsewhere)[1])
         ):
             return UNCHECKED

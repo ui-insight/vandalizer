@@ -124,6 +124,18 @@ def ground_source_checks(answer: str, attached: list[Source], tool_results: list
     readable_attachments = [source for source in attached if source.readable or any(same_source(source, r) for r in reads)]
     available = readable_attachments + [r for r in reads if not any(same_source(r, a) for a in readable_attachments)]
 
+    known = [*attached, *reads]
+
+    def names_available(name: str, sources: list[Source]) -> bool:
+        """A file name the answer cites is one of *sources*. A source whose own
+        title is exactly that name decides it; another source's alias for the
+        same name (an unprefixed upload name) never stands in for it."""
+        wanted = name.casefold()
+        exact = [s for s in known if s.title.casefold() == wanted]
+        if exact:
+            return any(any(same_source(e, s) for s in sources) for e in exact)
+        return any(s.named(name) for s in sources)
+
     def supported(sentence: str) -> bool:
         plain = re.sub(r"[*`_]", "", sentence).strip()
         plain = re.sub(r"^[-•]\s+", "", plain)
@@ -137,7 +149,7 @@ def ground_source_checks(answer: str, attached: list[Source], tool_results: list
         if not _REFERENCE.search(plain) and not names:
             return True
         sources = readable_attachments if _ATTACHED.search(plain) else available
-        if any(not any(s.named(name) for s in sources) for name in names):
+        if any(not names_available(name, sources) for name in names):
             return False
         for pattern, extensions in _FILE_TYPES:
             if pattern.search(plain) and not any(_extension(s) in extensions for s in sources):

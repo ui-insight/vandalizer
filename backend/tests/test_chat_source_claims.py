@@ -192,3 +192,13 @@ def test_an_alias_matching_another_attachments_label_is_not_a_read():
 
     scope = attachment_sources(docs, [], kept, [], aliases=source_aliases(docs), own_labels=document_segment_labels(docs))
     assert [(s.uuid, s.readable) for s in scope] == [("prefixed", False), ("plain", True)]
+
+
+def test_an_unread_file_is_not_vouched_for_by_another_files_alias():
+    """'budget.pdf' unread; 'chat-1-a1-1-budget.pdf' read, with alias 'budget.pdf'."""
+    plain = Source("budget.pdf", ".pdf", "plain", False)
+    prefixed = Source("chat-1-a1-1-budget.pdf", ".pdf", "prefixed", True, ("budget.pdf",))
+    claim = 'I verified the spreadsheet against the attached "budget.pdf".'
+    assert ground_source_checks(claim, [BOOK, plain, prefixed], []) == UNVERIFIED_CHECK
+    # With no file titled exactly that, the alias still names the read one.
+    assert ground_source_checks(claim, [BOOK, prefixed], []) == claim
