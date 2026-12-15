@@ -47,12 +47,13 @@ def test_requested_factual_next_step_is_preserved():
     assert suppress_unsolicited_write_offers(_ctx(), output) == output
 
 
-def test_empty_viewer_options_become_the_real_next_step():
+def test_empty_options_scaffold_is_dropped_without_inventing_a_next_step():
     output = "You have viewer access.\n\n**To proceed, you have two options:**\n\nWhich would you prefer?"
     cleaned = suppress_unsolicited_write_offers(_ctx(), output)
-    assert "two options" not in cleaned
-    assert "Which would you prefer" not in cleaned
-    assert "Ask a project owner or editor" in cleaned
+    assert cleaned == "You have viewer access.\n"
+    # The scaffold says nothing about extractions or proposals; neither does the fix.
+    assert "extraction" not in cleaned
+    assert "proposal" not in cleaned
 
 
 def test_partial_output_is_not_rewritten():
@@ -60,3 +61,33 @@ def test_partial_output_is_not_rewritten():
     ctx.partial_output = True
     output = "Would you like me to create a workflow?"
     assert suppress_unsolicited_write_offers(ctx, output) == output
+
+
+def _ctx_message(message):
+    return SimpleNamespace(partial_output=False, deps=SimpleNamespace(user_message=message))
+
+
+def test_offer_of_an_artifact_the_user_asked_about_is_kept():
+    output = "The review is done.\n\nWould you like me to save this review as a document in Files?\n"
+    ctx = _ctx_message("Review the budget, and I may want it saved as a document.")
+    assert suppress_unsolicited_write_offers(ctx, output) == output
+
+
+def test_a_limitation_is_not_an_offer():
+    output = "The proposal exceeds the cap by $20,000.\n\nI can't create a workflow from this chat in viewer mode.\n"
+    assert suppress_unsolicited_write_offers(_ctx(), output) == output
+    output = "Done.\n\nI cannot save files to this project.\n"
+    assert suppress_unsolicited_write_offers(_ctx(), output) == output
+
+
+def test_an_offer_inside_the_answer_body_is_kept():
+    output = (
+        "Step 1: I can check the extraction against the notice if you upload it.\n\n"
+        "The direct-cost cap is $180,000.\n"
+    )
+    assert suppress_unsolicited_write_offers(_ctx(), output) == output
+
+
+def test_only_the_closing_offer_sentence_is_removed():
+    output = "The cap is $180,000. Want me to create a workflow for this?\n"
+    assert suppress_unsolicited_write_offers(_ctx(), output) == "The cap is $180,000.\n"

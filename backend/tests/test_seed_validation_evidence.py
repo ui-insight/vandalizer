@@ -73,11 +73,28 @@ def test_readiness_prompt_requires_every_cost_category_including_zero():
     prompt = seed["items"][0]["steps"][1]["tasks"][0]["data"]["prompt"]
     assert "enumerate every category present in the extracted metadata and full document" in prompt
     assert "including zero-value categories" in prompt
-    assert "Equipment: $0" in prompt
     assert "including when every item in a category is missing" in prompt
     assert "without inserting labels between the operands" in prompt
+    # The equation is a form to fill from the documents, never sample figures
+    # a model could copy into a real review.
+    assert "<proposed direct costs> − <direct-cost cap> = <overage>" in prompt
+    for fixture_fact in ("$200,000", "$180,000", "$20,000", "Equipment: $0", "Subaward"):
+        assert fixture_fact not in prompt
     extraction = seed["items"][0]["steps"][0]["tasks"][0]["data"]["searchphrases"]
     assert "Budget Justification Present, Project Title" in extraction
+
+
+def test_readiness_prompt_fix_reaches_installs_with_an_earlier_prompt():
+    import hashlib
+
+    meta = _load("pre_award_proposal_review")["_seed_meta"]
+    # The prompt shipped before #1268, and #1268's own prompt with sample figures.
+    assert {
+        "26bce67c3fd92846443c6126aa7475d3924de0a7e057cd38072dfacc0909d5ff",
+        "0bd8302c391f77a30c6066e53bc53528797949cfa8843e66b25a101d18427f64",
+    } <= set(meta["superseded_prompt_sha256"])
+    prompt = _load("pre_award_proposal_review")["items"][0]["steps"][1]["tasks"][0]["data"]["prompt"]
+    assert hashlib.sha256(prompt.encode()).hexdigest() not in meta["superseded_prompt_sha256"]
 
 
 def test_the_award_answer_key_dates_follow_from_the_award():

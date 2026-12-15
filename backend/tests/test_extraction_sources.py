@@ -662,3 +662,32 @@ class TestQuoteLengthCap:
     def test_a_normal_passage_is_still_assessed(self):
         quote = "Proposals are due March 1, 2026. " + ("Boilerplate text. " * 50)
         assert value_supported_by_quote("March 1, 2026", quote)[0] is True
+
+
+class TestReviewRegressions:
+    def test_yes_no_label_value_is_a_literal_match(self):
+        assert value_supported_by_quote("No", "Human Subjects: No") == (True, "literal")
+        assert value_supported_by_quote("Yes", "Export Control: Yes") == (True, "literal")
+
+    def test_presence_field_with_a_literal_no_is_kept(self):
+        quote = "Data Management Plan Present: No"
+        entities = [{"Data Management Plan Present": "No", SOURCE_KEY: {"Data Management Plan Present": {"quote": quote}}}]
+        resolve_entity_sources(entities, quote, {})
+        assert entities[0]["Data Management Plan Present"] == "No"
+        src = entities[0][SOURCE_KEY]["Data Management Plan Present"]
+        assert src["value_supported"] is True
+        assert src["value_support_method"] == "literal"
+
+    def test_bool_without_presence_wording_stays_out_of_the_measurement(self):
+        assert value_supported_by_quote(True, "Human Subjects: Yes") == (None, "non_scalar_value")
+
+    def test_composite_quote_positions_survive_normalization_drift(self):
+        # Leading whitespace and soft hyphens make original offsets run far
+        # ahead of normalized ones; the fragment search must stay normalized.
+        doc = " " * 700 + "Personnel:­ $120,000\nTravel: $30,000\nEquipment: $0"
+        quote = "Personnel: $120,000 Equipment: $0"
+        assert find_quote_offset(doc, quote) == 700
+
+    def test_composite_gap_is_measured_between_fragments(self):
+        doc = "Personnel: $120,000\n" + ("filler text. " * 60) + "\nEquipment: $0"
+        assert find_quote_offset(doc, "Personnel: $120,000 Equipment: $0") is None

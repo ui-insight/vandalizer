@@ -241,10 +241,31 @@ def test_project_viewer_denial_replaces_false_missing_document_recovery():
         ),
     ])]
     cleaned = require_requested_extraction(ctx, "The proposal is not found. Re-upload it.")
-    assert "viewer access" in cleaned
+    assert "edit access" in cleaned
     assert "Ask a project owner or editor" in cleaned
     assert "not found" not in cleaned
     assert "Re-upload" not in cleaned
+    # The call's pin type is unknown here; the reply names no document it never saw.
+    assert "pinned item" in cleaned
+    assert "proposal" not in cleaned
+
+
+def test_project_denial_names_the_refused_pin_type_for_a_workflow():
+    ctx = _extraction_context("Run the pinned budget workflow on this project.")
+    ctx.messages = [
+        ModelResponse(parts=[ToolCallPart(
+            tool_name="run_pin_on_project", tool_call_id="denied",
+            args={"pin_type": "workflow", "target_id": "wf-1"},
+        )]),
+        ModelResponse(parts=[ToolReturnPart(
+            tool_name="run_pin_on_project", tool_call_id="denied",
+            content={"error": "You need edit access to this project to run its tools."},
+        )]),
+    ]
+    cleaned = require_requested_extraction(ctx, "The workflow could not run.")
+    assert "pinned workflow" in cleaned
+    assert "extraction" not in cleaned
+    assert "proposal" not in cleaned
 
 
 def test_extraction_guard_ignores_completed_tool_and_honest_error(monkeypatch):
@@ -327,20 +348,53 @@ def test_workflow_status_promise_is_not_required_when_status_was_checked(monkeyp
     assert require_workflow_status(ctx, reply) == reply
 
 
-def test_terminal_workflow_summary_must_include_equipment(monkeypatch):
+def _status_messages(text):
+    return [ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="status", content={"status": "completed", "output": text},
+    )])]
+
+
+def test_terminal_workflow_summary_must_include_reported_categories(monkeypatch):
     ctx = _workflow_context()
+    ctx.messages = _status_messages("Cost Categories:\nPersonnel: $120,000\nTravel: $9,000\nEquipment: $45,000")
     monkeypatch.setattr(
         "app.services.approval_claims._tools_called_this_turn",
         lambda messages: {"run_workflow", "get_workflow_status"},
     )
+    with pytest.raises(ModelRetry, match="omits cost categories the workflow result reports: Equipment"):
+        require_workflow_status(ctx, "Budget: Personnel $120,000 and Travel $9,000.")
+    completed = require_workflow_status(ctx, "Budget: Personnel $120,000 and Travel $9,000.")
+    # The real figure was $45,000: the reply is flagged, never given a figure.
+    assert "$0" not in completed
+    assert "$45,000" not in completed
+    assert "leaves out cost categories the workflow result reports (Equipment)" in completed
+
+
+def test_summary_without_budget_discussion_or_categories_is_unchanged(monkeypatch):
+    ctx = _workflow_context()
+    ctx.messages = _status_messages("Readiness: Needs Work")
     monkeypatch.setattr(
-        "app.services.calculation_claims._tool_outputs",
-        lambda messages: [("get_workflow_status", "Cost Categories: Personnel; Travel; Equipment: $0")],
+        "app.services.approval_claims._tools_called_this_turn",
+        lambda messages: {"run_workflow", "get_workflow_status"},
     )
-    with pytest.raises(ModelRetry, match="including zero-value Equipment"):
-        require_workflow_status(ctx, "Budget is incomplete.")
-    completed = require_workflow_status(ctx, "Budget is incomplete.")
-    assert "Equipment: $0" in completed
+    assert require_workflow_status(ctx, "The budget section is incomplete.") == "The budget section is incomplete."
+    ctx.messages = _status_messages("Equipment: $45,000")
+    assert require_workflow_status(ctx, "The readiness review is done.") == "The readiness review is done."
+
+
+def test_model_names_survive_outside_a_workflow_run(monkeypatch):
+    ctx = _workflow_context()
+    monkeypatch.setattr("app.services.approval_claims._tools_called_this_turn", lambda messages: set())
+    reply = "- **Model**: gpt-4o\nThe extraction scored 0.91 using the gpt-4o model versus 0.84 on the claude model."
+    assert require_workflow_status(ctx, reply) == reply
+
+
+def test_model_comparison_survives_in_a_run_summary(monkeypatch):
+    ctx = _workflow_context()
+    monkeypatch.setattr("app.services.approval_claims._tools_called_this_turn", lambda messages: {"run_workflow"})
+    reply = "The workflow has started.\n\nEarlier, accuracy was 0.91 using the gpt-4o model.\n"
+    cleaned = require_workflow_status(ctx, reply)
+    assert "0.91 using the gpt-4o model" in cleaned
 
 
 def test_workflow_technical_ids_and_model_alias_are_removed(monkeypatch):
@@ -370,3 +424,104 @@ def test_workflow_started_without_a_future_promise_is_allowed(monkeypatch):
     )
     reply = "The workflow has started. Watch the live run card for progress."
     assert require_workflow_status(ctx, reply) == reply
+
+
+@pytest.mark.parametrize("message", [
+    "How do I save a workflow?",
+    "Where are saved documents stored?",
+    "Can I store PDFs in a project?",
+    "What does the notice say about the save deadline?",
+])
+def test_questions_about_saving_stage_nothing(message):
+    ctx = _save_context(message)
+    reply = "Open the workflow and choose Save. A preview appears first."
+    assert require_requested_save(ctx, reply) == reply
+    assert ctx.deps.requested_save_retry_used is False
+
+
+@pytest.mark.parametrize("message", [
+    "Can you save this summary to my Files?",
+    "Please save the review as a document.",
+    "Looks good, now save it to my folder.",
+])
+def test_imperative_save_requests_still_stage_the_card(message):
+    ctx = _save_context(message)
+    with pytest.raises(ModelRetry, match="Call save_to_folder now"):
+        require_requested_save(ctx, "Here is a preview of what I would save.")
+
+
+@pytest.mark.parametrize("message", [
+    "Can I use the extraction results in my report?",
+    "What fields does the NIHAwardExtract template use?",
+    "Why did the extraction run take so long?",
+])
+def test_questions_about_extractions_stage_nothing(message):
+    ctx = _extraction_context(message)
+    reply = "The extraction results can be exported."
+    assert require_requested_extraction(ctx, reply) == reply
+    assert ctx.deps.requested_extraction_retry_used is False
+
+
+@pytest.mark.parametrize("message", [
+    "Why did the workflow run fail?",
+    "How do I use a workflow on several documents?",
+    "Which workflow should I use for budgets?",
+])
+def test_questions_about_workflows_stage_nothing(message):
+    ctx = SimpleNamespace(
+        partial_output=False, messages=[],
+        deps=SimpleNamespace(user_message=message, requested_workflow_retry_used=False),
+    )
+    reply = "Open the workflow to see each step."
+    assert require_requested_workflow(ctx, reply) == reply
+
+
+def test_a_negated_other_clause_does_not_forbid_the_requested_run():
+    from app.services.approval_claims import workflow_run_forbidden
+
+    message = "Don't use the project brief, just run the budget workflow."
+    assert workflow_run_forbidden(message) is False
+    ctx = SimpleNamespace(
+        partial_output=False, messages=[],
+        deps=SimpleNamespace(user_message=message, requested_workflow_retry_used=False),
+    )
+    with pytest.raises(ModelRetry, match="run_workflow with confirmed=false"):
+        require_requested_workflow(ctx, "I will run the budget workflow. Shall I proceed?")
+
+
+@pytest.mark.parametrize("message", [
+    "Do not run a workflow.",
+    "Use NIHAwardExtract only. Don't run any workflow.",
+    "Answer without running the budget workflow.",
+    "Skip the workflow this time.",
+    "Never start a workflow from this chat.",
+    "The workflow must not be run yet.",
+])
+def test_explicit_workflow_refusals_are_still_honoured(message):
+    from app.services.approval_claims import workflow_run_forbidden
+
+    assert workflow_run_forbidden(message) is True
+
+
+def test_preview_then_confirmed_subset_run_on_the_next_turn_is_accepted():
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    args = {"pin_type": "extraction", "target_id": "ss-1", "document_uuids": ["actual"]}
+    # Turn 1: list, then preview the subset.
+    turn1 = [
+        ModelRequest(parts=[UserPromptPart(content="Use the pinned extraction on the proposal draft only.")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="list_project_documents", tool_call_id="l1", args={})]),
+        ModelResponse(parts=[ToolCallPart(tool_name="run_pin_on_project", tool_call_id="p1", args={**args, "confirmed": False})]),
+    ]
+    ctx = _extraction_context()
+    ctx.messages = turn1
+    assert require_requested_extraction(ctx, "The one-file extraction preview is ready.") == "The one-file extraction preview is ready."
+    # Turn 2: the approval runs the armed subset without listing again.
+    ctx = _extraction_context("Approved, run the extraction on that file.")
+    ctx.messages = [
+        *turn1,
+        ModelRequest(parts=[UserPromptPart(content="Approved, run the extraction on that file.")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="run_pin_on_project", tool_call_id="p2", args={**args, "confirmed": True})]),
+    ]
+    assert require_requested_extraction(ctx, "The extraction ran on proposal-draft.pdf.") == "The extraction ran on proposal-draft.pdf."
+    assert ctx.deps.requested_extraction_retry_used is False

@@ -57,7 +57,8 @@ _OVERAGE_REQUEST = re.compile(
 OVERAGE_RETRY_INSTRUCTION = (
     "Your explanation of an overage omits the explicit subtraction. Use the calculate tool "
     "or the values already established, then show the full equation with the proposed amount, "
-    "the cap, the minus operator, and the overage (for example $200,000 − $180,000 = $20,000). "
+    "the cap, the minus operator, and the overage, in the form <proposed amount> − <cap> = <overage>, "
+    "using the actual figures. "
     "Preserve every other requested section of the complete answer."
 )
 CITATION_RETRY_INSTRUCTION = (
@@ -71,6 +72,7 @@ EXACT_QUOTE_RETRY_INSTRUCTION = (
     "document(s). Return the complete revised reply using exact source text inside quotation "
     "marks, or paraphrase without quotation marks. Preserve every requested section and citation."
 )
+UNSUPPORTED_ANSWER = "The cited sources do not support that answer.\n"
 _QUOTED_SPAN = re.compile(r'"([^"\n]{25,})"|“([^”\n]{25,})”')
 _EVIDENCE_FOLDS = str.maketrans({
     "‘": "'", "’": "'", "“": '"', "”": '"',
@@ -96,8 +98,8 @@ def _unsupported_exact_quotes(output: str, documents: list[str]) -> list[str]:
 def _paraphrase_unsupported_quotes(output: str, documents: list[str]) -> str:
     unsupported = set(_unsupported_exact_quotes(output, documents))
 
-    def replace(match: re.Match) -> str:
-        quote = match.group(1) or match.group(2)
+    def replace(match: re.Match[str]) -> str:
+        quote: str = match.group(1) or match.group(2)
         return quote if quote in unsupported else match.group(0)
 
     return _QUOTED_SPAN.sub(replace, output)
@@ -159,18 +161,18 @@ def _drop_uncited_source_dates(ctx: RunContext["AgenticChatDeps"], output: str) 
     """After one failed citation retry, omit unsupported source-date sentences."""
     lines = output.splitlines()
     kept = []
-    dropped_proposal_date = False
     for index, line in enumerate(lines):
         nearby = "\n".join(lines[index:index + 2])
         if _SOURCE_ROLE.search(line) and _SOURCE_DATE.search(line) and not _PAGE_REFERENCE.search(nearby):
             continue
         if _PROPOSAL_DATE.search(line) and not _cites_proposal(ctx, nearby):
-            dropped_proposal_date = True
             continue
         kept.append(line)
-    if dropped_proposal_date:
-        kept.append("The cited passages do not establish why the proposal draft shows another date.")
-    return "\n".join(kept).rstrip() + ("\n" if kept else "")
+    # Dropping is the whole correction: no conclusion about the dropped dates
+    # is added, because none is established by the sources. When nothing is
+    # left, say so rather than return an empty answer.
+    text = "\n".join(kept).strip()
+    return f"{text}\n" if text else UNSUPPORTED_ANSWER
 
 
 _OVERAGE_EQUATION = re.compile(
@@ -255,12 +257,17 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
             deps.overage_retry_used = True
             raise ModelRetry(OVERAGE_RETRY_INSTRUCTION)
     if not missing:
-        unsupported_quotes = _unsupported_exact_quotes(output, evidence_documents)
+        # A verbatim quote of a tool result or of the user's own words is as
+        # supported as one from a document.
+        from app.services.answer_sources import non_document_sources
+
+        quote_sources = [*evidence_documents, *non_document_sources(ctx)]
+        unsupported_quotes = _unsupported_exact_quotes(output, quote_sources)
         if unsupported_quotes and not getattr(deps, "exact_quote_retry_used", False):
             deps.exact_quote_retry_used = True
             raise ModelRetry(EXACT_QUOTE_RETRY_INSTRUCTION)
         if unsupported_quotes:
-            output = _paraphrase_unsupported_quotes(output, evidence_documents)
+            output = _paraphrase_unsupported_quotes(output, quote_sources)
         if (len(uuids) > 1 or getattr(deps, "citation_annotations", None) or getattr(deps, "kb_evidence_citations", None)
                 or getattr(deps, "streamed_kb_citations", None)) and _has_uncited_document_figure(ctx, output):
             if not getattr(deps, "citation_retry_used", False):

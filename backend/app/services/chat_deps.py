@@ -147,6 +147,7 @@ class AgenticChatDeps:
     # reply stating figures about a document that it never calculated, and for
     # date_claims.require_supported_day_counts: unsupported mental date arithmetic.
     calculation_retry_used: bool = False
+    overage_retry_used: bool = False
     citation_retry_used: bool = False
     exact_quote_retry_used: bool = False
     kb_citation_retry_used: bool = False

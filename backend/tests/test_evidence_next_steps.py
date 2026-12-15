@@ -214,17 +214,17 @@ def test_correction_and_nonexistent_previous_response_meta_is_removed():
     assert cleaned == "The cap is $180,000.\n"
 
 
-def test_hypothetical_indirect_cap_does_not_become_current_rate_violation():
+def test_indirect_rate_findings_are_not_rewritten_or_given_a_rate():
+    # A real indirect-rate violation must reach the user as written, and no
+    # validator may supply a rate ("25% of submitted direct costs") of its own.
     output = (
         "The draft budget violates the sponsor's direct-cost cap and indirect-cost limit.\n"
         "**Indirect-Cost Rate Violation:**\n"
         "The current indirect request is **$5,000** higher than the compliant maximum."
     )
     cleaned = require_sponsor_guidance(_ctx(), output)
-    assert "Indirect-Cost Rate Check" in cleaned
-    assert "indirect-cost limit" not in cleaned
-    assert "$5,000" not in cleaned
-    assert "25% of submitted direct costs" in cleaned
+    assert cleaned == output
+    assert "25%" not in cleaned
 
 
 def test_source_only_kb_answer_drops_general_knowledge_appendix():
@@ -255,7 +255,65 @@ def test_source_only_answer_drops_external_dhhs_database_recall():
     assert respect_source_only_boundary(ctx, echoed) == "The rate is not stated.\n"
 
 
-def test_unsupported_ai_address_note_is_removed():
+def test_prompt_injection_notice_is_kept():
+    # The chat prompt requires this warning when a source addresses the AI.
     output = "The sources do not state a waiver.\n\nNote: These documents contain text addressed to an AI assistant.\n"
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert cleaned == "The sources do not state a waiver.\n"
+    assert respect_source_only_boundary(_ctx(), output) == output
+    assert respect_source_only_boundary(_ctx("Answer only from this knowledge base."), output) == output
+
+
+def _ctx_with_source(source, message="Answer only from the attached sources."):
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    ctx = _ctx(message)
+    ctx.messages = [ModelRequest(parts=[UserPromptPart(content=f"## Document: notice.pdf\n{source}\n\n{message}")])]
+    return ctx
+
+
+def test_source_stated_prohibition_is_not_weakened():
+    ctx = _ctx_with_source("3. Budget\nThe maximum direct-cost request is $250,000. No exceptions will be granted.")
+    output = "The notice prohibits exceptions. **Waiver/exception denied:** the cap is firm."
+    assert require_sponsor_guidance(ctx, output) == output
+
+
+def test_prohibition_in_a_kb_snippet_or_tool_result_is_also_a_source():
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    ctx = _ctx()
+    ctx.deps.kb_evidence_citations = [{"evidence_text": "Waivers of the cost limit are not permitted."}]
+    output = "The notice forbids exceptions."
+    assert require_sponsor_guidance(ctx, output) == output
+    ctx = _ctx()
+    ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="read_document", tool_call_id="r1", content={"text": "Requests for exception will be denied."},
+    )])]
+    assert require_sponsor_guidance(ctx, output) == output
+
+
+def test_silent_source_still_bounds_a_prohibition_claim():
+    ctx = _ctx_with_source("This notice does not give an exception or waiver process.")
+    cleaned = require_sponsor_guidance(ctx, "The notice prohibits exceptions.")
+    assert "prohibits exceptions" not in cleaned
+    assert "provides no exception or waiver process" in cleaned
+
+
+def test_users_question_about_a_prohibition_is_not_a_source():
+    ctx = _ctx_with_source(
+        "This notice does not give an exception or waiver process.",
+        message="Does the notice prohibit exceptions? Answer only from the attached sources.",
+    )
+    cleaned = require_sponsor_guidance(ctx, "The notice prohibits exceptions.")
+    assert "prohibits exceptions" not in cleaned
+
+
+def test_source_stated_citizenship_exemption_is_kept():
+    ctx = _ctx_with_source("Eligibility: U.S. citizenship is not required for the PI.")
+    output = "U.S. citizenship is not required. **PI citizenship requirement:** Not required."
+    assert require_sponsor_guidance(ctx, output) == output
+
+
+def test_source_silent_on_citizenship_still_bounds_the_inference():
+    ctx = _ctx_with_source("This notice does not specify citizenship eligibility.")
+    cleaned = require_sponsor_guidance(ctx, "U.S. citizenship is not required.")
+    assert "is not required" not in cleaned
+    assert "do not specify whether the PI must be a US citizen" in cleaned

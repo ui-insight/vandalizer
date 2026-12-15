@@ -190,21 +190,27 @@ def find_quote_offset(doc_text: str, quote: str,
     if any(not part.partition(":")[2].strip() for part in parts):
         return None
     # Accept small gaps only, never reordered evidence or a fabricated collage.
-    offsets: list[int] = []
-    previous = -1
+    # Search positions stay in normalized space (that is what norm_doc.find
+    # takes); only the returned offset and the gap check use original offsets.
+    first_offset: Optional[int] = None
+    search_from = 0
+    previous_end: Optional[int] = None  # original offset just past the last fragment
     for line in parts:
         norm_line, _ = normalize_with_map(line)
         if not norm_line:
             return None
-        line_offset = norm_doc.find(norm_line, previous + 1)
-        if line_offset < 0:
+        line_start = norm_doc.find(norm_line, search_from)
+        if line_start < 0:
             return None
-        original_offset = index_map[line_offset]
-        if previous >= 0 and original_offset - previous > 500:
+        line_end = line_start + len(norm_line)
+        original_start = index_map[line_start]
+        if previous_end is not None and original_start - previous_end > 500:
             return None
-        offsets.append(original_offset)
-        previous = original_offset
-    return offsets[0] if offsets else None
+        if first_offset is None:
+            first_offset = original_start
+        previous_end = index_map[line_end - 1] + 1
+        search_from = line_end
+    return first_offset
 
 
 def page_marker_for_offset(offset: int, markers: list[dict]) -> Optional[dict]:
@@ -461,6 +467,10 @@ def value_supported_by_quote(
         return None, "empty_value"
 
     if isinstance(value, bool) or norm_value in {"true", "yes", "false", "no"}:
+        # The literal label/value match comes first: "Human Subjects: No"
+        # supports "No" whatever attachment wording is or isn't nearby.
+        if not isinstance(value, bool) and _literal_match(norm_value, norm_quote, numeric=False):
+            return True, "literal"
         affirmative_value = value if isinstance(value, bool) else norm_value in {"true", "yes"}
         negated = re.search(
             r"\b(?:not yet attached|not attached|not yet received|not received|missing|absent|not stated|not provided)\b",
@@ -471,7 +481,12 @@ def value_supported_by_quote(
         affirmative = re.search(r"\b(?:attached|present|received|included|provided)\b", norm_quote)
         if affirmative:
             return affirmative_value, "literal"
-        return False, "no_match"
+        if isinstance(value, bool):
+            # A bool has no verbatim form; without explicit presence wording it
+            # stays out of the measurement, as before.
+            return None, "non_scalar_value"
+        # A "yes"/"no" string with no literal or presence evidence falls
+        # through to the ordinary checks below, which find no match.
 
     num = _number_with_pct(value_str)
     if _literal_match(norm_value, norm_quote, numeric=num is not None):
