@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { CertProgressCard, CertModuleCard, CertCheckCard, CertCompletionCard } from './CertificationCards'
+import { CertProgressCard, CertModuleCard, CertCheckCard, CertCompletionCard, CertReflectionCard } from './CertificationCards'
 
 const h = vi.hoisted(() => ({
   sent: [] as string[],
@@ -38,6 +38,34 @@ const earnedCards = [
   { name: 'check', Component: CertCheckCard, content: { module_id: 'foundations', title: 'Foundations', passed: true, stars: 2, checks: [{ name: 'Required evidence', passed: true, detail: 'Saved' }] } },
   { name: 'completion', Component: CertCompletionCard, content: { module_id: 'foundations', title: 'Foundations', stars: 2, xp_earned: 100, total_xp: 100, level: 'apprentice', certified: false } },
 ]
+
+it('shows exact saved reflection answers and the deterministic next question', () => {
+  const concern = 'My biggest concern is a fluent but unsupported answer being mistaken for an institutional decision, so I want clear evidence and human review.'
+  const { rerender } = render(<CertReflectionCard content={{ module_id: 'ai_literacy', stored: true,
+    saved_answers: { experience: 'A few chatbots', comfort: 'Cautious' }, answered_keys: ['experience', 'comfort'],
+    remaining_keys: ['concern'], assessment_complete: false,
+    next_question: { question: 'What is your biggest concern?', options: ['Accuracy', 'Understanding', 'Role changes'] } }} />)
+  expect(screen.getByText('A few chatbots')).toBeInTheDocument()
+  expect(screen.getByText('Next question · 1 remaining')).toBeInTheDocument()
+  expect(screen.getByText('What is your biggest concern?')).toBeInTheDocument()
+  rerender(<CertReflectionCard content={{ module_id: 'ai_literacy', stored: true,
+    saved_answers: { experience: 'A few chatbots', comfort: 'Cautious', concern }, answered_keys: ['experience', 'comfort', 'concern'],
+    remaining_keys: [], assessment_complete: true }} />)
+  expect(screen.getByText(concern)).toBeInTheDocument()
+  expect(screen.getByText(/All reflection answers are saved/)).toBeInTheDocument()
+  expect(screen.queryByText(/Next question/)).not.toBeInTheDocument()
+})
+
+it('shows saved earned XP rather than presenting base XP as partial earnings', () => {
+  render(<CertProgressCard content={{ ...PROGRESS, modules: [{ ...PROGRESS.modules[0], xp_earned: 125 }] }} />)
+  expect(screen.getByText('125 XP earned')).toBeInTheDocument()
+  expect(screen.queryByText('50 XP')).not.toBeInTheDocument()
+})
+
+it('keeps carried credit separate from newly earned XP', () => {
+  render(<CertProgressCard content={{ ...PROGRESS, modules: [{ ...PROGRESS.modules[0], xp_earned: 0, xp_carried: 100 }] }} />)
+  expect(screen.getByText('0 XP earned · 100 XP carried')).toBeInTheDocument()
+})
 
 it.each([true, false])('preserves the textual verdict for historical checks without a role (%s)', passed => {
   render(<CertCheckCard content={{ module_id: 'foundations', title: 'Foundations', passed, stars: passed ? 1 : 0,
@@ -243,13 +271,13 @@ describe('CertCompletionCard', () => {
 
 // Ticket: AI Literacy showed 50 XP and awarded 125; Foundations 100 and 150.
 describe('module XP shows what completing can award', () => {
-  it('lists an open module at its full range, a completed one at its base', () => {
+  it('lists an open module at its full range and a completed one at its earned XP', () => {
     render(<CertProgressCard content={{ ...PROGRESS, modules: [
       { ...PROGRESS.modules[1], max_xp: 175 },
       { ...PROGRESS.modules[2], max_xp: 175 },
     ] }} />)
     expect(screen.getByText('100–175 XP')).toBeInTheDocument()
-    expect(screen.getByText('100 XP')).toBeInTheDocument()
+    expect(screen.getByText('100 base XP')).toBeInTheDocument()
   })
 
   it('explains the range on the module card', () => {

@@ -170,6 +170,67 @@ describe('LibraryItemRow', () => {
 })
 
 describe('Library row actions', () => {
+  it('keeps last-used text and actions in separate, non-overlapping grid tracks with a long name', () => {
+    const longName = 'Subaward intake and examiner review with a deliberately long workflow name'
+    const { container } = render(<LibraryItemRow item={makeItem({ name: longName, last_used_at: null })} {...defaultProps} />)
+    const row = container.firstElementChild as HTMLElement
+    const actions = container.querySelector('.library-item-actions') as HTMLElement
+    const lastUsed = screen.getByText('Never')
+
+    expect(row).toHaveStyle({ gridTemplateColumns: 'minmax(0, 1fr) max-content max-content' })
+    expect(actions).toHaveStyle({ position: 'static' })
+    expect(lastUsed.nextElementSibling).toBe(actions)
+    expect(screen.getByRole('button', { name: `Open ${longName}` })).toBeInTheDocument()
+  })
+
+  it('opens the same menu for pointer, touch, and keyboard activation without opening the row', () => {
+    const item = makeItem({ last_used_at: null })
+    const activations = [
+      (trigger: HTMLElement) => fireEvent.click(trigger),
+      (trigger: HTMLElement) => {
+        fireEvent.pointerDown(trigger, { pointerType: 'touch' })
+        fireEvent.touchStart(trigger)
+        fireEvent.click(trigger)
+      },
+      (trigger: HTMLElement) => {
+        trigger.focus()
+        expect(trigger).toHaveFocus()
+        fireEvent.keyDown(trigger, { key: 'Enter' })
+        fireEvent.click(trigger, { detail: 0 })
+      },
+    ]
+
+    for (const activate of activations) {
+      const { unmount } = render(<LibraryItemRow item={item} {...defaultProps} />)
+      activate(screen.getByRole('button', { name: 'More actions' }))
+      expect(screen.getByRole('group', { name: 'Actions for Budget Analyzer' })).toBeInTheDocument()
+      unmount()
+    }
+    expect(defaultProps.onOpen).not.toHaveBeenCalled()
+  })
+
+  it('keeps the menu inside a 390px-wide short viewport', () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 360 })
+    try {
+      render(<LibraryItemRow item={makeItem({ last_used_at: null })} {...defaultProps} />)
+      const trigger = screen.getByRole('button', { name: 'More actions' })
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+        top: 300, bottom: 332, left: 150, right: 182, width: 32, height: 32, x: 150, y: 300,
+        toJSON: () => ({}),
+      } as DOMRect)
+      fireEvent.click(trigger)
+
+      const menu = screen.getByRole('group', { name: 'Actions for Budget Analyzer' })
+      expect(menu).toHaveStyle({ left: '8px', bottom: '64px', width: '240px', maxHeight: 'calc(100dvh - 24px)' })
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  })
+
   it('moves the exact item with a keyboard-accessible inline folder choice', () => {
     const move = vi.fn()
     render(<LibraryItemRow item={makeItem()} {...defaultProps} onMoveToFolder={move} folders={[{ uuid: 'destination', name: 'Team evidence', item_count: 0 } as import('../../types/library').LibraryFolder]} />)

@@ -1,4 +1,4 @@
-"""Vandal Workflow Architect certification endpoints."""
+"""Learner certification endpoints."""
 from typing import Self, TypedDict, NotRequired
 
 import datetime
@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
 from app.models.user import User
+from app.models.certification import CertificationProgramId
+from app.services.certification_programs import PROGRAMS
+from app.services.certification_versions.writes import save_progress
 from app.routers.certification_connected import router as connected_router
 from app.routers.certification_advanced import router as advanced_router
 from app.routers.certification_output import router as output_router
@@ -23,7 +26,9 @@ from app.services import certification_service as svc
 from app.services.certificate_pdf import render_certificate_pdf
 from app.services.certification_versions.runtime import course_operation
 from app.services.certification_versions.runtime import current_operation
-from app.services.certification_versions.credentials import CredentialRepository, CredentialRecord, CompetencyCredentialSnapshot
+from app.services.certification_versions.credentials import (
+    CredentialRepository, CredentialRecord, CompetencyCredentialSnapshot, program_id_for_record,
+)
 from app.services.certification_versions.catalog import CourseCatalogError
 from app.services.certification_versions.chat_practice import ChatPracticeCheck
 from app.services.certification_versions.learner_decisions import DecisionSubmission, DecisionValidationError, LearnerDecisionRepository, load_prompt
@@ -135,12 +140,16 @@ def _credential_response(record: CredentialRecord) -> Response:
         name=record.learner_name, level=record.level,
         certified_at=datetime.datetime.fromisoformat(record.certified_at) if record.certified_at else None,
         credential_id=record.credential_id.upper(),
+        credential_title=record.credential_title,
         course_title=record.course_title, course_version=record.course_version,
         module_count=len(record.module_ids), legacy_unknown=record.provenance == 'legacy_completion_unverified',
         credential_promise=(record.credential_scope.promise if isinstance(record, CompetencyCredentialSnapshot) else None),
     )
+    program_id = program_id_for_record(record)
+    filename = (f'vandalizer-{program_id}-certificate.pdf' if program_id
+                else f'vandal-certification-{record.credential_id}.pdf')
     return Response(content=pdf, media_type='application/pdf', headers={
-        'Content-Disposition': content_disposition(f"vandal-certification-{record.credential_id}.pdf"),
+        'Content-Disposition': content_disposition(filename),
     })
 
 
@@ -156,6 +165,7 @@ async def list_credentials(user: User = Depends(get_current_user)) -> dict:
         'learner_name': record.learner_name, 'course_title': record.course_title,
         'course_version': record.course_version, 'certified_at': record.certified_at,
         'provenance': record.provenance,
+        **({'program_id': program_id} if (program_id := program_id_for_record(record)) else {}),
         **({'credential_scope': record.credential_scope.model_dump(mode='json')}
            if isinstance(record, CompetencyCredentialSnapshot) else {}),
     } for record in records]}
@@ -203,6 +213,18 @@ async def get_progress(user: User = Depends(get_current_user)) -> dict:
     return await svc.get_progress_dict(user.user_id)
 
 
+@router.put('/program/{program_id}', response_model=None)
+@course_operation(write=True, http=True)
+async def select_program(program_id: CertificationProgramId, user: User = Depends(get_current_user)) -> dict:
+    if current_operation():
+        raise HTTPException(status_code=409, detail='This enrollment uses its published course definition')
+    prog = await svc.get_progress(user.user_id)
+    if prog.selected_program != program_id:
+        prog.selected_program = program_id
+        await save_progress(prog)
+    return {'program_id': program_id}
+
+
 @router.get('/course', response_model=None)
 @course_operation(http=True)
 async def get_course(user: User = Depends(get_current_user), enrollment_id: str | None = None) -> dict:
@@ -211,15 +233,27 @@ async def get_course(user: User = Depends(get_current_user), enrollment_id: str 
 
 @router.get("/certificate", response_model=None)
 @course_operation(http=True)
-async def download_certificate(user: User = Depends(get_current_user), enrollment_id: str | None = None) -> Response:
+async def download_certificate(user: User = Depends(get_current_user), enrollment_id: str | None = None, program_id: CertificationProgramId | None = None) -> Response:
     """Return the caller's certificate as a printable PDF, once certified."""
     prog = await svc.get_progress(user.user_id)
+    if program_id is not None and (current_operation() or prog.enrollment_id or prog.course_version):
+        raise HTTPException(status_code=409, detail='This certificate belongs to a different curriculum')
     if current_operation():
         record = await CredentialRepository().for_enrollment(user.user_id, prog.enrollment_id)
         if record is not None:
             return _credential_response(record)
         if prog.certified:
             raise HTTPException(status_code=409, detail='The original credential needs history reconciliation before download')
+    elif program_id:
+        program = PROGRAMS[program_id]
+        record = await CredentialRepository().for_program(user.user_id, program_id)
+        if record is not None:
+            return _credential_response(record)
+        if program.progress(prog)['certified']:
+            # Existing completions are not silently backfilled by a download.
+            # New issuance is preserved during complete_module and its replay.
+            raise HTTPException(status_code=409, detail='This program credential needs history reconciliation before download')
+        raise HTTPException(status_code=404, detail=f'Complete {program.title} to download its certificate')
     if not prog.certified or not prog.certified_at:
         raise HTTPException(status_code=404, detail="Complete your selected course's requirements to earn a certificate")
     pdf = render_certificate_pdf(

@@ -76,6 +76,91 @@ async def _run_chat(run_result):
     return result, recorded
 
 
+def _title_matches(documents):
+    chain = MagicMock()
+    chain.limit.return_value.to_list = AsyncMock(return_value=documents)
+    return chain
+
+
+async def _run_document_references(references, uuid_results, title_results):
+    from app.services.chat_tools import run_extraction
+
+    ctx = _make_context(model_name="kimi-k3")
+    recorded = AsyncMock(return_value=EDITOR_RUN)
+    with (
+        patch("app.services.chat_tools.SearchSet") as MockSS,
+        patch("app.services.chat_tools.SmartDocument") as MockDoc,
+        patch("app.services.chat_tools.ValidationRun") as MockRun,
+        patch("app.routers.extractions.run_recorded_extraction", recorded),
+        patch("app.services.user_memory_service.record_extraction", new=AsyncMock()),
+    ):
+        MockSS.find_one = AsyncMock(return_value=_search_set())
+        MockDoc.find_one = AsyncMock(side_effect=uuid_results)
+        MockDoc.find = MagicMock(side_effect=[_title_matches(matches) for matches in title_results])
+        MockRun.find.return_value = _no_validation_runs()
+        result = await run_extraction(ctx, "ss-1", references)
+    return result, recorded, MockDoc
+
+
+class TestDocumentReferences:
+    @pytest.mark.asyncio
+    async def test_exact_filenames_execute_the_whole_batch(self):
+        references = ["proposal-batch-1.pdf", "proposal-batch-2.pdf", "proposal-batch-3.pdf"]
+        documents = [
+            _make_doc(uuid=f"doc-{number}", title=f"proposal-batch-{number}.pdf")
+            for number in range(1, 4)
+        ]
+        result, recorded, mock_doc = await _run_document_references(
+            references, [None, None, None], [[document] for document in documents],
+        )
+
+        assert "error" not in result
+        assert recorded.await_args.args[1] == ["doc-1", "doc-2", "doc-3"]
+        assert result["documents"] == [document.title for document in documents]
+        for call in mock_doc.find.call_args_list:
+            owner, title_query = call.args
+            assert {"user_id": "user1"} in owner["$or"]
+            assert title_query["title"]["$options"] == "i"
+            assert title_query["title"]["$regex"].startswith("^")
+            assert title_query["title"]["$regex"].endswith("$")
+
+    @pytest.mark.asyncio
+    async def test_mixed_uuid_and_exact_title_references_are_preserved(self):
+        first = _make_doc(uuid="doc-1", title="proposal-batch-1.pdf")
+        second = _make_doc(uuid="doc-2", title="proposal-batch-2.pdf")
+        third = _make_doc(uuid="doc-3", title="proposal-batch-3.pdf")
+        result, recorded, _ = await _run_document_references(
+            ["doc-1", "proposal-batch-2.pdf", "doc-3"],
+            [first, None, third], [[second]],
+        )
+
+        assert "error" not in result
+        assert recorded.await_args.args[1] == ["doc-1", "doc-2", "doc-3"]
+
+    @pytest.mark.asyncio
+    async def test_ambiguous_filename_stops_before_extraction(self):
+        duplicate_a = _make_doc(uuid="doc-a", title="proposal-batch-2.pdf")
+        duplicate_b = _make_doc(uuid="doc-b", title="proposal-batch-2.pdf")
+        result, recorded, _ = await _run_document_references(
+            ["proposal-batch-2.pdf"], [None], [[duplicate_a, duplicate_b]],
+        )
+
+        assert "More than one accessible document" in result["error"]
+        assert "No extraction was started" in result["hint"]
+        recorded.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_missing_filename_never_reduces_the_batch(self):
+        first = _make_doc(uuid="doc-1", title="proposal-batch-1.pdf")
+        result, recorded, _ = await _run_document_references(
+            ["doc-1", "missing.pdf"], [first, None], [[]],
+        )
+
+        assert "No accessible document is named 'missing.pdf'" in result["error"]
+        assert "batch was not reduced or substituted" in result["hint"]
+        recorded.assert_not_awaited()
+
+
 class TestChatRunsTheEditorRun:
     @pytest.mark.asyncio
     async def test_delegates_to_the_recorded_editor_run(self):
@@ -104,6 +189,8 @@ class TestChatRunsTheEditorRun:
         assert result["source_coverage"] == {
             "fields_with_verified_source": 1, "fields_without_verified_source": 0,
         }
+        assert "WHOLE BATCH" in result["assistant_instruction"]
+        assert "Never subtract" in result["assistant_instruction"]
         assert "source_note" not in result
         assert "Only part of this document was read." in result["note"]
 

@@ -12,6 +12,9 @@
 .library-item-row:hover .library-item-actions,
 .library-item-row:focus-within .library-item-actions,
 .library-item-row[data-menu-open="true"] .library-item-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none), (pointer: coarse) {
+  .library-item-actions { opacity: 1; pointer-events: auto; }
+}
 .context-assistant-launcher { position: absolute; right: 20px; bottom: 20px; z-index: 25; display: flex; align-items: center; gap: 8px; padding: 12px 16px; border: 1px solid #cbd2d9; border-radius: 12px; background: white; color: #242b32; box-shadow: 0 4px 16px #17212b18; font: inherit; font-size: var(--workspace-font-control); font-weight: 600; cursor: pointer; }
 .context-assistant-close { width: 100%; padding: 8px 12px; background: #f4f5f6; color: #414b55; border: 0; font: inherit; font-size: var(--workspace-font-meta); cursor: pointer; }
 .header-activity { display: grid; place-items: center; width: 32px; background: white; border: 1px solid #d1d5db; border-radius: 50%; cursor: pointer; color: #4b5563; }
@@ -141,12 +144,12 @@
   .library-sidebar[data-open="true"] { display: block; width: 100% !important; max-height: 220px; }
   .library-sidebar-resizer { display: none; }
   .library-list-header { display: none !important; }
-  .library-item-row { grid-template-columns: minmax(0, 1fr) !important; padding: 16px !important; gap: 8px; }
-  .library-item-row > div:first-child { padding-right: 0 !important; }
+  .library-item-row { grid-template-columns: minmax(0, 1fr) auto !important; padding: 16px !important; gap: 8px; }
+  .library-item-row > div:first-child { grid-column: 1 / -1; padding-right: 0 !important; }
   .library-item-row > div:first-child > button { white-space: normal !important; overflow-wrap: anywhere; }
   .library-item-row > div:first-child > div { flex-wrap: wrap; }
   .library-item-row > div:nth-child(2) { text-align: left !important; }
-  .library-item-actions { position: static !important; transform: none !important; opacity: 1; pointer-events: auto; justify-self: end; margin-top: -38px; box-shadow: none !important; }
+  .library-item-actions { opacity: 1; pointer-events: auto; justify-self: end; box-shadow: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

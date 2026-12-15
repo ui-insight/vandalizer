@@ -108,7 +108,8 @@ export function LibraryItemRow({ item, scope, busy = false, onPin, onFavorite, o
       onClick={() => onOpen?.(item)}
       style={{
         display: 'grid',
-        gridTemplateColumns: 'minmax(0, 1fr) 100px',
+        gridTemplateColumns: 'minmax(0, 1fr) max-content max-content',
+        columnGap: 'var(--workspace-space-12)',
         padding: "var(--workspace-space-12) var(--workspace-space-24)",
         borderBottom: '1px solid #f0f0f0',
         alignItems: 'center',
@@ -120,7 +121,7 @@ export function LibraryItemRow({ item, scope, busy = false, onPin, onFavorite, o
       }}
     >
       {/* Name column */}
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', overflow: 'hidden', paddingRight: 'var(--workspace-space-16)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, overflow: 'hidden', paddingRight: 'var(--workspace-space-16)' }}>
         <button type="button" aria-label={`Open ${item.name}`}
           style={{
             padding: 0, border: 0, background: 'transparent', textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit',
@@ -207,7 +208,7 @@ export function LibraryItemRow({ item, scope, busy = false, onPin, onFavorite, o
         )}
       </div>
 
-      {/* Last used column — right-aligned */}
+      {/* Last used and actions have separate grid tracks, so neither can intercept the other. */}
       <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#5f6368', whiteSpace: 'nowrap', textAlign: 'right' }}>
         {item.last_used_at ? relativeTime(item.last_used_at) : 'Never'}
       </div>
@@ -216,10 +217,7 @@ export function LibraryItemRow({ item, scope, busy = false, onPin, onFavorite, o
       <div className="library-item-actions"
           onClick={(e) => e.stopPropagation()}
           style={{
-            position: 'absolute',
-            right: 16,
-            top: '50%',
-            transform: 'translateY(-50%)',
+            position: 'static',
             display: 'flex',
             alignItems: 'center',
             gap: 'var(--workspace-space-2)',

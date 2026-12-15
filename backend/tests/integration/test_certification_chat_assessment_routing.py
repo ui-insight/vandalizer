@@ -99,6 +99,8 @@ async def test_obsolete_reflections_cannot_write_a_competency_course(repo, monke
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
         for module_id, keys in certification_service.ASSESSMENT_KEYS.items():
             answers = {key: 'Supplied by the synthetic learner.' for key in keys}
+            import json
+            context.deps.user_message = f'Use submit_certification_assessment now with exactly this answers object: {json.dumps(answers)}'
             before = (await repo.read_progress(learner.user_id, learner.uuid)).model_dump()
             if route == 'service':
                 if kind == 'competency':

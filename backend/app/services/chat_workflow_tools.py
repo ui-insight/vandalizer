@@ -25,6 +25,7 @@ _TASK_TYPES = {
     "Prompt": "prompt",
     "Formatter": "format",
     "ResearchNode": "research",
+    "DataExport": "data_export",
     "KnowledgeBaseQuery": "knowledge_base_query",
     "AddWebsite": "website",
     "WebSearch": "web_search",
@@ -102,7 +103,7 @@ async def get_workflow_definition(
 
 
 # Task types whose input comes from input_sources (doc-consuming step types).
-_SOURCE_READING_TASKS = {"Extraction", "Prompt", "Formatter", "ResearchNode"}
+_SOURCE_READING_TASKS = {"Extraction", "Prompt", "Formatter", "ResearchNode", "DataExport"}
 
 
 def _task_sources(data: dict) -> list[str]:
@@ -203,6 +204,8 @@ async def update_workflow(
         check without touching what other steps read, put it at the end.
       - a new step spec, exactly as create_workflow takes it ("name", "type",
         "prompt" / "extractions" / "format_template" / …, "is_output").
+        Use its "tasks" array for parallel tasks in one step; do not flatten
+        them into sequential steps.
     Omit ``steps`` to change only the name or description.
 
     Call first with confirmed=false to preview the change, then confirmed=true
@@ -221,7 +224,7 @@ async def update_workflow(
     from app.models.workflow import Workflow
     from app.services import name_conflicts, workflow_service, workflow_versions
     from app.services.access_control import get_authorized_workflow
-    from app.services.chat_tools import _WORKFLOW_STEP_TYPES, _build_workflow_step_data, _confirm_gate
+    from app.services.chat_tools import _build_workflow_tasks, _confirm_gate
 
     user = context.deps.user
     change_summary = (change_summary or "").strip()
@@ -281,33 +284,34 @@ async def update_workflow(
                 built.append(kept)
                 preview_steps.append(f"{idx + 1}. {kept['name']} (unchanged)")
                 continue
-            raw_type = str(spec.get("type") or "").strip().lower()
-            if raw_type not in _WORKFLOW_STEP_TYPES:
-                return {"error": (
-                    f"Step {idx + 1} has an unknown type '{spec.get('type')}'. "
-                    f"Valid types: {', '.join(sorted(set(_WORKFLOW_STEP_TYPES)))}, or {{\"keep\": \"<step name>\"}}."
-                )}
-            task_name, doc_consuming = _WORKFLOW_STEP_TYPES[raw_type]
-            data, err = await _build_workflow_step_data(context, spec, raw_type, model)
-            if err or data is None:
-                return {"error": f"Step {idx + 1} ({spec.get('name') or raw_type}): {err}."}
-            # Same linear wiring as create_workflow.
-            if doc_consuming:
-                if not first_doc_step_wired:
-                    data["input_sources"] = ["workflow_documents"]
-                    first_doc_step_wired = True
-                elif raw_type == "format":
-                    data["input_sources"] = ["earlier_steps"]
-                else:
-                    data["input_sources"] = ["step_input"]
+            built_tasks, task_error = await _build_workflow_tasks(context, spec, model)
+            if task_error:
+                return {"error": f"Step {idx + 1} ({spec.get('name') or 'unnamed'}): {task_error}."}
+            # Same step-level linear wiring as create_workflow: parallel tasks
+            # in the first content step all read the workflow documents.
+            wired_tasks: list[dict] = []
+            step_reads_documents = any(task["doc_consuming"] for task in built_tasks)
+            for task in built_tasks:
+                data = dict(task["data"])
+                if task["doc_consuming"]:
+                    if not first_doc_step_wired:
+                        data["input_sources"] = ["workflow_documents"]
+                    elif task["type"] == "format":
+                        data["input_sources"] = ["earlier_steps"]
+                    else:
+                        data["input_sources"] = ["step_input"]
+                wired_tasks.append({"name": task["task_name"], "data": data})
+            if step_reads_documents:
+                first_doc_step_wired = True
             label = str(spec.get("name") or f"Step {idx + 1}").strip()
             built.append({
                 "name": label,
                 "is_output": bool(spec.get("is_output")),
                 "data": {},
-                "tasks": [{"name": task_name, "data": data}],
+                "tasks": wired_tasks,
             })
-            preview_steps.append(f"{idx + 1}. {label} ({raw_type}, {'changed' if label in existing else 'new'})")
+            type_labels = ' + '.join(task['type'] for task in built_tasks)
+            preview_steps.append(f"{idx + 1}. {label} ({type_labels}, {'changed' if label in existing else 'new'})")
         for idx, note in _rewire_moved_steps(current["steps"], built, kept_indexes).items():
             preview_steps[idx] = f"{idx + 1}. {built[idx]['name']} ({note})"
         if not any(s["is_output"] for s in built):

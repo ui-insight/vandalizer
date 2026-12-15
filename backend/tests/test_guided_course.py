@@ -27,7 +27,7 @@ def course():
 
 def _prog(read=(), module=None, unlocked=False, position=None):
     return SimpleNamespace(
-        id="p1", unlocked=unlocked, learning_position=position,
+        id="p1", unlocked=unlocked, learning_position=position, selected_program="essentials",
         lessons_read={"foundations": list(read)}, modules={"foundations": module or {}},
     )
 
@@ -121,9 +121,28 @@ async def test_the_step_follows_the_saved_position_then_course_order(course):
 def test_the_step_block_names_the_next_lesson_or_the_exercise():
     block = svc.guided_step_block({"title": "Foundations", "gate": GATE})
     assert "lesson 2 of 6 is next" in block and "refuse" in block
-    done = svc.guided_step_block({"title": "Foundations", "gate": None})
-    assert "lessons done" in done and "one per turn" in done
+    done = svc.guided_step_block({"title": "Foundations", "gate": None, "assessment_mode": "legacy_practical"})
+    assert "lessons done" in done and "Do not ask reflection" in done
+    reflection = svc.guided_step_block({"title": "AI Literacy", "gate": None, "assessment_mode": "legacy_reflection",
+        "next_question": {"key": "concern", "question": "What concerns you?"}})
+    assert "next unanswered reflection is concern" in reflection and "one key" in reflection
+    assert "Do not re-ask" in reflection
     assert svc.guided_step_block(None) == ""
+
+
+@pytest.mark.asyncio
+async def test_guided_reflection_advances_past_saved_answers(course):
+    prog = SimpleNamespace(**{**vars(_prog()), "modules": {"ai_literacy": {
+        "self_assessment": {"experience": "A few chatbots", "comfort": "Cautious"},
+    }}})
+    questions = [{"key": key, "question": key} for key in svc.ASSESSMENT_KEYS["ai_literacy"]]
+    with patch.object(svc, "get_progress", AsyncMock(return_value=prog)), \
+         patch.object(svc, "get_lessons", return_value={"assessment": {"questions": questions}}):
+        step = await svc.guided_step("u1")
+    assert step["assessment_mode"] == "legacy_reflection"
+    assert step["answered_keys"] == ["experience", "comfort"]
+    assert step["remaining_keys"] == ["concern"]
+    assert step["next_question"] == {"key": "concern", "question": "concern"}
 
 
 @pytest.mark.asyncio

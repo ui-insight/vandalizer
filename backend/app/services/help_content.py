@@ -22,6 +22,26 @@ import re
 
 HELP_TOPICS: list[dict] = [
     {
+        "id": "workflow-sharing",
+        "title": "Share a workflow with everyone or ask an examiner to test it",
+        "aliases": [
+            "share workflow", "share with everyone", "examiner review", "unevaluated workflow",
+            "validated workflow", "submit for verification", "ask an examiner", "examiner test",
+            "share for review", "sharing request", "workflow sharing",
+        ],
+        "body": (
+            "Open **Library → Mine**, find your workflow, then choose **More actions (⋯) → Share…**. "
+            "This opens **Share this workflow**; there is no chat submission tool, Publish button, or reviewer picker.\n\n"
+            "Choose the branch that matches the workflow's saved evidence:\n"
+            "- **I've already validated it — share it with its score**: you already have validation results. An examiner checks them and shares the workflow with everyone.\n"
+            "- **I haven't validated it yet — ask an examiner to test it**: you have no measured evaluation yet. An examiner runs validation and sends a score and notes. The final button is **Ask for a look**.\n\n"
+            "Complete the required **Summary**, continue through optional **Details**, inspect **Review**, then submit. "
+            "The validated branch finishes with **Share with everyone**. **Share with a team** is a different audience and has no examiner.\n\n"
+            "From an open workflow, the same wizard is under **Validate → Run & results → Share with everyone**, including before evaluation. "
+            "An administrator may require validation before sharing. Afterward, open **My sharing requests** in the account menu to inspect the saved request and any examiner response."
+        ),
+    },
+    {
         "id": "assistant-settings",
         "title": "Assistant settings: Core Skills and what chat can use",
         "aliases": ["assistant settings", "what can chat use", "turn off web search", "turn on web search",
@@ -483,13 +503,13 @@ HELP_TOPICS: list[dict] = [
     },
     {
         "id": "certification",
-        "title": "Vandal Workflow Architect certification",
+        "title": "Vandalizer Essentials and Architect certifications",
         "aliases": [
             "certification", "cert", "certified", "badge", "vandal architect",
             "modules", "lessons", "training", "tutorial", "learn vandalizer",
         ],
         "body": (
-            "The **Vandal Workflow Architect** program teaches document-workflow skills. "
+            "Start with **Vandalizer Essentials** to learn AI literacy, extraction and process mapping. Choose **Vandalizer Architect** for workflow design, validation, batch processing and governance. Each program awards its own certificate. "
             "Your selected course defines its modules, assessments and XP; an earned "
             "certificate records that course's requirements.\n\n"
             "**To start or resume:** ask *\"start the certification course\"* or open "

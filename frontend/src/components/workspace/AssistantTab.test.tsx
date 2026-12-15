@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-const state = vi.hoisted(() => ({ project: 'project-a' as string | null, signal: 0, team: 'team-a' as string | null, loading: false, convo: null as string | null, pending: null as { message: string } | null, sent: vi.fn() }))
-vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ activeProjectUuid: state.project, newChatSignal: state.signal, currentConversationUuid: state.convo, pendingChatMessage: state.pending }) }))
+const state = vi.hoisted(() => ({ project: 'project-a' as string | null, signal: 0, team: 'team-a' as string | null, loading: false, convo: null as string | null, pending: null as { message: string } | null, verification: null as null | { outcome: string; documentTitle: string; approvedCount: number; correctedCount: number; skippedCount: number; testCaseUuid: string }, sent: vi.fn() }))
+vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ activeProjectUuid: state.project, newChatSignal: state.signal, currentConversationUuid: state.convo, pendingChatMessage: state.pending, verificationCompletion: state.verification, sendChatMessage: state.sent, setVerificationCompletion: vi.fn(), setWorkspaceMode: vi.fn() }) }))
 vi.mock('../../hooks/useTeams', () => ({ useTeams: () => ({ currentTeam: state.team ? { uuid: state.team } : null, loading: state.loading }) }))
 vi.mock('../chat/ChatPanel', () => ({ ChatPanel: ({ initialDraft, onDraftChange, conversationToLoad, pendingMessage }: { initialDraft: string; onDraftChange: (value: string) => void; conversationToLoad: string | null; pendingMessage?: { message: string } | null }) => {
   const [text, setText] = useState(initialDraft)
@@ -10,7 +10,7 @@ vi.mock('../chat/ChatPanel', () => ({ ChatPanel: ({ initialDraft, onDraftChange,
   return <><input aria-label="Draft" value={text} onChange={e => { setText(e.target.value); onDraftChange(e.target.value) }} /><output aria-label="Loads">{conversationToLoad ?? 'none'}</output></>
 } }))
 import { AssistantTab } from './AssistantTab'
-beforeEach(() => { state.project = 'project-a'; state.signal = 0; state.team = 'team-a'; state.loading = false; state.convo = null; state.pending = null; state.sent.mockClear(); sessionStorage.clear() })
+beforeEach(() => { state.project = 'project-a'; state.signal = 0; state.team = 'team-a'; state.loading = false; state.convo = null; state.pending = null; state.verification = null; state.sent.mockClear(); sessionStorage.clear() })
 it('waits for initial scope and preserves typing across background team refresh', () => {
   state.team = null; state.loading = true
   const { rerender } = render(<AssistantTab />)
@@ -88,4 +88,14 @@ it('sends a template handoff only after resetting the earlier conversation', () 
   state.pending = { message: 'Use this template with the new file' }
   rerender(<AssistantTab />)
   expect(state.sent).toHaveBeenCalledExactlyOnceWith('Use this template with the new file', null)
+})
+
+it('acknowledges a finalized verification without staging the next artifact', () => {
+  state.verification = { outcome: 'finalized', documentTitle: 'proposal.pdf', approvedCount: 4, correctedCount: 1, skippedCount: 0, testCaseUuid: 'case-1' }
+  render(<AssistantTab />)
+  const message = state.sent.mock.calls[0][0] as string
+  expect(message).toContain('4 approved, 1 corrected, 0 skipped')
+  expect(message).toContain('Acknowledge the saved counts and stop')
+  expect(message).toContain('until I explicitly ask')
+  expect(message).not.toContain("What's next?")
 })

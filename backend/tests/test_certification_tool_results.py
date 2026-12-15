@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.services import chat_tools as tools
 from app.services import certification_service as service
-from app.services.certification_versions.tool_results import ProgressResult
+from app.services.certification_versions.tool_results import CheckResult, CompletionResult, ProgressResult, ReflectionResult
 from tests.test_chat_cert_tools import _make_context, _progress
 
 
@@ -89,6 +89,7 @@ async def test_uncertain_completion_does_not_repeat_the_already_invoked_write(ca
     with patch.object(service, 'complete_module', new=completion), \
          patch.object(service, 'validate_module', new=AsyncMock(return_value={'passed': True, 'stars': 1, 'checks': []})), \
          patch.object(service, 'completion_recorded', new=AsyncMock(return_value=False)), \
+         patch.object(service, 'get_progress_dict', new=AsyncMock(return_value=_progress())), \
          patch.object(tools, '_confirm_gate', new=AsyncMock(return_value=None)):
         saved = await tools.complete_certification_module(_make_context(), 'foundations', request_id='a' * 32, expected_attempts=0)
     completion.assert_awaited_once_with('user1', 'foundations', request_id='a' * 32, expected_attempts=0, require_attempt_counter=True)
@@ -116,6 +117,32 @@ def test_tool_signature_still_exposes_the_original_typed_arguments():
     signature = inspect.signature(tools.complete_certification_module)
     assert list(signature.parameters) == ['context', 'module_id', 'enrollment_id', 'request_id', 'expected_attempts', 'confirmed']
     assert signature.parameters['module_id'].annotation is str
+
+
+def test_projection_and_receipt_cross_field_contracts():
+    check = {'module_id': 'multi_step', 'title': 'Multi-Step Workflows', 'passed': True, 'stars': 1,
+             'checks': [{'name': 'Workflow', 'passed': True, 'detail': 'Saved'}],
+             'xp_to_award': 175, 'base_xp_to_award': 150, 'star_bonus_to_award': 25,
+             'total_xp_after': 550, 'modules_completed_after': 3, 'modules_total': 8, 'certified_after': False}
+    CheckResult.model_validate(check)
+    with pytest.raises(ValidationError):
+        CheckResult.model_validate({**check, 'star_bonus_to_award': 50})
+    completion = {'module_id': 'multi_step', 'title': 'Multi-Step Workflows', 'stars': 1, 'xp_earned': 175,
+                  'total_xp': 550, 'level': 'designer', 'level_up': True, 'certified': False,
+                  'base_xp_awarded': 150, 'star_bonus_awarded': 25, 'modules_completed': 3, 'modules_total': 8}
+    CompletionResult.model_validate(completion)
+    with pytest.raises(ValidationError):
+        CompletionResult.model_validate({**completion, 'modules_completed': 8})
+
+
+def test_reflection_completion_contract():
+    value = {'module_id': 'ai_literacy', 'stored': True, 'message': 'One saved',
+             'saved_answers': {'experience': 'One'}, 'answered_keys': ['experience'],
+             'remaining_keys': ['comfort'], 'assessment_complete': False,
+             'next_question': {'key': 'comfort', 'question': 'Comfort?'}}
+    ReflectionResult.model_validate(value)
+    with pytest.raises(ValidationError):
+        ReflectionResult.model_validate({**value, 'assessment_complete': True})
 
 
 @pytest.mark.parametrize('change', ['valid', 'missing_identity', 'legacy', 'modules', 'xp', 'empty_rules', 'blank_rule', 'unknown_state', 'string_outcomes'])

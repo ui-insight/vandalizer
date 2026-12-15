@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-14",
+  "baseline_report": "docs/reviews/2026-12-14-certification-programs-qa.md",
+  "fix_report": "docs/reviews/certification-programs-qa/fix-batch-1.md",
+  "independent_regrade": "docs/reviews/certification-programs-qa/regrades/fix-batch-1-independent.md",
+  "acceptance_status": "improved_on_tested_paths_not_full_acceptance",
+  "baseline_scores": {
+    "ui_ux_clarity": 5.0,
+    "effectiveness_of_instruction": 5.0,
+    "ease_of_use_and_enjoyment": 5.0,
+    "presentation_of_information": 6.0
+  },
+  "fix_scores": {
+    "ui_ux_clarity": 6.0,
+    "effectiveness_of_instruction": 7.0,
+    "ease_of_use_and_enjoyment": 6.0,
+    "presentation_of_information": 8.0
+  },
+  "programs": {
+    "essentials": {
+      "modules_completed": 3,
+      "modules_total": 3,
+      "total_xp": 450,
+      "certified": true
+    },
+    "architect": {
+      "modules_completed": 8,
+      "modules_total": 8,
+      "total_xp": 1925,
+      "certified": true,
+      "validation_qa_stars": 1
+    }
+  },
+  "verification": {
+    "backend_certification_chat_tests": {
+      "tests": 1685,
+      "status": "passed"
+    },
+    "frontend_tests": {
+      "files": 400,
+      "tests": 3091,
+      "status": "passed"
+    },
+    "frontend_build": "passed",
+    "git_diff_check": "passed"
+  },
+  "evidence_boundaries": [
+    "Several practical templates and required configurations were API-assisted, not unassisted chat authoring.",
+    "Batch used explicit extraction and document UUIDs.",
+    "Generated CSV contents were not independently inspected.",
+    "Governance guidance remains incorrect and full-run pointer behavior is inconsistent.",
+    "Credential history is empty despite Architect certification.",
+    "Foundations and Thinking in Workflows were not freshly rerun.",
+    "No real-phone, native-browser-zoom, screen-reader, partial-batch-failure, cross-program-write, or unfamiliar-RA evidence was added."
+  ]
+}

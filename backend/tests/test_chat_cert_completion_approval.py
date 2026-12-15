@@ -32,6 +32,14 @@ def _context(turn: int, pending: list | None = None):
 
 
 @pytest.fixture(autouse=True)
+def _progress_record():
+    with patch('app.services.certification_service.get_progress_dict', new=AsyncMock(return_value={
+        'modules': {}, 'total_xp': 0, 'level': 'novice', 'certified': False,
+    })):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _new_request():
     """Each call is a new completion request unless a test says otherwise."""
     with patch("app.services.certification_service.completion_recorded", new=AsyncMock(return_value=False)) as recorded:
@@ -65,7 +73,9 @@ async def test_a_passing_module_asks_for_approval_and_awards_nothing():
     with validate, complete as completed:
         result = await complete_certification_module(ctx, "foundations")
     assert result["needs_confirmation"] is True
-    assert result["preview"] == 'Complete "Foundations" and record it on your certification. Its check passes with 2 stars.'
+    assert result["preview"] == 'Complete "Foundations" and record it on your certification. Its check passes with 2 stars. Award 150 XP (100 base + 50 star bonus), bringing the program to 150 XP and 1 of 11 modules.'
+    assert result["xp_to_award"] == 150 and result["total_xp_after"] == 150
+    assert "xp_earned" not in result and "total_xp" not in result
     assert "Complete module" in result["assistant_instruction"]
     completed.assert_not_awaited()
 
