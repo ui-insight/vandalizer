@@ -179,3 +179,12 @@ class TestRetrievalThisTurn:
         named = "The Budget sheet in budget.xlsx lists Travel $9,000."
         assert [c["sheet"] for c in derive_document_citations(named, [book], named_only=True)] == ["Budget"]
         assert [c["sheet"] for c in derive_document_citations(answer, [book])] == ["Budget"]
+
+    def test_a_kb_turn_keeps_a_sheet_chip_named_by_a_long_workbooks_shortened_tail(self):
+        """The model saw "NSF-Collaborativ…cation-year-1.xlsx" and repeats its tail."""
+        from tests.test_chat_sheet_citations import _sheets_workbook
+
+        book = _sheets_workbook(("Year 1", [("Travel", 9000)]))
+        book.title = "NSF-Collaborative-Research-Budget-Justification-year-1.xlsx"
+        answer = "The Year 1 sheet in …cation-year-1.xlsx lists Travel $9,000."
+        assert [c["sheet"] for c in derive_document_citations(answer, [book], named_only=True)] == ["Year 1"]

@@ -202,3 +202,18 @@ def test_an_unread_file_is_not_vouched_for_by_another_files_alias():
     assert ground_source_checks(claim, [BOOK, plain, prefixed], []) == UNVERIFIED_CHECK
     # With no file titled exactly that, the alias still names the read one.
     assert ground_source_checks(claim, [BOOK, prefixed], []) == claim
+
+
+def test_an_elided_tail_starting_with_punctuation_is_still_named():
+    """The bare-name match leaves off a tail's leading "-": "…-year-1-budget.pdf"
+    is cited as "Proposal-Budget-…-year-1-budget.pdf" and read as
+    "year-1-budget.pdf"."""
+    from app.services.chat_source_claims import Source
+
+    source = Source(title="Proposal-Budget-Justification-for-the-year-1-budget.pdf", extension=".pdf",
+                    uuid="long", readable=True, aliases=("Proposal-Budget-…-year-1-budget.pdf",))
+    book = Source(title="FCOI.xlsx", extension=".xlsx", uuid="book", readable=True)
+    claim = "I compared FCOI.xlsx against Proposal-Budget-…-year-1-budget.pdf."
+    assert ground_source_checks(claim, [book, source], []) == claim
+    assert source.named("year-1-budget.pdf")
+    assert not source.named("year-2-budget.pdf")

@@ -501,8 +501,15 @@ def _named_sheet_document(text: str, start: int, end: int, documents: list) -> A
     matches = []
     for document in documents:
         variants = _title_variants(getattr(document, "title", ""))
+        # The shortened name the model saw, and its readable tail, as
+        # derive_document_citations accepts them.
+        display = _display_title(document, documents)
+        variants += _title_variants(display)
+        if "…" in display:
+            variants += _title_variants(display.split("…", 1)[1])
         for match in _FILE_NAME_RE.finditer(context):
-            label = match.group(0)
+            # "…cation-year-1.xlsx" repeats only the tail after the elision.
+            label = match.group(0).lstrip("…")
             if any(v == label or v.endswith("-" + label) for v in variants):
                 matches.append(document)
                 break

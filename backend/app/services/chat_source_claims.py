@@ -34,9 +34,17 @@ class Source:
                 continue
             # A bare name can't contain the elision mark, so it is quoted only
             # from its tail ("…year-1.pdf" -> "year-1.pdf").
-            if wanted == known or ("…" in known and wanted == known.rsplit("…", 1)[1]):
+            if wanted == known:
+                return True
+            # The tail can start with "-", "." or a space, which the bare-name
+            # match leaves off ("…-year-1-budget.pdf" -> "year-1-budget.pdf").
+            if "…" in known and _lead_trimmed(wanted) == _lead_trimmed(known.rsplit("…", 1)[1]):
                 return True
         return False
+
+
+def _lead_trimmed(name: str) -> str:
+    return re.sub(r"^\W+", "", name)
 
 
 _VERBS = r"(?:cross[ -]checked|verified|validated|compared|checked|reviewed)"

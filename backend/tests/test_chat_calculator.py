@@ -344,6 +344,25 @@ async def test_kb_evidence_supports_a_documented_percentage_without_documents():
 
 
 @pytest.mark.asyncio
+async def test_a_streamed_kb_passage_counts_as_evidence():
+    """The streaming layer pops a KB search's citations from
+    citation_annotations once its chips are sent; the copy it keeps in
+    streamed_kb_citations is still evidence for the figures."""
+    deps = _deps()
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = []
+    deps.citation_retry_used = False
+    deps.streamed_kb_citations = [
+        {"ref": 4, "document_title": "sponsor-notice.pdf", "cite_label": "sponsor-notice.pdf, p. 3",
+         "evidence_text": "Maximum direct-cost request: $180,000 per year."},
+    ]
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    reply = "The sponsor caps direct costs at $180,000 per year [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Travel: $5,000"])):
+        assert await require_calculated_figures(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
 async def test_altered_exact_quote_is_retried_then_downgraded_to_paraphrase():
     document = "This notice does not give an exception or waiver process."
     altered = 'The notice states, "This notice does not specify an exception or waiver process."'

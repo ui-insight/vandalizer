@@ -196,8 +196,11 @@ def _judge(claim: str, page: str, title: str = "", elsewhere: str = "") -> str:
         # operand, and only a missing figure can be the other operand.
         figures, figures_missing = _missing_figures(claim, page)
         partial = figures_missing < figures and missing == figures_missing
+        # A claim with no figures at all keeps the old answer: a negative
+        # claim ("does not mention 'cost sharing'") quotes what is absent.
         if anchors and _INFERENTIAL_CLAIM.search(claim) and (
-            partial
+            not figures
+            or partial
             or (elsewhere and not _missing_anchors(claim, page + "\n" + elsewhere)[1])
         ):
             return UNCHECKED
