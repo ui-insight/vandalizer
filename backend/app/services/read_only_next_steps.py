@@ -9,8 +9,9 @@ from pydantic_ai import RunContext
 if TYPE_CHECKING:
     from app.services.chat_deps import AgenticChatDeps
 
+# "I can't …" / "I cannot …" is a limitation, not an offer.
 _OFFER = re.compile(
-    r"(?:would you like me to|want me to|shall i|i can)[^\n]*"
+    r"(?:would you like me to|want me to|shall i|i can(?!['’]t|not\b)(?!\s+not\b))[^\n]*"
     r"(?:generate|create|save|build|make|propose|add|run|apply|check|stage|help|track|cross[ -]?reference)\b",
     re.IGNORECASE,
 )
@@ -20,26 +21,52 @@ _ARTIFACT = re.compile(
     re.IGNORECASE,
 )
 _EMPTY_VIEWER_CHOICES = re.compile(
-    r"(?:\*\*)?To proceed, you have two options:(?:\*\*)?\s*\n+\s*Which would you prefer\?",
+    r"\n*(?:\*\*)?To proceed, you have two options:(?:\*\*)?\s*\n+\s*Which would you prefer\?",
     re.IGNORECASE,
 )
 _REDUNDANT_OFFER_FOLLOW_UP = re.compile(r"^\s*Would you like to do that instead\??\s*$", re.IGNORECASE)
 
 
+def _artifact_requested(line: str, user_message: str) -> bool:
+    """Whether the user's message names an artifact the offer line offers."""
+    if not user_message:
+        return False
+    asked = {match.group(0).casefold().rstrip("s") for match in _ARTIFACT.finditer(user_message)}
+    return any(match.group(0).casefold().rstrip("s") in asked for match in _ARTIFACT.finditer(line))
+
+
+def _pop_last_line(lines: list[str]) -> list[str]:
+    """Remove trailing blank lines and the last non-blank one; return its sentences."""
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return re.split(r"(?<=[.!?])\s+", lines.pop().strip()) if lines else []
+
+
 def suppress_unsolicited_write_offers(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Remove only CTA lines offering an artifact the user did not request."""
+    """Remove a closing CTA offering an artifact the user did not mention.
+
+    Only the reply's final follow-up is considered (its last sentence, plus a
+    trailing "Would you like to do that instead?"); an offer in the body is
+    part of the answer. An offer of something the user asked about is kept.
+    """
     if ctx.partial_output:
         return output
-    output = _EMPTY_VIEWER_CHOICES.sub(
-        "Ask a project owner or editor to run this extraction. You can still open and review the proposal in the project.",
-        output,
-    )
-    lines = output.splitlines(keepends=True)
-    kept = [
-        line for line in lines
-        if not (_OFFER.search(line) and _ARTIFACT.search(line))
-        and not _REDUNDANT_OFFER_FOLLOW_UP.match(line)
-    ]
-    if len(kept) == len(lines):
-        return output
-    return "".join(kept).rstrip() + ("\n" if kept else "")
+    # An options heading with no options under it is an empty scaffold; drop it
+    # rather than guess which next step applies.
+    cleaned = _EMPTY_VIEWER_CHOICES.sub("", output)
+    user_message = getattr(getattr(ctx, "deps", None), "user_message", "") or ""
+    lines = cleaned.splitlines()
+    sentences = _pop_last_line(lines)
+    follow_up = bool(sentences) and bool(_REDUNDANT_OFFER_FOLLOW_UP.match(sentences[-1]))
+    if follow_up:
+        sentences.pop()
+        if not sentences:
+            sentences = _pop_last_line(lines)
+    offer = sentences[-1] if sentences else ""
+    if offer and _OFFER.search(offer) and _ARTIFACT.search(offer) and not _artifact_requested(offer, user_message):
+        rest = " ".join(sentences[:-1])
+        text = "\n".join([*lines, rest] if rest else lines).rstrip()
+        return text + "\n" if text else ""
+    if cleaned != output:
+        return cleaned.rstrip() + "\n"
+    return output

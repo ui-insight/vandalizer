@@ -1307,10 +1307,8 @@ def create_agentic_chat_agent(
         agent.output_validator(suppress_unsolicited_write_offers)
         from app.services.extraction_claims import require_reconciled_extraction_counts
         agent.output_validator(require_reconciled_extraction_counts)
-        from app.services.evidence_next_steps import require_sponsor_guidance, require_supported_kb_citations, respect_source_only_boundary
-        agent.output_validator(respect_source_only_boundary)
+        from app.services.evidence_next_steps import require_supported_kb_citations
         agent.output_validator(require_supported_kb_citations)
-        agent.output_validator(require_sponsor_guidance)
         # One year's figure shown for another, or years that don't add up to
         # the total beside them (budget summary ticket): every number is in
         # the file, so only a check by row and year catches it.
@@ -1323,7 +1321,15 @@ def create_agentic_chat_agent(
         agent.output_validator(require_approved_action_ran)
         # Last evidence gate: earlier date/quotation retries can introduce a
         # new wrong KB page after the first citation validator has run.
-        from app.services.evidence_next_steps import require_no_miscited_sources, require_source_membership, suppress_correction_boilerplate
+        # The source-only and sponsor-guidance passes run once, here, after
+        # every other revision of the answer.
+        from app.services.evidence_next_steps import (
+            require_no_miscited_sources,
+            require_source_membership,
+            require_sponsor_guidance,
+            respect_source_only_boundary,
+            suppress_correction_boilerplate,
+        )
         agent.output_validator(require_no_miscited_sources)
         agent.output_validator(require_source_membership)
         agent.output_validator(respect_source_only_boundary)
@@ -2180,8 +2186,8 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "in a proposal draft is not automatically the sponsor deadline, and an original sponsor deadline is not the "
     "institutional review deadline. Explain the conflict without renaming any of them. Do not call the draft's "
     "internal tracking date incorrect or invalid, say it must be updated or must align with a deadline, or invent "
-    "routing consequences unless a source explicitly imposes that requirement. It is enough to say the date differs "
-    "from the amended sponsor and institutional dates and reflects the original sponsor date. Do not state a number of "
+    "routing consequences unless a source explicitly imposes that requirement. It is enough to say which dates differ "
+    "and what each source states. Do not state a number of "
     "days between dates, an elapsed-day count, or a countdown unless a tool actually returns that calculation; "
     "never do date arithmetic in your head. Earlier/later and passed/upcoming are enough when the dates are known. "
     "Never recommend completing an action before a deadline that has already passed; state the past date plainly "

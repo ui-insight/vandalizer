@@ -266,7 +266,7 @@ async def test_multi_document_money_claims_require_page_citations():
             await require_calculated_figures(ctx, uncited_date)
         cited_date = "The original sponsor notice listed November 12, 2026 [sponsor-notice.pdf, p. 2]."
         assert await require_calculated_figures(ctx, cited_date) == cited_date
-        assert await require_calculated_figures(ctx, uncited_date) == ""
+        assert await require_calculated_figures(ctx, uncited_date) == "The cited sources do not support that answer.\n"
 
 
 @pytest.mark.asyncio
@@ -287,7 +287,7 @@ async def test_kb_proposal_date_requires_the_proposal_snippet():
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
         with pytest.raises(ModelRetry, match="document-date claim"):
             await require_calculated_figures(ctx, uncited)
-        assert await require_calculated_figures(ctx, uncited) == "The cited passages do not establish why the proposal draft shows another date.\n"
+        assert await require_calculated_figures(ctx, uncited) == "The cited sources do not support that answer.\n"
         assert await require_calculated_figures(ctx, cited) == cited
 
 
@@ -306,7 +306,7 @@ async def test_prefetched_kb_evidence_also_requires_the_proposal_snippet():
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
         with pytest.raises(ModelRetry, match="document-date claim"):
             await require_calculated_figures(ctx, uncited)
-        assert await require_calculated_figures(ctx, uncited) == "The cited passages do not establish why the proposal draft shows another date.\n"
+        assert await require_calculated_figures(ctx, uncited) == "The cited sources do not support that answer.\n"
 
 
 @pytest.mark.asyncio
@@ -344,3 +344,20 @@ async def test_altered_exact_quote_is_retried_then_downgraded_to_paraphrase():
         assert '"This notice does not specify' not in paraphrased
         assert "This notice does not specify an exception or waiver process." in paraphrased
         assert await require_calculated_figures(ctx, supported) == supported
+
+
+@pytest.mark.asyncio
+async def test_quote_of_a_tool_result_is_not_unquoted_by_the_figures_check():
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    deps = _deps()
+    deps.calculation_retry_used = True
+    deps.exact_quote_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, deps=deps, messages=[ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="s1",
+        content={"output": "Overall readiness: Needs Work — the budget justification is missing."},
+    )])])
+    reply = 'The workflow concluded "Overall readiness: Needs Work — the budget justification is missing."'
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Unrelated budget text."])):
+        assert await require_calculated_figures(ctx, reply) == reply
+    assert deps.exact_quote_retry_used is False

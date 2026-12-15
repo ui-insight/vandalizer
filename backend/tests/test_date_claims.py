@@ -35,7 +35,9 @@ async def test_unsupported_day_count_is_sent_back_once():
         assert ctx.deps.date_arithmetic_retry_used is True
         sanitized = await require_supported_day_counts(ctx, reply)
         assert "three days later" not in sanitized
-        assert "original sponsor deadline" in sanitized
+        # Nothing about which date is right is added in place of the dropped line.
+        assert "original sponsor deadline" not in sanitized
+        assert "reflects" not in sanitized
     finally:
         date_claims._document_texts = original
 
@@ -130,3 +132,52 @@ async def test_routing_window_inference_is_sent_back():
     reply = "The deadline has passed, indicating the internal routing window has closed."
     with pytest.raises(ModelRetry, match="routing window"):
         await require_supported_day_counts(ctx, reply)
+
+
+@pytest.mark.asyncio
+async def test_day_count_from_the_users_message_is_supported(monkeypatch):
+    ctx = _ctx()
+    ctx.deps.user_message = "Our office needs proposals 5 days before the sponsor deadline. When is ours due?"
+    from app.services import date_claims
+    monkeypatch.setattr(date_claims, "_document_texts", AsyncMock(return_value=["The sponsor deadline is March 10, 2027."]))
+    reply = "Your office needs it 5 days before the sponsor deadline of March 10, 2027."
+    assert await require_supported_day_counts(ctx, reply) == reply
+    assert ctx.deps.date_arithmetic_retry_used is False
+
+
+@pytest.mark.asyncio
+async def test_day_count_from_a_tool_result_or_kb_snippet_is_supported(monkeypatch):
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    from app.services import date_claims
+    monkeypatch.setattr(date_claims, "_document_texts", AsyncMock(return_value=["The sponsor deadline is March 10, 2027."]))
+    ctx = _ctx()
+    ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="calculate", tool_call_id="c1", content={"result": "The deadline is 12 days from today."},
+    )])]
+    reply = "The deadline is 12 days from today."
+    assert await require_supported_day_counts(ctx, reply) == reply
+
+    kb_ctx = _ctx()
+    kb_ctx.deps.context_document_uuids = []
+    kb_ctx.deps.kb_evidence_citations = [{"evidence_text": "Routing closes 7 days before the sponsor deadline."}]
+    reply = "Routing closes 7 days before the sponsor deadline."
+    assert await require_supported_day_counts(kb_ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    "March 5, 2027 is before April 1.",
+    "April 1 is after March 5, 2027.",
+    "December 20 is before January 5.",
+])
+async def test_dates_without_a_year_are_not_compared_against_an_assumed_year(reply):
+    ctx = _ctx()
+    assert await require_supported_day_counts(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_a_year_is_borrowed_from_the_other_date():
+    ctx = _ctx()
+    with pytest.raises(ModelRetry, match="reverses a date relationship"):
+        await require_supported_day_counts(ctx, "April 1 is before March 5, 2027.")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pydantic_ai import ModelRetry, RunContext
@@ -31,7 +32,6 @@ _CITIZENSHIP_NOT_REQUIRED_LABEL = re.compile(
 )
 _SOURCE_ONLY_REQUEST = re.compile(r"\b(?:answer|use|respond)[^\n]*\bonly from\b|\bonly from (?:this|the) knowledge base\b", re.IGNORECASE)
 _BEYOND_SOURCES = re.compile(r"\n?\s*_?Beyond the retrieved sources:_?[\s\S]*$", re.IGNORECASE)
-_AI_ADDRESS_NOTE = re.compile(r"[^\n]*\btext addressed to an AI assistant\b[^\n]*(?:\n|$)", re.IGNORECASE)
 _WAIVER_UNAVAILABLE = re.compile(r"\bNo waiver (?:is|are) (?:assumed or available|available)\b\.?", re.IGNORECASE)
 _DISALLOWED_EXCEPTIONS = re.compile(
     r"\b((?:The\s+)?(?:sponsor\s+notice|notice|sources?)\s+)(?:disallows?|prohibits?)(?:\s+any)?\s+exceptions?\b\.?",
@@ -87,15 +87,6 @@ _CORRECTION_META = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _PREVIOUS_RESPONSE_META = re.compile(r"\n?The quotation marks in the previous response were accurate[^\n]*(?:\n|$)", re.IGNORECASE)
-_INDIRECT_RATE_VIOLATION = re.compile(r"Indirect-Cost Rate Violation", re.IGNORECASE)
-_INDIRECT_HYPOTHETICAL_OVERAGE = re.compile(
-    r"\s*The current indirect request is \*\*\$[\d,]+\*\* higher than the compliant maximum\.?",
-    re.IGNORECASE,
-)
-_DIRECT_AND_INDIRECT_VIOLATION = re.compile(
-    r"draft budget violates the sponsor's direct-cost cap and indirect-cost limit",
-    re.IGNORECASE,
-)
 _WAIVER_INDICATED_UNAVAILABLE = re.compile(r"which the notice indicates is not available\b", re.IGNORECASE)
 _NO_WAIVER_MECHANISM = re.compile(r"\band no mechanism exists to waive this limit\b\.?", re.IGNORECASE)
 _NOTICE_HAS_NO_WAIVER_PROCESS = re.compile(
@@ -145,8 +136,9 @@ def respect_source_only_boundary(ctx: RunContext["AgenticChatDeps"], output: str
     """Do not smuggle general recall into a request explicitly limited to sources."""
     if ctx.partial_output:
         return output
-    cleaned = _AI_ADDRESS_NOTE.sub("", output)
-    cleaned = _DOCUMENT_HISTORY_INFERENCE.sub("", cleaned)
+    # A notice that a source contains text addressed to an AI assistant is the
+    # prompt-injection warning the chat prompt requires; it is never removed.
+    cleaned = _DOCUMENT_HISTORY_INFERENCE.sub("", output)
     cleaned = _PROPOSAL_DATE_CAUSE.sub("", cleaned)
     cleaned = _HEDGED_PROPOSAL_DATE_EXPLANATION.sub(
         "The retrieved sources do not establish why the proposal draft shows another date.",
@@ -204,7 +196,7 @@ def require_supported_kb_citations(ctx: RunContext["AgenticChatDeps"], output: s
     from app.services.chat_service import expand_snippet_refs
 
     expanded = expand_snippet_refs(output, citations)
-    texts = {}
+    texts: dict[str, str] = {}
     for citation in citations:
         label = citation.get("cite_label") or citation.get("document_title") or "Source"
         texts[label] = f"{texts.get(label, '')}\n{citation.get('evidence_text') or citation.get('content_preview') or ''}"
@@ -220,7 +212,7 @@ def require_supported_kb_citations(ctx: RunContext["AgenticChatDeps"], output: s
 def _drop_miscited_paragraphs(output: str, miscited: list[str]) -> str:
     """Drop unsupported claims, not valid neighbors or valid sources in a group."""
     miscited_folded = {cited.casefold() for cited in miscited}
-    kept = []
+    kept: list[str] = []
     for paragraph in re.split(r"\n\s*\n", output):
         source_only = _SOURCE_GROUP_RE.fullmatch(paragraph.strip())
         if source_only:
@@ -280,7 +272,7 @@ def require_no_miscited_sources(ctx: RunContext["AgenticChatDeps"], output: str)
     ]
     if evidence:
         expanded = expand_snippet_refs(output, evidence)
-        texts = {}
+        texts: dict[str, str] = {}
         for citation in evidence:
             label = citation.get("cite_label") or citation.get("document_title") or "Source"
             texts[label] = (
@@ -334,39 +326,104 @@ def require_source_membership(ctx: RunContext["AgenticChatDeps"], output: str) -
     return _drop_uncited_source_dates(ctx, output)
 
 
-def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Add the answer-key next step when a source-limited rule remains unresolved."""
-    deps = ctx.deps
-    output = _WAIVER_NONEXISTENCE.sub("The notice does not give an exception or waiver process.", output)
-    output = _WAIVER_UNAVAILABLE.sub("No waiver can be assumed from these sources.", output)
-    output = _WAIVER_INDICATED_UNAVAILABLE.sub("for which the notice documents no process", output)
-    output = _NO_WAIVER_MECHANISM.sub("and the notice documents no waiver mechanism", output)
-    output = _NO_DOCUMENTED_WAIVER_MECHANISM.sub("and the notice documents no waiver mechanism", output)
-    output = _NOTICE_HAS_NO_WAIVER_PROCESS.sub("The notice does not give an exception or waiver process", output)
-    output = _WAIVER_REQUIRED_REDUCTION.sub("", output)
-    output = _WAIVER_DENIAL.sub("documents no exception or waiver process", output)
-    output = _READINESS_WAIVER_NOTE.sub("", output)
-    output = _WAIVER_FORBIDDEN.sub("documents no exception process", output)
-    output = _WAIVER_DENIED_LABEL.sub("Waiver/exception not documented", output)
-    output = _WAIVER_REMOVED_POSSIBILITY.sub("documents no waiver process", output)
-    output = _WAIVER_PROHIBITION_LABEL.sub("No documented waiver process", output)
-    output = _INDIRECT_RATE_VIOLATION.sub("Indirect-Cost Rate Check", output)
-    output = _INDIRECT_HYPOTHETICAL_OVERAGE.sub("", output)
-    output = _DIRECT_AND_INDIRECT_VIOLATION.sub(
-        "draft budget violates the sponsor's direct-cost cap; the indirect rate is 25% of submitted direct costs",
-        output,
+# Source wording that itself rules out a waiver or exception. When a source
+# says so, the model's "prohibits/denies exceptions" is a faithful report and
+# must not be weakened to "documents no process".
+_SOURCE_WAIVER_RULE = re.compile(
+    r"\b(?:no|not|never|cannot|can ?not|won['’]?t|prohibit\w*|forbid\w*|disallow\w*|den(?:y|ies|ied))\b"
+    r"[^.\n]{0,80}\b(?:waiv\w*|exceptions?|exemptions?)\b"
+    r"|\b(?:waiv\w*|exceptions?|exemptions?)\b[^.\n]{0,80}"
+    r"\b(?:not|never|prohibited|forbidden|disallowed|denied|unavailable)\b",
+    re.IGNORECASE,
+)
+# A source sentence about citizenship (or nationality/residency status) lets
+# the model report it, including "citizenship is not required".
+_SOURCE_CITIZENSHIP = re.compile(
+    r"\bcitizen\w*|\bnationality\b|\bpermanent residen\w*|\bforeign nationals?\b",
+    re.IGNORECASE,
+)
+# A sentence that only says the source is silent ("This notice does not give an
+# exception or waiver process", "does not specify citizenship eligibility")
+# states no rule, so the model may not turn it into a prohibition or exemption.
+_SOURCE_SILENCE = re.compile(
+    r"\b(?:does|do|did)\s+not\s+(?:give|specify|describe|address|establish|provide|mention|state|"
+    r"document|include|list|identify|discuss|define)\b"
+    r"|\bnot\s+(?:specified|stated|documented|described|addressed|mentioned|provided)\b"
+    r"|\bis\s+silent\b",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _source_states(sources: list[str], rule: re.Pattern[str]) -> bool:
+    """Whether a source sentence states *rule*, not merely the source's silence on it."""
+    return any(
+        rule.search(sentence) and not _SOURCE_SILENCE.search(sentence)
+        for text in sources
+        for sentence in _SENTENCE_SPLIT.split(text)
     )
-    output = _DISALLOWED_EXCEPTIONS.sub(
+_WAIVER_REWRITES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
+    (_WAIVER_NONEXISTENCE, "The notice does not give an exception or waiver process."),
+    (_WAIVER_UNAVAILABLE, "No waiver can be assumed from these sources."),
+    (_WAIVER_INDICATED_UNAVAILABLE, "for which the notice documents no process"),
+    (_NO_WAIVER_MECHANISM, "and the notice documents no waiver mechanism"),
+    (_NO_DOCUMENTED_WAIVER_MECHANISM, "and the notice documents no waiver mechanism"),
+    (_NOTICE_HAS_NO_WAIVER_PROCESS, "The notice does not give an exception or waiver process"),
+    (_WAIVER_REQUIRED_REDUCTION, ""),
+    (_WAIVER_DENIAL, "documents no exception or waiver process"),
+    (_READINESS_WAIVER_NOTE, ""),
+    (_WAIVER_FORBIDDEN, "documents no exception process"),
+    (_WAIVER_DENIED_LABEL, "Waiver/exception not documented"),
+    (_WAIVER_REMOVED_POSSIBILITY, "documents no waiver process"),
+    (_WAIVER_PROHIBITION_LABEL, "No documented waiver process"),
+    (
+        _DISALLOWED_EXCEPTIONS,
         lambda match: (
             f"{match.group(1)}provides no exception or waiver process"
             f"{'.' if match.group(0).rstrip().endswith('.') else ''}"
         ),
-        output,
-    )
-    output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(r"\1Not stated", output)
-    output = _CITIZENSHIP_INFERENCE.sub(
-        "The sources do not specify whether the PI must be a US citizen.", output,
-    )
+    ),
+)
+
+
+def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
+    """Every source text the model saw this turn, without a database read.
+
+    Attached documents ride on the user prompt; read documents, KB searches
+    and other tools come back as tool results. The user's own words are left
+    out: "Does the notice prohibit exceptions?" is a question, not a rule.
+    """
+    from app.services.answer_sources import kb_evidence_texts, tool_text_leaves, turn_prompt_texts
+
+    deps = ctx.deps
+    user_message = (getattr(deps, "user_message", "") or "").strip()
+    prompts = [text.replace(user_message, "") if user_message else text for text in turn_prompt_texts(ctx)]
+    texts = [
+        *prompts,
+        *(getattr(deps, "attachment_texts", None) or []),
+        *kb_evidence_texts(deps),
+        *tool_text_leaves(ctx),
+    ]
+    return [text for text in texts if text]
+
+
+def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """Bound waiver/citizenship overclaims, and add a sponsor-guidance next step.
+
+    The rewrites apply only when no source states the rule the model asserted:
+    a source that says "No exceptions will be granted" or "U.S. citizenship is
+    not required" makes the model's report of it correct, so it is kept.
+    """
+    deps = ctx.deps
+    sources = _guidance_sources(ctx)
+    if not _source_states(sources, _SOURCE_WAIVER_RULE):
+        for pattern, replacement in _WAIVER_REWRITES:
+            output = pattern.sub(replacement, output)
+    if not _source_states(sources, _SOURCE_CITIZENSHIP):
+        output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(r"\1Not stated", output)
+        output = _CITIZENSHIP_INFERENCE.sub(
+            "The sources do not specify whether the PI must be a US citizen.", output,
+        )
     user_message = getattr(deps, "user_message", "") or ""
     if (
         ctx.partial_output

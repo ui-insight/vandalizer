@@ -160,5 +160,5 @@ def test_final_membership_validator_removes_proposal_claim_with_notice_only_sour
         "sponsor deadline of November 12, 2026 [S4: sponsor-notice.pdf, p. 2]."
     )
     assert require_source_membership(ctx, output) == (
-        "The cited passages do not establish why the proposal draft shows another date.\n"
+        "The cited sources do not support that answer.\n"
     )
