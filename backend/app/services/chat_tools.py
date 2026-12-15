@@ -1841,7 +1841,10 @@ async def get_quality_info(
         result["outdated_reasons"] = reasons
         result["note_outdated"] = (
             f"Its quality badge reads \"Evaluation outdated\" ({'; '.join(reasons)}). The score describes "
-            "the item as it was measured: recommend re-validating (run_validation) before relying on it."
+            "the item as it was measured: recommend re-validating "
+            # run_validation takes an extraction template only.
+            + ("(run_validation) " if item_kind == "search_set" else "it from its Validate tab ")
+            + "before relying on it."
         )
 
     if latest_run:

@@ -588,6 +588,26 @@ class TestGetQualityInfo:
         assert result["quality"] == {**result["quality"], "score": 93.0, "tier": "poor", "outdated": True, "needs_review": True}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("item_kind, names_the_tool", [("search_set", True), ("workflow", False)])
+    async def test_the_outdated_note_names_run_validation_only_for_a_template(self, item_kind, names_the_tool):
+        """run_validation takes an extraction template only: for a workflow
+        the note must not send the model to a tool that can't take it."""
+        from app.services.chat_tools import get_quality_info
+
+        ctx = _make_context()
+        with patch("app.services.chat_tools.ValidationRun") as MockVR, \
+             patch("app.services.chat_tools.QualityAlert") as MockQA, \
+             patch("app.services.chat_tools._quality_item", _visible_item()), \
+             _badge(status="validated", score=88.0, tier="good", last_validated_at="2026-11-02T00:00:00",
+                    num_test_cases=6, stale=True):
+            MockVR.find.return_value.sort.return_value.first_or_none = AsyncMock(return_value=None)
+            MockQA.find.return_value.sort.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+            result = await get_quality_info(ctx, item_kind, "item-1")
+
+        assert result["outdated"] is True
+        assert ("run_validation" in result["note_outdated"]) is names_the_tool
+
+    @pytest.mark.asyncio
     async def test_an_unreadable_badge_still_reports_the_run(self):
         """A badge lookup that fails must not cost the run figures and alerts."""
         from app.services.chat_tools import get_quality_info
