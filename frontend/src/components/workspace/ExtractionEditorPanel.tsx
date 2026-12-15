@@ -106,6 +106,8 @@ interface ExtractionConfig {
   repetition?: { enabled?: boolean }
 }
 
+const NOT_YOURS_MESSAGE = "Only this extraction's creator or a team admin can change it. Make a copy to edit your own."
+
 /** Shown on a teammate's extraction: it can be run, not changed. */
 export function NotYoursNotice({ cloning, onClone }: { cloning: boolean; onClone: () => void }) {
   return (
@@ -246,14 +248,28 @@ export function ExtractionEditorPanel() {
     setNudgeDismissed(!!localStorage.getItem(key))
   }, [openExtractionId])
 
-  // Block edits on verified extractions for non-examiners. Returns true if blocked.
+  // Only its creator, a team owner/admin or a site admin can change it; the
+  // server says so in can_manage.
+  const cannotManage = searchSet?.can_manage === false
+
+  // Block edits on verified extractions for non-examiners, and on a teammate's
+  // extraction for anyone who can't manage it. Returns true if blocked.
   const blockedByVerified = (): boolean => {
     if (searchSet?.verified && !user?.is_examiner) {
       toast('This extraction is shared with everyone — make a copy to edit', 'error')
       return true
     }
+    if (cannotManage) {
+      toast(NOT_YOURS_MESSAGE, 'error')
+      return true
+    }
     return false
   }
+
+  // Item edits from the Design and Validate tabs go through the same guard.
+  const guardedRemove = (...args: Parameters<typeof remove>) => { if (!blockedByVerified()) void remove(...args) }
+  const guardedUpdate = (...args: Parameters<typeof update>) => { if (!blockedByVerified()) void update(...args) }
+  const guardedReorder = (...args: Parameters<typeof reorder>) => { if (!blockedByVerified()) void reorder(...args) }
 
   // --- Title editing ---
   const startEditTitle = () => {
@@ -579,6 +595,7 @@ export function ExtractionEditorPanel() {
 
   const handleDelete = async () => {
     if (!openExtractionId) return
+    if (blockedByVerified()) return
     const ok = await confirm({
       title: 'Delete extraction?',
       message: (
@@ -590,13 +607,21 @@ export function ExtractionEditorPanel() {
       destructive: true,
     })
     if (!ok) return
-    await deleteSearchSet(openExtractionId)
+    try {
+      await deleteSearchSet(openExtractionId)
+    } catch (err) {
+      toast(err instanceof ApiError && err.status === 404
+        ? NOT_YOURS_MESSAGE
+        : err instanceof Error ? err.message : 'Failed to delete extraction', 'error')
+      return
+    }
     closeExtraction()
   }
 
   const [buildingFromDoc, setBuildingFromDoc] = useState(false)
   const handleBuildFromDocument = async () => {
     if (!openExtractionId || selectedDocUuids.length === 0) return
+    if (blockedByVerified()) return
     setBuildingFromDoc(true)
     try {
       await buildFromDocument(openExtractionId, selectedDocUuids)
@@ -639,6 +664,7 @@ export function ExtractionEditorPanel() {
 
   const handleGenerateTemplate = async () => {
     if (!openExtractionId) return
+    if (blockedByVerified()) return
     setGeneratingTemplate(true)
     try {
       await generateExampleTemplate(openExtractionId)
@@ -668,6 +694,7 @@ export function ExtractionEditorPanel() {
 
   const saveConfig = async (next: ExtractionConfig) => {
     if (!openExtractionId) return
+    if (blockedByVerified()) return
     await updateSearchSet(openExtractionId, { extraction_config: next as Record<string, unknown> })
     refresh()
   }
@@ -755,7 +782,7 @@ export function ExtractionEditorPanel() {
               >
                 {searchSet.title}
               </span>
-              <button
+              {!cannotManage && <button
                 type="button"
                 onClick={startEditTitle}
                 aria-label="Edit title"
@@ -771,7 +798,7 @@ export function ExtractionEditorPanel() {
                 }}
               >
                 <Pencil style={{ width: 14, height: 14 }} aria-hidden="true" />
-              </button>
+              </button>}
               {searchSet.quality_tier && (
                 <>
                   <QualityBadge
@@ -954,9 +981,9 @@ export function ExtractionEditorPanel() {
           onExportJSON={handleExportJSON}
           onExportCopy={handleExportCopy}
           onSaveToProject={activeProjectRootFolder ? handleSaveToProject : undefined}
-          onRemoveItem={remove}
-          onUpdateItem={update}
-          onReorder={reorder}
+          onRemoveItem={guardedRemove}
+          onUpdateItem={guardedUpdate}
+          onReorder={guardedReorder}
           searchSetUuid={openExtractionId ?? undefined}
           onValueClick={handleValueClick}
           sources={resultSources}
@@ -1022,6 +1049,7 @@ export function ExtractionEditorPanel() {
           hasResults={Object.keys(results).length > 0}
           hasTemplate={!!searchSet?.fillable_pdf_url}
           hasItems={items.length > 0}
+          canManage={!cannotManage}
         />
       </div>
       {openExtractionId && (
@@ -1031,7 +1059,7 @@ export function ExtractionEditorPanel() {
             itemTitle={searchSet?.title}
             items={items}
             extractionConfig={config}
-            onUpdateItem={update}
+            onUpdateItem={guardedUpdate}
             onValidationComplete={refresh}
             onSaveConfig={saveConfig}
             portability={searchSet?.validation_portability ?? null}
@@ -1114,6 +1142,7 @@ export function ExtractionEditorPanel() {
           }}
         >
           <div style={{ flex: 1, position: 'relative' }}>
+            {!cannotManage && <>
             <input
               value={newTerm}
               aria-label="Add term to extract"
@@ -1159,6 +1188,7 @@ export function ExtractionEditorPanel() {
             >
               Add
             </button>
+            </>}
           </div>
           {selectedDocUuids.length > 1 && (
             <label
@@ -2142,6 +2172,7 @@ export function ToolsTab({
   hasResults,
   hasTemplate,
   hasItems,
+  canManage = true,
 }: {
   onClone: () => void
   onDelete: () => void
@@ -2158,6 +2189,8 @@ export function ToolsTab({
   hasResults: boolean
   hasTemplate: boolean
   hasItems: boolean
+  /** False on a teammate's extraction: only Export PDF and Clone are offered. */
+  canManage?: boolean
 }) {
   return (
     <div style={{ padding: 24 }}>
@@ -2181,7 +2214,7 @@ export function ToolsTab({
           style={{ gridColumn: '1 / -1' }}
         />
         {/* From Document */}
-        <ToolCard
+        {canManage && <ToolCard
           title={buildingFromDoc ? 'Building...' : 'From Document'}
           description={
             !hasDocuments
@@ -2190,7 +2223,7 @@ export function ToolsTab({
           }
           onClick={onBuildFromDocument}
           disabled={buildingFromDoc || !hasDocuments}
-        />
+        />}
         {/* Clone */}
         <ToolCard
           title="Clone"
@@ -2198,7 +2231,7 @@ export function ToolsTab({
           onClick={onClone}
         />
         {/* Attach Template */}
-        <ToolCard
+        {canManage && <ToolCard
           title={attachingTemplate ? 'Attaching...' : hasTemplate ? 'Replace Template' : 'Attach Template'}
           description={
             hasTemplate
@@ -2214,15 +2247,15 @@ export function ToolsTab({
             disabled: generatingTemplate || attachingTemplate || !hasItems,
           }}
           style={{ gridColumn: '1 / -1' }}
-        />
+        />}
         {/* Delete */}
-        <ToolCard
+        {canManage && <ToolCard
           title="Delete"
           description="Permanently delete this extraction"
           danger
           onClick={onDelete}
           style={{ gridColumn: '1 / -1' }}
-        />
+        />}
       </div>
     </div>
   )
@@ -3197,7 +3230,7 @@ interface SourceLocal {
   expanded: boolean
 }
 
-function ValidateTab({
+export function ValidateTab({
   searchSetUuid,
   itemTitle,
   items,
@@ -3261,7 +3294,15 @@ function ValidateTab({
   // Debounce timers keyed by source id
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
-  // Load persisted test cases on mount
+  // Load persisted test cases on mount (and after a refused save, so the
+  // rows show what is actually stored).
+  const [sourcesReload, setSourcesReload] = useState(0)
+  const saveFailed = (err: unknown) => {
+    toast(err instanceof ApiError && err.status === 404
+      ? "Only this extraction's creator or a team admin can change its test cases."
+      : err instanceof Error ? err.message : 'Failed to save test case', 'error')
+    setSourcesReload(n => n + 1)
+  }
   useEffect(() => {
     setLoadingSources(true)
     listTestCases(searchSetUuid)
@@ -3277,11 +3318,11 @@ function ValidateTab({
           expanded: false,
         }))
         setSources(mapped)
-        if (mapped.length > 0) setSourcesCollapsed(true)
+        if (mapped.length > 0 && sourcesReload === 0) setSourcesCollapsed(true)
       })
       .catch(() => {})
       .finally(() => setLoadingSources(false))
-  }, [searchSetUuid])
+  }, [searchSetUuid, sourcesReload])
 
   const reloadQualityHistory = useCallback(() => {
     return getExtractionQualityHistory(searchSetUuid)
@@ -3370,7 +3411,7 @@ function ValidateTab({
       clearTimeout(debounceTimers.current[id])
       delete debounceTimers.current[id]
     }
-    await deleteTestCase(id).catch(() => {})
+    await deleteTestCase(id).catch(saveFailed)
   }
 
   const toggleExpanded = (id: string) => {
@@ -3382,7 +3423,7 @@ function ValidateTab({
     // Debounced save
     if (debounceTimers.current[`text_${id}`]) clearTimeout(debounceTimers.current[`text_${id}`])
     debounceTimers.current[`text_${id}`] = setTimeout(() => {
-      updateTestCase(id, { source_text: text }).catch(() => {})
+      updateTestCase(id, { source_text: text }).catch(saveFailed)
     }, 800)
   }
 
@@ -3398,7 +3439,7 @@ function ValidateTab({
     const key = `ev_${sourceId}`
     if (debounceTimers.current[key]) clearTimeout(debounceTimers.current[key])
     debounceTimers.current[key] = setTimeout(() => {
-      updateTestCase(sourceId, { expected_values: updatedValues }).catch(() => {})
+      updateTestCase(sourceId, { expected_values: updatedValues }).catch(saveFailed)
     }, 800)
   }
 
@@ -3431,7 +3472,7 @@ function ValidateTab({
           if (s.id !== src.id) return s
           return { ...s, expected_values: newValues, expanded: true }
         }))
-        updateTestCase(src.id, { expected_values: newValues }).catch(() => {})
+        updateTestCase(src.id, { expected_values: newValues }).catch(saveFailed)
       }
     } catch (e) {
       if (abort.signal.aborted) {
@@ -3658,7 +3699,7 @@ function ValidateTab({
             <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 16, lineHeight: 1.5 }}>
               Add documents with expected values to measure accuracy and consistency across multiple runs.
             </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+            {canManage && <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
               <button
                 type="button"
                 onClick={() => setShowDocPicker(true)}
@@ -3684,7 +3725,7 @@ function ValidateTab({
               >
                 Add Text
               </button>
-            </div>
+            </div>}
           </div>
         ) : (
           <div id="test-cases-content" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
@@ -3739,7 +3780,7 @@ function ValidateTab({
                         : <ChevronRight style={{ width: 12, height: 12 }} aria-hidden="true" />
                       }
                     </button>
-                    <button
+                    {canManage && <button
                       type="button"
                       onClick={() => removeSource(src.id)}
                       style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: '#6b7280', display: 'flex' }}
@@ -3747,7 +3788,7 @@ function ValidateTab({
                       title="Remove"
                     >
                       <X style={{ width: 12, height: 12 }} aria-hidden="true" />
-                    </button>
+                    </button>}
                   </div>
 
                   {src.expanded && (
@@ -3758,6 +3799,7 @@ function ValidateTab({
                           <textarea
                             value={src.source_text ?? ''}
                             aria-label="Source text"
+                            readOnly={!canManage}
                             onChange={e => updateSourceText(src.id, e.target.value)}
                             placeholder="Paste the text to extract from..."
                             rows={3}
@@ -3773,7 +3815,7 @@ function ValidateTab({
                         <div style={{ fontSize: 11, fontWeight: 600, color: '#5f6368' }}>
                           Expected Values (optional)
                         </div>
-                        {src.source_type === 'document' && src.document_uuid && src.document_exists !== false && (
+                        {canManage && src.source_type === 'document' && src.document_uuid && src.document_exists !== false && (
                           <button
                             type="button"
                             onClick={() => fillFromExtraction(src)}
@@ -3816,6 +3858,7 @@ function ValidateTab({
                               <input
                                 value={src.expected_values[item.searchphrase] ?? ''}
                                 aria-label={`Expected value for ${item.searchphrase}`}
+                                readOnly={!canManage}
                                 onChange={e => updateExpectedValue(src.id, item.searchphrase, e.target.value)}
                                 placeholder={item.is_optional ? 'Expected value (optional field)' : 'Expected value'}
                                 style={{
@@ -3833,6 +3876,7 @@ function ValidateTab({
                                   type="checkbox"
                                   checked={item.is_optional}
                                   aria-label={`Mark ${item.searchphrase} as optional`}
+                                  disabled={!canManage}
                                   onChange={() => onUpdateItem(item.id, { is_optional: !item.is_optional })}
                                   style={{ accentColor: '#2563eb', width: 12, height: 12 }}
                                 />
@@ -3855,7 +3899,7 @@ function ValidateTab({
         )}
 
         {/* Add buttons */}
-        {!sourcesCollapsed && (
+        {canManage && !sourcesCollapsed && (
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button
               type="button"
@@ -3885,7 +3929,7 @@ function ValidateTab({
         )}
 
         {/* Quick add selected docs */}
-        {!sourcesCollapsed && selectedDocUuids.length > 0 && (
+        {canManage && !sourcesCollapsed && selectedDocUuids.length > 0 && (
           <button
             type="button"
             onClick={() => {
@@ -3942,14 +3986,15 @@ function ValidateTab({
           <button
             type="button"
             onClick={handleRunValidation}
-            disabled={validating || sources.length === 0}
+            disabled={validating || sources.length === 0 || !canManage}
+            title={canManage ? undefined : "Only this extraction's creator or a team admin can run validation"}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6,
               padding: '8px 16px', fontSize: 13, fontWeight: 700, fontFamily: 'inherit',
               borderRadius: 8, border: 'none',
               backgroundColor: 'var(--color-panel-dark)', color: '#fff',
-              cursor: validating || sources.length === 0 ? 'not-allowed' : 'pointer',
-              opacity: validating || sources.length === 0 ? 0.5 : 1,
+              cursor: validating || sources.length === 0 || !canManage ? 'not-allowed' : 'pointer',
+              opacity: validating || sources.length === 0 || !canManage ? 0.5 : 1,
             }}
           >
             {validating ? (
