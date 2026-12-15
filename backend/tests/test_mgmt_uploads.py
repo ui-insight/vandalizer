@@ -62,6 +62,17 @@ def _api_key(scopes=("workflows:run", "documents:upload"), folder=None):
     return key
 
 
+@pytest.fixture(autouse=True)
+def _no_identical_copy():
+    """Unit tests run without Beanie: the content-hash lookup is stubbed (no
+    copy found) unless a test sets it; the integration tests run it for real."""
+    with (
+        patch.object(mgmt_uploads, "_reusable_copy", new_callable=AsyncMock, return_value=None) as m,
+        patch.object(mgmt_uploads, "_record_digest", new_callable=AsyncMock),
+    ):
+        yield m
+
+
 def _doc(**fields):
     from app.models.document import SmartDocument
 
@@ -101,6 +112,16 @@ class TestValidation:
                 files, api_key=_api_key(), user=_user(), settings=_settings(**settings),
             )
         return result, reserve, upload
+
+    async def test_identical_bytes_in_the_folder_are_reused_under_any_name(self, _no_identical_copy):
+        import hashlib
+
+        _no_identical_copy.return_value = MagicMock(uuid="V2", title="budget-1a2b3c4d.pdf")
+        [stored], _, upload = await self._store([_File("budget.pdf", b"%PDF-1.4 v2")])
+        assert stored == mgmt_uploads.StoredUpload("V2", "budget-1a2b3c4d.pdf", True)
+        upload.assert_not_called()
+        folder, _, digest = _no_identical_copy.await_args.args
+        assert folder == "F1" and digest == hashlib.sha256(b"%PDF-1.4 v2").hexdigest()
 
     async def test_disallowed_type_refused_before_storing(self):
         with pytest.raises(UploadError) as err:
@@ -1385,15 +1406,52 @@ class TestStrandedKnowledgeQueries:
         db.knowledge_query.find = MagicMock(return_value=[
             {"uuid": "q-wait", "status": "waiting_for_documents"},
             {"uuid": "q-queued", "status": "queued"},
-            {"uuid": "q-run", "status": "running", "started_at": datetime.datetime.now()},
+            {"uuid": "q-run", "status": "running",
+             "started_at": datetime.datetime.now() - datetime.timedelta(hours=3)},
+            {"uuid": "q-requeued", "status": "queued",
+             "started_at": datetime.datetime.now() - datetime.timedelta(hours=30),
+             "picked_up_at": datetime.datetime.now() - datetime.timedelta(hours=25)},
+            # Back in the queue 3h after its last pickup: inside the day's grace.
+            {"uuid": "q-retry", "status": "queued",
+             "started_at": datetime.datetime.now() - datetime.timedelta(hours=3)},
         ])
         db.knowledge_query.update_one = MagicMock(return_value=MagicMock(modified_count=1))
-        assert reap_stale_kb_queries(db, datetime.datetime.now(datetime.timezone.utc)) == 3
+        assert reap_stale_kb_queries(db, datetime.datetime.now(datetime.timezone.utc)) == 4
         calls = [c.args for c in db.knowledge_query.update_one.call_args_list]
         assert calls[0][0] == {"uuid": "q-wait", "status": "waiting_for_documents"}
         assert "never checked" in calls[0][1]["$set"]["error"]
         assert "never picked up" in calls[1][1]["$set"]["error"]
         assert "stopped before finishing" in calls[2][1]["$set"]["error"]
+        assert calls[2][0]["picked_up_at"] is None  # guarded on the pickup it saw
+        assert "after a retry" in calls[3][1]["$set"]["error"]
+        assert calls[3][0]["picked_up_at"] is not None
+        assert len(calls) == 4  # q-retry left alone
+
+    def test_every_pickup_is_recorded_and_a_transient_retry_requeues(self):
+        from celery.exceptions import Retry
+
+        from app.tasks import knowledge_query_tasks as kq
+        from app.tasks import TRANSIENT_EXCEPTIONS
+
+        db = MagicMock()
+        db.knowledge_query.find_one = MagicMock(return_value={
+            "uuid": "q1", "status": "running", "started_at": datetime.datetime.now(), "attempts": 0,
+        })
+        task = kq.answer_kb_query_task
+        with (
+            patch.object(kq, "_get_db", return_value=db),
+            patch.object(kq, "_answer", side_effect=TRANSIENT_EXCEPTIONS[0]("blip")),
+            patch.object(task, "retry", side_effect=Retry("retry")),
+        ):
+            task.push_request(retries=0)
+            try:
+                with pytest.raises(Retry):
+                    task.run("q1")
+            finally:
+                task.pop_request()
+        sets = [c.args for c in db.knowledge_query.update_one.call_args_list]
+        assert "picked_up_at" in sets[0][1]["$set"]  # refreshed though started_at was set
+        assert sets[1][1]["$set"] == {"attempts": 1, "status": "queued"}
 
     def test_workflow_reaper_also_sweeps_kb_queries(self):
         from app.tasks import activity_tasks

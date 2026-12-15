@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import logging
 import time
 import uuid as uuid_mod
@@ -387,11 +388,38 @@ def _renamed(filename: str) -> str:
     return f"{path.stem}-{uuid_mod.uuid4().hex[:8]}{path.suffix}"
 
 
+async def _reusable_copy(folder_uuid: str, user: User, digest: str) -> SmartDocument | None:
+    """A document in the key's folder with exactly these bytes, under any
+    name, whose text is read or still being read. A copy whose reading
+    failed is never reused: every resend would fail the same way."""
+    copies = await SmartDocument.find(
+        SmartDocument.user_id == user.user_id,
+        SmartDocument.folder == folder_uuid,
+        SmartDocument.content_sha256 == digest,
+        SmartDocument.soft_deleted != True,  # noqa: E712 - a Mongo query, not a bool test
+    ).sort(-SmartDocument.created_at).to_list()
+    for doc in copies:
+        if document_text_state(doc.model_dump()) != "failed":
+            return doc
+    return None
+
+
+async def _record_digest(doc: SmartDocument, digest: str) -> None:
+    await doc.set({SmartDocument.content_sha256: digest})
+
+
 async def _store_one(f: IncomingFile, *, user: User, settings: Settings, folder_uuid: str) -> StoredUpload:
     name = (f.filename or "").strip()
     # Starlette reads a spooled file in a worker thread; the bytes go
     # straight to storage, with no base64 round trip.
     data = await f.read()
+    digest = hashlib.sha256(data).hexdigest()
+    # The same bytes already sent with this key, whatever they were named
+    # then (a revised file is stored renamed, so a resend of it has a new
+    # name to compare to): reuse that document rather than read it again.
+    same = await _reusable_copy(folder_uuid, user, digest)
+    if same is not None:
+        return StoredUpload(uuid=same.uuid, title=same.title, reused=True)
     try:
         result = await file_service.upload_document_bytes(
             data=data, filename=name, raw_extension=_extension(name),
@@ -417,6 +445,9 @@ async def _store_one(f: IncomingFile, *, user: User, settings: Settings, folder_
     except ValueError as e:
         raise UploadError(400, f"{name}: {e}")
     doc = await SmartDocument.find_one(SmartDocument.uuid == result["uuid"])
+    if doc is not None and doc.content_sha256 != digest:
+        # New, or an identical same-name file stored before hashes were kept.
+        await _record_digest(doc, digest)
     return StoredUpload(
         uuid=result["uuid"],
         title=doc.title if doc else name,

@@ -302,10 +302,12 @@ curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
 - **Where files go.** A folder named `API uploads (<key name>)` in the key
   issuer's personal space, one per key, made on the key's first upload. Files
   stay there after the run or query; remove them in the app when they are no
-  longer needed. A file with the same name and bytes as one already in the
-  folder is reused (`"reused": true`) and not read again, unless reading
-  that copy failed: then the file is stored and read afresh. A different file
-  with the same name is stored beside it under a new name.
+  longer needed. A file with the same bytes as one already in the folder,
+  under any name, is reused (`"reused": true`) and not read again, whether
+  that copy's text is read or still being read. A copy whose reading failed
+  is never reused: the file is stored and read afresh. A different file with
+  the same name as one in the folder is stored beside it under a new name,
+  and sending that revision again reuses the renamed copy.
 - **Waiting.** The request returns at once. The run or query reports
   `waiting_for_documents` until the files' text is read, then starts. If a
   file can't be read (for example a scan with no text when OCR isn't set up),

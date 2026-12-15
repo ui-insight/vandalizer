@@ -562,6 +562,19 @@ class TestThirdReviewFixes:
                            "failed"),
             "running_30m": (dict(status="running", created_at=ago(hours=5), started_at=ago(minutes=30)),
                             "running"),
+            # Re-queued for a retry 3h after its first pickup: back in the busy
+            # queue, so the never-started day counts from the last pickup.
+            "requeued_3h": (dict(status="queued", created_at=ago(hours=4), started_at=ago(hours=3),
+                                 picked_up_at=ago(hours=3)), "queued"),
+            "requeued_25h": (dict(status="queued", created_at=ago(hours=27), started_at=ago(hours=26),
+                                  picked_up_at=ago(hours=25)), "failed"),
+            # Running: judged from the latest pickup, not the first.
+            "running_repicked_30m": (dict(status="running", created_at=ago(hours=5),
+                                          started_at=ago(hours=4), picked_up_at=ago(minutes=30)),
+                                     "running"),
+            "running_heartbeat_3h": (dict(status="running", created_at=ago(hours=5),
+                                          started_at=ago(hours=4), picked_up_at=ago(hours=3)),
+                                     "failed"),
             "done": (dict(status="completed", created_at=ago(hours=30)), "completed"),
         }
         uuids = {}
@@ -606,6 +619,56 @@ class TestThirdReviewFixes:
             {"_id": ObjectId(result_id)}, {"$unset": {"upload_dispatch.sent_at": ""}},
         )
         assert t._claim(sync_mongo, "workflow", result_id, from_token=old_token)
+
+
+class TestReuseByContent:
+    async def _send(self, env, token, wf, name, data):
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files(name, data=data),
+        )
+        assert resp.status_code == 200, resp.text
+        [up] = resp.json()["uploaded_documents"]
+        return up
+
+    async def test_v1_then_v2_then_v2_again_reuses_the_renamed_copy(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        v1 = await self._send(env, token, wf, "budget.pdf", PDF)
+        v2 = await self._send(env, token, wf, "budget.pdf", PDF + b"% v2\n")
+        assert v2["uuid"] != v1["uuid"] and v2["title"] != "budget.pdf"
+        again = await self._send(env, token, wf, "budget.pdf", PDF + b"% v2\n")
+        assert again == {**v2, "reused": True}
+        assert env["extract"].call_count == 2  # v2 was not read a second time
+        assert sync_mongo.smart_document.count_documents({}) == 2
+        row = sync_mongo.smart_document.find_one({"uuid": v2["uuid"]})
+        import hashlib
+
+        assert row["content_sha256"] == hashlib.sha256(PDF + b"% v2\n").hexdigest()
+
+    async def test_failed_then_good_copy_then_resend_reuses_the_good_copy(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        failed = await self._send(env, token, wf, "scan.pdf", PDF)
+        _finish_extraction(sync_mongo, failed["uuid"], error="OCR service unavailable")
+        good = await self._send(env, token, wf, "scan.pdf", PDF)
+        assert good["uuid"] != failed["uuid"] and good["reused"] is False
+        _finish_extraction(sync_mongo, good["uuid"])
+        again = await self._send(env, token, wf, "scan.pdf", PDF)
+        assert again["uuid"] == good["uuid"] and again["reused"] is True
+        assert env["extract"].call_count == 2
+
+    async def test_copy_still_being_read_is_reused_under_another_name(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        first = await self._send(env, token, wf, "a.pdf", PDF)
+        again = await self._send(env, token, wf, "renamed.pdf", PDF)
+        assert again["uuid"] == first["uuid"] and again["reused"] is True
+        assert env["extract"].call_count == 1
+
+    async def test_identical_file_with_another_key_is_not_reused(self, env, sync_mongo):
+        token_a, _, wf = await _seed()
+        token_b, _, _ = await _seed()
+        a = await self._send(env, token_a, wf, "a.pdf", PDF)
+        b = await self._send(env, token_b, wf, "a.pdf", PDF)
+        assert a["uuid"] != b["uuid"] and b["reused"] is False
 
 
 class _Executed(Exception):

@@ -842,8 +842,17 @@ STALE_KB_QUERY_AGE_SECONDS = STALE_WORKFLOW_RUN_AGE_SECONDS
 def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
     """Fail management API knowledge-base queries a lost message stranded.
 
+    A query no worker is answering (never picked up, waiting on its files,
+    or back in the queue for a retry) gets the never-started grace: a full
+    day, since KB tasks share the workflows queue with hour-long runs. It is
+    measured from the latest pickup (``picked_up_at``, falling back to
+    ``started_at``), or from ``created_at`` if never picked up. A query a
+    worker is answering (``running``) is failed once its latest pickup is
+    older than twice the task hard time limit.
+
     Each is failed with a message saying to send it again, guarded on the
-    status it was found in so a query that finished meanwhile is left alone.
+    status and pickup time it was found with, so a query that finished or
+    was picked up again meanwhile is left alone.
     """
     never_started_cutoff = now - datetime.timedelta(seconds=NEVER_STARTED_KB_QUERY_AGE_SECONDS)
     picked_up_cutoff = now - datetime.timedelta(seconds=STALE_KB_QUERY_AGE_SECONDS)
@@ -853,6 +862,7 @@ def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
             "(the check stopped). Send the query again."
         ),
         "queued": "The query was never picked up by a worker. Send it again.",
+        "requeued": "The query was not picked up again after a retry. Send it again.",
         "picked_up": (
             "The worker answering this query stopped before finishing (it "
             "likely crashed or was restarted). Send the query again."
@@ -867,19 +877,36 @@ def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
                 "started_at": None,
                 "created_at": {"$lt": never_started_cutoff},
             },
+            # Picked up at least once, and not since the shorter cutoff (the
+            # latest pickup is never before the first).
             {"status": {"$in": ["queued", "running"]}, "started_at": {"$lt": picked_up_cutoff}},
         ]},
-        {"uuid": 1, "status": 1, "started_at": 1},
+        {"uuid": 1, "status": 1, "started_at": 1, "picked_up_at": 1},
     ))
+
+    def _aware(t):
+        if t is not None and t.tzinfo is None:
+            return t.replace(tzinfo=datetime.timezone.utc)
+        return t
+
     reaped = 0
     for q in stuck:
-        if q.get("started_at") or q["status"] == "running":
-            message = messages["picked_up"]
+        guard = {"uuid": q["uuid"], "status": q["status"]}
+        if not q.get("started_at"):
+            message = messages["picked_up" if q["status"] == "running" else q["status"]]
         else:
-            message = messages[q["status"]]
+            last = _aware(q.get("picked_up_at") or q["started_at"])
+            guard["picked_up_at"] = q.get("picked_up_at")
+            if q["status"] == "running":
+                if last >= picked_up_cutoff:
+                    continue
+                message = messages["picked_up"]
+            else:
+                if last >= never_started_cutoff:
+                    continue
+                message = messages["requeued"]
         flipped = db.knowledge_query.update_one(
-            {"uuid": q["uuid"], "status": q["status"]},
-            {"$set": {"status": "failed", "error": message, "completed_at": now}},
+            guard, {"$set": {"status": "failed", "error": message, "completed_at": now}},
         )
         reaped += flipped.modified_count
     if reaped:

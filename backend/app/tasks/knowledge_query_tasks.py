@@ -143,20 +143,29 @@ def answer_kb_query_task(self, query_uuid: str, upload_dispatch_token: str | Non
         if not claim_run_start(db, "kb_query", query_uuid, upload_dispatch_token):
             logger.info("Skipping duplicate dispatch of KB query %s", query_uuid)
             return
+    picked_up = _now()
     if not query.get("started_at"):
         # Picked up: a waiter must not dispatch this query again
         # (tasks/mgmt_upload_tasks.py).
         db.knowledge_query.update_one(
-            {"uuid": query_uuid, "started_at": None}, {"$set": {"started_at": _now()}},
+            {"uuid": query_uuid, "started_at": None}, {"$set": {"started_at": picked_up}},
         )
+    # Every pickup, retries included: the stale-query reaper judges a query
+    # from its latest pickup, not its first (tasks/activity_tasks.py).
+    db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"picked_up_at": picked_up}})
 
     try:
         return _answer(self, db, query)
     except TRANSIENT_EXCEPTIONS as e:
         attempts = (query.get("attempts") or 0) + 1
-        db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"attempts": attempts}})
         if attempts < MAX_ATTEMPTS:
+            # Back in the queue until the retry: judged as waiting, not running.
+            db.knowledge_query.update_one(
+                {"uuid": query_uuid, "status": {"$in": ["queued", "running"]}},
+                {"$set": {"attempts": attempts, "status": "queued"}},
+            )
             raise self.retry(exc=e, countdown=15 * attempts)
+        db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"attempts": attempts}})
         logger.warning("KB query %s failed after %d attempts: %s", query_uuid, attempts, e)
         _fail(db, query_uuid, "The query failed repeatedly on a temporary error. Try again later.")
     except Exception as e:
