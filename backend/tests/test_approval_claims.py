@@ -231,7 +231,7 @@ def test_guessed_project_subset_before_listing_is_sent_back():
         require_requested_extraction(ctx, "The one-file extraction preview is ready.")
 
 
-def test_project_viewer_denial_replaces_false_missing_document_recovery():
+def test_project_viewer_denial_sends_back_a_false_missing_document_recovery():
     ctx = _extraction_context()
     ctx.deps.requested_extraction_retry_used = True
     ctx.messages = [ModelResponse(parts=[
@@ -240,14 +240,26 @@ def test_project_viewer_denial_replaces_false_missing_document_recovery():
             content={"error": "You need edit access to this project to run its tools."},
         ),
     ])]
-    cleaned = require_requested_extraction(ctx, "The proposal is not found. Re-upload it.")
-    assert "edit access" in cleaned
-    assert "Ask a project owner or editor" in cleaned
-    assert "not found" not in cleaned
-    assert "Re-upload" not in cleaned
-    # The call's pin type is unknown here; the reply names no document it never saw.
-    assert "pinned item" in cleaned
-    assert "proposal" not in cleaned
+    reply = "The proposal is not found. Re-upload it."
+    with pytest.raises(ModelRetry) as raised:
+        require_requested_extraction(ctx, reply)
+    retry = str(raised.value)
+    assert "edit access" in retry and "project owner or editor" in retry
+    assert "Do not say a document is missing" in retry
+    # The call's pin type is unknown here; the instruction names no document.
+    assert "pinned item" in retry and "proposal" not in retry
+    # Never replaced: the next pass keeps the model's reply as written.
+    assert require_requested_extraction(ctx, reply) == reply
+
+
+def test_a_reply_that_already_names_edit_access_is_kept():
+    ctx = _extraction_context()
+    ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="run_pin_on_project", tool_call_id="denied",
+        content={"error": "You need edit access to this project to run its tools."},
+    )])]
+    reply = "You need edit access to run this project's extraction; ask an owner."
+    assert require_requested_extraction(ctx, reply) == reply
 
 
 def test_project_denial_names_the_refused_pin_type_for_a_workflow():
@@ -262,10 +274,11 @@ def test_project_denial_names_the_refused_pin_type_for_a_workflow():
             content={"error": "You need edit access to this project to run its tools."},
         )]),
     ]
-    cleaned = require_requested_extraction(ctx, "The workflow could not run.")
-    assert "pinned workflow" in cleaned
-    assert "extraction" not in cleaned
-    assert "proposal" not in cleaned
+    with pytest.raises(ModelRetry) as raised:
+        require_requested_extraction(ctx, "The workflow could not run.")
+    retry = str(raised.value)
+    assert "pinned workflow" in retry
+    assert "extraction" not in retry and "proposal" not in retry
 
 
 def test_extraction_guard_ignores_completed_tool_and_honest_error(monkeypatch):
@@ -363,11 +376,43 @@ def test_terminal_workflow_summary_must_include_reported_categories(monkeypatch)
     )
     with pytest.raises(ModelRetry, match="omits cost categories the workflow result reports: Equipment"):
         require_workflow_status(ctx, "Budget: Personnel $120,000 and Travel $9,000.")
-    completed = require_workflow_status(ctx, "Budget: Personnel $120,000 and Travel $9,000.")
-    # The real figure was $45,000: the reply is flagged, never given a figure.
-    assert "$0" not in completed
-    assert "$45,000" not in completed
-    assert "leaves out cost categories the workflow result reports (Equipment)" in completed
+    # Sent back once, never edited: no figure or note is added.
+    reply = "Budget: Personnel $120,000 and Travel $9,000."
+    assert require_workflow_status(ctx, reply) == reply
+
+
+@pytest.mark.parametrize("result", [
+    "| Category | Amount |\n|---|---|\n| Personnel | $120,000 |\n| Equipment | $0 |",
+    '{"Personnel": 120000, "Equipment": 0}',
+    "Personnel - $120,000\nEquipment - $0",
+])
+def test_a_category_in_a_table_a_json_zero_or_a_dash_line_is_found(monkeypatch, result):
+    ctx = _workflow_context()
+    ctx.messages = _status_messages(result)
+    monkeypatch.setattr(
+        "app.services.approval_claims._tools_called_this_turn",
+        lambda messages: {"run_workflow", "get_workflow_status"},
+    )
+    with pytest.raises(ModelRetry, match="reports: Equipment"):
+        require_workflow_status(ctx, "Budget: Personnel $120,000.")
+
+
+def test_an_earlier_turns_workflow_result_is_not_this_summarys_source(monkeypatch):
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    ctx = _workflow_context()
+    ctx.messages = [
+        ModelRequest(parts=[UserPromptPart(content="Run the subaward budget workflow.")]),
+        *_status_messages("Personnel: $50,000\nSubawards: $50,000"),
+        ModelRequest(parts=[UserPromptPart(content="Now run the travel budget workflow.")]),
+        *_status_messages("Personnel: $10,000\nTravel: $4,000"),
+    ]
+    monkeypatch.setattr(
+        "app.services.approval_claims._tools_called_this_turn",
+        lambda messages: {"run_workflow", "get_workflow_status"},
+    )
+    reply = "Budget: Personnel $10,000 and Travel $4,000."
+    assert require_workflow_status(ctx, reply) == reply
 
 
 def test_summary_without_budget_discussion_or_categories_is_unchanged(monkeypatch):
@@ -619,3 +664,17 @@ def test_budget_category_check_reads_labels_from_a_dict_result(monkeypatch):
     )
     with pytest.raises(ModelRetry, match="Equipment"):
         require_workflow_status(ctx, "Budget: Personnel $120,000.")
+
+
+@pytest.mark.parametrize("message", ["Please save.", "Yes, go ahead and save.", "Save it.", "ok, save it now"])
+def test_a_bare_approval_of_an_offered_save_is_a_save_request(message):
+    from app.services.approval_claims import _save_requested
+
+    assert _save_requested(message)
+
+
+@pytest.mark.parametrize("message", ["Save time by skipping the appendix?", "How do I save?", "Saved searches are listed where?"])
+def test_save_wording_that_asks_for_no_save_is_not_one(message):
+    from app.services.approval_claims import _save_requested
+
+    assert not _save_requested(message)

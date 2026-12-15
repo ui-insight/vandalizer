@@ -161,3 +161,19 @@ def test_one_statements_counts_must_fit_one_triple(output, ok):
     else:
         with pytest.raises(ModelRetry):
             require_reconciled_extraction_counts(ctx, output)
+
+
+def test_a_full_count_for_each_document_in_one_sentence_is_not_a_mismatch():
+    from app.services.extraction_claims import _mismatches
+
+    fields = [f"F{i}" for i in range(10)]
+    result = {"fields": fields, "entities": [
+        {f: ("x" if i < 8 else None) for i, f in enumerate(fields)},
+        {f: ("x" if i < 3 else None) for i, f in enumerate(fields)},
+    ]}
+    assert not _mismatches("Proposal A: 8 of 10 fields populated; Proposal B: 3 of 10 fields populated.", result)
+    assert not _mismatches("Proposal A has 8 of 10 fields and Proposal B has 3 of 10 fields.", result)
+    # A wrong per-document count is still one.
+    assert _mismatches("Proposal A: 8 of 10 fields populated; Proposal B: 4 of 10 fields populated.", result)
+    # Partial counts split across entities must still fit together.
+    assert _mismatches("8 fields were populated; 7 fields are not stated.", result)

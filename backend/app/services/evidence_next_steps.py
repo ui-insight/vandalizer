@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pydantic_ai import ModelRetry, RunContext
@@ -16,10 +15,6 @@ _SOURCE_LIMITED = re.compile(r"\bonly from (?:the )?(?:attached|source|document)
 _MISSING = re.compile(r"\b(?:not specify|not stated|not provided|missing|does not address)\b", re.IGNORECASE)
 _REQUIREMENT = re.compile(r"\b(?:waiver|exception|citizenship|eligibility|page limit|required form)\b", re.IGNORECASE)
 _GUIDANCE = re.compile(r"\b(?:guidance|confirm with|contact the sponsor|ask the sponsor|governing guide)\b", re.IGNORECASE)
-_SENTENCE = (
-    "For requirements the sources leave unresolved, obtain sponsor guidance before "
-    "relying on an assumption or exception."
-)
 _CITIZENSHIP_INFERENCE = re.compile(
     r"\b(?:the\s+)?(?:sources?|sponsor\s+notice|notice|documents?)\s+"
     r"(?:do|does)\s+not\s+require\s+(?:u\.?s\.?|united\s+states)\s+citizenship\b\.?"
@@ -349,12 +344,11 @@ _SOURCE_WAIVER_PROHIBITION = re.compile(
 _SOURCE_WAIVER_PERMITTED = re.compile(
     rf"\b(?:may|can)\s+(?:request|apply\s+for|seek|submit)\s+(?:an?\s+)?{_W}"
     rf"|\b{_W}\s+(?:may|can)\s+be\s+(?:requested|granted|approved|considered)\b"
-    rf"|\b{_W}\s+(?:request|process|procedure)\b(?![^.\n]{{0,20}}\b(?:not|no)\b)",
+    # "waiver process" offers one only when nothing before it in the sentence
+    # denies it: "has no waiver process", "without an exception procedure".
+    rf"|(?<!\bno\s)(?<!\bnot\s)(?<!\bwithout\s)(?<!\bwithout\san\s)(?<!\bwithout\sa\s)(?<!\bno\sformal\s)"
+    rf"\b{_W}\s+(?:request|process|procedure)\b(?![^.\n]{{0,20}}\b(?:not|no)\b)",
     re.IGNORECASE,
-)
-_WAIVER_CONTRADICTION_NOTE = (
-    "Note: the sources describe a way to request a waiver or exception; check it before "
-    "relying on any statement above that none is available."
 )
 # A source sentence exempting the PI from citizenship: the same rule as the
 # reply's "citizenship is not required".
@@ -400,27 +394,13 @@ def _source_states(sources: list[str], rule: re.Pattern[str]) -> bool:
     )
 
 
-_WAIVER_REWRITES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    (_WAIVER_NONEXISTENCE, "The notice does not give an exception or waiver process."),
-    (_WAIVER_UNAVAILABLE, "No waiver can be assumed from these sources."),
-    (_WAIVER_INDICATED_UNAVAILABLE, "for which the notice documents no process"),
-    (_NO_WAIVER_MECHANISM, "and the notice documents no waiver mechanism"),
-    (_NO_DOCUMENTED_WAIVER_MECHANISM, "and the notice documents no waiver mechanism"),
-    (_NOTICE_HAS_NO_WAIVER_PROCESS, "The notice does not give an exception or waiver process"),
-    (_WAIVER_REQUIRED_REDUCTION, ""),
-    (_WAIVER_DENIAL, "documents no exception or waiver process"),
-    (_READINESS_WAIVER_NOTE, ""),
-    (_WAIVER_FORBIDDEN, "documents no exception process"),
-    (_WAIVER_DENIED_LABEL, "Waiver/exception not documented"),
-    (_WAIVER_REMOVED_POSSIBILITY, "documents no waiver process"),
-    (_WAIVER_PROHIBITION_LABEL, "No documented waiver process"),
-    (
-        _DISALLOWED_EXCEPTIONS,
-        lambda match: (
-            f"{match.group(1)}provides no exception or waiver process"
-            f"{'.' if match.group(0).rstrip().endswith('.') else ''}"
-        ),
-    ),
+# Reply wording that reports a waiver or exception as prohibited, denied or
+# nonexistent. Each is sent back when no source states such a rule.
+_WAIVER_OVERCLAIMS: tuple[re.Pattern[str], ...] = (
+    _WAIVER_NONEXISTENCE, _WAIVER_UNAVAILABLE, _WAIVER_INDICATED_UNAVAILABLE, _NO_WAIVER_MECHANISM,
+    _NO_DOCUMENTED_WAIVER_MECHANISM, _NOTICE_HAS_NO_WAIVER_PROCESS, _WAIVER_REQUIRED_REDUCTION,
+    _WAIVER_DENIAL, _READINESS_WAIVER_NOTE, _WAIVER_FORBIDDEN, _WAIVER_DENIED_LABEL,
+    _WAIVER_REMOVED_POSSIBILITY, _WAIVER_PROHIBITION_LABEL, _DISALLOWED_EXCEPTIONS,
 )
 
 
@@ -459,38 +439,79 @@ def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
     return [text for text in texts if text]
 
 
-def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Bound waiver/citizenship overclaims, and add a sponsor-guidance next step.
+SPONSOR_GUIDANCE_RETRY_INSTRUCTION = (
+    "Revise your answer before it is shown. {problems} Return the complete answer with every "
+    "other section, figure and citation unchanged."
+)
+_WAIVER_OVERCLAIM_PROBLEM = (
+    "It says the sources prohibit, deny or rule out a waiver or exception, but no source states "
+    "that. Say only that the sources document no exception or waiver process, unless a source "
+    "you can quote says otherwise."
+)
+_WAIVER_CONTRADICTED_PROBLEM = (
+    "It says no waiver or exception is available, but a source describes a way to request one. "
+    "Describe what that source says instead."
+)
+_CITIZENSHIP_UNSTATED_PROBLEM = (
+    "It says U.S. citizenship is not required, but no source states that. Say the sources do not "
+    "specify whether the PI must be a U.S. citizen."
+)
+_CITIZENSHIP_REQUIRED_PROBLEM = (
+    "It says U.S. citizenship is not required, but a source states a citizenship requirement. "
+    "Report that requirement as the source states it."
+)
+_GUIDANCE_PROBLEM = (
+    "It reports a requirement (such as a waiver, eligibility or a required form) that the sources "
+    "leave unresolved; end with a next step to confirm it with the sponsor's guidance."
+)
 
-    The rewrites apply only when no source states the rule the model asserted:
-    a source that says "No exceptions will be granted" or "U.S. citizenship is
-    not required" makes the model's report of it correct, so it is kept.
+
+def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """Send back a waiver or citizenship overclaim, or a missing sponsor-guidance step.
+
+    The checks match the reply's wording, so they never edit it: a match the
+    sources contradict, or that they do not support, sends the reply back once
+    with what to fix. A source that states the rule the model reported ("No
+    exceptions will be granted", "U.S. citizenship is not required") makes the
+    reply correct, and it is kept as written. With no retry left, it is kept.
     """
+    from app.services.answer_sources import retry_once
+
     deps = ctx.deps
-    sources = _guidance_sources(ctx)
-    if not _source_states(sources, _SOURCE_WAIVER_PROHIBITION):
-        if _source_states(sources, _SOURCE_WAIVER_PERMITTED):
-            # The source offers a waiver: weakening "prohibits" to "documents no
-            # process" would still be wrong, so flag the contradiction instead.
-            if any(pattern.search(output) for pattern, _ in _WAIVER_REWRITES) and _WAIVER_CONTRADICTION_NOTE not in output:
-                output = f"{output.rstrip()}\n\n{_WAIVER_CONTRADICTION_NOTE}\n"
-        else:
-            for pattern, replacement in _WAIVER_REWRITES:
-                output = pattern.sub(replacement, output)
-    if not _source_states(sources, _SOURCE_CITIZENSHIP_EXEMPTION):
-        if _source_states(sources, _SOURCE_CITIZENSHIP_REQUIREMENT):
-            label, sentence = r"\1Required by the sources", "The sources state a citizenship requirement."
-        else:
-            label, sentence = r"\1Not stated", "The sources do not specify whether the PI must be a US citizen."
-        output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(label, output)
-        output = _CITIZENSHIP_INFERENCE.sub(sentence, output)
+    if ctx.partial_output or deps is None:
+        return output
+    problems: list[str] = []
+    sources: list[str] | None = None
+
+    def guidance_sources() -> list[str]:
+        nonlocal sources
+        if sources is None:
+            sources = _guidance_sources(ctx)
+        return sources
+
+    if any(pattern.search(output) for pattern in _WAIVER_OVERCLAIMS) and not _source_states(
+        guidance_sources(), _SOURCE_WAIVER_PROHIBITION,
+    ):
+        problems.append(
+            _WAIVER_CONTRADICTED_PROBLEM if _source_states(guidance_sources(), _SOURCE_WAIVER_PERMITTED)
+            else _WAIVER_OVERCLAIM_PROBLEM
+        )
+    if (_CITIZENSHIP_NOT_REQUIRED_LABEL.search(output) or _CITIZENSHIP_INFERENCE.search(output)) and not _source_states(
+        guidance_sources(), _SOURCE_CITIZENSHIP_EXEMPTION,
+    ):
+        problems.append(
+            _CITIZENSHIP_REQUIRED_PROBLEM if _source_states(guidance_sources(), _SOURCE_CITIZENSHIP_REQUIREMENT)
+            else _CITIZENSHIP_UNSTATED_PROBLEM
+        )
     user_message = getattr(deps, "user_message", "") or ""
     if (
-        ctx.partial_output
-        or not _SOURCE_LIMITED.search(user_message)
-        or not _MISSING.search(output)
-        or not _REQUIREMENT.search(output)
-        or _GUIDANCE.search(output)
+        _SOURCE_LIMITED.search(user_message)
+        and _MISSING.search(output)
+        and _REQUIREMENT.search(output)
+        and not _GUIDANCE.search(output)
     ):
-        return output
-    return f"{output.rstrip()}\n\n{_SENTENCE}\n"
+        problems.append(_GUIDANCE_PROBLEM)
+    if problems:
+        retry_once(ctx, "sponsor_guidance_retry_used",
+                   SPONSOR_GUIDANCE_RETRY_INSTRUCTION.format(problems=" ".join(problems)))
+    return output

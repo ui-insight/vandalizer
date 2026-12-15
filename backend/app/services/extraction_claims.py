@@ -168,10 +168,28 @@ def _mismatches(output: str, result: dict) -> bool:
         if not stated:
             continue
         valid = shared if _EACH_ENTITY.search(statement) and len(per_entity) > 1 else {overall, *per_entity}
-        index = {"total": 0, "populated": 1, "empty": 2}
-        if not any(all(triple[index[kind]] == number for kind, number in stated) for triple in valid):
-            return True
+        if _fits(stated, valid):
+            continue
+        # "Proposal A: 8 of 10 fields populated; Proposal B: 3 of 10 fields
+        # populated": one sentence, a full count per document. Each clause that
+        # gives its own total and populated count is checked on its own; a
+        # clause with only part of a count ("7 not stated") still has to fit
+        # with the rest of the sentence.
+        clauses = [_stated_counts(clause) for clause in _CLAUSE_SPLIT.split(statement)]
+        clauses = [clause for clause in clauses if clause]
+        if len(clauses) > 1 and all({"total", "populated"} <= {kind for kind, _ in clause} for clause in clauses):
+            if all(_fits(clause, valid) for clause in clauses):
+                continue
+        return True
     return False
+
+
+_COUNT_INDEX = {"total": 0, "populated": 1, "empty": 2}
+_CLAUSE_SPLIT = re.compile(r";\s*|,\s*(?=[A-Z(]|and\b)|\s+and\s+(?=[A-Z])")
+
+
+def _fits(stated: list[tuple[str, int]], valid: set[tuple[int, int, int]]) -> bool:
+    return any(all(triple[_COUNT_INDEX[kind]] == number for kind, number in stated) for triple in valid)
 
 
 def _correct_counts(output: str, total: int, populated: int, empty: int) -> str:

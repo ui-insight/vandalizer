@@ -241,6 +241,23 @@ _SAVE_TARGET = (
     r"\b(?:it|this|that|them|documents?|docs?|files?|reports?|summary|summaries|memos?|reviews?|"
     r"tables?|results?|notes?|drafts?|checklists?|text|answer|response|copy|pdf|docx|txt|markdown|folder)\b"
 )
+# A bare approval of a save the model just offered: "Please save.", "Yes, go
+# ahead and save.", "Save it." The sentence is the verb and nothing more, so
+# "Save time by…" or "Saved searches" never count.
+_BARE_SAVE = re.compile(
+    rf"^\W*{_FILLER}(?:(?:yes|yeah|yep|sure|ok(?:ay)?|right)[,!.\s]+{_FILLER})?(?:please\s+)?(?:save|store)"
+    r"(?:\s+(?:it|this|that|them))?(?:\s+(?:now|please))?\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _save_requested(user_message: str) -> bool:
+    if _imperative_request(user_message, _SAVE_VERBS, _SAVE_TARGET, _SAVE_PARTICIPLES):
+        return True
+    return any(_BARE_SAVE.match(part.strip()) for sentence in _SENTENCE_BOUNDARY.split(user_message or "")
+               for part in re.split(r"[;,]\s*(?=(?:please\s+|go ahead and\s+)?(?:save|store)\b)", sentence, flags=re.IGNORECASE))
+
+
 _SAVE_PREVIEW_PROSE = re.compile(r"\b(?:save|saving|preview)\b", re.IGNORECASE)
 _SAVE_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied)\b", re.IGNORECASE)
 REQUESTED_SAVE_RETRY_INSTRUCTION = (
@@ -256,7 +273,7 @@ def require_requested_save(ctx: RunContext["AgenticChatDeps"], output: str) -> s
     deps = ctx.deps
     if ctx.partial_output or deps is None or getattr(deps, "requested_save_retry_used", False):
         return output
-    if not _imperative_request(getattr(deps, "user_message", "") or "", _SAVE_VERBS, _SAVE_TARGET, _SAVE_PARTICIPLES):
+    if not _save_requested(getattr(deps, "user_message", "") or ""):
         return output
     if "save_to_folder" in _tools_called_this_turn(ctx.messages):
         return output
@@ -373,13 +390,17 @@ def _project_permission_denied(messages: Sequence[ModelMessage] | None) -> str |
     return denied
 
 
-def _permission_denied_reply(kind: str) -> str:
+PERMISSION_DENIED_RETRY_INSTRUCTION = (
+    "run_pin_on_project refused this run because the user does not have edit access to the "
+    "project. Tell the user they need edit access to run its {noun}, and that a project owner or "
+    "editor can run it for them; they can still open and review the project's documents. Do not "
+    "say a document is missing, and do not ask them to upload anything."
+)
+
+
+def _permission_denied_instruction(kind: str) -> str:
     noun = kind if kind == "pinned item" else f"pinned {kind}"
-    return (
-        f"You need edit access to this project to run its {noun}, and you don't have it. "
-        "Ask a project owner or editor to run it for you. You can still open and review "
-        "the project's documents."
-    )
+    return PERMISSION_DENIED_RETRY_INSTRUCTION.format(noun=noun)
 
 
 def require_requested_extraction(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
@@ -387,8 +408,13 @@ def require_requested_extraction(ctx: RunContext["AgenticChatDeps"], output: str
     deps = ctx.deps
     denied = None if ctx.partial_output or deps is None else _project_permission_denied(ctx.messages)
     if denied:
-        # Replaces a false "the document is missing, re-upload it" recovery.
-        return _permission_denied_reply(denied)
+        # The tool said why the run failed; a reply that blames a missing
+        # document instead is sent back with the real reason, never replaced.
+        from app.services.answer_sources import retry_once
+
+        if not re.search(r"\bedit access\b", output, re.IGNORECASE):
+            retry_once(ctx, "permission_denied_retry_used", _permission_denied_instruction(denied))
+        return output
     if ctx.partial_output or deps is None or getattr(deps, "requested_extraction_retry_used", False):
         return output
     if not _imperative_request(getattr(deps, "user_message", "") or "", _RUN_VERBS, _EXTRACTION_TARGET, _RUN_PARTICIPLES):
@@ -495,8 +521,15 @@ _COST_CATEGORY_ALIASES: dict[str, str] = {
     "other direct": r"other direct(?: costs)?|other costs|other",
     "indirect": r"f&a|f & a|facilities and administrative(?: costs)?|indirect(?: costs)?",
 }
+# A category the result reports with an amount: "Equipment: $0", a flattened
+# dict's "Equipment: 0", "Equipment - $1,200", or a table row
+# "| Equipment | $0 |". The amount may be plain or a dollar figure.
+_AMOUNT = r"(?:\*\*)?\s*\$?\s*\d[\d,]*(?:\.\d+)?\b"
 _COST_CATEGORY_LINE = {
-    group: re.compile(rf"\b({aliases})\b\s*(?:\*\*)?\s*:\s*(?:\*\*)?\s*\$", re.IGNORECASE)
+    group: re.compile(
+        rf"(?:^|[|\n]|\b)\s*(?:\*\*)?({aliases})(?:\*\*)?\s*(?::|[-–—]|\|)\s*{_AMOUNT}",
+        re.IGNORECASE | re.MULTILINE,
+    )
     for group, aliases in _COST_CATEGORY_ALIASES.items()
 }
 _COST_CATEGORY_MENTION = {
@@ -562,17 +595,14 @@ def require_workflow_status(ctx: RunContext["AgenticChatDeps"], output: str) -> 
     if "get_workflow_status" in tools:
         from app.services.answer_sources import tool_text_leaves
 
-        terminal_text = "\n".join(tool_text_leaves(ctx, "get_workflow_status"))
+        terminal_text = "\n".join(tool_text_leaves(ctx, "get_workflow_status", this_turn=True))
         omitted = _omitted_categories(terminal_text, output) if _BUDGET_SUMMARY.search(output) else []
         if omitted:
-            if not getattr(deps, "workflow_status_retry_used", False):
-                deps.workflow_status_retry_used = True
-                raise ModelRetry(WORKFLOW_SUMMARY_RETRY_INSTRUCTION.format(categories=", ".join(omitted)))
-            # Flag the gap; never supply a figure the summary did not state.
-            return (
-                f"{output.rstrip()}\n\nThis summary leaves out cost categories the workflow result "
-                f"reports ({', '.join(omitted)}); open the workflow result for their figures.\n"
-            )
+            # Sent back once; the reply is never edited, and a second miss is kept.
+            from app.services.answer_sources import retry_once
+
+            retry_once(ctx, "workflow_status_retry_used",
+                       WORKFLOW_SUMMARY_RETRY_INSTRUCTION.format(categories=", ".join(omitted)))
         return output
     if getattr(deps, "workflow_status_retry_used", False):
         return output
