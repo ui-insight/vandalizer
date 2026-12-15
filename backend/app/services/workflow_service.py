@@ -364,7 +364,7 @@ async def ensure_linked_items_readable(
     with (#1164). A link the settings already had (*already*) is left alone,
     as for documents.
     """
-    from app.services.access_control import LINKED_SEARCH_SET_KEYS, get_authorized_search_set
+    from app.services.access_control import LINKED_SEARCH_SET_KEYS, linked_item_refused
 
     data = task_data if isinstance(task_data, dict) else {}
     kept = already if isinstance(already, dict) else {}
@@ -372,7 +372,7 @@ async def ensure_linked_items_readable(
         uuid = data.get(key)
         if not uuid or not isinstance(uuid, str) or uuid == kept.get(key):
             continue
-        if await get_authorized_search_set(uuid, user, allow_admin=True) is None:
+        if await linked_item_refused(uuid, user):
             raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
@@ -382,7 +382,7 @@ async def ensure_definition_linked_items_readable(
     """``ensure_linked_items_readable`` for a whole definition being written at
     once (a restored version): every task's extraction, prompt and formatter
     link, except those the workflow already has (*already*)."""
-    from app.services.access_control import get_authorized_search_set, linked_search_set_uuids
+    from app.services.access_control import linked_item_refused, linked_search_set_uuids
 
     kept = already or set()
     definition = definition if isinstance(definition, dict) else {}
@@ -391,7 +391,7 @@ async def ensure_definition_linked_items_readable(
             for uuid in linked_search_set_uuids(task.get("data") if isinstance(task, dict) else None):
                 if uuid in kept:
                     continue
-                if await get_authorized_search_set(uuid, user, allow_admin=True) is None:
+                if await linked_item_refused(uuid, user):
                     raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
@@ -602,11 +602,17 @@ async def duplicate_workflow(
 
     # Clone steps and tasks first so the workflow can be inserted in a
     # single write with all step references already populated.
+    # The copy is the user's, so it opens only the linked items they can;
+    # library_service.rehome_linked_items copies or clears the others (#1164).
+    from app.services.library_service import rehome_linked_items
+
     new_step_ids = []
     for step_data in original.get("steps", []):
         new_task_ids = []
         for task_data in step_data.get("tasks", []):
-            new_task = WorkflowStepTask(name=task_data["name"], data=task_data.get("data", {}))
+            data = dict(task_data.get("data") or {})
+            await rehome_linked_items([data], wf_check, user, team_id)
+            new_task = WorkflowStepTask(name=task_data["name"], data=data)
             await new_task.insert()
             new_task_ids.append(new_task.id)
 

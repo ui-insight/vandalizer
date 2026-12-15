@@ -933,3 +933,152 @@ async def test_restoring_a_version_cannot_bring_back_a_link_the_restorer_cannot_
     resp = await http(u["mate"]).post(f"/api/workflows/{wf.id}/versions/{version.id}/restore")
     assert resp.status_code == 403, resp.text
     assert not await access_control.workflow_linked_search_set_uuids(await Workflow.get(wf.id))
+
+
+# ---------------------------------------------------------------------------
+# Fourth review
+# ---------------------------------------------------------------------------
+
+
+async def _shared_workflow_linking(u, team_id: str, links: dict) -> Workflow:
+    """The author's workflow, one task per link, filed in the team library."""
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    task_ids = []
+    for name, data in links.items():
+        task = WorkflowStepTask(name=name, data=data)
+        await task.insert()
+        task_ids.append(task.id)
+    step = WorkflowStep(name="Do", tasks=task_ids)
+    await step.insert()
+    wf.steps = [step.id]
+    await wf.save()
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+    return wf
+
+
+async def _tasks_of(workflow_id) -> dict[str, dict]:
+    wf = await Workflow.get(workflow_id)
+    steps = await WorkflowStep.find({"_id": {"$in": wf.steps}}).to_list()
+    tasks = await WorkflowStepTask.find({"_id": {"$in": [t for s in steps for t in s.tasks]}}).to_list()
+    return {t.name: t.data for t in tasks}
+
+
+async def _assert_copy_reads_its_own_items(http, user: User, copy_id, originals: dict[str, str]) -> None:
+    """The copy's links point at the copier's own copies of the linked items,
+    which they can open directly, through the copy, and in Test step."""
+    tasks = await _tasks_of(copy_id)
+    for name, key in (("Extraction", "search_set_uuid"), ("Prompt", "saved_prompt_uuid")):
+        linked = tasks[name][key]
+        assert linked and linked != originals[name], name
+        mine = await access_control.get_authorized_search_set(linked, user)
+        assert mine is not None and mine.user_id == user.user_id, name
+        assert await access_control.get_authorized_search_set(linked, user, manage=True) is not None, name
+        resp = await http(user).get(f"/api/extractions/search-sets/{linked}/items", params={"workflow_id": str(copy_id)})
+        assert resp.status_code == 200, (name, resp.text)
+    # And nothing of the original was opened up by the copy.
+    for original in originals.values():
+        assert await access_control.get_authorized_search_set(original, user) is None
+
+
+async def test_a_teammates_duplicate_of_a_shared_workflow_gets_its_own_copies(mongo_client, cutoff, http):
+    """Finding 1: Duplicate (the editor's) by a teammate who can't open the linked items."""
+    from unittest.mock import AsyncMock, patch
+
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    prompt = await _saved_prompt("author", team_id, body="Summarize the budget")
+    wf = await _shared_workflow_linking(u, team_id, {
+        "Extraction": {"search_set_uuid": ss.uuid},
+        "Prompt": {"saved_prompt_uuid": prompt.uuid, "prompt": "old inline"},
+    })
+
+    dup = await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    await _assert_copy_reads_its_own_items(http, u["mate"], dup["id"], {"Extraction": ss.uuid, "Prompt": prompt.uuid})
+    copied_prompt = (await _tasks_of(dup["id"]))["Prompt"]["saved_prompt_uuid"]
+    from app.models.search_set import SearchSetItem
+
+    assert (await SearchSetItem.find_one(SearchSetItem.searchset == copied_prompt)).searchphrase == "Summarize the budget"
+
+    with patch("app.routers.workflows.svc.test_step", new=AsyncMock(return_value="t")):
+        resp = await http(u["mate"]).post("/api/workflows/steps/test", json={
+            "task_name": "Prompt", "task_data": {"saved_prompt_uuid": copied_prompt},
+            "document_uuids": [], "workflow_id": dup["id"],
+        })
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_teammates_library_clone_of_a_shared_workflow_gets_its_own_copies(mongo_client, cutoff, http):
+    """Finding 1: Clone to my library, through _clone_underlying_object."""
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    prompt = await _saved_prompt("author", team_id)
+    wf = await _shared_workflow_linking(u, team_id, {
+        "Extraction": {"search_set_uuid": ss.uuid},
+        "Prompt": {"saved_prompt_uuid": prompt.uuid},
+    })
+    team_lib = await _team_library(team_id)
+    team_li = await LibraryItem.find_one({"_id": {"$in": team_lib.items}, "item_id": wf.id})
+
+    cloned = await library_service.clone_to_personal(str(team_li.id), u["mate"])
+    assert cloned is not None
+    new_wf = await Workflow.find_one(Workflow.user_id == "mate")
+    await _assert_copy_reads_its_own_items(http, u["mate"], new_wf.id, {"Extraction": ss.uuid, "Prompt": prompt.uuid})
+
+
+async def test_a_copy_keeps_links_the_copier_can_open_and_clears_ones_nobody_should(mongo_client, cutoff):
+    """A link the copier can open stays as is; one the original's creator
+    couldn't open either (planted) is cleared with a note; a deleted item's
+    link is kept (it reads nothing)."""
+    team_id, u = await _setup()
+    shared_prompt = await _saved_prompt("author", team_id)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(shared_prompt.id), "search_set")
+    theirs = await _strangers_set()
+    wf = await _shared_workflow_linking(u, team_id, {
+        "Prompt": {"saved_prompt_uuid": shared_prompt.uuid},
+        "Extraction": {"search_set_uuid": theirs.uuid},
+        "Formatter": {"saved_formatter_uuid": "deleted-long-ago", "format_template": "inline"},
+    })
+
+    dup = await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    tasks = await _tasks_of(dup["id"])
+    assert tasks["Prompt"]["saved_prompt_uuid"] == shared_prompt.uuid
+    assert tasks["Extraction"]["search_set_uuid"] == "" and "_import_note" in tasks["Extraction"]
+    assert tasks["Formatter"]["saved_formatter_uuid"] == "deleted-long-ago"
+    # The creator's own duplicate is untouched.
+    own = await workflow_service.duplicate_workflow(str(wf.id), u["author"], "author", team_id=team_id)
+    assert (await _tasks_of(own["id"]))["Extraction"]["search_set_uuid"] == theirs.uuid
+
+
+async def test_a_link_to_a_deleted_item_saves_and_tests_like_a_run(mongo_client, cutoff, http):
+    """Finding 2: only an existing item the user can't open is refused."""
+    from unittest.mock import AsyncMock, patch
+
+    team_id, u = await _setup()
+    wf = await workflow_service.create_workflow("Harvest", "mate", team_id=team_id)
+    step = await workflow_service.add_step(str(wf.id), "Ask", u["mate"])
+    gone = await _saved_prompt("mate", team_id)
+    await search_set_service.delete_search_set(gone.uuid)
+    assert await SearchSet.find_one(SearchSet.uuid == gone.uuid) is None
+
+    resp = await http(u["mate"]).post(
+        f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Prompt", "data": {"saved_prompt_uuid": gone.uuid, "prompt": "inline"}},
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await http(u["mate"]).patch(f"/api/workflows/tasks/{resp.json()['id']}", json={
+        "data": {"saved_prompt_uuid": gone.uuid, "search_set_uuid": "never-existed", "prompt": "edited"},
+    })
+    assert resp.status_code == 200, resp.text
+    with patch("app.routers.workflows.svc.test_step", new=AsyncMock(return_value="t")):
+        resp = await http(u["mate"]).post("/api/workflows/steps/test", json={
+            "task_name": "Prompt", "task_data": {"saved_prompt_uuid": gone.uuid, "prompt": "inline"}, "document_uuids": [],
+        })
+        assert resp.status_code == 200, resp.text
+        # A leftover key naming an existing item they can't open still refuses.
+        theirs = await _strangers_set()
+        resp = await http(u["mate"]).post("/api/workflows/steps/test", json={
+            "task_name": "Prompt", "task_data": {"saved_prompt_uuid": gone.uuid, "search_set_uuid": theirs.uuid},
+            "document_uuids": [],
+        })
+        assert resp.status_code == 404

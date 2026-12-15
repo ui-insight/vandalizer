@@ -546,9 +546,9 @@ async def drop_unreadable_import_references(
             if key == "search_set_uuid" and data.get("_embedded_search_set"):
                 continue
             if uuid not in link_readable:
-                link_readable[uuid] = bool(
-                    await access_control.get_authorized_search_set(uuid, user, allow_admin=True)
-                )
+                # One that doesn't exist here (a file from another deployment)
+                # is kept: it reads nothing, as for documents.
+                link_readable[uuid] = not await access_control.linked_item_refused(uuid, user)
             if not link_readable[uuid]:
                 data[key] = ""
                 data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="Library item")

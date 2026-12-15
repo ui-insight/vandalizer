@@ -1291,9 +1291,10 @@ async def test_step(request: Request, req: TestStepRequest, user: User = Depends
     # A test reads the extraction, prompt or formatter the settings link, so
     # each needs view access: the caller's own, or through the workflow
     # whose step links it, as a run does (#1164).
+    # A link to an item that no longer exists is skipped, as a run skips it
+    # and uses the step's inline text.
     for linked_uuid in sorted(access_control.linked_search_set_uuids(req.task_data)):
-        ss = await access_control.get_search_set_linked_by_workflow(linked_uuid, user, req.workflow_id)
-        if not ss:
+        if await access_control.linked_item_refused(linked_uuid, user, req.workflow_id):
             raise HTTPException(status_code=404, detail="Search set not found")
     # Authorize the workflow before reading anything off it, so this cannot
     # be used to learn another tenant's configured model.

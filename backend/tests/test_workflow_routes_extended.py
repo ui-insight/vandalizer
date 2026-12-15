@@ -1016,7 +1016,7 @@ class TestTestStepRoute:
              patch("app.dependencies.User") as MockUser, \
              patch("app.routers.workflows.svc") as mock_svc, \
              patch("app.routers.workflows._authorize_documents", new_callable=AsyncMock, return_value=["doc1"]), \
-             patch("app.routers.workflows.access_control.get_search_set_linked_by_workflow", new_callable=AsyncMock, return_value=None):
+             patch("app.routers.workflows.access_control.linked_item_refused", new_callable=AsyncMock, return_value=True):
             MockUser.find_one = AsyncMock(return_value=user)
 
             resp = await client.post(
