@@ -366,7 +366,24 @@ async def test_altered_exact_quote_is_retried_then_downgraded_to_paraphrase():
 
 
 @pytest.mark.asyncio
-async def test_quote_of_a_tool_result_is_not_unquoted_by_the_figures_check():
+async def test_quote_of_a_document_tool_result_is_not_unquoted_by_the_figures_check():
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    deps = _deps()
+    deps.calculation_retry_used = True
+    deps.exact_quote_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, deps=deps, messages=[ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_document_text", tool_call_id="s1",
+        content={"text": "Overall readiness: Needs Work — the budget justification is missing."},
+    )])])
+    reply = 'The review concluded "Overall readiness: Needs Work — the budget justification is missing."'
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Unrelated budget text."])):
+        assert await require_calculated_figures(ctx, reply) == reply
+    assert deps.exact_quote_retry_used is False
+
+
+async def test_a_workflow_outputs_text_is_not_a_quote_source():
+    from pydantic_ai import ModelRetry
     from pydantic_ai.messages import ModelResponse, ToolReturnPart
 
     deps = _deps()
@@ -376,7 +393,7 @@ async def test_quote_of_a_tool_result_is_not_unquoted_by_the_figures_check():
         tool_name="get_workflow_status", tool_call_id="s1",
         content={"output": "Overall readiness: Needs Work — the budget justification is missing."},
     )])])
-    reply = 'The workflow concluded "Overall readiness: Needs Work — the budget justification is missing."'
+    reply = 'The notice says "Overall readiness: Needs Work — the budget justification is missing."'
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Unrelated budget text."])):
-        assert await require_calculated_figures(ctx, reply) == reply
-    assert deps.exact_quote_retry_used is False
+        with pytest.raises(ModelRetry):
+            await require_calculated_figures(ctx, reply)

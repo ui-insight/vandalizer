@@ -334,7 +334,6 @@ _SOURCE_WAIVER_PROHIBITION = re.compile(
     rf"|\b(?:prohibits?|forbids?|disallows?|bars?)\s+(?:\w+\s+){{0,3}}?{_W}"
     rf"|\b(?:requests?\s+for\s+(?:an?\s+)?{_W})\s+(?:will|shall)\s+(?:be\s+)?(?:denied|refused|rejected)\b"
     r"|\b(?:cannot|can\s?not|will\s+not|won['’]t|shall\s+not|may\s+not)\s+be\s+waived\b"
-    r"|\bwithout\s+exception\b"
     rf"|\bthere\s+(?:is|are)\s+no\s+{_W}\b"
     rf"|\bno\s+{_W}\s+(?:process|mechanism|procedure)\s+(?:exists|is\s+available)\b",
     re.IGNORECASE,
@@ -385,13 +384,49 @@ _SOURCE_SILENCE = re.compile(
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])(?<!\b[A-Za-z]\.)(?<!\bNo\.)\s+|\n+")
 
 
-def _source_states(sources: list[str], rule: re.Pattern[str]) -> bool:
-    """Whether a source sentence states *rule*, not merely the source's silence on it."""
-    return any(
-        rule.search(sentence) and not _SOURCE_SILENCE.search(sentence)
-        for text in sources
-        for sentence in _SENTENCE_SPLIT.split(text)
-    )
+# What a waiver rule is about. A source's "No exceptions will be granted" on
+# the deadline says nothing about the cost cap: a prohibition counts only when
+# its sentence shares a subject with the reply's claim.
+_WAIVER_SUBJECTS = {
+    "cost": re.compile(r"\b(?:costs?|budget|caps?|ceiling|maximum|\$|amount|funding|direct|indirect|f&a|rate)\b|\$", re.IGNORECASE),
+    "pages": re.compile(r"\b(?:pages?|length|word count|font|margins?|formatting)\b", re.IGNORECASE),
+    "deadline": re.compile(r"\b(?:deadlines?|due|late|submission date|extensions?|on time)\b", re.IGNORECASE),
+    "eligibility": re.compile(r"\b(?:eligib\w*|citizens?\w*|applicants?|PIs?|investigators?|institutions?)\b", re.IGNORECASE),
+    "count": re.compile(r"\b(?:one|two|three|number of|per (?:institution|cycle|organization|applicant)|limit of)\b"
+                        r"[^.\n]{0,40}\b(?:proposals?|applications?|submissions?)\b", re.IGNORECASE),
+}
+
+
+def _subjects(text: str) -> set[str]:
+    return {name for name, pattern in _WAIVER_SUBJECTS.items() if pattern.search(text)}
+
+
+def _source_states(sources: list[str], rule: re.Pattern[str], subjects: set[str] | None = None) -> bool:
+    """Whether a source sentence states *rule*, not merely the source's silence on it.
+
+    With *subjects*, the sentence must also be about one of them, read with the
+    sentence before it: "The maximum request is $250,000. No exceptions will be
+    granted." is about the cap.
+    """
+    for text in sources:
+        sentences = _SENTENCE_SPLIT.split(text)
+        for index, sentence in enumerate(sentences):
+            if not rule.search(sentence) or _SOURCE_SILENCE.search(sentence):
+                continue
+            context = f"{sentences[index - 1]} {sentence}" if index else sentence
+            if not subjects or subjects & _subjects(context):
+                return True
+    return False
+
+
+def _claim_subjects(output: str) -> set[str]:
+    """The subjects of the reply's waiver claims: from the sentences making
+    them, else the whole reply. Empty when the reply names none."""
+    claims = [
+        sentence for sentence in _SENTENCE_SPLIT.split(output)
+        if any(pattern.search(sentence) for pattern in _WAIVER_OVERCLAIMS)
+    ]
+    return set().union(*map(_subjects, claims)) or _subjects(output)
 
 
 # Reply wording that reports a waiver or exception as prohibited, denied or
@@ -423,18 +458,22 @@ def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
     """The source texts the model saw, without a database read or any user request.
 
     Attached documents ride on the user prompt inside the reference-documents
-    block; read documents, KB searches and other tools come back as tool
-    results. Everything the user wrote, on this turn or an earlier one, is left
-    out: "Does the notice prohibit exceptions?" is a question, not a rule.
+    block; read documents and KB or web searches come back as tool results.
+    Everything the user wrote, on this turn or an earlier one, is left out:
+    "Does the notice prohibit exceptions?" is a question, not a rule. So is
+    what other tools return (a workflow summary, extraction values): model-
+    or app-written text, not the source's rule.
     """
-    from app.services.answer_sources import kb_evidence_texts, tool_text_leaves, turn_prompt_texts
+    from app.services.answer_sources import document_tool_texts, kb_evidence_texts, turn_prompt_texts
 
     deps = ctx.deps
     texts = [
         *(block for prompt in turn_prompt_texts(ctx) for block in _reference_documents(prompt)),
         *(getattr(deps, "attachment_texts", None) or []),
         *kb_evidence_texts(deps),
-        *tool_text_leaves(ctx),
+        # Document-reading tools only: a workflow summary or an extraction
+        # value is model-written, not the notice's rule.
+        *document_tool_texts(ctx),
     ]
     return [text for text in texts if text]
 
@@ -490,7 +529,7 @@ def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) ->
         return sources
 
     if any(pattern.search(output) for pattern in _WAIVER_OVERCLAIMS) and not _source_states(
-        guidance_sources(), _SOURCE_WAIVER_PROHIBITION,
+        guidance_sources(), _SOURCE_WAIVER_PROHIBITION, _claim_subjects(output),
     ):
         problems.append(
             _WAIVER_CONTRADICTED_PROBLEM if _source_states(guidance_sources(), _SOURCE_WAIVER_PERMITTED)

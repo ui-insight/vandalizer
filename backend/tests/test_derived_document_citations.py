@@ -97,7 +97,8 @@ class TestRetrievalThisTurn:
         assert [c["page"] for c in derive_document_citations(named, [_doc()], named_only=True)] == [2]
 
     @staticmethod
-    async def _stream(monkeypatch, tool_name, citation, answer="Letters of commitment are due Oct 5, 2026 (p. 2)."):
+    async def _stream(monkeypatch, tool_name, citation, answer="Letters of commitment are due Oct 5, 2026 (p. 2).",
+                      validator=None):
         """Stream one reply about the attached PDF after one retrieval tool call."""
         import json
         from types import SimpleNamespace as NS
@@ -136,6 +137,8 @@ class TestRetrievalThisTurn:
             deps_type=object,
             tools=[Tool(retrieve, takes_ctx=True, name=tool_name)],
         )
+        if validator is not None:
+            agent.output_validator(validator)
         # chat_harness.run fixes document_uuids to []; call the stream itself.
         monkeypatch.setattr(chat, "create_agentic_chat_agent", lambda *a, **k: agent)
         chunks = [json.loads(chunk) async for chunk in chat.chat_stream(
@@ -157,6 +160,28 @@ class TestRetrievalThisTurn:
         # The popped chips stay available to output validation on deps.
         assert [c["document_title"] for c in deps.streamed_kb_citations] == ["Award Terms.pdf"]
         assert deps.citation_annotations == {}
+
+    async def test_an_output_validator_sees_a_kb_passage_the_stream_already_popped(
+        self, chat_harness, monkeypatch,
+    ):
+        """The final answer checks run after the stream has emitted (and
+        popped) the search's chips; they still see its passage as a source."""
+        from pydantic_ai import RunContext
+
+        from app.services.answer_sources import kb_evidence_texts
+
+        seen: list[list[str]] = []
+
+        def record(ctx: RunContext, output: str) -> str:
+            if not ctx.partial_output:
+                seen.append(kb_evidence_texts(ctx.deps))
+            return output
+
+        await self._stream(monkeypatch, "search_knowledge_base", {
+            "ref": 1, "document_title": "Award Terms.pdf", "page": 2,
+            "content_preview": "Letters of commitment are due Oct 5, 2026.",
+        }, validator=record)
+        assert seen and "Letters of commitment are due Oct 5, 2026." in seen[-1]
 
     async def test_a_web_result_without_pages_keeps_the_attachment_page_chip(
         self, chat_harness, monkeypatch,

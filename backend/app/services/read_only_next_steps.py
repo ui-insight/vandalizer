@@ -69,6 +69,33 @@ def _artifact_requested(line: str, user_message: str) -> bool:
     return any(match.group(0).casefold().rstrip("s") in asked for match in _ARTIFACT.finditer(line))
 
 
+# Lines after the answer that are not part of it: a sources heading and its
+# list, a citation-only line ("[Source: notice.pdf, p. 2]", "[S1] [S2]"), or a
+# rule. The closing offer is the last sentence before them.
+_SOURCES_HEADING = re.compile(r"^\s*(?:#+\s*)?(?:\*\*|_)?(?:sources?|references?|citations?)(?:\*\*|_)?\s*:?\s*(?:\*\*|_)?\s*$", re.IGNORECASE)
+_LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)]|\[[^\]]+\])\s+")
+_FOOTER_LINE = re.compile(
+    r"^\s*(?:[-*_]{3,}"
+    r"|(?:\(?\[(?:source|S\d+|\d+)[^\]\n]*\]\)?[\s,;.]*)+"
+    r"|_?\(?(?:source|sources|cited|see)\s*:[^\n]*\)?_?"
+    r"|\(p{1,2}\.\s*\d[^)\n]*\)\.?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _without_footer(lines: list[str]) -> list[str]:
+    """*lines* without a trailing sources block, citation-only lines, rules and blanks."""
+    lines = list(lines)
+    for index in range(len(lines) - 1, -1, -1):
+        if _SOURCES_HEADING.match(lines[index]):
+            if all(not line.strip() or _LIST_ITEM.match(line) or _FOOTER_LINE.match(line) for line in lines[index + 1:]):
+                lines = lines[:index]
+            break
+    while lines and (not lines[-1].strip() or _FOOTER_LINE.match(lines[-1])):
+        lines.pop()
+    return lines
+
+
 def _pop_last_line(lines: list[str]) -> list[str]:
     """Remove trailing blank lines and the last non-blank one; return its sentences."""
     while lines and not lines[-1].strip():
@@ -93,11 +120,12 @@ def suppress_unsolicited_write_offers(ctx: RunContext["AgenticChatDeps"], output
     if _EMPTY_VIEWER_CHOICES.search(output):
         problems.append(_EMPTY_CHOICES_PROBLEM)
     user_message = getattr(getattr(ctx, "deps", None), "user_message", "") or ""
-    lines = _EMPTY_VIEWER_CHOICES.sub("", output).splitlines()
+    lines = _without_footer(_EMPTY_VIEWER_CHOICES.sub("", output).splitlines())
     sentences = _pop_last_line(lines)
     if sentences and _REDUNDANT_OFFER_FOLLOW_UP.match(sentences[-1]):
         sentences.pop()
         if not sentences:
+            lines = _without_footer(lines)
             sentences = _pop_last_line(lines)
     offer = sentences[-1] if sentences else ""
     if offer and _OFFER.search(offer) and _ARTIFACT.search(offer) and not _artifact_requested(offer, user_message):

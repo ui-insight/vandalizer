@@ -134,3 +134,19 @@ def test_no_retry_left_keeps_the_offer_as_written():
     ctx.retry = 3
     output = "The cap is $180,000.\n\nWant me to create a workflow for this?\n"
     assert suppress_unsolicited_write_offers(ctx, output) == output
+
+
+@pytest.mark.parametrize("footer", [
+    "\n\n**Sources**\n- notice.pdf, p. 2\n- budget.xlsx, Year 1\n",
+    "\n\n[Source: notice.pdf, p. 2]\n",
+    "\n\n[S1] [S2]\n\n",
+    "\n\n---\n_Source: notice.pdf_\n",
+])
+def test_an_offer_before_a_sources_footer_is_still_the_closing_offer(footer):
+    output = f"The proposal exceeds the cap by $20,000.\n\nWould you like me to create a workflow for future drafts?{footer}"
+    assert "did not ask for" in _sent_back(_ctx(), output)
+
+
+def test_a_sources_footer_alone_is_not_an_offer():
+    output = "The proposal exceeds the cap by $20,000.\n\n**Sources**\n- notice.pdf, p. 2\n"
+    assert suppress_unsolicited_write_offers(_ctx(), output) == output

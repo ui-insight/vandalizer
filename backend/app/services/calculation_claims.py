@@ -249,8 +249,8 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
             deps.overage_retry_used = True
             raise ModelRetry(OVERAGE_RETRY_INSTRUCTION)
     if not missing:
-        # A verbatim quote of a tool result or of the user's own words is as
-        # supported as one from a document.
+        # A verbatim quote of a KB passage or a document-reading tool result is
+        # as supported as one from an attached document; the user's words are not.
         from app.services.answer_sources import non_document_sources
 
         quote_sources = [*evidence_documents, *non_document_sources(ctx)]

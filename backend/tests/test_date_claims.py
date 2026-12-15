@@ -135,14 +135,16 @@ async def test_routing_window_inference_is_sent_back():
 
 
 @pytest.mark.asyncio
-async def test_day_count_from_the_users_message_is_supported(monkeypatch):
+async def test_a_day_count_the_user_offers_is_checked_not_taken_as_proof(monkeypatch):
+    from pydantic_ai import ModelRetry
+
     ctx = _ctx()
     ctx.deps.user_message = "Our office needs proposals 5 days before the sponsor deadline. When is ours due?"
     from app.services import date_claims
     monkeypatch.setattr(date_claims, "_document_texts", AsyncMock(return_value=["The sponsor deadline is March 10, 2027."]))
     reply = "Your office needs it 5 days before the sponsor deadline of March 10, 2027."
-    assert await require_supported_day_counts(ctx, reply) == reply
-    assert ctx.deps.date_arithmetic_retry_used is False
+    with pytest.raises(ModelRetry, match="5 days before"):
+        await require_supported_day_counts(ctx, reply)
 
 
 @pytest.mark.asyncio
@@ -153,10 +155,20 @@ async def test_day_count_from_a_tool_result_or_kb_snippet_is_supported(monkeypat
     monkeypatch.setattr(date_claims, "_document_texts", AsyncMock(return_value=["The sponsor deadline is March 10, 2027."]))
     ctx = _ctx()
     ctx.messages = [ModelResponse(parts=[ToolReturnPart(
-        tool_name="calculate", tool_call_id="c1", content={"result": "The deadline is 12 days from today."},
+        tool_name="get_document_text", tool_call_id="c1", content={"text": "The deadline is 12 days from today."},
     )])]
     reply = "The deadline is 12 days from today."
     assert await require_supported_day_counts(ctx, reply) == reply
+
+    # A workflow's or the app's own output is not a source document.
+    from pydantic_ai import ModelRetry
+
+    run_ctx = _ctx()
+    run_ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="s1", content={"output": "The deadline is 12 days from today."},
+    )])]
+    with pytest.raises(ModelRetry, match="12 days from today"):
+        await require_supported_day_counts(run_ctx, reply)
 
     kb_ctx = _ctx()
     kb_ctx.deps.context_document_uuids = []

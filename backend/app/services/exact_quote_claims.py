@@ -35,7 +35,8 @@ async def require_exact_quotations(ctx: RunContext["AgenticChatDeps"], output: s
         return output
     uuids = document_uuids(deps)
     # Only a source-grounded turn (documents, chat attachments or KB snippets)
-    # is checked; tool results and the user's message then count as sources too.
+    # is checked; document-reading tool results then count as sources too. The
+    # user's own message does not: a quote the user offers is what is checked.
     if not uuids and not any(kb_evidence_texts(deps)) and not getattr(deps, "attachment_texts", None):
         return output
     sources = [*(await library_document_texts(uuids)), *(text for text in non_document_sources(ctx) if text)]

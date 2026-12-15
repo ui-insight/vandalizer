@@ -435,8 +435,8 @@ def _labelled_yes_no(norm_value: str, norm_quote: str, field: Optional[str]) -> 
     "Human Subjects: No" supports "No"; "IRB Protocol No. 2024-118" does not,
     and neither does a "No" under another field's label or "Human Subjects: No
     IRB determination has been made". "Yes" and "True" are one value, as are
-    "No" and "False". With *field* given, the label must share a word with the
-    field name.
+    "No" and "False". With *field* given, the label must contain every word of
+    the field's name (bar stopwords such as "present").
     """
     field_words = (
         {word for word in _LABEL_WORD.findall(normalize_with_map(field)[0]) if word not in _LABEL_STOPWORDS}
@@ -448,7 +448,9 @@ def _labelled_yes_no(norm_value: str, norm_quote: str, field: Optional[str]) -> 
     )
     for match in pattern.finditer(norm_quote):
         label_words = set(_LABEL_WORD.findall(match.group(1)))
-        if not field or field_words & label_words:
+        # Every word of the field's name must be in the label: one shared word
+        # let "Animal Subjects: Yes" answer "Human Subjects Present".
+        if not field or (field_words and field_words <= label_words) or (not field_words and label_words):
             return True
     return False
 
