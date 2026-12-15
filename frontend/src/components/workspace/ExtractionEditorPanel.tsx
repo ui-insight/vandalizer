@@ -106,6 +106,28 @@ interface ExtractionConfig {
   repetition?: { enabled?: boolean }
 }
 
+/** Shown on a teammate's extraction: it can be run, not changed. */
+export function NotYoursNotice({ cloning, onClone }: { cloning: boolean; onClone: () => void }) {
+  return (
+    <div role="note" style={{
+      margin: '0 24px 8px', padding: '8px 12px', fontSize: 12, color: '#1f2937',
+      backgroundColor: '#f3f4f6', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 8,
+      border: '1px solid #d1d5db',
+    }}>
+      <span style={{ flex: 1 }}>
+        You can run this extraction, but only its creator or a team admin can change it. Changes you make here won't be saved. Make a copy to edit your own.
+      </span>
+      <button type="button" onClick={onClone} disabled={cloning} style={{
+        padding: '4px 10px', fontSize: 11, fontWeight: 700, fontFamily: 'inherit',
+        borderRadius: 4, border: '1px solid #4b5563', backgroundColor: '#fff', color: '#1f2937',
+        cursor: 'pointer', whiteSpace: 'nowrap', opacity: cloning ? 0.6 : 1,
+      }}>
+        {cloning ? 'Copying...' : 'Make a copy to edit'}
+      </button>
+    </div>
+  )
+}
+
 export function ExtractionEditorPanel() {
   const queryClient = useQueryClient()
   const { openExtractionId, extractionOpenSignal, openExtraction, closeExtraction, selectedDocUuids, selectedDocNames, setHighlightTerms, viewDocument, bumpActivitySignal, consumeExtractionResults, activeProjectUuid, activeProjectRootFolder } = useWorkspace()
@@ -837,6 +859,10 @@ export function ExtractionEditorPanel() {
             {cloning ? 'Copying...' : 'Make a copy to edit'}
           </button>
         </div>
+      )}
+
+      {!searchSet.verified && searchSet.can_manage === false && (
+        <NotYoursNotice cloning={cloning} onClone={handleClone} />
       )}
 
       {/* Tab bar */}

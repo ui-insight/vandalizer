@@ -1707,7 +1707,8 @@ export function LibraryTab() {
                   >
                     Use in Assistant
                   </button>
-                  <button
+                  {/* A teammate's Skill can be run and cloned, not changed. */}
+                  {editingItem?.can_edit_underlying !== false && <button
                     onClick={() => setEditMode('edit')}
                     style={{
                       padding: '10px 20px',
@@ -1721,7 +1722,7 @@ export function LibraryTab() {
                     }}
                   >
                     Edit
-                  </button>
+                  </button>}
                   <button
                     onClick={closeEditModal}
                     style={{
