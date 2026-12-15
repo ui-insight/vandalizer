@@ -290,9 +290,37 @@ def _hand(**kw):
         source_note="Sponsor email", edited_by=None, completed_by=None,
     )
     ob = SimpleNamespace(**{**base, **kw})
-    ob.save = AsyncMock()
-    ob.delete = AsyncMock()
+    _LIVE[ob.uuid] = ob
     return ob
+
+
+#: Hand-entered items the fake conditional writes below can see, by uuid.
+_LIVE: dict = {}
+
+
+def _fake_writes(monkeypatch) -> SimpleNamespace:
+    """Stand-ins for the conditional write and delete: they act on ``_LIVE``."""
+    _LIVE.clear()
+
+    async def write(uuid, changes):
+        ob = _LIVE.get(uuid)
+        if ob is None or not service.hand_editable(ob):
+            return None
+        before = {"title": ob.title, "due_at": ob.due_at}
+        vars(ob).update(changes)
+        return before, ob
+
+    async def delete(uuid):
+        ob = _LIVE.get(uuid)
+        if ob is None or not service.hand_editable(ob):
+            return False
+        del _LIVE[uuid]
+        return True
+
+    writes = SimpleNamespace(write=AsyncMock(side_effect=write), delete=AsyncMock(side_effect=delete))
+    monkeypatch.setattr(service, "_write_hand_edit", writes.write)
+    monkeypatch.setattr(service, "_delete_hand", writes.delete)
+    return writes
 
 
 @pytest.fixture
@@ -304,7 +332,8 @@ def edit_env(monkeypatch):
     monkeypatch.setattr(service, "_clear_notifications", cleared)
     retitled = AsyncMock()
     monkeypatch.setattr(service, "_retitle_notifications", retitled)
-    return SimpleNamespace(others=others, cleared=cleared, retitled=retitled)
+    writes = _fake_writes(monkeypatch)
+    return SimpleNamespace(others=others, cleared=cleared, retitled=retitled, writes=writes)
 
 
 @pytest.mark.asyncio
@@ -319,7 +348,7 @@ async def test_a_hand_added_deadline_can_be_corrected_in_place(edit_env):
     # Same item for everyone: uuid, done state and dismissals carry over.
     assert (ob.uuid, ob.status, ob.dismissed_by, ob.entered_by_hand) == ("hand", "done", ["pi"], True)
     assert ob.edited_by == "editor"
-    ob.save.assert_awaited_once()
+    edit_env.writes.write.assert_awaited_once()
     # The bell's "due in N days" for the old date is no longer true.
     edit_env.cleared.assert_awaited_once_with("hand")
     edit_env.retitled.assert_not_awaited()
@@ -380,6 +409,7 @@ async def test_a_corrected_title_keeps_a_teammates_unread_reminder_and_sends_no_
     """
     model, _ = _obligation_model([])
     monkeypatch.setattr(service, "Obligation", model)
+    _fake_writes(monkeypatch)
     ob = _hand()
     day = deadline_reminders.due_date(ob).isoformat()
     bell: list = []
@@ -426,7 +456,7 @@ async def test_an_edit_that_cannot_be_saved_changes_nothing(edit_env, title, due
     edited, why = await service.edit_by_hand(ob, USER, title=title, due_date=due)
     assert edited is None and why == reason
     assert ob.title == "Final finacial report" and ob.due_at == datetime.datetime(2027, 3, 13)
-    ob.save.assert_not_awaited()
+    edit_env.writes.write.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -435,7 +465,7 @@ async def test_an_edit_cannot_turn_it_into_a_copy_of_another_deadline(edit_env):
     ob = _hand()
     edited, why = await service.edit_by_hand(ob, USER, title="Final financial report", due_date="2027-03-31")
     assert edited is None and "already in this project's inbox (open)" in why
-    ob.save.assert_not_awaited()
+    edit_env.writes.write.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -444,11 +474,44 @@ async def test_deleting_removes_the_deadline_its_reminders_and_its_bell_items(mo
     reminders.find.return_value.delete = AsyncMock()
     monkeypatch.setattr(service, "ObligationReminder", reminders)
     ob = _hand()
-    await service.delete_by_hand(ob, USER)
-    ob.delete.assert_awaited_once()
+    assert await service.delete_by_hand(ob, USER) is True
+    edit_env.writes.delete.assert_awaited_once_with("hand")
     reminders.find.assert_called_once_with({"obligation_uuid": "hand"})
     reminders.find.return_value.delete.assert_awaited_once()
     edit_env.cleared.assert_awaited_once_with("hand")
+
+
+@pytest.mark.asyncio
+async def test_an_item_a_document_confirmed_after_it_was_loaded_is_left_alone(monkeypatch, edit_env):
+    """Follow-up to #1199: the route checked the item it loaded, then saved that copy.
+
+    A document confirming the deadline in between went back to "added by hand"
+    without its citation, or was deleted. The write itself now checks.
+    """
+    reminders = MagicMock()
+    monkeypatch.setattr(service, "ObligationReminder", reminders)
+    loaded = _hand()
+    _LIVE["hand"] = _hand(entered_by_hand=False, sources=[ObligationSource(document_uuid="d", quote="q")])
+
+    edited, why = await service.edit_by_hand(loaded, USER, title="Final report", due_date="2027-04-01")
+    assert edited is None and why == service.NO_LONGER_EDITABLE
+    assert await service.delete_by_hand(loaded, USER) is False
+    reminders.find.assert_not_called()
+    edit_env.cleared.assert_not_awaited()
+    edit_env.retitled.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_routes_answer_409_when_the_item_changed_under_them(monkeypatch):
+    ob = _existing(uuid="hand", entered_by_hand=True)
+    monkeypatch.setattr(routes, "_obligation_for", AsyncMock(return_value=(ob, PROJECT)))
+    monkeypatch.setattr(service, "edit_by_hand", AsyncMock(return_value=(None, service.NO_LONGER_EDITABLE)))
+    monkeypatch.setattr(service, "delete_by_hand", AsyncMock(return_value=False))
+    body = routes.EditByHandRequest(title="Report", due_date="2027-03-31")
+    for call in (routes.edit_by_hand("hand", body, user=USER), routes.delete_by_hand("hand", user=USER)):
+        with pytest.raises(HTTPException) as changed:
+            await call
+        assert changed.value.status_code == 409 and changed.value.detail == service.NO_LONGER_EDITABLE
 
 
 def test_only_a_hand_added_deadline_that_is_still_current_is_editable():
@@ -553,7 +616,7 @@ async def test_the_edit_endpoint_returns_the_corrected_row_or_the_reason(monkeyp
         await routes.edit_by_hand("hand", body, user=USER)
     assert bad.value.status_code == 422 and bad.value.detail == "Give the deadline a title."
 
-    monkeypatch.setattr(service, "delete_by_hand", AsyncMock())
+    monkeypatch.setattr(service, "delete_by_hand", AsyncMock(return_value=True))
     assert await routes.delete_by_hand("hand", user=USER) == {"deleted": True}
     service.delete_by_hand.assert_awaited_once_with(ob, USER)
 
