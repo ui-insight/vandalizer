@@ -16,7 +16,9 @@ from uuid import uuid4
 from beanie import Document
 from pydantic import Field
 
-KnowledgeQueryStatus = Literal["queued", "running", "completed", "failed"]
+# "waiting_for_documents": files sent with the query are still being read
+# (services/mgmt_uploads.py); it moves to "queued" once they are.
+KnowledgeQueryStatus = Literal["waiting_for_documents", "queued", "running", "completed", "failed"]
 
 
 class KnowledgeQuery(Document):
@@ -46,6 +48,14 @@ class KnowledgeQuery(Document):
     )
     completed_at: Optional[datetime.datetime] = None
     celery_task_id: Optional[str] = None
+    # When a worker first picked the query up, and (for queries with files
+    # sent through the management API) the waiter's dispatch claim
+    # ({token, claimed_at, sent_at}; tasks/mgmt_upload_tasks.py).
+    started_at: Optional[datetime.datetime] = None
+    # When a worker last picked it up (every pickup, retries included): what
+    # the stale-query reaper judges a picked-up query by.
+    picked_up_at: Optional[datetime.datetime] = None
+    upload_dispatch: Optional[dict] = None
     # Worker passes that hit a transient error (bounded in the task).
     attempts: int = 0
 

@@ -113,6 +113,7 @@ Every call writes an `AuditLog` row with `actor_type=api_key`,
 | `teams:read` | `GET /teams` |
 | `workflows:read` | `GET /workflows`, `GET /workflows/runs` |
 | `documents:read` | `GET /documents` (metadata only) |
+| `documents:upload` | send files (multipart) with a workflow run or knowledge-base query; needed in addition to `workflows:run` / `knowledge:query` |
 | `activity:read` | `GET /activity` |
 | `audit:read` | `GET /audit` |
 | `config:read` | `GET /config` (secrets redacted) |
@@ -135,6 +136,12 @@ Every call writes an `AuditLog` row with `actor_type=api_key`,
 | Read endpoints | (none — FastAPI defaults) |
 
 A throttled call returns `429 Rate limit exceeded`.
+
+Files sent with a run or query: at most 10 per request, and per key 100 files
+and 2048 MB per hour (server settings `MGMT_UPLOAD_MAX_*`); over the hourly
+limit is a `429` with `Retry-After`; one request bigger than a whole hour's
+allowance, or than 10 files at the file size limit, is a `413` (refused
+before the body is read).
 
 ### Documented mgmt endpoints (`tag: mgmt` in OpenAPI)
 
@@ -168,6 +175,14 @@ submit-then-check: the POST returns an id (`session_id` / `query_id`); poll
 the GET until `status` is terminal, then read `final_output` (workflow) or
 `answer` + `passages` (knowledge base; `[n]` in the answer cites
 `passages[n-1]`). A key can only read runs and queries its issuer started.
+
+To run on a local file, send `multipart/form-data` instead of JSON: files in
+`files`, the JSON object in a `body` field (needs `documents:upload`):
+`curl -F 'files=@budget.xlsx' -F 'body={"question": "..."}' ...`. Files are
+stored in the key's "API uploads (<key name>)" folder in the issuer's personal
+space and kept. The response lists `uploaded_documents`; the run or query
+reports `status: "waiting_for_documents"` until their text is read, then
+proceeds, or fails with an error naming a file that could not be read.
 
 Full schemas at `$VK_BASE/api/openapi.json` (filter to `tag: mgmt`) or
 `$VK_BASE/api/docs` in non-prod.

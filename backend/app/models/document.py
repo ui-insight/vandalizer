@@ -95,6 +95,9 @@ class SmartDocument(Document):
     origin_workflow_id: Optional[str] = None
     origin_workflow_run_id: Optional[str] = None
     origin_run_at: Optional[datetime.datetime] = None
+    # SHA-256 of the stored bytes, for files sent through the management API
+    # (services/mgmt_uploads.py reuses an identical upload by it).
+    content_sha256: Optional[str] = None
 
     class Settings:
         name = "smart_document"

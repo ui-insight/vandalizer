@@ -62,6 +62,7 @@ def _make_key(
     key.revoked_at = revoked_at
     key.expires_at = expires_at
     key.save = AsyncMock()
+    key.set = AsyncMock()
     return key
 
 
@@ -180,8 +181,9 @@ class TestRequireMgmtScope:
                 headers={"X-API-Key": "vk_live_wildcard"},
             )
         assert resp.status_code == 200
-        # last_used updated, audit logged
-        wildcard.save.assert_awaited_once()
+        # last_used updated (those fields only), audit logged
+        wildcard.set.assert_awaited_once()
+        wildcard.save.assert_not_called()
         mock_audit.assert_awaited_once()
         body = resp.json()
         assert body["users_total"] == 0

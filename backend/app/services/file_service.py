@@ -33,18 +33,54 @@ def _safe_resolve(settings: Settings, relative_path: str) -> Path | None:
     return target
 
 
+class _Base64Upload:
+    """An upload sent as base64 text (the in-app upload). Decoded on demand,
+    exactly as upload_document always did."""
+
+    def __init__(self, blob: str):
+        self.blob = blob
+
+    def size(self) -> tuple[int, bool]:
+        # base64 expands ~4/3x: an estimate, checked again after decoding.
+        return len(self.blob) * 3 // 4, True
+
+    async def data(self) -> bytes:
+        try:
+            return base64.b64decode(self.blob, validate=True)
+        except (ValueError, TypeError):
+            raise ValueError("Invalid base64 string.")
+
+    async def content_ok(self, data: bytes, extension: str) -> bool:
+        return is_valid_file_content(data, extension)
+
+
+class _BytesUpload:
+    """An upload already in bytes (the management API's multipart files):
+    no base64 round trip, and the content check off the event loop."""
+
+    def __init__(self, data: bytes):
+        self._data = data
+
+    def size(self) -> tuple[int, bool]:
+        return len(self._data), False
+
+    async def data(self) -> bytes:
+        return self._data
+
+    async def content_ok(self, data: bytes, extension: str) -> bool:
+        return await asyncio.to_thread(is_valid_file_content, data, extension)
+
+
 async def _differs_from_stored(
-    existing: SmartDocument, blob: str, settings: Settings
+    existing: SmartDocument, blob: "str | _Base64Upload | _BytesUpload", settings: Settings
 ) -> bool | None:
     """Whether an upload's bytes differ from the stored file of the same name.
 
     None when the stored file can't be read, so the caller reports "not
     updated" without claiming either way.
     """
-    try:
-        uploaded = base64.b64decode(blob, validate=True)
-    except (ValueError, TypeError):
-        raise ValueError("Invalid base64 string.")
+    source = _Base64Upload(blob) if isinstance(blob, str) else blob
+    uploaded = await source.data()
     stored_path = existing.path or existing.downloadpath
     if not stored_path:
         return None
@@ -58,8 +94,62 @@ async def _differs_from_stored(
     return stored != uploaded
 
 
+def check_upload_allowed(
+    filename: str,
+    raw_extension: str,
+    size_bytes: int,
+    settings: Settings,
+    *,
+    estimated: bool = False,
+) -> None:
+    """The type and size rules every upload must pass. Raises ValueError.
+
+    ``upload_document`` applies them; callers that receive a file another way
+    (the management API's multipart uploads) call this first, so a file that
+    would be refused is refused before it is read into memory.
+    """
+    extension = raw_extension.lower().lstrip(".")
+    if not is_allowed_file(secure_filename(filename)):
+        raise ValueError(f"File type '{extension}' is not allowed.")
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    if size_bytes > max_bytes:
+        raise ValueError(
+            f"File too large: {'estimated ' if estimated else ''}"
+            f"{size_bytes / (1024 * 1024):.1f}MB "
+            f"exceeds {settings.max_upload_size_mb}MB limit."
+        )
+
+
 async def upload_document(
     blob: str,
+    filename: str,
+    raw_extension: str,
+    user: User,
+    settings: Settings,
+    folder: str | None = None,
+    root_folder_name: str | None = None,
+) -> dict:
+    """Store an upload sent as base64 text (the in-app upload)."""
+    return await _upload_document(
+        _Base64Upload(blob), filename, raw_extension, user, settings, folder, root_folder_name,
+    )
+
+
+async def upload_document_bytes(
+    data: bytes,
+    filename: str,
+    raw_extension: str,
+    user: User,
+    settings: Settings,
+    folder: str | None = None,
+) -> dict:
+    """``upload_document`` for a file already in bytes: the same checks and
+    the same result, without base64-encoding it to decode it again."""
+    return await _upload_document(_BytesUpload(data), filename, raw_extension, user, settings, folder)
+
+
+async def _upload_document(
+    source: "_Base64Upload | _BytesUpload",
     filename: str,
     raw_extension: str,
     user: User,
@@ -71,17 +161,10 @@ async def upload_document(
     extension = raw_extension.lower().lstrip(".")
     user_id = user.user_id
 
-    if not is_allowed_file(safe_name):
-        raise ValueError(f"File type '{extension}' is not allowed.")
-
     # Pre-decode size estimate (base64 expands ~4/3x) — cheap check before DB queries
+    size, estimated = source.size()
+    check_upload_allowed(filename, raw_extension, size, settings, estimated=estimated)
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    estimated_size = len(blob) * 3 // 4
-    if estimated_size > max_bytes:
-        raise ValueError(
-            f"File too large: estimated {estimated_size / (1024 * 1024):.1f}MB "
-            f"exceeds {settings.max_upload_size_mb}MB limit."
-        )
 
     target_folder = folder
     parent_folder: SmartFolder | None = None
@@ -131,15 +214,12 @@ async def upload_document(
             "complete": True,
             "exists": True,
             "uuid": existing.uuid,
-            "changed": await _differs_from_stored(existing, blob, settings),
+            "changed": await _differs_from_stored(existing, source, settings),
         }
 
     uid = uuid.uuid4().hex.upper()
 
-    try:
-        file_data = base64.b64decode(blob, validate=True)
-    except (ValueError, TypeError):
-        raise ValueError("Invalid base64 string.")
+    file_data = await source.data()
 
     # Post-decode exact size check
     if len(file_data) > max_bytes:
@@ -148,7 +228,7 @@ async def upload_document(
             f"exceeds {settings.max_upload_size_mb}MB limit."
         )
 
-    if not is_valid_file_content(file_data, extension):
+    if not await source.content_ok(file_data, extension):
         raise ValueError("File content does not match its extension.")
     if extension.lower() == "xlsx":
         # The container check above only looks for an xl/ folder; a truncated

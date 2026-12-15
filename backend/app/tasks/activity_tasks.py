@@ -819,3 +819,105 @@ def reap_stale_workflow_runs_task(self) -> None:
 
     if reaped:
         logger.info("Reaped %d stale workflow run(s)", reaped)
+
+    # Knowledge-base queries from the management API have the same exposure
+    # (a lost waiter or worker message) and no reaper of their own.
+    try:
+        reap_stale_kb_queries(db, now)
+    except Exception:
+        logger.exception("Failed to reap stale knowledge-base queries")
+    # Management API runs and queries whose upload waiter was lost: failed
+    # soon after its deadline, not a day later.
+    try:
+        from app.config import Settings
+        from app.tasks.mgmt_upload_tasks import reap_overdue_upload_waits
+
+        reap_overdue_upload_waits(db, now, Settings().mgmt_upload_extraction_wait_minutes)
+    except Exception:
+        logger.exception("Failed to reap overdue upload waits")
+
+
+# Knowledge-base queries share the workflows queue with hour-long workflow
+# runs, so one that no worker has picked up yet may just be in a backlog: it
+# gets the never-started workflow run's full day, and so does one still
+# waiting for its uploaded files (the waiter fails those itself at its own
+# deadline; this only catches a waiter that is gone). One a worker picked up
+# (started_at) is judged from that moment, by the stale-run threshold: twice
+# the task hard time limit the answer task runs under.
+NEVER_STARTED_KB_QUERY_AGE_SECONDS = NEVER_STARTED_WORKFLOW_RUN_AGE_SECONDS
+STALE_KB_QUERY_AGE_SECONDS = STALE_WORKFLOW_RUN_AGE_SECONDS
+
+
+def reap_stale_kb_queries(db, now: datetime.datetime) -> int:
+    """Fail management API knowledge-base queries a lost message stranded.
+
+    A query no worker is answering (never picked up, waiting on its files,
+    or back in the queue for a retry) gets the never-started grace: a full
+    day, since KB tasks share the workflows queue with hour-long runs. It is
+    measured from the latest pickup (``picked_up_at``, falling back to
+    ``started_at``), or from ``created_at`` if never picked up. A query a
+    worker is answering (``running``) is failed once its latest pickup is
+    older than twice the task hard time limit.
+
+    Each is failed with a message saying to send it again, guarded on the
+    status and pickup time it was found with, so a query that finished or
+    was picked up again meanwhile is left alone.
+    """
+    never_started_cutoff = now - datetime.timedelta(seconds=NEVER_STARTED_KB_QUERY_AGE_SECONDS)
+    picked_up_cutoff = now - datetime.timedelta(seconds=STALE_KB_QUERY_AGE_SECONDS)
+    messages = {
+        "waiting_for_documents": (
+            "The query did not start: its uploaded files were never checked "
+            "(the check stopped). Send the query again."
+        ),
+        "queued": "The query was never picked up by a worker. Send it again.",
+        "requeued": "The query was not picked up again after a retry. Send it again.",
+        "picked_up": (
+            "The worker answering this query stopped before finishing (it "
+            "likely crashed or was restarted). Send the query again."
+        ),
+    }
+    stuck = list(db.knowledge_query.find(
+        {"$or": [
+            # Never picked up (``None`` matches a missing field: queries
+            # written before started_at existed land here too).
+            {
+                "status": {"$in": ["waiting_for_documents", "queued", "running"]},
+                "started_at": None,
+                "created_at": {"$lt": never_started_cutoff},
+            },
+            # Picked up at least once, and not since the shorter cutoff (the
+            # latest pickup is never before the first).
+            {"status": {"$in": ["queued", "running"]}, "started_at": {"$lt": picked_up_cutoff}},
+        ]},
+        {"uuid": 1, "status": 1, "started_at": 1, "picked_up_at": 1},
+    ))
+
+    def _aware(t):
+        if t is not None and t.tzinfo is None:
+            return t.replace(tzinfo=datetime.timezone.utc)
+        return t
+
+    reaped = 0
+    for q in stuck:
+        guard = {"uuid": q["uuid"], "status": q["status"]}
+        if not q.get("started_at"):
+            message = messages["picked_up" if q["status"] == "running" else q["status"]]
+        else:
+            last = _aware(q.get("picked_up_at") or q["started_at"])
+            guard["picked_up_at"] = q.get("picked_up_at")
+            if q["status"] == "running":
+                if last >= picked_up_cutoff:
+                    continue
+                message = messages["picked_up"]
+            else:
+                if last >= never_started_cutoff:
+                    continue
+                message = messages["requeued"]
+        flipped = db.knowledge_query.update_one(
+            guard, {"$set": {"status": "failed", "error": message, "completed_at": now}},
+        )
+        reaped += flipped.modified_count
+    if reaped:
+        logger.info("Reaped %d stale knowledge-base quer(ies)", reaped)
+    return reaped

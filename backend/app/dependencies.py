@@ -19,6 +19,9 @@ MGMT_SCOPES: frozenset[str] = frozenset({
     "teams:read",
     "workflows:read",
     "documents:read",
+    # Send files with a run or query (multipart). Needed in addition to the
+    # run/query scope; files land in the key's "API uploads" folder.
+    "documents:upload",
     "activity:read",
     "audit:read",
     "config:read",
@@ -124,9 +127,10 @@ def require_mgmt_scope(
             )
 
         ip = request.client.host if request.client else None
-        key.last_used_at = now
-        key.last_used_ip = ip
-        await key.save()
+        # Only these two fields: a whole-document save would write back this
+        # request's copy of every other field (e.g. the upload folder another
+        # request set a moment ago, services/mgmt_uploads.py).
+        await key.set({ApiKey.last_used_at: now, ApiKey.last_used_ip: ip})
 
         await audit_service.log_event(
             action=f"mgmt.{required}",

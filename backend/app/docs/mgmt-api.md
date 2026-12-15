@@ -51,6 +51,7 @@ A key authorizes only what its scopes list includes. The wildcard `*` grants eve
 | `teams:read` | `GET /teams` |
 | `workflows:read` | `GET /workflows`, `GET /workflows/runs` |
 | `documents:read` | `GET /documents` (metadata only, no content) |
+| `documents:upload` | Send files with `POST /workflows/{id}/run` or `POST /knowledge-bases/{uuid}/query` (multipart). Needed **in addition to** `workflows:run` / `knowledge:query`; files are stored in the key's API uploads folder |
 | `activity:read` | `GET /activity` |
 | `audit:read` | `GET /audit` |
 | `config:read` | `GET /config` (secrets redacted) |
@@ -74,6 +75,33 @@ Limits are bucketed **per key**, not per IP, so a noisy automation gets throttle
 | All read endpoints | (none currently — global FastAPI defaults apply) |
 
 A throttled call returns `429 Rate limit exceeded.`
+
+Files sent with a run or query have their own per-key limits, by volume:
+
+| Limit | Default | Setting (environment variable) |
+|---|---|---|
+| Files per request | 10 | `MGMT_UPLOAD_MAX_FILES_PER_REQUEST` |
+| Files per key per hour | 100 | `MGMT_UPLOAD_MAX_FILES_PER_HOUR` |
+| MB per key per hour | 2048 | `MGMT_UPLOAD_MAX_MB_PER_HOUR` |
+| Size of one file | the in-app upload limit (500 MB) | `MAX_UPLOAD_SIZE_MB` |
+
+Every file received counts, including one that turns out to be a copy of a
+file already stored. A request refused before any file is stored (a bad file
+type, a file whose content doesn't match its extension, a document id you
+can't see) doesn't count. Going over an hourly limit returns `429` with a
+`Retry-After` header (seconds until the oldest upload in the window ages out).
+A single request with more files or bytes than a whole hour allows can never
+fit, so it gets `413` (no `Retry-After`): send fewer or smaller files.
+An upload must declare its size: a multipart request without a
+`Content-Length` header (chunked transfer) gets `411 Length Required`. curl
+and the common HTTP libraries send one for file uploads.
+
+The declared size is checked and held against the hourly byte limit before
+the request body is read. A body larger than the per-request file count times
+the file size limit (plus 17 MB for the JSON field and form framing) gets
+`413` without being read. Parallel requests that together would go over the
+hour get `429` before they are read. Once the files are stored, the held size
+is replaced by the bytes actually received; a refused request gives it back.
 
 ## Endpoint reference
 
@@ -237,6 +265,70 @@ question is capped at 4,000 characters; context has the same limits as a
 workflow run's. A query reading a document that is still extracting waits for
 it. `GET /knowledge-bases/queries/{query_id}` returns only queries the key's
 issuer submitted. Queries expire on the workflow-result retention schedule.
+
+### Send files with a run or query
+
+Both `POST /workflows/{id}/run` and `POST /knowledge-bases/{uuid}/query` also
+take `multipart/form-data`: the files in one or more `files` fields, and the
+same JSON object as the JSON form in a `body` field (optional for a workflow
+run). The key needs `documents:upload` as well as the run or query scope.
+
+```bash
+# Run a budget-review workflow on a spreadsheet and a PDF
+RUN=$(curl -s -X POST "$BASE/api/mgmt/v1/workflows/$WORKFLOW_ID/run" \
+  -H "X-API-Key: $K" \
+  -F 'files=@FY27-budget.xlsx' \
+  -F 'files=@budget-justification.pdf' \
+  -F 'body={"model": "claude-opus-4-7"}')
+echo "$RUN" | jq '{session_id, status, uploaded_documents}'
+# {"session_id": "1a2b3c4d", "status": "waiting_for_documents",
+#  "uploaded_documents": [{"uuid": "…", "title": "FY27-budget.xlsx", "reused": false}, …]}
+
+# Check on it as for any run: waiting_for_documents → queued → running → completed
+curl -s "$BASE/api/mgmt/v1/workflows/runs/$(echo "$RUN" | jq -r .session_id)" \
+  -H "X-API-Key: $K" | jq '{status, current_step_detail, error}'
+
+# Ask a knowledge base about an uploaded file
+curl -s -X POST "$BASE/api/mgmt/v1/knowledge-bases/$KB_UUID/query" \
+  -H "X-API-Key: $K" \
+  -F 'files=@FY27-budget.xlsx' \
+  -F 'body={"question": "Does this budget comply with the travel policy?"}'
+```
+
+- **Checks.** Each file passes the same rules as an upload in the app: the
+  allowed file types, the size limit, and the content matching its extension.
+  If any file fails the type or size check, nothing is stored. The limits
+  above apply too.
+- **Where files go.** A folder named `API uploads (<key name>)` in the key
+  issuer's personal space, one per key, made on the key's first upload. Files
+  stay there after the run or query; remove them in the app when they are no
+  longer needed. A file with the same bytes as one already in the folder,
+  under any name, is reused (`"reused": true`) and not read again, whether
+  that copy's text is read or still being read. A copy whose reading failed
+  is never reused: the file is stored and read afresh. A different file with
+  the same name as one in the folder is stored beside it under a new name,
+  and sending that revision again reuses the renamed copy.
+- **Waiting.** The request returns at once. The run or query reports
+  `waiting_for_documents` until the files' text is read, then starts. If a
+  file can't be read (for example a scan with no text when OCR isn't set up),
+  or reading takes longer than 75 minutes
+  (`MGMT_UPLOAD_EXTRACTION_WAIT_MINUTES`), the run or query fails with an
+  error naming the file. A workflow run shows `status: "error"`; a query shows
+  `status: "failed"`. A run cancelled while it waits stays `canceled`. A
+  file whose text was read counts as read even if a later indexing step
+  failed. If the check of the files is lost (a worker restarted), a periodic
+  sweep fails a run or query still waiting 30 minutes past that limit, with a
+  message to send it again; a late check never starts it. A query stranded by
+  a lost message is failed by the same sweep: one no worker picked up after a
+  day (the queue it shares with workflow runs can be busy for hours, counted
+  from its latest pickup if it went back to the queue for a retry), or one a
+  worker is answering whose latest pickup is more than about two hours old.
+- The uploaded files are added to any `document_uuids` you send. With
+  `batch_mode`, each uploaded file gets its own run.
+
+Every stored file is recorded in the audit log as `mgmt.documents:upload`
+as it is stored (document id, file name, bytes, whether it was reused), so the
+files a request stored before a later file was refused are on record too.
 
 Authorization for run/write endpoints uses the **issuing admin's** access scope. If that admin is later deleted, the key returns `403 API key issuer no longer exists; revoke this key.` — revoke and reissue.
 

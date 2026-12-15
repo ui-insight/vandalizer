@@ -50,6 +50,19 @@ class Settings(BaseSettings):
     ocr_all_pdfs: bool = False
     max_upload_size_mb: int = 500
 
+    # Files sent with a management API run or query (multipart, scope
+    # documents:upload). Each file must also pass the in-app upload rules
+    # (type allow-list, max_upload_size_mb). The hourly limits are per API key
+    # and count every file received, including ones that turn out to be copies
+    # of a file already stored.
+    mgmt_upload_max_files_per_request: int = 10
+    mgmt_upload_max_files_per_hour: int = 100
+    mgmt_upload_max_mb_per_hour: int = 2048
+    # How long a run or query waits for its uploaded files' text extraction
+    # before failing. Longer than an extraction task's hard time limit (61
+    # minutes), so a slow OCR job finishes or is reaped as failed first.
+    mgmt_upload_extraction_wait_minutes: int = 75
+
     # Where this process looks for model vocabularies, in the standard
     # HuggingFace cache layout (`<root>/hub/models--Org--Name/snapshots/<rev>/`).
     # Set it to your HF_HOME. Token counting reads `tokenizer.json` from here —

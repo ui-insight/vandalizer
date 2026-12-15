@@ -1066,7 +1066,10 @@ def _mark_workflow_failed(
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def execute_workflow_task(self, workflow_result_id, workflow_id, trigger_step_data, model, activity_id=None):
+def execute_workflow_task(
+    self, workflow_result_id, workflow_id, trigger_step_data, model, activity_id=None,
+    upload_dispatch_token=None,
+):
     """Execute a full workflow.
 
     Args:
@@ -1105,6 +1108,17 @@ def execute_workflow_task(self, workflow_result_id, workflow_id, trigger_step_da
             workflow_result_id, result_doc.get("status"),
         )
         return {"status": "skipped_terminal", "result_id": workflow_result_id}
+
+    # A run started after its uploaded files were read (management API) can
+    # be dispatched more than once if its waiter was taken over; the first
+    # dispatch to begin owns the run and any other copy stops here. A
+    # redelivery of the same dispatch (same token) carries on as usual.
+    if upload_dispatch_token:
+        from app.tasks.mgmt_upload_tasks import claim_run_start
+
+        if not claim_run_start(db, "workflow", workflow_result_id, upload_dispatch_token):
+            logger.info("Skipping duplicate dispatch of workflow run %s", workflow_result_id)
+            return {"status": "skipped_duplicate", "result_id": workflow_result_id}
 
     # Bound the poison-message loop: reject_on_worker_lost requeues with a
     # fresh retry counter, so a run that deterministically OOM-kills its

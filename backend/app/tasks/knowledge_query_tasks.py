@@ -130,19 +130,42 @@ def build_answer_prompt(question: str, passages: str, sources: list[dict], conte
 
 
 @celery_app.task(name="tasks.kb.answer_query", bind=True, max_retries=len(_PROCESSING_RETRY_DELAYS))
-def answer_kb_query_task(self, query_uuid: str):
+def answer_kb_query_task(self, query_uuid: str, upload_dispatch_token: str | None = None):
     db = _get_db()
     query = db.knowledge_query.find_one({"uuid": query_uuid})
     if not query or query.get("status") in ("completed", "failed"):
         return
+    if upload_dispatch_token:
+        # A duplicate dispatch from a taken-over waiter stops here; see
+        # tasks/mgmt_upload_tasks.claim_run_start.
+        from app.tasks.mgmt_upload_tasks import claim_run_start
+
+        if not claim_run_start(db, "kb_query", query_uuid, upload_dispatch_token):
+            logger.info("Skipping duplicate dispatch of KB query %s", query_uuid)
+            return
+    picked_up = _now()
+    if not query.get("started_at"):
+        # Picked up: a waiter must not dispatch this query again
+        # (tasks/mgmt_upload_tasks.py).
+        db.knowledge_query.update_one(
+            {"uuid": query_uuid, "started_at": None}, {"$set": {"started_at": picked_up}},
+        )
+    # Every pickup, retries included: the stale-query reaper judges a query
+    # from its latest pickup, not its first (tasks/activity_tasks.py).
+    db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"picked_up_at": picked_up}})
 
     try:
         return _answer(self, db, query)
     except TRANSIENT_EXCEPTIONS as e:
         attempts = (query.get("attempts") or 0) + 1
-        db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"attempts": attempts}})
         if attempts < MAX_ATTEMPTS:
+            # Back in the queue until the retry: judged as waiting, not running.
+            db.knowledge_query.update_one(
+                {"uuid": query_uuid, "status": {"$in": ["queued", "running"]}},
+                {"$set": {"attempts": attempts, "status": "queued"}},
+            )
             raise self.retry(exc=e, countdown=15 * attempts)
+        db.knowledge_query.update_one({"uuid": query_uuid}, {"$set": {"attempts": attempts}})
         logger.warning("KB query %s failed after %d attempts: %s", query_uuid, attempts, e)
         _fail(db, query_uuid, "The query failed repeatedly on a temporary error. Try again later.")
     except Exception as e:
