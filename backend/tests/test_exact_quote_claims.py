@@ -75,3 +75,17 @@ async def test_quote_found_in_no_source_is_still_sent_back():
     ctx = _quote_ctx(kb_evidence_citations=[{"evidence_text": "The page limit is fifteen pages."}])
     with pytest.raises(ModelRetry, match="does not appear verbatim"):
         await require_exact_quotations(ctx, 'The guide says "the narrative may not exceed ten pages in total".')
+
+
+@pytest.mark.asyncio
+async def test_quote_from_an_already_streamed_kb_search_keeps_its_marks():
+    # The streaming loop pops citation_annotations as it emits them (#1274
+    # keeps them in streamed_kb_citations); the final check still sees them.
+    ctx = _quote_ctx(
+        citation_annotations={},
+        streamed_kb_citations=[{"evidence_text": "Each university may submit one application per cycle."}],
+    )
+    reply = 'The guide says "Each university may submit one application per cycle." [S2]'
+    assert await require_exact_quotations(ctx, reply) == reply
+    with pytest.raises(ModelRetry, match="does not appear verbatim"):
+        await require_exact_quotations(ctx, 'The guide says "each university may submit two applications per cycle".')

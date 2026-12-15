@@ -27,11 +27,27 @@ _EMPTY_VIEWER_CHOICES = re.compile(
 _REDUNDANT_OFFER_FOLLOW_UP = re.compile(r"^\s*Would you like to do that instead\??\s*$", re.IGNORECASE)
 
 
+_WRITE_VERB = re.compile(
+    r"\b(?:creat|mak|built?|sav|stor|generat|draft|writ|set up|add|export|keep|propos|run|appl|track)\w*"
+    r"(?P<object>[^\n.!?;]{0,60})",
+    re.IGNORECASE,
+)
+
+
 def _artifact_requested(line: str, user_message: str) -> bool:
-    """Whether the user's message names an artifact the offer line offers."""
+    """Whether the user asked to create/save/run the artifact the offer line offers.
+
+    Only an artifact named after a write verb counts: "Summarize this
+    document" mentions a document but asks for no new one, so an offer to
+    save the review as a document is still unrequested.
+    """
     if not user_message:
         return False
-    asked = {match.group(0).casefold().rstrip("s") for match in _ARTIFACT.finditer(user_message)}
+    asked = {
+        found.group(0).casefold().rstrip("s")
+        for verb in _WRITE_VERB.finditer(user_message)
+        for found in _ARTIFACT.finditer(verb.group(0))
+    }
     return any(match.group(0).casefold().rstrip("s") in asked for match in _ARTIFACT.finditer(line))
 
 

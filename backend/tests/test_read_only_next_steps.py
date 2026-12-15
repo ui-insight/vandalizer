@@ -91,3 +91,26 @@ def test_an_offer_inside_the_answer_body_is_kept():
 def test_only_the_closing_offer_sentence_is_removed():
     output = "The cap is $180,000. Want me to create a workflow for this?\n"
     assert suppress_unsolicited_write_offers(_ctx(), output) == "The cap is $180,000.\n"
+
+
+@pytest.mark.parametrize("message", [
+    "Summarize this document.",
+    "What does the workflow output say about the budget?",
+    "Review the proposal against the notice.",
+])
+def test_mentioning_an_artifact_is_not_asking_for_one(message):
+    output = "The review is done.\n\nWant me to save this review as a document in Files?\n"
+    assert suppress_unsolicited_write_offers(_ctx_message(message), output) == "The review is done.\n"
+
+
+@pytest.mark.parametrize("message", [
+    "Review the budget and save it as a document.",
+    "Can you make a checklist from this?",
+    "Create a workflow for future drafts once you've reviewed it.",
+])
+def test_asking_to_create_or_save_the_artifact_keeps_the_offer(message):
+    output = (
+        "The review is done.\n\n"
+        "Would you like me to save this review as a document, make a checklist, or create a workflow?\n"
+    )
+    assert suppress_unsolicited_write_offers(_ctx_message(message), output) == output

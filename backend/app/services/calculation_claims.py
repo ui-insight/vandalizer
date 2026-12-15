@@ -129,10 +129,11 @@ def _cites_proposal(ctx: RunContext["AgenticChatDeps"], nearby: str) -> bool:
     refs = {int(number) for number in re.findall(r"\bS(\d+)\b", nearby, re.IGNORECASE)}
     if not refs:
         return False
-    for group in (getattr(ctx.deps, "citation_annotations", None) or {}).values():
-        for citation in group:
-            if citation.get("ref") in refs and "proposal" in (citation.get("document_title") or "").casefold():
-                return True
+    from app.services.answer_sources import streamed_and_pending_citations
+
+    for citation in streamed_and_pending_citations(ctx.deps):
+        if citation.get("ref") in refs and "proposal" in (citation.get("document_title") or "").casefold():
+            return True
     return False
 
 
@@ -213,7 +214,10 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
     calculation_retry_used = getattr(deps, "calculation_retry_used", False)
     uuids = list(dict.fromkeys([*(getattr(deps, "context_document_uuids", None) or []),
                                 *(getattr(deps, "documents_read", None) or [])]))
-    if (not uuids and not getattr(deps, "citation_annotations", None) and not getattr(deps, "kb_evidence_citations", None)) or (
+    from app.services.answer_sources import kb_citations
+
+    has_kb = bool(kb_citations(deps))
+    if (not uuids and not has_kb) or (
         not unsupported_figures(output, "") and not _QUOTED_SPAN.search(output) and not _SOURCE_DATE.search(output)
     ):
         return output
@@ -221,14 +225,7 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
     documents = await _document_texts(uuids)
     kb_documents = [
         citation.get("evidence_text") or citation.get("content_preview") or ""
-        for citation in [
-            *(getattr(deps, "kb_evidence_citations", None) or []),
-            *[
-                item
-                for annotations in (getattr(deps, "citation_annotations", None) or {}).values()
-                for item in annotations
-            ],
-        ]
+        for citation in kb_citations(deps)
     ]
     evidence_documents = [*documents, *kb_documents]
     document_text = "\n".join(evidence_documents)
@@ -263,7 +260,7 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
             raise ModelRetry(EXACT_QUOTE_RETRY_INSTRUCTION)
         if unsupported_quotes:
             output = _paraphrase_unsupported_quotes(output, quote_sources)
-        if (len(uuids) > 1 or getattr(deps, "citation_annotations", None) or getattr(deps, "kb_evidence_citations", None)) and _has_uncited_document_figure(ctx, output):
+        if (len(uuids) > 1 or has_kb) and _has_uncited_document_figure(ctx, output):
             if not getattr(deps, "citation_retry_used", False):
                 deps.citation_retry_used = True
                 raise ModelRetry(CITATION_RETRY_INSTRUCTION)

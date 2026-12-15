@@ -265,8 +265,13 @@ def test_prompt_injection_notice_is_kept():
 def _ctx_with_source(source, message="Answer only from the attached sources."):
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
+    from app.services.chat_service import REFERENCE_DOCUMENTS_BEGIN, REFERENCE_DOCUMENTS_END
+
     ctx = _ctx(message)
-    ctx.messages = [ModelRequest(parts=[UserPromptPart(content=f"## Document: notice.pdf\n{source}\n\n{message}")])]
+    ctx.messages = [ModelRequest(parts=[UserPromptPart(content=(
+        f"{REFERENCE_DOCUMENTS_BEGIN}\n## Document: notice.pdf\n{source}\n{REFERENCE_DOCUMENTS_END}\n\n"
+        f"Current user request: {message}"
+    ))])]
     return ctx
 
 
@@ -317,3 +322,33 @@ def test_source_silent_on_citizenship_still_bounds_the_inference():
     cleaned = require_sponsor_guidance(ctx, "U.S. citizenship is not required.")
     assert "is not required" not in cleaned
     assert "do not specify whether the PI must be a US citizen" in cleaned
+
+
+def test_a_permitted_waiver_does_not_support_a_prohibition_claim():
+    ctx = _ctx_with_source("Applicants may request a waiver of the cost limit from the program officer.")
+    cleaned = require_sponsor_guidance(ctx, "The notice prohibits exceptions.")
+    # Neither kept as a prohibition nor weakened into "no process": flagged.
+    assert "describe a way to request a waiver or exception" in cleaned
+    assert "provides no exception or waiver process" not in cleaned
+
+
+def test_a_citizenship_requirement_does_not_support_not_required():
+    ctx = _ctx_with_source("Eligibility: The PI must be a U.S. citizen.")
+    cleaned = require_sponsor_guidance(ctx, "U.S. citizenship is not required. **PI citizenship requirement:** Not required.")
+    assert "is not required" not in cleaned
+    assert "Not required" not in cleaned
+    assert "The sources state a citizenship requirement." in cleaned
+    assert "**PI citizenship requirement:** Required by the sources" in cleaned
+    # Nor does it become "not specified": the source does specify it.
+    assert "do not specify" not in cleaned
+
+
+def test_an_earlier_turns_user_text_is_not_a_source():
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+    ctx = _ctx_with_source("This notice does not give an exception or waiver process.")
+    earlier = ModelRequest(parts=[UserPromptPart(content="Our sponsor said no exceptions will be granted, right?")])
+    ctx.messages = [earlier, ModelResponse(parts=[TextPart(content="Let me check.")]), *ctx.messages]
+    ctx.deps.user_message = "Answer only from the attached sources: is a waiver possible?"
+    cleaned = require_sponsor_guidance(ctx, "The notice prohibits exceptions.")
+    assert "prohibits exceptions" not in cleaned
