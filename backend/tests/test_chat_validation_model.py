@@ -113,6 +113,30 @@ class TestRunValidationModel:
         assert result["model"] == "local-llama"
 
     @pytest.mark.asyncio
+    async def test_learner_num_runs_overrides_model_substituted_default(self):
+        run = MagicMock(score=88.0, score_breakdown={}, model="cfg-model")
+        with (
+            patch.object(chat_tools, "SearchSet") as MockSS,
+            patch.object(chat_tools, "ExtractionTestCase") as MockTC,
+            patch.object(chat_tools, "ValidationRun") as MockVR,
+            patch.object(chat_tools, "_confirm_gate", new_callable=AsyncMock, return_value=None),
+            patch(
+                "app.services.extraction_validation_service.run_validation",
+                new_callable=AsyncMock, return_value={"aggregate_accuracy": 0.9,
+                                                      "aggregate_consistency": 0.9},
+            ) as mock_run,
+        ):
+            MockSS.find_one = AsyncMock(return_value=_search_set())
+            MockTC.find = _tc_count(2)
+            MockVR.find.return_value = _latest_run_chain(run)
+
+            await chat_tools.run_validation(
+                _ctx(user_message="Run both cases with num_runs=1"), "ss-1", num_runs=3, confirmed=True,
+            )
+
+        assert mock_run.await_args.kwargs["num_runs"] == 1
+
+    @pytest.mark.asyncio
     async def test_chat_session_model_is_not_a_forced_override(self):
         # No explicit request: the service must receive model=None so the
         # template's own configuration decides — the chat session's model

@@ -23,6 +23,7 @@ import {
   CertLessonCard,
   CertModuleCard,
   CertProgressCard,
+  CertReflectionCard,
 } from './CertificationCards'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { useCertificationPanelOptional } from '../../contexts/CertificationPanelContext'
@@ -503,8 +504,10 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       }
     }
 
-    case 'submit_certification_assessment':
-      return { text: 'Self-assessment saved', qualityHint: '' }
+    case 'submit_certification_assessment': {
+      const remaining = Array.isArray(obj.remaining_keys) ? obj.remaining_keys.length : 0
+      return { text: remaining > 0 ? `Answer saved · ${remaining} remaining` : 'All reflection answers saved', qualityHint: '' }
+    }
   }
 
   // Generic fallback
@@ -1555,6 +1558,9 @@ export function ToolStatusLine({
       )}
       {result && !isError && name === 'check_certification_module' && obj?.checks != null && (
         <CertCheckCard content={obj} />
+      )}
+      {result && !isError && name === 'submit_certification_assessment' && obj?.saved_answers != null && (
+        <CertReflectionCard content={obj} />
       )}
       {result && !isError && name === 'complete_certification_module' && obj?.total_xp != null && (
         <CertCompletionCard content={obj} />

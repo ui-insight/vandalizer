@@ -54,7 +54,7 @@ export function certificationPayloadIssue(name: string, value: unknown): string 
   switch (name) {
     case 'get_certification_progress': {
       const rows = value.modules
-      valid = Array.isArray(rows) && rows.length > 0 && rows.every(row => object(row) && text(row.module_id) && text(row.title) && number(row.xp) && typeof row.completed === 'boolean' && stars(row.stars))
+      valid = Array.isArray(rows) && rows.length > 0 && rows.every(row => object(row) && text(row.module_id) && text(row.title) && number(row.xp) && typeof row.completed === 'boolean' && stars(row.stars) && (row.xp_earned === undefined || number(row.xp_earned)) && (row.xp_carried === undefined || number(row.xp_carried)))
       if (!valid || !Array.isArray(rows)) break
       const ids = rows.map(row => row.module_id)
       const completed = rows.filter(row => row.completed).length
@@ -66,7 +66,7 @@ export function certificationPayloadIssue(name: string, value: unknown): string 
       break
     }
     case 'get_certification_module':
-      valid = text(value.title) && number(value.xp) && typeof value.completed === 'boolean' && stars(value.stars) && typeof value.overview === 'string' && strings(value.instructions) && optionalStrings(value, ['agent_guidance', 'expected_fields', 'assessment_keys', 'sample_documents', 'provisioned_docs', 'lesson_titles']) && (value.star_criteria === undefined || (object(value.star_criteria) && Object.entries(value.star_criteria).every(([key, v]) => /^[123]$/.test(key) && text(v)))) && assessmentMetadata(value)
+      valid = text(value.title) && number(value.xp) && (value.xp_earned === undefined || number(value.xp_earned)) && (value.xp_carried === undefined || number(value.xp_carried)) && typeof value.completed === 'boolean' && stars(value.stars) && typeof value.overview === 'string' && strings(value.instructions) && optionalStrings(value, ['agent_guidance', 'expected_fields', 'assessment_keys', 'sample_documents', 'provisioned_docs', 'lesson_titles']) && (value.star_criteria === undefined || (object(value.star_criteria) && Object.entries(value.star_criteria).every(([key, v]) => /^[123]$/.test(key) && text(v)))) && assessmentMetadata(value)
       break
     case 'get_certification_lesson': {
       const knowledge = value.knowledge_check
@@ -80,6 +80,13 @@ export function certificationPayloadIssue(name: string, value: unknown): string 
         const required = value.checks.filter(item => item.role === 'required')
         valid = value.checks.every(item => item.role != null) && required.length > 0 && value.passed === required.every(item => item.passed)
       }
+      if (valid && value.xp_to_award !== undefined) {
+        valid = number(value.xp_to_award) && number(value.base_xp_to_award) && number(value.star_bonus_to_award)
+          && value.xp_to_award === value.base_xp_to_award + value.star_bonus_to_award
+          && number(value.total_xp_after) && number(value.modules_completed_after) && number(value.modules_total)
+          && value.modules_total > 0 && value.modules_completed_after >= 1 && value.modules_completed_after <= value.modules_total
+          && value.certified_after === (value.modules_completed_after === value.modules_total)
+      }
       break
     case 'complete_certification_module':
       valid = text(value.title) && number(value.xp_earned) && number(value.total_xp) && value.xp_earned <= value.total_xp && stars(value.stars) && text(value.level) && typeof value.level_up === 'boolean' && typeof value.certified === 'boolean' && (value.modules_total === undefined || (number(value.modules_total) && value.modules_total > 0))
@@ -87,12 +94,30 @@ export function certificationPayloadIssue(name: string, value: unknown): string 
         valid = valid && value.credit_origin === 'transferred' && value.xp_earned === 0 && number(value.xp_carried)
           && number(value.total_xp) && value.xp_carried <= value.total_xp && text(value.source_enrollment_id)
       }
+      if (valid && (value.base_xp_awarded !== undefined || value.star_bonus_awarded !== undefined)) {
+        valid = number(value.base_xp_awarded) && number(value.star_bonus_awarded)
+          && value.xp_earned === value.base_xp_awarded + value.star_bonus_awarded
+      }
+      if (valid && value.modules_completed !== undefined) {
+        valid = number(value.modules_completed) && number(value.modules_total) && value.modules_total > 0
+          && value.modules_completed <= value.modules_total && value.certified === (value.modules_completed === value.modules_total)
+      }
       break
     case 'provision_certification_lab':
       valid = strings(value.provisioned_docs) && strings(value.document_names) && text(value.folder) && text(value.message)
       break
     case 'submit_certification_assessment':
       valid = value.stored === true && text(value.message)
+        && (value.saved_answers === undefined || (object(value.saved_answers) && Object.values(value.saved_answers).every(answer => typeof answer === 'string')))
+        && optionalStrings(value, ['answered_keys', 'remaining_keys'])
+        && (value.assessment_complete === undefined || typeof value.assessment_complete === 'boolean')
+        && (value.next_question === undefined || (object(value.next_question) && text(value.next_question.question)
+          && (value.next_question.options === undefined || strings(value.next_question.options))))
+      if (valid && value.assessment_complete !== undefined) {
+        const remaining = value.remaining_keys
+        valid = Array.isArray(remaining) && value.assessment_complete === (remaining.length === 0)
+          && (value.assessment_complete ? value.next_question === undefined : value.next_question !== undefined)
+      }
       break
   }
   return valid ? null : invalid

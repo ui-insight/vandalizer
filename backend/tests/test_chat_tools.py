@@ -1438,6 +1438,8 @@ class TestCreateExtractionAutoPin:
         doc = _make_doc(uuid="d1", team_id="team1", user_id="user1")
         from app.services import chat_tools
         chat_tools.SmartDocument.find_one = AsyncMock(return_value=doc)
+        stack.enter_context(patch("app.services.name_conflicts.search_set_title_taken",
+                                  new_callable=AsyncMock, return_value=False))
         stack.enter_context(patch("app.services.search_set_service.create_search_set",
                                   new_callable=AsyncMock, return_value=ss))
         stack.enter_context(patch("app.services.search_set_service.suggest_fields_from_documents",
@@ -1563,6 +1565,69 @@ class TestCreateExtractionAutoPin:
             search_set_service.add_fields.assert_awaited_once_with("ss-new", agreed[:3], "user1")
             assert search_set_service.create_search_set.await_args.kwargs["title"] == "Alpine Ecology Basics"
         assert done["field_count"] == 3
+
+    @pytest.mark.asyncio
+    async def test_generated_title_is_suffixed_and_reused_after_approval(self):
+        from app.services import name_conflicts, search_set_service
+        from app.services.chat_tools import create_extraction_from_document
+
+        async def taken(candidate, *_args):
+            return candidate == "Smart Title"
+
+        class _Conversation:
+            pending_confirmations: list = []
+
+            async def save(self):
+                pass
+
+        ctx = _make_context(team_id="team1", user_id="user1", conversation=_Conversation(), turn_marker=5)
+        with self._patches(self._ss(), project=None, can_manage=False):
+            name_conflicts.search_set_title_taken.side_effect = taken
+            preview = await create_extraction_from_document(ctx, ["d1"])
+            assert preview["default_title"] == "Smart Title (2)"
+            ctx.deps.turn_marker = 6
+            done = await create_extraction_from_document(ctx, ["d1"], confirmed=True)
+
+            assert search_set_service.create_search_set.await_args.kwargs["title"] == "Smart Title (2)"
+            search_set_service.suggest_fields_from_documents.assert_awaited_once()
+        assert done["title"] == "Draft"
+
+    @pytest.mark.asyncio
+    async def test_explicit_duplicate_title_creates_nothing(self):
+        from app.services import name_conflicts, search_set_service
+        from app.services.chat_tools import create_extraction_from_document
+
+        ctx = _make_context(team_id="team1", user_id="user1")
+        with self._patches(self._ss(), project=None, can_manage=False):
+            name_conflicts.search_set_title_taken.return_value = True
+            result = await create_extraction_from_document(
+                ctx, ["d1"], title="Already Used", fields=["PI Name"], confirmed=True,
+            )
+
+            assert "already exists" in result["error"]
+            assert "No extraction was created" in result["hint"]
+            search_set_service.create_search_set.assert_not_awaited()
+            search_set_service.add_fields.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_twenty_explicit_fields_all_reach_persistence(self):
+        from app.services import search_set_service
+        from app.services.chat_tools import create_extraction_from_document
+
+        fields = [f"Field {number}" for number in range(1, 21)]
+        ctx = _make_context(team_id="team1", user_id="user1")
+        with self._patches(self._ss(), project=None, can_manage=False):
+            preview = await create_extraction_from_document(
+                ctx, ["d1"], title="Twenty Fields", fields=fields,
+            )
+            assert preview["field_count"] == 20
+            done = await create_extraction_from_document(
+                ctx, ["d1"], title="Twenty Fields", fields=fields, confirmed=True,
+            )
+
+            search_set_service.add_fields.assert_awaited_once_with("ss-new", fields, "user1")
+        assert done["field_count"] == 20
+        assert done["fields"] == fields
 
     @pytest.mark.asyncio
     async def test_approval_instruction_names_the_real_button(self):
@@ -2124,6 +2189,87 @@ class TestCreateWorkflow:
         assert second_task_data["input_sources"] == ["step_input"]
 
     @pytest.mark.asyncio
+    async def test_parallel_tasks_stay_in_one_step_and_share_workflow_documents(self):
+        from app.services.chat_tools import create_workflow
+
+        fake_wf = MagicMock(id="wf-parallel", name="Parallel Review")
+        ctx = _make_context()
+        steps = [{
+            "name": "Parallel budget review",
+            "tasks": [
+                {"type": "research", "question": "Check the arithmetic and source support."},
+                {"type": "prompt", "prompt": "Independently list unsupported items for human review."},
+            ],
+        }]
+        with patch("app.services.workflow_service.create_workflow", new_callable=AsyncMock, return_value=fake_wf), \
+             patch("app.services.workflow_service.add_step", new_callable=AsyncMock, return_value={"id": "s1"}) as mock_step, \
+             patch("app.services.workflow_service.add_task", new_callable=AsyncMock, return_value={"id": "t1"}) as mock_task:
+            result = await create_workflow(ctx, "Parallel Review", steps, confirmed=True)
+
+        assert result["steps_created"] == 1
+        mock_step.assert_awaited_once()
+        assert mock_task.await_count == 2
+        assert [call.args[1] for call in mock_task.await_args_list] == ["ResearchNode", "Prompt"]
+        assert [call.kwargs["data"]["input_sources"] for call in mock_task.await_args_list] == [
+            ["workflow_documents"], ["workflow_documents"],
+        ]
+
+    @pytest.mark.asyncio
+    async def test_input_config_save_does_not_erase_new_steps(self):
+        from app.services.chat_tools import create_workflow
+
+        initial = MagicMock(id="wf-input", name="Parallel Review", save=AsyncMock())
+        current = MagicMock(id="wf-input", name="Parallel Review", steps=["s1"], save=AsyncMock())
+        ctx = _make_context()
+        steps = [{
+            "name": "Parallel budget review",
+            "tasks": [
+                {"type": "research", "question": "Check the arithmetic."},
+                {"type": "prompt", "prompt": "List unsupported items."},
+            ],
+        }]
+        with patch("app.services.workflow_service.create_workflow", new_callable=AsyncMock, return_value=initial), \
+             patch("app.services.workflow_service.add_step", new_callable=AsyncMock, return_value={"id": "s1"}), \
+             patch("app.services.workflow_service.add_task", new_callable=AsyncMock, return_value={"id": "t1"}), \
+             patch("app.services.chat_tools.Workflow.get", new_callable=AsyncMock, return_value=current) as get_current:
+            result = await create_workflow(ctx, "Parallel Review", steps, input_mode="text_input", confirmed=True)
+
+        assert result["workflow_id"] == "wf-input"
+        get_current.assert_awaited_once_with("wf-input")
+        assert current.input_config == {"trigger_type": "text_input"}
+        current.save.assert_awaited_once()
+        initial.save.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_data_export_step_receives_structured_previous_step_output(self):
+        from app.services.chat_tools import create_workflow
+
+        fake_wf = MagicMock(id="wf-export", name="Export Review")
+        ctx = _make_context()
+        steps = [
+            {"name": "Extract", "type": "extraction", "extractions": ["PI Name"]},
+            {"name": "Export CSV", "type": "data_export", "format": "csv", "filename": "report.csv"},
+        ]
+        with patch("app.services.workflow_service.create_workflow", new_callable=AsyncMock, return_value=fake_wf), \
+             patch("app.services.workflow_service.add_step", new_callable=AsyncMock, side_effect=[{"id": "s1"}, {"id": "s2"}]), \
+             patch("app.services.workflow_service.add_task", new_callable=AsyncMock, return_value={"id": "t1"}) as mock_task:
+            result = await create_workflow(ctx, "Export Review", steps, confirmed=True)
+
+        assert result["steps_created"] == 2
+        export = mock_task.await_args_list[1]
+        assert export.args[:2] == ("s2", "DataExport")
+        assert export.kwargs["data"] == {
+            "format": "csv", "filename": "report", "input_sources": ["step_input"],
+        }
+
+    @pytest.mark.asyncio
+    async def test_empty_parallel_task_list_is_rejected_before_preview(self):
+        from app.services.chat_tools import create_workflow
+
+        result = await create_workflow(_make_context(), "Invalid", [{"name": "Empty", "tasks": []}])
+        assert "non-empty 'tasks' list" in result["error"]
+
+    @pytest.mark.asyncio
     async def test_marks_last_step_output_by_default(self):
         from app.services.chat_tools import create_workflow
 
@@ -2172,7 +2318,8 @@ class TestCreateWorkflow:
         steps = [{"name": "Pull plants", "type": "extraction", "extractions": ["plant", "bed"]}]
         with patch("app.services.workflow_service.create_workflow", new_callable=AsyncMock, return_value=fake_wf), \
              patch("app.services.workflow_service.add_step", new_callable=AsyncMock, return_value={"id": "s1"}), \
-             patch("app.services.workflow_service.add_task", new_callable=AsyncMock, return_value={"id": "t1"}):
+             patch("app.services.workflow_service.add_task", new_callable=AsyncMock, return_value={"id": "t1"}), \
+             patch("app.services.chat_tools.Workflow.get", new_callable=AsyncMock, return_value=fake_wf):
             result = await create_workflow(ctx, "Bed Flow", steps, input_mode="text_input", confirmed=True)
 
         assert result["input_mode"] == "text_input"

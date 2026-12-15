@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-15",
+  "baseline_report": "docs/reviews/2026-12-14-certification-programs-qa.md",
+  "fix_report": "docs/reviews/certification-programs-qa/fix-batch-2.md",
+  "independent_regrade": "docs/reviews/certification-programs-qa/regrades/fix-batch-2-independent.md",
+  "acceptance_status": "improved_on_current_tested_paths_not_first_try_or_real_user_acceptance",
+  "baseline_scores": {
+    "ui_ux_clarity": 5.0,
+    "effectiveness_of_instruction": 5.0,
+    "ease_of_use_and_enjoyment": 5.0,
+    "presentation_of_information": 6.0
+  },
+  "batch_1_scores": {
+    "ui_ux_clarity": 6.0,
+    "effectiveness_of_instruction": 7.0,
+    "ease_of_use_and_enjoyment": 6.0,
+    "presentation_of_information": 8.0
+  },
+  "fix_scores": {
+    "ui_ux_clarity": 8.0,
+    "effectiveness_of_instruction": 8.0,
+    "ease_of_use_and_enjoyment": 7.0,
+    "presentation_of_information": 8.0
+  },
+  "programs": {
+    "essentials": {
+      "modules_completed": 3,
+      "modules_total": 3,
+      "total_xp": 450,
+      "certified": true,
+      "credential_id": "a1b7a9bb3d2356b5bdb8421cb702172c"
+    },
+    "architect": {
+      "modules_completed": 8,
+      "modules_total": 8,
+      "total_xp": 1875,
+      "certified": true,
+      "credential_id": "1d682f6f94945bc2ac4e1c6c3139fe75",
+      "output_delivery_stars": 1
+    }
+  },
+  "verification": {
+    "backend_tests": {
+      "tests": 1865,
+      "status": "passed"
+    },
+    "frontend_tests": {
+      "files": 400,
+      "tests": 3095,
+      "status": "passed"
+    },
+    "frontend_build": "passed",
+    "ruff": "passed",
+    "certification_export_coherence": "passed",
+    "git_diff_check": "passed"
+  },
+  "verified_improvements": [
+    "Generated extraction titles suffix automatically; all 20 fields persist through ordinary chat approval.",
+    "Exact accessible filenames execute batches; missing or ambiguous names stop execution before LLM spend.",
+    "Ground truth is not presented as an Extraction Engine prerequisite.",
+    "Parallel tasks and Data Export are authored through chat; stale input-config saves no longer erase steps.",
+    "Output CSV contents are independently source-checked.",
+    "Guided verification does not stage unsolicited actions; validation executes exactly two cases at one run.",
+    "Governance uses grounded help, working pointer activation, and a successful unevaluated examiner request.",
+    "Both program credentials are immutable and downloadable through preserved history with matching IDs."
+  ],
+  "evidence_boundaries": [
+    "Clean first-try reliability is not established; reflections and practical authoring required recovery during the batch.",
+    "Some assistant narration still contradicts tools, uses premature XP language, mislabels reflection keys, or leaks meta-instructions.",
+    "Advanced assesses configuration rather than execution; reflections primarily assess presence; Governance does not require examiner acceptance.",
+    "No unfamiliar-RA observation or measured enjoyment was added.",
+    "No real-phone, native-browser-zoom, screen-reader, partial-batch-failure, or broad model-variability evidence was added."
+  ]
+}

@@ -359,7 +359,10 @@ async def test_real_chat_flow_pins_teaching_assessment_and_completion_to_one_enr
     assert lesson['manifest_sha256'] == progress['manifest_sha256']
     missing_identity = await chat_tools.submit_certification_assessment(context, 'ai_literacy', {'experience': 'Some', 'comfort': 'Some', 'concern': 'Some'})
     assert 'enrollment_id' in missing_identity['error']
-    saved = await chat_tools.submit_certification_assessment(context, 'ai_literacy', {'experience': 'Some', 'comfort': 'Some', 'concern': 'Some'}, enrollment_id=enrollment_id)
+    import json
+    answers = {'experience': 'Some', 'comfort': 'Some', 'concern': 'Some'}
+    context.deps.user_message = f'Use submit_certification_assessment now with exactly this answers object: {json.dumps(answers)}'
+    saved = await chat_tools.submit_certification_assessment(context, 'ai_literacy', answers, enrollment_id=enrollment_id)
     assert saved['stored'] is True
     validation = await chat_tools.check_certification_module(context, 'ai_literacy', enrollment_id=enrollment_id)
     assert validation['passed'] is True
@@ -663,7 +666,8 @@ async def test_admin_metadata_batches_queries_and_verifies_each_course_once(repo
             assert item['can_unlock'] is False
             assert 'reconciliation_error' in item
         elif progress.user_id == 'unversioned':
-            assert item['course_title'] == 'Legacy course — historical version unknown'
+            assert item['course_title'] == 'Vandalizer Essentials'
+            assert item['module_ids'] == ['ai_literacy', 'foundations', 'process_mapping']
         else:
             assert item['is_active'] is True
             assert item['can_unlock'] is True

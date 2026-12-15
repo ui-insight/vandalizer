@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as api from '../../api/certification'
 import { CertCompletionCard, CertProgressCard } from './CertificationCards'
+import { ChatCertificateAccess } from './ChatCertificateAccess'
 
 const state = vi.hoisted(() => ({ enrollment: 'current' as string | undefined, send: vi.fn() }))
 vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ sendChatMessage: state.send }) }))
@@ -43,6 +44,19 @@ it('keeps a failed download retry bound to the same original issuance', async ()
   fireEvent.click(action)
   await waitFor(() => expect(api.downloadPreservedCertificate).toHaveBeenCalledTimes(2))
   expect(vi.mocked(api.downloadPreservedCertificate).mock.calls).toEqual([['original-credential'], ['original-credential']])
+  expect(state.send).not.toHaveBeenCalled()
+})
+
+it.each(['essentials', 'architect'] as const)('downloads the preserved %s issuance identified by a program card', async programId => {
+  const programCredential = { ...original, credential_id: `${programId}-credential`, enrollment_id: `synthetic-${programId}-key`,
+    program_id: programId, course_title: programId === 'essentials' ? 'Vandalizer Essentials' : 'Vandalizer Architect', course_version: null }
+  vi.mocked(api.getCredentials).mockResolvedValue({ credentials: [original,
+    { ...programCredential, credential_id: 'other-program', program_id: programId === 'essentials' ? 'architect' : 'essentials' },
+    programCredential] })
+  render(<ChatCertificateAccess content={{ certified: true, program_id: programId }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Download certificate (PDF)' }))
+  await waitFor(() => expect(api.downloadPreservedCertificate).toHaveBeenCalledExactlyOnceWith(`${programId}-credential`))
+  expect(api.downloadCertificate).not.toHaveBeenCalled()
   expect(state.send).not.toHaveBeenCalled()
 })
 

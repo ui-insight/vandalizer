@@ -105,7 +105,7 @@
     },
     {
       "id": "governance.establish-your-workflow-governance",
-      "revision": 5,
+      "revision": 6,
       "title": "Prepare a bounded governance handoff",
       "variant": "walkthrough",
       "objective": "Create reviewable ownership, scope and change records without compulsory broad publication.",
@@ -133,7 +133,7 @@
     },
     {
       "id": "governance.building-a-culture-of-reuse",
-      "revision": 4,
+      "revision": 5,
       "title": "Preserve earned history when the artifact changes",
       "variant": "concept",
       "objective": "Distinguish earlier achievement from a later revision and an optional course upgrade.",
@@ -189,7 +189,7 @@
     },
     {
       "id": "governance.glossary-review",
-      "revision": 4,
+      "revision": 5,
       "title": "Review accountable reuse and earned evidence",
       "variant": "key-terms",
       "objective": "Explain the boundaries among access, measured quality, learner decisions and completion.",

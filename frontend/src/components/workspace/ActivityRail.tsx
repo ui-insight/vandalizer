@@ -120,7 +120,7 @@ export function ActivityRail({ forceExpanded = false, forceDocked = false, onExp
   const { toast } = useToast()
   const { openPanel, progress, course } = useCertificationPanel()
   // An outcome-based course awards its own credential; the legacy course keeps its title.
-  const certTitle = course?.credential_scope && course.course_title ? course.course_title : 'Vandal Workflow Architect'
+  const certTitle = (progress?.program_id ? progress.course_title : course?.credential_scope && course.course_title) || 'Vandal Workflow Architect'
   const confirm = useConfirm()
   const deletePending = useRef(false)
   const [deleting, setDeleting] = useState(false)

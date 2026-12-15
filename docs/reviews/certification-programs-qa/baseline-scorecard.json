@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-14",
+  "revision": "ed4f247db31cf1bde9e36660745514dfdc2548fe",
+  "working_tree_build": true,
+  "report": "docs/reviews/2026-12-14-certification-programs-qa.md",
+  "evidence_label": "live model through actual browser UI, with separately labelled runner-assisted setup and code-read corroboration",
+  "model_alias": "default-llm-large",
+  "acceptance_status": "not_accepted_on_tested_paths",
+  "programs": {
+    "essentials": {
+      "title": "Vandalizer Essentials",
+      "modules_completed": 3,
+      "modules_total": 3,
+      "total_xp": 450,
+      "certified": true
+    },
+    "architect": {
+      "title": "Vandalizer Architect",
+      "modules_completed": 8,
+      "modules_total": 8,
+      "total_xp": 1975,
+      "certified": true
+    }
+  },
+  "categories": {
+    "ui_ux_clarity": {
+      "observed_points": 5,
+      "observed_maximum": 10,
+      "scaled_score": 5.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    },
+    "effectiveness_of_instruction": {
+      "observed_points": 5,
+      "observed_maximum": 10,
+      "scaled_score": 5.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    },
+    "ease_of_use_and_enjoyment": {
+      "observed_points": 5,
+      "observed_maximum": 10,
+      "scaled_score": 5.0,
+      "checks_observed": 5,
+      "checks_total": 5,
+      "unfamiliar_ra_cap": 8.0,
+      "enjoyment_measured_with_participants": false
+    },
+    "presentation_of_information": {
+      "observed_points": 6,
+      "observed_maximum": 10,
+      "scaled_score": 6.0,
+      "checks_observed": 5,
+      "checks_total": 5
+    }
+  },
+  "blocking_findings": [
+    {
+      "id": "CERT-01",
+      "title": "Learner reflection text is silently replaced with a different answer",
+      "evidence": "docs/reviews/certification-programs-qa/live/CERT-reflective-module-ai_literacy-baseline-desktop-1440x900/run-report.json"
+    },
+    {
+      "id": "CERT-02",
+      "title": "Assistant XP and module-count prose contradicts deterministic results",
+      "evidence": "docs/reviews/certification-programs-qa/live/CERT-certificate-architect-baseline-desktop-1440x900/certificate-downloaded.png"
+    }
+  ],
+  "responsive_coverage": {
+    "desktop_css_px": "1440x900",
+    "phone_touch_emulation_css_px": "390x844",
+    "short_viewport_css_px": "720x450",
+    "document_horizontal_overflow_at_phone_or_short_viewport": false,
+    "real_phone_tested": false,
+    "native_browser_zoom_tested": false,
+    "zoom_substitute": "2x CDP page scale at 1440x900; keyboard recovery required for program link",
+    "screen_reader_tested": false,
+    "unfamiliar_ra_observation": false
+  },
+  "verification": {
+    "frontend_tests": {
+      "files": 399,
+      "tests": 3081,
+      "status": "passed"
+    },
+    "frontend_build": "passed",
+    "certification_content_export_checks": {
+      "tests": 6,
+      "status": "passed",
+      "modules_verified": 11
+    },
+    "backend_targeted_tests": {
+      "tests": 61,
+      "skipped": 3,
+      "status": "passed"
+    },
+    "git_diff_check": "passed"
+  },
+  "independent_regrade": "docs/reviews/certification-programs-qa/regrades/baseline-independent-codex.md",
+  "remaining_coverage": [
+    "Unfamiliar-RA observation and measured enjoyment",
+    "Real phones and mobile Safari",
+    "Native browser zoom and screen readers",
+    "Full mobile reflection, lab, approval, and recovery journeys",
+    "Model-variability repeats",
+    "Failed and partial batch recovery",
+    "Cross-user, team, and revoked-access boundaries",
+    "Generated CSV content inspection"
+  ]
+}

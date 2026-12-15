@@ -107,6 +107,30 @@ async def test_an_edit_previews_then_updates_the_same_workflow():
 
 
 @pytest.mark.asyncio
+async def test_update_preserves_parallel_tasks_in_one_step():
+    ctx = _make_context()
+    _, apply_edit, patches = _patches()
+    steps = [{
+        "name": "Parallel budget review",
+        "tasks": [
+            {"type": "research", "question": "Check source support."},
+            {"type": "prompt", "prompt": "List unsupported items independently."},
+        ],
+        "is_output": True,
+    }]
+    result = await _run(ctx, "wf-1", "Use parallel review", steps=steps, confirmed=True, patches=patches)
+
+    assert result["steps"] == 1
+    definition = apply_edit.await_args.args[1]
+    assert len(definition["steps"]) == 1
+    tasks = definition["steps"][0]["tasks"]
+    assert [task["name"] for task in tasks] == ["ResearchNode", "Prompt"]
+    assert [task["data"]["input_sources"] for task in tasks] == [
+        ["workflow_documents"], ["workflow_documents"],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_an_unknown_kept_step_names_the_real_ones():
     ctx = _make_context()
     _, apply_edit, patches = _patches()

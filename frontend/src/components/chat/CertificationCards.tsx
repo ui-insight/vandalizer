@@ -32,6 +32,10 @@ interface ModuleRow {
   max_xp?: number
   completed: boolean
   stars: number
+  /** Actual saved award for a completed row; older cards may only have base XP. */
+  xp_earned?: number
+  /** Credit carried from an earlier course, never a new XP reward. */
+  xp_carried?: number
 }
 
 interface CheckRow {
@@ -54,12 +58,18 @@ function Stars({ count, content }: { count: number; content: Record<string, unkn
   )
 }
 
+function completedModuleXpLabel(baseXp: number, earned?: number, carried?: number) {
+  const label = earned === undefined ? `${baseXp} base XP` : `${earned} XP earned`
+  return carried && carried > 0 ? `${label} · ${carried} XP carried` : label
+}
+
 function matchesSelectedCourse(content: Record<string, unknown>, certification: ReturnType<typeof useCertificationPanelOptional>) {
   const enrolled = typeof content.enrollment_id === 'string'
   if (!certification) return !enrolled
   const { progress, course } = certification
   if (!progress) return false
   if (!enrolled) return !progress.enrollment_id && !course
+    && (!content.program_id || content.program_id === progress.program_id)
   return !!course && course.enrollment_id === content.enrollment_id && progress.enrollment_id === content.enrollment_id
     && course.course_version === content.course_version && progress.course_version === content.course_version
     && course.manifest_sha256 === content.manifest_sha256 && progress.manifest_sha256 === content.manifest_sha256
@@ -129,6 +139,7 @@ function CardButton({ label, icon, onClick, subtle }: {
 
 export function CertProgressCard({ content }: { content: Record<string, unknown> }) {
   const { sendChatMessage } = useWorkspace()
+  const certification = useCertificationPanelOptional()
   const modules = (content.modules as ModuleRow[]) || []
   const completed = Number(content.modules_completed ?? 0)
   const total = Number(content.modules_total ?? modules.length)
@@ -140,7 +151,12 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0
 
   return (
-    <CardShell content={content} footer={certified && <ChatCertificateAccess enrollmentId={typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined} />}>
+    <CardShell content={content} footer={<>
+      {certified && <ChatCertificateAccess content={content} />}
+      {content.program_id && certification ? <button type="button" className="mt-3 text-xs font-medium underline" onClick={certification.openPrograms}>
+        View both certification programs
+      </button> : null}
+    </>}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--workspace-space-8)', marginBottom: 'var(--workspace-space-8)' }}>
         <Award size={15} style={{ color: ACCENT, flexShrink: 0 }} />
         <h3 style={{ fontWeight: 700, fontSize: 'var(--workspace-font-control)' }}>{typeof content.course_title === 'string' ? 'Course progress' : 'Vandal Workflow Architect'}</h3>
@@ -171,9 +187,9 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
             </span>
             <Stars count={m.completed ? m.stars : 0} content={content} />
             <span style={{ flex: 1 }} />
-            <span style={{ fontSize: 'var(--workspace-font-meta)', color: 'var(--cert-text-muted)' }}
+            <span style={{ fontSize: 'var(--workspace-font-meta)', color: 'var(--cert-text-muted)', whiteSpace: 'nowrap' }}
               title={m.completed ? undefined : moduleXpExplanation(m.xp, m.max_xp)}>
-              {m.completed ? `${m.xp} XP` : moduleXpLabel(m.xp, m.max_xp)}
+              {m.completed ? completedModuleXpLabel(m.xp, m.xp_earned, m.xp_carried) : moduleXpLabel(m.xp, m.max_xp)}
             </span>
           </li>
         ))}
@@ -218,6 +234,8 @@ export function CertModuleCard({ content }: { content: Record<string, unknown> }
   const prerequisitesMet = !!required && required.every(id => progress?.modules[id]?.completed)
   const title = String(content.title ?? content.module_id ?? 'Module')
   const xp = Number(content.xp ?? 0)
+  const savedXpEarned = typeof content.xp_earned === 'number' ? content.xp_earned : undefined
+  const xpCarried = typeof content.xp_carried === 'number' ? content.xp_carried : undefined
   const maxXp = typeof content.max_xp === 'number' ? content.max_xp : undefined
   const starBonusXp = typeof content.star_bonus_xp === 'number' ? content.star_bonus_xp : undefined
   const completed = Boolean(content.completed)
@@ -251,7 +269,7 @@ export function CertModuleCard({ content }: { content: Record<string, unknown> }
           background: 'color-mix(in srgb, var(--highlight-color, #eab308) 18%, white)',
           color: '#806600',
         }} title={completed ? undefined : moduleXpExplanation(xp, maxXp, starBonusXp)}>
-          {completed ? `${xp} XP` : moduleXpLabel(xp, maxXp)}
+          {completed ? completedModuleXpLabel(xp, savedXpEarned, xpCarried) : moduleXpLabel(xp, maxXp)}
         </span>
       </div>
 
@@ -366,6 +384,37 @@ export function CertLessonCard({ content }: { content: Record<string, unknown> }
   const certification = useCertificationPanelOptional()
   const readOnly = !matchesSelectedCourse(content, certification)
   return <CardShell content={content} readingOnly><ChatLessonReader readOnly={readOnly} key={`${content.enrollment_id ?? 'legacy'}:${content.manifest_sha256 ?? ''}:${content.module_id}:${content.lesson_id ?? content.lesson_number}`} content={content} /></CardShell>
+}
+
+// ---------------------------------------------------------------------------
+// Reflection card — exact saved answers and the deterministic next question
+// ---------------------------------------------------------------------------
+
+export function CertReflectionCard({ content }: { content: Record<string, unknown> }) {
+  const saved = (content.saved_answers as Record<string, string> | undefined) ?? {}
+  const answered = (content.answered_keys as string[] | undefined) ?? Object.keys(saved)
+  const remaining = (content.remaining_keys as string[] | undefined) ?? []
+  const next = content.next_question as { question?: string; options?: string[] } | undefined
+  return <CardShell content={content}>
+    <div className="mb-3 flex items-center gap-2">
+      <Check size={14} style={{ color: 'var(--cert-text-success)' }} />
+      <h3 className="font-semibold text-gray-900">Reflection answers saved</h3>
+    </div>
+    <dl className="space-y-3">
+      {answered.filter(key => typeof saved[key] === 'string').map(key => <div key={key}>
+        <dt className="text-xs font-semibold uppercase tracking-wide text-gray-600">{key.replaceAll('_', ' ')}</dt>
+        <dd className="mt-0.5 whitespace-pre-wrap text-sm text-gray-900">{saved[key]}</dd>
+      </div>)}
+    </dl>
+    {next ? <div className="mt-4 border-t border-gray-300 pt-3">
+      <p className="text-sm font-semibold text-gray-900">Next question · {remaining.length} remaining</p>
+      <p className="mt-1 text-sm text-gray-800">{next.question}</p>
+      {next.options && <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-700">
+        {next.options.map(option => <li key={option}>{option}</li>)}
+      </ul>}
+      <p className="mt-2 text-xs text-gray-600">Answer in your own words or explicitly choose an option. Your current answer is saved exactly as supplied.</p>
+    </div> : <p className="mt-4 text-sm text-gray-700">All reflection answers are saved. You can run the module check now; saving answers does not complete the module.</p>}
+  </CardShell>
 }
 
 // ---------------------------------------------------------------------------
@@ -490,7 +539,7 @@ export function CertCompletionCard({ content }: { content: Record<string, unknow
           </div>
         )}
         {certified && <>
-          <ChatCertificateAccess enrollmentId={typeof content.enrollment_id === 'string' ? content.enrollment_id : undefined} />
+          <ChatCertificateAccess content={content} />
         </>}
       </div>
     </div>

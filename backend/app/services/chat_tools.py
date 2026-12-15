@@ -73,6 +73,8 @@ class CompletionService(Protocol):
     def course_module_titles(self) -> dict[str, str]: ...
     def course_identity(self) -> dict: ...
     def validate_module(self, user_id: str, module_id: str) -> Awaitable[dict]: ...
+    def get_progress_dict(self, user_id: str) -> Awaitable[dict]: ...
+    def completion_projection(self, progress: dict, module_id: str, check: dict) -> dict: ...
 
 
 def _resolve_doc_uuids(
@@ -2075,7 +2077,7 @@ async def run_extraction(
     Args:
         context: The call context.
         extraction_set_uuid: UUID of the extraction template to run.
-        document_uuids: List of document UUIDs to extract from (max 10).
+        document_uuids: List of document UUIDs or exact accessible document titles to extract from (max 10). Missing or ambiguous titles stop the run before LLM spend; never use fuzzy suggestions.
     """
     # Default to the documents open in the chat when the model omits them.
     document_uuids = _resolve_doc_uuids(context, document_uuids)
@@ -2121,6 +2123,19 @@ async def run_extraction(
     return await _execute_extraction(context, ss, document_uuids)
 
 
+async def _document_reference(context: RunContext[AgenticChatDeps], reference: str) -> tuple[SmartDocument | None, str | None]:
+    """Resolve a UUID or one exact accessible document title for execution."""
+    owner = _build_owner_filter(context.deps)
+    doc = await SmartDocument.find_one(SmartDocument.uuid == reference, owner)
+    if doc:
+        return doc, None
+    escaped = re.escape(reference)
+    matches = await SmartDocument.find(owner, {"title": {"$regex": f"^{escaped}$", "$options": "i"}}).limit(2).to_list()
+    if len(matches) > 1:
+        return None, f"More than one accessible document is named '{reference}'. Use its UUID instead."
+    return (matches[0], None) if matches else (None, f"No accessible document is named '{reference}'.")
+
+
 async def _execute_extraction(
     context: RunContext[AgenticChatDeps],
     ss: SearchSet,
@@ -2158,34 +2173,39 @@ async def _execute_extraction(
     if not keys:
         return {"error": "Extraction set has no valid field keys."}
 
-    # Authorize documents and set aside the ones with no text yet
+    # Resolve UUIDs and exact filenames before execution. Missing or ambiguous
+    # names never silently become a smaller batch or a fuzzy substitute.
     run_doc_uuids: list[str] = []
     doc_names: list[str] = []
     docs_unreadable: list[str] = []
-    for doc_uuid in document_uuids[:10]:  # Cap at 10 documents
-        doc = await SmartDocument.find_one(SmartDocument.uuid == doc_uuid)
-        if not doc:
+    resolution_errors: list[str] = []
+    for reference in document_uuids[:10]:  # Cap at 10 documents
+        doc, error = await _document_reference(context, reference)
+        if error:
+            resolution_errors.append(error)
             continue
-        # Authorization check
-        if team_id:
-            if doc.team_id != team_id and doc.user_id != user_id:
-                continue
-        else:
-            if doc.user_id != user_id:
-                continue
+        if not doc:
+            resolution_errors.append(f"Document '{reference}' was not found.")
+            continue
         if doc.raw_text:
-            run_doc_uuids.append(doc_uuid)
-            doc_names.append(doc.title or doc_uuid)
+            if doc.uuid not in run_doc_uuids:
+                run_doc_uuids.append(doc.uuid)
+                doc_names.append(doc.title or doc.uuid)
         else:
             # Accessible but has no text — a failed or unfinished ingest, not
             # an authorization miss. Reported separately below so the model
             # can't summarize a partially-failed run as complete.
             status = getattr(doc, "task_status", None)
-            label = doc.title or doc_uuid
+            label = doc.title or doc.uuid
             if status == "error":
                 docs_unreadable.append(f"{label} (text extraction FAILED)")
             else:
                 docs_unreadable.append(f"{label} (still processing)")
+    if resolution_errors:
+        return _err(
+            "Some document references could not be resolved: " + "; ".join(resolution_errors),
+            hint="Use exact accessible document titles or UUIDs. No extraction was started, so the batch was not reduced or substituted.",
+        )
 
     if not run_doc_uuids:
         return _err(
@@ -2324,6 +2344,11 @@ async def _execute_extraction(
             "fields_with_verified_source": fields_verified,
             "fields_without_verified_source": fields_unsourced,
         },
+        "assistant_instruction": (
+            "source_coverage counts extracted values across the WHOLE BATCH, not unique template "
+            "fields. Relay both counts exactly. Never subtract them from the template's field count "
+            "or describe the difference as 'not stated', missing, or negative fields."
+        ),
         # The run in History, same as an editor run.
         "activity_id": run.get("activity_id"),
     }
@@ -3980,7 +4005,22 @@ async def create_extraction_from_document(
             "title": title or suggested_title or f"Extraction from {docs[0].title or doc_uuids[0]}",
             "fields": list(fields),
         }
-    default_title = proposal["title"]
+    from app.services import name_conflicts
+
+    if title:
+        if await name_conflicts.search_set_title_taken(title, 'extraction', user_id, team_id):
+            return _err(
+                f'Extraction "{title}" already exists in your library. Choose a different name.',
+                hint="No extraction was created. Supply a new title for a fresh preview.",
+            )
+        default_title = title
+    else:
+        default_title = await name_conflicts.next_available_name(
+            proposal['title'],
+            lambda candidate: name_conflicts.search_set_title_taken(candidate, 'extraction', user_id, team_id),
+        )
+        # The stash already records the exact generated title shown on the card.
+        proposal['title'] = default_title
     proposed_fields: list[str] = list(proposal.get("fields") or [])
 
     doc_names = ", ".join(f'"{d.title}"' for d in docs[:3])
@@ -4020,12 +4060,18 @@ async def create_extraction_from_document(
     if gate is not None:
         return gate
 
-    ss = await svc.create_search_set(
-        title=default_title,
-        user_id=user_id,
-        set_type="extraction",
-        team_id=team_id,
-    )
+    try:
+        ss = await svc.create_search_set(
+            title=default_title,
+            user_id=user_id,
+            set_type="extraction",
+            team_id=team_id,
+        )
+    except name_conflicts.DuplicateNameError:
+        return _err(
+            f'Extraction "{default_title}" already exists in your library. Nothing was created.',
+            hint="The title became unavailable after its preview. Generate a fresh preview with a different title.",
+        )
     if domain:
         ss.domain = domain
         await ss.save()
@@ -4131,7 +4177,7 @@ async def run_validation(
     Args:
         context: The call context.
         extraction_set_uuid: UUID of the extraction template to validate.
-        num_runs: How many times to run extraction per test case (3+ recommended for consistency measurement). Default 3.
+        num_runs: How many times to run extraction per test case (3+ recommended for consistency measurement). Default 3. When the learner specifies a value, pass that exact value; never silently substitute the default.
         test_case_uuids: Optional — validate only these test cases. If omitted, validates all.
         model: Optional — validate under this specific configured model (name or tag). Only pass when the user asked to measure a particular model; otherwise the template's own configuration decides.
         confirmed: Must be true to execute. If false, returns a preview.
@@ -4168,6 +4214,14 @@ async def run_validation(
     requested_model, model_error = await _resolve_requested_model(model)
     if model_error:
         return model_error
+
+    # The learner's explicit execution parameters outrank a model-substituted
+    # schema default. This keeps both the approval and the actual spend aligned
+    # with the current request when the model omits num_runs or passes 3 anyway.
+    user_message = getattr(context.deps, 'user_message', '')
+    requested_num_runs = re.search(r'\bnum_runs\s*=\s*(\d+)\b', user_message if isinstance(user_message, str) else '')
+    if requested_num_runs:
+        num_runs = int(requested_num_runs.group(1))
 
     model_note = f' under model "{requested_model}"' if requested_model else ""
     gate = await _confirm_gate(
@@ -6072,6 +6126,9 @@ _WORKFLOW_STEP_TYPES = {
     "custom": ("Prompt", True),
     "format": ("Formatter", True),
     "research": ("ResearchNode", True),
+    "researchnode": ("ResearchNode", True),
+    "data_export": ("DataExport", True),
+    "dataexport": ("DataExport", True),
     "knowledge_base_query": ("KnowledgeBaseQuery", False),
     "kb_query": ("KnowledgeBaseQuery", False),
     "website": ("AddWebsite", False),
@@ -6131,10 +6188,19 @@ async def _build_workflow_step_data(
             return None, "a format step needs a 'format_template' (or 'prompt') describing the output shape"
         return {"format_template": instruction, "model": model}, None
 
-    if step_type == "research":
+    if step_type in ("research", "researchnode"):
         if not instruction:
             return None, "a research step needs a 'question' to investigate"
         return {"question": instruction, "model": model}, None
+
+    if step_type in ("data_export", "dataexport"):
+        fmt = str(step.get("format") or "csv").strip().lower()
+        if fmt not in ("csv", "json"):
+            return None, "a data_export step needs format 'csv' or 'json'"
+        filename = str(step.get("filename") or "export").strip() or "export"
+        if filename.lower().endswith(f".{fmt}"):
+            filename = filename[:-(len(fmt) + 1)]
+        return {"format": fmt, "filename": filename}, None
 
     if step_type in ("knowledge_base_query", "kb_query"):
         kb_uuid = step.get("kb_uuid")
@@ -6177,6 +6243,41 @@ async def _build_workflow_step_data(
         return {}, None
 
     return None, f"unknown step type '{step_type}'"
+
+
+async def _build_workflow_tasks(
+    context: "RunContext[AgenticChatDeps]",
+    step: dict,
+    model: str | None,
+) -> tuple[list[dict], Optional[str]]:
+    """Build one step's tasks, preserving parallel-task requests verbatim."""
+    raw_tasks = step.get("tasks")
+    specs = raw_tasks if raw_tasks is not None else [step]
+    if not isinstance(specs, list) or not specs:
+        return [], "a step needs one task or a non-empty 'tasks' list"
+    if len(specs) > 10:
+        return [], "keep steps to 10 or fewer parallel tasks"
+    built: list[dict] = []
+    for task_index, spec in enumerate(specs):
+        if not isinstance(spec, dict):
+            return [], f"task {task_index + 1} is malformed (expected an object)"
+        raw_type = str(spec.get("type") or spec.get("task_type") or "").strip().lower()
+        if raw_type not in _WORKFLOW_STEP_TYPES:
+            return [], (
+                f"task {task_index + 1} has an unknown type '{spec.get('type') or spec.get('task_type')}'. "
+                f"Valid types: {', '.join(sorted(set(_WORKFLOW_STEP_TYPES)))}."
+            )
+        task_name, doc_consuming = _WORKFLOW_STEP_TYPES[raw_type]
+        data, err = await _build_workflow_step_data(context, spec, raw_type, model)
+        if err or data is None:
+            return [], f"task {task_index + 1} ({spec.get('name') or raw_type}): {err}"
+        built.append({
+            "type": raw_type,
+            "task_name": task_name,
+            "data": data,
+            "doc_consuming": doc_consuming,
+        })
+    return built, None
 
 
 async def create_workflow(
@@ -6229,10 +6330,16 @@ async def create_workflow(
                           For an RA routine ("new subaward intake"), put an
                           approval step before the workspace steps so the run
                           is reviewed once before anything is created.
+          "data_export" — write the previous step's structured object or rows as
+                          "csv" (default) or "json". Optional "filename".
       - "is_output": optional bool — mark this step's result as a deliverable.
+      - "tasks": optional list of task specs for parallel work in this one step.
+                 Each task accepts the same "type" and settings above. Do not
+                 split a request for parallel tasks into sequential steps.
 
     Steps are wired linearly: the first content step reads the workflow's input;
-    later steps read the previous step's output.
+    later steps read the previous step's output. Every task in that same first
+    step reads the workflow input, so parallel tasks see the same documents.
 
     ``input_mode`` sets how the workflow is fed when run:
       - "documents" (default) — runs on documents/folders the user picks.
@@ -6299,41 +6406,32 @@ async def create_workflow(
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             return {"error": f"Step {idx + 1} is malformed (expected an object)."}
-        raw_type = str(step.get("type") or "").strip().lower()
-        if raw_type not in _WORKFLOW_STEP_TYPES:
-            return {
-                "error": (
-                    f"Step {idx + 1} has an unknown type '{step.get('type')}'. "
-                    f"Valid types: {', '.join(sorted(set(_WORKFLOW_STEP_TYPES)))}."
-                )
-            }
-        task_name, doc_consuming = _WORKFLOW_STEP_TYPES[raw_type]
-        data, err = await _build_workflow_step_data(context, step, raw_type, model)
-        if err:
-            return {"error": f"Step {idx + 1} ({step.get('name') or raw_type}): {err}."}
+        built_tasks, task_error = await _build_workflow_tasks(context, step, model)
+        if task_error:
+            return {"error": f"Step {idx + 1} ({step.get('name') or 'unnamed'}): {task_error}."}
         step_label = str(step.get("name") or f"Step {idx + 1}").strip()
         plan.append({
             "label": step_label,
-            "type": raw_type,
-            "task_name": task_name,
-            "data": data,
-            "doc_consuming": doc_consuming,
+            "tasks": built_tasks,
             "is_output": bool(step.get("is_output")),
         })
 
     # A text-input workflow must have a step that actually reads the typed text;
     # otherwise the input silently goes nowhere.
-    if input_mode == "text_input" and not any(p["doc_consuming"] for p in plan):
+    if input_mode == "text_input" and not any(task["doc_consuming"] for p in plan for task in p["tasks"]):
         return {"error": "A text-input workflow needs at least one step that reads the input (extraction, prompt, summarize, format, or research). Add one so the typed text is actually used."}
 
     mode_suffix = {"text_input": " [text input]", "no_input": " [no input]"}.get(input_mode, "")
-    preview_lines = "; ".join(f"{i + 1}. {p['label']} ({p['type']})" for i, p in enumerate(plan))
+    preview_lines = "; ".join(
+        f"{i + 1}. {p['label']} ({' + '.join(task['type'] for task in p['tasks'])}{'; parallel' if len(p['tasks']) > 1 else ''})"
+        for i, p in enumerate(plan)
+    )
     gate = await _confirm_gate(
         context,
         tool_name="create_workflow",
         key={
             "name": name, "mode": input_mode, "model": model,
-            "steps": [{"t": p["type"], "n": p["label"]} for p in plan],
+            "steps": [{"t": [task["type"] for task in p["tasks"]], "n": p["label"]} for p in plan],
         },
         preview={
             "action": "create_workflow",
@@ -6367,32 +6465,32 @@ async def create_workflow(
     try:
         first_doc_step_wired = False
         for p in plan:
-            data = dict(p["data"])
-            # Linear wiring: the first document-consuming step reads the run's
-            # documents; every later step reads the previous step's output.
-            # A format step reads every earlier step instead: it assembles the
-            # deliverable, and behind a summary or check step it would never
-            # see the extraction its template names (support ticket: the memo
-            # came back as {{FAIN Award Number}} placeholders).
-            if p["doc_consuming"]:
-                if not first_doc_step_wired:
-                    data["input_sources"] = ["workflow_documents"]
-                    first_doc_step_wired = True
-                elif p["type"] == "format":
-                    data["input_sources"] = ["earlier_steps"]
-                else:
-                    data["input_sources"] = ["step_input"]
-
+            # Linear wiring is step-level, not task-level: every parallel task
+            # in the first document-consuming step sees the same run documents.
+            step_reads_documents = any(task["doc_consuming"] for task in p["tasks"])
             step_res = await workflow_service.add_step(
                 workflow_id, p["label"], user=user, data={}, is_output=p["is_output"],
             )
             if not step_res or not step_res.get("id"):
                 raise RuntimeError(f"failed to create step '{p['label']}'")
-            task_res = await workflow_service.add_task(
-                step_res["id"], p["task_name"], user=user, data=data,
-            )
-            if not task_res:
-                raise RuntimeError(f"failed to configure step '{p['label']}'")
+            for task in p["tasks"]:
+                data = dict(task["data"])
+                # A format task reads every earlier step instead: it assembles
+                # the deliverable and must see more than only its predecessor.
+                if task["doc_consuming"]:
+                    if not first_doc_step_wired:
+                        data["input_sources"] = ["workflow_documents"]
+                    elif task["type"] == "format":
+                        data["input_sources"] = ["earlier_steps"]
+                    else:
+                        data["input_sources"] = ["step_input"]
+                task_res = await workflow_service.add_task(
+                    step_res["id"], task["task_name"], user=user, data=data,
+                )
+                if not task_res:
+                    raise RuntimeError(f"failed to configure step '{p['label']}'")
+            if step_reads_documents:
+                first_doc_step_wired = True
     except Exception as e:
         logger.error("create_workflow failed mid-build for %s: %s", workflow_id, e)
         # Roll back the half-built workflow so the user isn't left with a broken shell.
@@ -6420,8 +6518,14 @@ async def create_workflow(
             input_config["fixed_documents"] = fixed
     if input_config:
         try:
-            wf.input_config = input_config
-            await wf.save()
+            # add_step saves through a separately loaded document. Saving the
+            # original pre-step object here would erase wf.steps whenever a
+            # trigger or fixed document also needs to be persisted.
+            current_wf = await Workflow.get(wf.id)
+            if current_wf is None:
+                raise RuntimeError("new workflow disappeared before input setup")
+            current_wf.input_config = input_config
+            await current_wf.save()
         except Exception:
             logger.exception("Failed to persist input_config for workflow %s", workflow_id)
 
@@ -6825,6 +6929,8 @@ async def get_certification_progress(
             "completed": completed,
             "stars": data.get("stars", 0),
             "attempts": data.get("attempts", 0),
+            **({"xp_earned": data["xp_earned"]} if isinstance(data.get("xp_earned"), int) else {}),
+            **({"xp_carried": data["xp_carried"]} if isinstance(data.get("xp_carried"), int) else {}),
             **({"saved_assessment": await _saved_scenario_summary(context.deps.user_id, prog["enrollment_id"], mid, data["scenario_attempt_id"])}
                if prog.get("enrollment_id") and data.get("scenario_attempt_id") else {}),
         })
@@ -6842,6 +6948,11 @@ async def get_certification_progress(
         "modules_total": len(modules),
         "next_module_id": next_module_id,
         "modules": modules,
+        "assistant_instruction": (
+            "Only total_xp and a completed row's xp_earned are earned. A row's xp is its base value "
+            "and max_xp is its potential maximum, never earned progress. Do not present xp/max_xp "
+            "as a fraction or say XP is earned before completion."
+        ),
         **({'progression_policy': policy} if policy is not None else {}),
         **({"learning_position": prog.get("learning_position"), "position_revision": prog.get("position_revision", 0), "pending_completions": prog.get("pending_completions", [])} if prog.get("enrollment_id") else _BROWSER_ONLY_POSITION),
     }
@@ -6926,6 +7037,8 @@ async def get_certification_module(
         "completed": completed,
         "stars": data.get("stars", 0),
         "attempts": data.get("attempts", 0),
+        **({"xp_earned": data["xp_earned"]} if isinstance(data.get("xp_earned"), int) else {}),
+        **({"xp_carried": data["xp_carried"]} if isinstance(data.get("xp_carried"), int) else {}),
         "overview": exercise.get("overview", ""),
         # New-course cards show the learner's procedure, not assistant directives.
         # Original courses retain their established chat-native wording.
@@ -7260,6 +7373,14 @@ async def check_certification_module(
         # carry `attempts` over from a progress read turns earlier; it didn't,
         # and every completion failed with "Reload the app".
         "expected_attempts": progress["modules"].get(module_id, {}).get("attempts", 0),
+        'assistant_instruction': (
+            'xp_to_award and projected totals are available only after complete_certification_module '
+            'succeeds; say available/to award, not already earned. '
+            + ('Extraction Engine counts currently readable configured fields. Test cases, ground truth, '
+               'validation and an extraction run are not prerequisites. Zero means inspect saved items '
+               'and current ownership/access, not prescribe a test case.' if module_id == 'extraction_engine' else '')
+        ),
+        **cert_svc.completion_projection(progress, module_id, result),
     }
 
 
@@ -7284,18 +7405,29 @@ async def _completion_approval(context: RunContext[AgenticChatDeps], cert_svc: C
             ),
         }
     stars = int(check.get("stars") or 0)
+    progress = await cert_svc.get_progress_dict(context.deps.user_id)
+    expected_attempts = progress["modules"].get(module_id, {}).get("attempts", 0)
+    projection = cert_svc.completion_projection(progress, module_id, check)
+    award = projection['xp_to_award']
+    breakdown = f"{projection['base_xp_to_award']} base + {projection['star_bonus_to_award']} star bonus"
     return await _confirm_gate(
         context,
         tool_name="complete_certification_module",
-        key={"module_id": module_id, "enrollment_id": enrollment_id},
+        key={"module_id": module_id, "enrollment_id": enrollment_id,
+             "stars": stars, "expected_attempts": expected_attempts},
         confirmed=confirmed,
         preview={
             "action": "complete_certification_module",
             "module_id": module_id,
             "title": title,
+            **projection,
+            "expected_attempts": expected_attempts,
             "preview": (
                 f"Complete \"{title}\" and record it on your certification. "
-                f"Its check passes{f' with {stars} star' + ('s' if stars != 1 else '') if stars else ''}."
+                f"Its check passes with {stars} star{'s' if stars != 1 else ''}. "
+                f"Award {award} XP ({breakdown}), bringing the program to "
+                f"{projection['total_xp_after']} XP and {projection['modules_completed_after']} of "
+                f"{projection['modules_total']} modules."
             ),
         },
     )
@@ -7361,6 +7493,12 @@ async def complete_certification_module(
     # when it ran, and a replay awards nothing new. Checking first would grade
     # the answers as they are now, so a retry after the learner edited them
     # said a module they had completed "isn't ready to complete".
+    if confirmed and expected_attempts is None:
+        # Never make the learner's approval depend on the model remembering a
+        # counter. The approval gate still runs, and stale supplied counters
+        # retain their existing conflict protection.
+        progress = await cert_svc.get_progress_dict(context.deps.user_id)
+        expected_attempts = progress['modules'].get(module_id, {}).get('attempts', 0)
     if request_id is None or not await cert_svc.completion_recorded(context.deps.user_id, module_id, request_id):
         refusal = await _completion_approval(context, cert_svc, module_id, enrollment_id, confirmed)
         if refusal is not None:
@@ -7427,9 +7565,12 @@ async def submit_certification_assessment(
 
     Use only when get_certification_module returns assessment_mode
     legacy_reflection and its assessment_keys/questions. A module title never
-    determines this route. Ask its questions one at a time, retaining the
-    supplied options when present, and submit only the learner's own answers.
-    Never invent or pad answers. Saving is not completion. Courses with
+    determines this route. Ask its questions one at a time and save each exact
+    current answer under its returned key; partial saves merge, so never re-ask
+    saved answers or require a complete object. Listed options are suggestions,
+    not a closed list: exact free-form answers are valid. Use canonical option
+    text only when the learner explicitly selects that option. Never paraphrase, pad, or
+    substitute an answer. Saving is not completion. Courses with
     selected_saved_outcomes reject this route; use Open module assessment
     for the learner's decisions and saved evidence instead.
 
@@ -7452,26 +7593,104 @@ async def submit_certification_assessment(
         )
     if not isinstance(answers, dict):
         return _err("answers must be an object keyed by the module's assessment_keys.")
-    cleaned = {k: str(v).strip() for k, v in answers.items() if str(v or "").strip()}
-    missing = [k for k in required if not cleaned.get(k)]
-    if missing:
+    unknown = [key for key in answers if key not in required]
+    if unknown:
         return _err(
-            f"Missing answer(s) for: {', '.join(missing)}.",
-            hint="Ask the user these questions and resubmit with every key answered.",
+            f"Unknown assessment key(s): {', '.join(unknown)}.",
+            hint=f"Use only the module's returned keys: {', '.join(required)}. Do not re-ask the learner; correct the tool arguments.",
         )
-    await cert_svc.store_assessment(
-        context.deps.user_id, module_id, {k: cleaned[k] for k in required},
-    )
+    cleaned = {key: value for key, value in answers.items() if isinstance(value, str) and value.strip()}
+    if not cleaned:
+        return _err("Provide at least one nonempty answer under the module's returned keys.")
+    if len(cleaned) != len(answers):
+        blank = [key for key, value in answers.items() if not isinstance(value, str) or not value.strip()]
+        return _err(f"Blank or invalid answer(s) for: {', '.join(blank)}; nothing was saved.")
+
+    user_message = getattr(context.deps, 'user_message', '')
+    if not isinstance(user_message, str) or not user_message.strip():
+        return _err(
+            "The learner's current answer could not be verified. Nothing was saved.",
+            hint="Use the exact current learner message, not an answer reconstructed from history.",
+        )
+    supplied_object = None
+    if user_message.lstrip().startswith('Use submit_certification_assessment') and '{' in user_message and '}' in user_message:
+        try:
+            candidate = json.loads(user_message[user_message.index('{'):user_message.rindex('}') + 1])
+            supplied_object = candidate if isinstance(candidate, dict) else None
+        except ValueError:
+            supplied_object = None
+
+    progress = await cert_svc.get_progress_dict(context.deps.user_id)
+    existing = progress['modules'].get(module_id, {}).get('self_assessment') or {}
+    answered_before = [key for key in required if isinstance(existing.get(key), str) and existing[key].strip()]
+    remaining_before = [key for key in required if key not in answered_before]
+    if len(cleaned) == 1:
+        key = next(iter(cleaned))
+        if not remaining_before:
+            return _err("Every reflection answer is already saved. Use the panel to edit an earlier answer deliberately.")
+        if key != remaining_before[0]:
+            return _err(
+                f"The next unanswered key is '{remaining_before[0]}', not '{key}'.",
+                hint="Do not re-ask, reorder, or overwrite saved answers. Ask only the returned next question.",
+            )
+    elif supplied_object is None:
+        return _err(
+            "Bulk answers require an explicit learner-supplied answers object. Nothing was saved.",
+            hint="Ask one question at a time, or ask the learner to supply a keyed answers object; never bind duplicated substrings to multiple answers.",
+        )
+
+    questions = ((cert_svc.get_lessons(module_id) or {}).get('assessment') or {}).get('questions', [])
+    for key, value in cleaned.items():
+        grounded = supplied_object is not None and supplied_object.get(key) == value
+        if len(cleaned) == 1:
+            exact_current = user_message == value or user_message.strip().rstrip('.!?') == value.strip().rstrip('.!?')
+            grounded = grounded or exact_current
+            if exact_current:
+                # Preserve the learner's original full text, including final
+                # punctuation the model may have dropped in its tool arguments.
+                cleaned[key] = user_message
+                value = user_message
+            question: dict = next((item for item in questions if item.get('key') == key), {})
+            options = question.get('options') or []
+            normalized = user_message.strip()
+            if value in options:
+                ordinal = options.index(value) + 1
+                grounded = grounded or normalized == value or normalized.lower() in {
+                    str(ordinal), f'{ordinal}.', f'option {ordinal}', chr(96 + ordinal), chr(96 + ordinal) + '.',
+                    ['first', 'second', 'third', 'fourth', 'fifth'][ordinal - 1] if ordinal <= 5 else str(ordinal),
+                }
+        else:
+            # A bulk save is grounded only by the exact learner-supplied keyed
+            # object parsed above, never by duplicated substrings or history.
+            grounded = supplied_object is not None and supplied_object.get(key) == value
+        if not grounded:
+            return _err(
+                f"The answer for '{key}' does not match the learner's current message. Nothing was saved.",
+                hint="Submit the exact current free-form learner text (valid even when unlisted) or canonical explicitly selected option; do not paraphrase or substitute a closer option.",
+            )
+
+    await cert_svc.store_assessment(context.deps.user_id, module_id, cleaned, merge=True)
+    saved_answers = {key: existing.get(key) for key in answered_before}
+    saved_answers.update(cleaned)
+    answered_keys = [key for key in required if key in saved_answers]
+    remaining_keys = [key for key in required if key not in answered_keys]
+    next_question = next((question for question in questions if question.get('key') in remaining_keys), None)
+    complete = not remaining_keys
     return {
         **cert_svc.course_identity(),
         "stored": True,
         "module_id": module_id,
-        "message": "Answers saved.",
+        "message": "All reflection answers saved." if complete else f"Answer saved; {len(remaining_keys)} remaining.",
+        "saved_answers": saved_answers,
+        "answered_keys": answered_keys,
+        "remaining_keys": remaining_keys,
+        "assessment_complete": complete,
+        **({'next_question': next_question} if next_question else {}),
         "next_step": (
-            "Run check_certification_module and tell the learner the result. "
-            "Saving is not completion: if the check passes, offer to complete "
-            "the module, and call complete_certification_module only if they "
-            "say yes. It shows them an approval card."
+            "Run check_certification_module and tell the learner the result. Saving is not completion: "
+            "if the check passes, offer to complete the module, and call complete_certification_module only if they say yes."
+            if complete else
+            f"Ask only the returned next question for '{remaining_keys[0]}'. Do not re-ask saved answers or run the module check yet."
         ),
     }
 
