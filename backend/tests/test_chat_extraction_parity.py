@@ -283,6 +283,10 @@ class TestWorkflowUnscored:
         assert quality["score"] == 88
         assert quality["grade"] == "B"
         assert quality["tier"] != "unscored"
+        # No "Scored on only 0 test cases": workflows are graded on checks.
+        assert quality["num_test_cases"] is None
+        assert quality["accuracy"] is None
+        assert quality["num_checks"] == 5
 
     @pytest.mark.asyncio
     async def test_a_workflow_row_without_grade_or_checks_is_unscored(self):

@@ -45,6 +45,14 @@ def test_a_zero_on_another_line_does_not_support_this_lines_zero():
     assert unsupported_figures("The indirect rate is 0%.", "Indirect rate 0") == []
 
 
+def test_a_zero_after_another_figure_in_its_row_keeps_the_rows_label():
+    row = "| Cost | Year 1 | Year 2 |\n| Equipment | $12,000 | 0 |"
+    answer = "Equipment is $12,000 in Year 1 and $0 in Year 2."
+    assert unsupported_figures(answer, row) == []
+    assert unsupported_figures("Travel is $12,000 in Year 1 and $0 in Year 2.", row) == ["$0"]
+    assert unsupported_figures("Equipment: $0.", "Subawards 0") == ["$0"]
+
+
 def test_zero_money_does_not_borrow_a_small_ratio_formula():
     ratio = json.dumps({"steps": [{
         "label": "Indirect rate", "expression": "50000 / 200000", "result": "0.25",

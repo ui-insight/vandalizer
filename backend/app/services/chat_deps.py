@@ -78,6 +78,10 @@ class AgenticChatDeps:
     # Pre-fetched KB snippets with full evidence for output validation. Kept
     # separate from citation_annotations, which the streaming layer consumes.
     kb_evidence_citations: list[dict] = field(default_factory=list)
+    # Citations a search_knowledge_base / web tool emitted this turn, copied
+    # when the streaming layer pops them from citation_annotations, so output
+    # validation still sees agentic KB evidence after the chips are sent.
+    streamed_kb_citations: list[dict] = field(default_factory=list)
     # The last snippet number given out this turn. Each citation a KB search
     # returns takes the next one, after the pre-fetched snippets' [S1]..[Sn],
     # so the finished answer can mark which of them it used (#993).

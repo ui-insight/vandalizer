@@ -151,7 +151,7 @@ def test_long_run_prefixed_attachment_is_readable_under_its_short_label():
     """A >36-char filename is labelled by its shortened display title in the
     prompt; that must still count as read, and citing the short name or the
     unprefixed name must match it."""
-    from app.services.chat_service import build_document_segments, source_aliases
+    from app.services.chat_service import build_document_segments, document_segment_labels, source_aliases
 
     title = "chat-1765-a2-3-NSF-Collaborative-Research-Budget-Justification-Year-1.pdf"
     book = SimpleNamespace(title="FCOI.xlsx", extension=".xlsx", uuid="book",
@@ -163,7 +163,8 @@ def test_long_run_prefixed_attachment_is_readable_under_its_short_label():
     segments, *_ = build_document_segments([book, doc])
     assert "doc:" + title not in {s.label for s in segments}  # the label is shortened
 
-    scope = attachment_sources([book, doc], [], segments, [], aliases=source_aliases([book, doc]))
+    scope = attachment_sources([book, doc], [], segments, [], aliases=source_aliases([book, doc]),
+                               own_labels=document_segment_labels([book, doc]))
     assert [s.readable for s in scope] == [True, True]
 
     claim = "I cross-checked the spreadsheet against the attached PDF reference documents."
@@ -172,3 +173,22 @@ def test_long_run_prefixed_attachment_is_readable_under_its_short_label():
     for cited in (short, title[len("chat-1765-a2-3-"):], short.rsplit("…", 1)[1]):
         named = f'I verified the spreadsheet against the attached "{cited}".'
         assert ground_source_checks(named, scope, []) == named, cited
+
+
+def test_an_alias_matching_another_attachments_label_is_not_a_read():
+    """'chat-1-a1-1-budget.pdf' compacted away is unread, even though the
+    attached 'budget.pdf' (its unprefixed name) is in context."""
+    from app.services.chat_service import build_document_segments, document_segment_labels, source_aliases
+
+    def pdf(uuid, title):
+        return SimpleNamespace(title=title, extension=".pdf", uuid=uuid, raw_text="Budget text.",
+                               task_status="complete", text_markers=None, extraction_nonletter_ratio=0.0)
+
+    prefixed, plain = pdf("prefixed", "chat-1-a1-1-budget.pdf"), pdf("plain", "budget.pdf")
+    docs = [prefixed, plain]
+    segments, *_ = build_document_segments(docs)
+    kept = [s for s in segments if s.label == document_segment_labels(docs)["plain"]]
+    assert len(kept) == 1 and len(segments) == 2  # the prefixed one was compacted away
+
+    scope = attachment_sources(docs, [], kept, [], aliases=source_aliases(docs), own_labels=document_segment_labels(docs))
+    assert [(s.uuid, s.readable) for s in scope] == [("prefixed", False), ("plain", True)]

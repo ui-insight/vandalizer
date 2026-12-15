@@ -194,10 +194,14 @@ def test_comparison_with_other_operand_on_another_cited_page_is_unchecked_not_fa
     assert "$200,000" in chip["content_preview"]
 
 
-def test_comparison_with_other_operand_on_no_cited_page_is_not_found():
-    # Previously "unchecked": a comparison word was enough to hide a figure
-    # that no cited page states.
+def test_comparison_whose_page_states_one_operand_is_unchecked():
+    # p. 2 states the $200,000; the $180,000 may come from the question.
     chip = _chip("Your draft totals $200,000, which exceeds the $180,000 maximum (p. 2).", _proposal())
+    assert chip["grounding"] == "unchecked"
+
+
+def test_comparison_whose_page_states_none_of_its_figures_is_not_found():
+    chip = _chip("Your draft totals $250,000, which exceeds the $180,000 maximum (p. 2).", _proposal())
     assert chip["grounding"] == "not_found"
 
 
