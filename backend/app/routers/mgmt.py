@@ -1105,8 +1105,6 @@ class RunExtractionBody(BaseModel):
 # into memory before the handler could refuse it.
 _BODY_FIELD = "body"
 _FILES_FIELD = "files"
-# The JSON field carries inline inputs too (up to 2M characters each request).
-_MULTIPART_FIELD_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _is_multipart(request: Request) -> bool:
@@ -1142,25 +1140,38 @@ async def _parse_json_body(request: Request, model_cls: type[BaseModel]) -> Base
                 "type": "json_invalid", "loc": ("body", e.pos), "msg": "JSON decode error",
                 "input": {}, "ctx": {"error": e.msg},
             }])
+        except (ValueError, RecursionError):
+            # Invalid UTF-8 (UnicodeDecodeError) or nesting too deep to parse:
+            # what FastAPI answers for a body it cannot read.
+            raise HTTPException(status_code=400, detail="There was an error parsing the body")
     try:
         return model_cls.model_validate(data)
     except ValidationError as e:
         raise _body_errors(e)
+    except RecursionError:
+        raise HTTPException(status_code=400, detail="There was an error parsing the body")
 
 
 async def _parse_run_request(
     request: Request, model_cls: type[BaseModel], api_key: ApiKey,
-) -> tuple[BaseModel, list[UploadFile]]:
-    """``(body, files)`` for a JSON or multipart run/query request.
+) -> tuple[BaseModel, list[UploadFile], object]:
+    """``(body, files, reservation)`` for a JSON or multipart run/query request.
 
-    Multipart is how files are sent, so it needs ``documents:upload``. That
-    and the hourly byte limit are checked before the body is read.
+    Multipart is how files are sent, so it needs ``documents:upload``. That,
+    the request size cap and the hourly byte limit (by holding the declared
+    size) are checked before the body is read. The caller must release the
+    reservation if the request ends without ``store_uploads`` settling it.
     """
     from app.dependencies import get_settings
-    from app.services.mgmt_uploads import UploadError, precheck_volume, require_upload_scope
+    from app.services.mgmt_uploads import (
+        UploadError,
+        release_reservation,
+        require_upload_scope,
+        reserve_request,
+    )
 
     if not _is_multipart(request):
-        return await _parse_json_body(request, model_cls), []
+        return await _parse_json_body(request, model_cls), [], None
 
     settings = get_settings()
     try:
@@ -1180,14 +1191,29 @@ async def _parse_run_request(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid Content-Length header")
     try:
-        await precheck_volume(api_key, length, settings)
+        # Held before the body is read, so parallel requests can't each
+        # spool their bodies on the strength of the same remaining allowance.
+        reservation = await reserve_request(api_key, length, settings)
     except UploadError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail, headers=e.headers)
+    try:
+        body, files = await _read_form(request, model_cls, settings)
+    except BaseException:
+        await release_reservation(reservation)
+        raise
+    if not files:
+        await release_reservation(reservation)
+        return body, files, None
+    return body, files, reservation
+
+
+async def _read_form(request: Request, model_cls: type[BaseModel], settings) -> tuple[BaseModel, list[UploadFile]]:
+    from app.services.mgmt_uploads import MULTIPART_FIELD_MAX_BYTES
 
     form = await request.form(
         max_files=settings.mgmt_upload_max_files_per_request,
         max_fields=10,
-        max_part_size=_MULTIPART_FIELD_MAX_BYTES,
+        max_part_size=MULTIPART_FIELD_MAX_BYTES,
     )
     files: list[UploadFile] = []
     body_json: str | None = None
@@ -1210,6 +1236,8 @@ async def _parse_run_request(
         body = model_cls.model_validate_json(body_json or "{}")
     except ValidationError as e:
         raise _body_errors(e, ("body", _BODY_FIELD))
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="There was an error parsing the body")
     return body, files
 
 
@@ -1229,7 +1257,7 @@ async def _authorize_documents(document_uuids: list[str], user: User) -> None:
 
 
 async def _store_request_files(
-    request: Request, files: list[UploadFile], api_key: ApiKey, user: User,
+    request: Request, files: list[UploadFile], api_key: ApiKey, user: User, held=None,
 ) -> list:
     from app.dependencies import get_settings
     from app.services.mgmt_uploads import UploadError, store_uploads
@@ -1238,6 +1266,7 @@ async def _store_request_files(
         return await store_uploads(
             files, api_key=api_key, user=user, settings=get_settings(),
             ip_address=request.client.host if request.client else None,
+            held=held,
         )
     except UploadError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail, headers=e.headers)
@@ -1322,17 +1351,24 @@ async def run_workflow_endpoint(
     and starts when the files' text is read; until then the run's status is
     ``waiting_for_documents``.
     """
+    parsed, files, held = await _parse_run_request(request, RunWorkflowBody, api_key)
+    try:
+        return await _run_workflow(request, workflow_id, api_key, cast(RunWorkflowBody, parsed), files, held)
+    finally:
+        from app.services.mgmt_uploads import release_reservation
+
+        await release_reservation(held)
+
+
+async def _run_workflow(request, workflow_id, api_key, body, files, held):
     from beanie import PydanticObjectId
 
     from app.models.activity import ActivityStatus, ActivityType
     from app.services import activity_service
     from app.services import workflow_service as wf_svc
     from app.services.access_control import get_authorized_workflow
-
     from app.services.workflow_inputs import InlineInputError, normalize_inline_inputs
 
-    parsed, files = await _parse_run_request(request, RunWorkflowBody, api_key)
-    body = cast(RunWorkflowBody, parsed)
     try:
         inline_inputs = normalize_inline_inputs(
             [e.model_dump() for e in body.inline_inputs], batch_mode=body.batch_mode,
@@ -1352,7 +1388,7 @@ async def run_workflow_endpoint(
         )
     if files:
         await _authorize_documents(body.document_uuids, user)
-    uploaded = await _store_request_files(request, files, api_key, user) if files else []
+    uploaded = await _store_request_files(request, files, api_key, user, held) if files else []
     uploaded_uuids = [u.uuid for u in uploaded]
     document_uuids = list(dict.fromkeys([*body.document_uuids, *uploaded_uuids]))
     upload_fields: dict[str, object] = {}
@@ -1543,17 +1579,26 @@ async def submit_knowledge_base_query(
     JSON in ``body``; needs ``documents:upload`` too) become context
     documents; the query waits (``waiting_for_documents``) until they are read.
     """
+
+    parsed, files, held = await _parse_run_request(request, KBQueryBody, api_key)
+    try:
+        return await _submit_kb_query(request, kb_uuid, api_key, cast(KBQueryBody, parsed), files, held)
+    finally:
+        from app.services.mgmt_uploads import release_reservation
+
+        await release_reservation(held)
+
+
+async def _submit_kb_query(request, kb_uuid, api_key, body, files, held):
+    from app.services.access_control import get_authorized_knowledge_base
     from app.services.knowledge_query_service import (
         KBQueryNotFound,
         KBQueryRejected,
+        check_query_request,
         submit_kb_query,
     )
-    from app.services.access_control import get_authorized_knowledge_base
-    from app.services.knowledge_query_service import check_query_request
     from app.services.workflow_inputs import InlineInputError, normalize_inline_inputs
 
-    parsed, files = await _parse_run_request(request, KBQueryBody, api_key)
-    body = cast(KBQueryBody, parsed)
     user = await _user_for_key(api_key)
     uploaded = []
     if files:
@@ -1570,7 +1615,7 @@ async def submit_knowledge_base_query(
         if kb.status == "empty":
             raise HTTPException(status_code=400, detail="This knowledge base has no content to search yet.")
         await _authorize_documents(body.document_uuids, user)
-        uploaded = await _store_request_files(request, files, api_key, user)
+        uploaded = await _store_request_files(request, files, api_key, user, held)
     uploaded_uuids = [u.uuid for u in uploaded]
     try:
         query = await submit_kb_query(

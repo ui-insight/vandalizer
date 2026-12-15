@@ -46,6 +46,9 @@ from app.services import audit_service, file_service
 logger = logging.getLogger(__name__)
 
 UPLOAD_SCOPE = "documents:upload"
+# The JSON ``body`` field of a multipart request also carries inline inputs
+# (up to 2M characters a request).
+MULTIPART_FIELD_MAX_BYTES = 16 * 1024 * 1024
 # Status the management API reports for a run or query that is waiting for
 # its uploaded files' text. Knowledge queries store it; workflow runs stay
 # "queued" in storage (the app and the reapers know that status) and carry
@@ -125,10 +128,16 @@ def require_upload_scope(api_key: ApiKey) -> None:
 # Limits
 # ---------------------------------------------------------------------------
 
-async def _window_usage(api_key_id: str, since: datetime.datetime) -> tuple[int, int, datetime.datetime | None]:
-    """Files and bytes the key sent since ``since``, and its oldest record."""
+async def _window_usage(
+    api_key_id: str, since: datetime.datetime, exclude_id=None,
+) -> tuple[int, int, datetime.datetime | None]:
+    """Files and bytes the key sent since ``since``, and its oldest record
+    (leaving out the record ``exclude_id``)."""
+    match: dict = {"api_key_id": api_key_id, "created_at": {"$gte": since}}
+    if exclude_id is not None:
+        match["_id"] = {"$ne": exclude_id}
     rows = await ApiUploadUsage.get_motor_collection().aggregate([
-        {"$match": {"api_key_id": api_key_id, "created_at": {"$gte": since}}},
+        {"$match": match},
         {"$group": {
             "_id": None,
             "files": {"$sum": "$files"},
@@ -167,18 +176,74 @@ def _too_large(settings: Settings, what: str) -> UploadError:
     )
 
 
-async def precheck_volume(api_key: ApiKey, incoming_bytes: int, settings: Settings) -> None:
-    """Refuse a request whose declared size alone would pass the hourly byte
-    limit, before its body is read. ``reserve_volume`` does the real count."""
-    max_bytes = settings.mgmt_upload_max_mb_per_hour * 1024 * 1024
-    if incoming_bytes <= 0:
+def max_request_bytes(settings: Settings) -> int:
+    """The largest body a multipart request may declare: every file at the
+    size limit, the JSON field at its limit, and room for the framing."""
+    return (
+        settings.mgmt_upload_max_files_per_request * settings.max_upload_size_mb * 1024 * 1024
+        + MULTIPART_FIELD_MAX_BYTES
+        + 1024 * 1024
+    )
+
+
+@dataclass
+class UploadReservation:
+    """The hourly allowance held for one request from before its body is
+    read until its files are counted (``store_uploads``) or it fails."""
+
+    api_key: ApiKey
+    record: ApiUploadUsage
+    settled: bool = False
+
+
+async def reserve_request(api_key: ApiKey, declared_bytes: int, settings: Settings) -> UploadReservation:
+    """Hold the declared body size against the key's hourly byte limit,
+    before the body is read: parallel requests that together would pass it
+    are refused before any of them spools to disk, not after."""
+    if declared_bytes > max_request_bytes(settings):
+        raise UploadError(
+            413,
+            f"This request is too large ({declared_bytes / (1024 * 1024):.1f} MB): at most "
+            f"{settings.mgmt_upload_max_files_per_request} files of "
+            f"{settings.max_upload_size_mb} MB each.",
+        )
+    record = await reserve_volume(api_key, 0, declared_bytes, settings)
+    return UploadReservation(api_key=api_key, record=record)
+
+
+async def settle_reservation(
+    reservation: UploadReservation, files: int, nbytes: int, settings: Settings,
+) -> None:
+    """Replace the held body size with the request's real file count and
+    bytes, refusing it if the files don't fit the hour."""
+    api_key = reservation.api_key
+    if files > settings.mgmt_upload_max_files_per_hour:
+        await release_reservation(reservation)
+        raise _too_large(settings, f"{files} files")
+    async with _upload_lock(api_key):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        used_files, used_bytes, oldest = await _window_usage(
+            str(api_key.id), now - USAGE_WINDOW, exclude_id=reservation.record.id,
+        )
+        over_files = used_files + files > settings.mgmt_upload_max_files_per_hour
+        over_bytes = used_bytes + nbytes > settings.mgmt_upload_max_mb_per_hour * 1024 * 1024
+        if over_files or over_bytes:
+            await release_reservation(reservation)
+            raise _limit_error(
+                settings, oldest,
+                "too many files this hour" if over_files else "too much data this hour",
+            )
+        reservation.record.files = files
+        reservation.record.bytes = nbytes
+        await reservation.record.save()
+
+
+async def release_reservation(reservation: UploadReservation | None) -> None:
+    """Give back an allowance the request did not use (idempotent)."""
+    if reservation is None or reservation.settled:
         return
-    if incoming_bytes > max_bytes:
-        raise _too_large(settings, f"{incoming_bytes / (1024 * 1024):.1f} MB")
-    since = datetime.datetime.now(datetime.timezone.utc) - USAGE_WINDOW
-    _, used_bytes, oldest = await _window_usage(str(api_key.id), since)
-    if used_bytes + incoming_bytes > max_bytes:
-        raise _limit_error(settings, oldest, "this request would pass the hourly size limit")
+    reservation.settled = True
+    await release_volume(reservation.record)
 
 
 # How long one request may hold its key's upload lock (a crashed holder's
@@ -366,6 +431,7 @@ async def store_uploads(
     user: User,
     settings: Settings,
     ip_address: str | None = None,
+    held: UploadReservation | None = None,
 ) -> list[StoredUpload]:
     """Validate, count and store the files; return the documents they became.
 
@@ -373,8 +439,8 @@ async def store_uploads(
     and size rules and the request fits the key's limits. A file refused
     later (its bytes don't match its extension, a damaged workbook) fails the
     request; files before it in the same request are already stored and stay
-    in the folder. A request that stores nothing does not count against the
-    key's limits.
+    in the folder. A request counts against the key's limits for the files
+    it stored: nothing at all if it stored none.
     """
     if not files:
         return []
@@ -398,13 +464,19 @@ async def store_uploads(
         total += size
 
     folder_uuid = await ensure_upload_folder(api_key, user)
-    reservation = await reserve_volume(api_key, len(files), total, settings)
+    if held is not None:
+        await settle_reservation(held, len(files), total, settings)
+        reservation = held.record
+    else:
+        reservation = await reserve_volume(api_key, len(files), total, settings)
 
     stored: list[StoredUpload] = []
+    stored_bytes = 0
     try:
         for f in files:
             one = await _store_one(f, user=user, settings=settings, folder_uuid=folder_uuid)
             stored.append(one)
+            stored_bytes += f.size or 0
             # One record per file as it is stored, so the files of a request
             # that fails on a later file are on record too.
             await audit_service.log_event(
@@ -424,10 +496,22 @@ async def store_uploads(
                 ip_address=ip_address,
             )
     except BaseException:
-        # Nothing kept: the request does not count against the limits.
+        # Count what was kept: nothing, so the request does not count, or
+        # the files stored before the one that failed.
         if not stored:
             await release_volume(reservation)
+        else:
+            try:
+                reservation.files = len(stored)
+                reservation.bytes = stored_bytes
+                await reservation.save()
+            except Exception:
+                logger.warning("Could not reduce an upload reservation", exc_info=True)
+        if held is not None:
+            held.settled = True
         raise
+    if held is not None:
+        held.settled = True
 
     return stored
 

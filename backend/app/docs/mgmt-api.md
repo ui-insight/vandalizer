@@ -96,6 +96,13 @@ An upload must declare its size: a multipart request without a
 `Content-Length` header (chunked transfer) gets `411 Length Required`. curl
 and the common HTTP libraries send one for file uploads.
 
+The declared size is checked and held against the hourly byte limit before
+the request body is read. A body larger than the per-request file count times
+the file size limit (plus 17 MB for the JSON field and form framing) gets
+`413` without being read. Parallel requests that together would go over the
+hour get `429` before they are read. Once the files are stored, the held size
+is replaced by the bytes actually received; a refused request gives it back.
+
 ## Endpoint reference
 
 Full schemas are served by OpenAPI at `$BASE/api/openapi.json` (or `$BASE/api/docs` in non-production environments) under tag `mgmt`.

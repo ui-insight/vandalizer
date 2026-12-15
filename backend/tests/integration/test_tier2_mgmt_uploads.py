@@ -608,6 +608,199 @@ class TestThirdReviewFixes:
         assert t._claim(sync_mongo, "workflow", result_id, from_token=old_token)
 
 
+class _Executed(Exception):
+    """Raised where a run's real work would begin, to count executions."""
+
+
+def _deliver_run(sync_mongo, kwargs):
+    """One delivery of tasks.workflow_next.execution; 'executed' if it got
+    past its start checks."""
+    from app.tasks import workflow_tasks as wt
+
+    task = wt.execute_workflow_task
+    with (
+        patch.object(wt, "_get_db", return_value=sync_mongo),
+        patch.object(wt, "_resolve_input_doc_uuids", side_effect=_Executed),
+    ):
+        task.push_request(retries=0)
+        try:
+            return task.run(**kwargs)
+        except _Executed:
+            return "executed"
+        finally:
+            task.pop_request()
+
+
+class TestFinalReviewFixes:
+    async def _taken_over(self, env, sync_mongo):
+        """A run whose waiter claimed and sent, then (sent_at unrecorded, its
+        copy still queued) was taken over after the lease and sent again."""
+        import datetime
+
+        from bson import ObjectId
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run", headers={"X-API-Key": token}, files=_files("a.pdf"),
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+        result_id = waiter_kwargs["record_id"]
+        first_token = t._claim(sync_mongo, "workflow", result_id)
+        first = {**waiter_kwargs["dispatch"]["kwargs"], "upload_dispatch_token": first_token}
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)}, {"$set": {"upload_dispatch.claimed_at": old}},
+        )
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "dispatched"}
+        second = celery.send_task.call_args.kwargs["kwargs"]
+        assert second["upload_dispatch_token"] != first_token
+        return result_id, first, second
+
+    @pytest.mark.parametrize("order", ["first_copy_first", "second_copy_first"])
+    async def test_two_deliveries_of_a_run_execute_once(self, env, sync_mongo, order):
+        from bson import ObjectId
+
+        result_id, first, second = await self._taken_over(env, sync_mongo)
+        copies = [first, second] if order == "first_copy_first" else [second, first]
+        outcomes = [_deliver_run(sync_mongo, c) for c in copies]
+        assert outcomes[0] == "executed"
+        assert outcomes[1] == {"status": "skipped_duplicate", "result_id": result_id}
+        row = sync_mongo.workflow_result.find_one({"_id": ObjectId(result_id)})
+        assert row["delivery_attempts"] == 1  # the duplicate did not count a delivery
+        # The owning copy redelivered (worker lost, acks_late) still resumes.
+        assert _deliver_run(sync_mongo, copies[0]) == "executed"
+
+    async def test_waiter_does_not_take_over_a_run_that_began(self, env, sync_mongo):
+        import datetime
+
+        from bson import ObjectId
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run", headers={"X-API-Key": token}, files=_files("a.pdf"),
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+        result_id = waiter_kwargs["record_id"]
+        first_token = t._claim(sync_mongo, "workflow", result_id)
+        assert t.claim_run_start(sync_mongo, "workflow", result_id, first_token)
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(result_id)}, {"$set": {"upload_dispatch.claimed_at": old}},
+        )
+        got, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        assert got == {"status": "skipped"}
+        celery.send_task.assert_not_called()
+        assert t._claim(sync_mongo, "workflow", result_id, from_token=first_token) is None
+
+    async def test_two_deliveries_of_a_kb_query_answer_once(self, env, sync_mongo):
+        from app.models.knowledge import KnowledgeBase
+        from app.tasks import knowledge_query_tasks as kq
+
+        token, _, _ = await _seed()
+        await KnowledgeBase(uuid="kb-dup-1", title="KB", user_id=ISSUER, status="ready").insert()
+        out = (await env["client"].post(
+            "/api/mgmt/v1/knowledge-bases/kb-dup-1/query", headers={"X-API-Key": token},
+            files=_files("a.pdf"), data={"body": json.dumps({"question": "Within policy?"})},
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+        _, celery = _run_waiter(sync_mongo, waiter_kwargs)
+        owned = celery.send_task.call_args.kwargs["kwargs"]
+        duplicate = {**owned, "upload_dispatch_token": "another-dispatch"}
+
+        task = kq.answer_kb_query_task
+        with (
+            patch.object(kq, "_get_db", return_value=sync_mongo),
+            patch.object(kq, "_answer") as answer,
+        ):
+            for kwargs in (duplicate, owned, owned):
+                task.push_request(retries=0)
+                try:
+                    task.run(**kwargs)
+                finally:
+                    task.pop_request()
+        # The duplicate began first and owns it; the other copy (twice) stops.
+        assert answer.call_count == 1
+
+
+class TestRequestSizeHeldBeforeReading:
+    async def test_parallel_requests_only_those_that_fit_are_read(self, env, sync_mongo):
+        import asyncio
+
+        from app.models.api_key import ApiKey
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.services.mgmt_uploads import UploadError, reserve_request
+
+        _, key, _ = await _seed()
+        settings = env["settings"]  # 50 MB an hour
+        declared = 20 * 1024 * 1024
+
+        async def one():
+            try:
+                return await reserve_request(await ApiKey.get(key.id), declared, settings)
+            except UploadError as e:
+                return e.status_code
+
+        results = await asyncio.gather(*(one() for _ in range(6)))
+        held = [r for r in results if not isinstance(r, int)]
+        assert len(held) == 2 and results.count(429) == 4
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 2
+
+    async def test_over_the_request_cap_is_413_before_reading(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+        from app.services.mgmt_uploads import max_request_bytes
+
+        token, key, wf = await _seed()
+        with patch("starlette.requests.Request.form") as form:
+            resp = await env["client"].post(
+                f"/api/mgmt/v1/workflows/{wf.id}/run",
+                headers={
+                    "X-API-Key": token,
+                    "Content-Type": "multipart/form-data; boundary=x",
+                    "Content-Length": str(max_request_bytes(env["settings"]) + 1),
+                },
+                content=b"",
+            )
+        assert resp.status_code == 413
+        form.assert_not_called()
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 0
+
+    async def test_held_size_becomes_the_files_bytes(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+
+        token, key, wf = await _seed()
+        resp = await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run",
+            headers={"X-API-Key": token}, files=_files("a.pdf", "b.pdf", data=PDF),
+        )
+        assert resp.status_code == 200, resp.text
+        [row] = await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).to_list()
+        assert (row.files, row.bytes) == (2, 2 * len(PDF))
+
+    async def test_refused_request_gives_its_held_size_back(self, env, sync_mongo):
+        from app.models.api_upload_usage import ApiUploadUsage
+
+        token, key, wf = await _seed()
+        for files in (_files("bad.exe", data=b"MZ"), []):  # refused type; no files at all
+            await env["client"].post(
+                f"/api/mgmt/v1/workflows/{wf.id}/run",
+                headers={"X-API-Key": token}, files=files or {"x": ("", b"")},
+            )
+        resp = await env["client"].post(
+            "/api/mgmt/v1/workflows/000000000000000000000000/run",
+            headers={"X-API-Key": token}, files=_files("a.pdf"),
+        )
+        assert resp.status_code == 404
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 0
+
+
 class TestKnowledgeQueryWithFiles:
     async def test_upload_wait_then_query(self, env, sync_mongo):
         from app.models.knowledge import KnowledgeBase
@@ -639,7 +832,9 @@ class TestKnowledgeQueryWithFiles:
         got, celery = _run_waiter(sync_mongo, waiter_kwargs)
         assert got == {"status": "dispatched"}
         assert celery.send_task.call_args.args == ("tasks.kb.answer_query",)
-        assert celery.send_task.call_args.kwargs["kwargs"] == {"query_uuid": out["query_id"]}
+        sent = celery.send_task.call_args.kwargs["kwargs"]
+        assert sent["query_uuid"] == out["query_id"]
+        assert sent["upload_dispatch_token"]
         assert sync_mongo.knowledge_query.find_one({"uuid": out["query_id"]})["status"] == "queued"
 
     async def test_json_query_unchanged(self, env, sync_mongo):

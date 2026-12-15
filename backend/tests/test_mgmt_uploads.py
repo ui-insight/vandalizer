@@ -12,7 +12,7 @@ import datetime
 import json
 import time
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from celery.exceptions import Retry
@@ -477,24 +477,83 @@ class TestVolumeLimits:
         assert err is not None and err.status_code == 413
         record.insert.assert_not_called()
 
-    async def test_precheck_413_for_a_body_bigger_than_an_hours_allowance(self):
-        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock) as usage:
-            with pytest.raises(UploadError) as err:
-                await mgmt_uploads.precheck_volume(_api_key(), 3 * 1024 * 1024, _settings())
-        assert err.value.status_code == 413
+    async def _hold(self, declared, *, used_files=0, used_bytes=0):
+        record = MagicMock()
+        record.insert = AsyncMock()
+        with (
+            patch.object(mgmt_uploads, "_upload_lock", _no_lock),
+            patch.object(mgmt_uploads, "ApiUploadUsage", return_value=record),
+            patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                         return_value=(used_files, used_bytes, None)) as usage,
+        ):
+            try:
+                held = await mgmt_uploads.reserve_request(_api_key(), declared, _settings())
+                return held, None, record, usage
+            except UploadError as e:
+                return None, e, record, usage
+
+    async def test_request_bigger_than_its_files_could_be_is_413_unread(self):
+        # 3 files of 1 MB each, plus the JSON field and framing allowance.
+        too_big = mgmt_uploads.max_request_bytes(_settings(mgmt_upload_max_mb_per_hour=100)) + 1
+        _, err, record, usage = await self._hold(too_big)
+        assert err.status_code == 413
+        assert "at most 3 files of 1 MB each" in err.detail
         usage.assert_not_called()
+        record.insert.assert_not_called()
 
-    async def test_precheck_refuses_a_body_that_cannot_fit(self):
-        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
-                          return_value=(1, 1024 * 1024, None)):
+    async def test_declared_size_over_an_hours_allowance_is_413(self):
+        _, err, record, _ = await self._hold(3 * 1024 * 1024)
+        assert err.status_code == 413
+        record.insert.assert_not_called()
+
+    async def test_declared_size_that_cannot_fit_is_429(self):
+        _, err, record, _ = await self._hold(1024 * 1024 + 1, used_bytes=1024 * 1024)
+        assert err.status_code == 429
+        record.insert.assert_not_called()
+
+    async def test_fitting_declared_size_is_held_before_the_body_is_read(self):
+        held, err, record, _ = await self._hold(1024)
+        assert err is None
+        record.insert.assert_awaited_once()
+        assert held.record is record and not held.settled
+
+    async def test_settle_replaces_the_held_size_with_the_files(self):
+        record = MagicMock(id="R1", files=0, bytes=900)
+        record.save = AsyncMock()
+        held = mgmt_uploads.UploadReservation(api_key=_api_key(), record=record)
+        with (
+            patch.object(mgmt_uploads, "_upload_lock", _no_lock),
+            patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                         return_value=(1, 100, None)) as usage,
+        ):
+            await mgmt_uploads.settle_reservation(held, 2, 700, _settings())
+        assert usage.await_args.kwargs["exclude_id"] == "R1"  # not counted twice
+        assert (record.files, record.bytes) == (2, 700)
+        record.save.assert_awaited_once()
+
+    async def test_settle_over_the_file_limit_releases_and_429s(self):
+        record = MagicMock(id="R1")
+        held = mgmt_uploads.UploadReservation(api_key=_api_key(), record=record)
+        with (
+            patch.object(mgmt_uploads, "_upload_lock", _no_lock),
+            patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
+                         return_value=(5, 100, None)),
+            patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release,
+        ):
             with pytest.raises(UploadError) as err:
-                await mgmt_uploads.precheck_volume(_api_key(), 1024 * 1024 + 1, _settings())
+                await mgmt_uploads.settle_reservation(held, 1, 10, _settings())
         assert err.value.status_code == 429
+        release.assert_awaited_once_with(record)
+        assert held.settled
 
-    async def test_precheck_lets_a_fitting_body_through(self):
-        with patch.object(mgmt_uploads, "_window_usage", new_callable=AsyncMock,
-                          return_value=(1, 1024, None)):
-            await mgmt_uploads.precheck_volume(_api_key(), 1024, _settings())
+    async def test_release_is_idempotent(self):
+        record = MagicMock()
+        held = mgmt_uploads.UploadReservation(api_key=_api_key(), record=record)
+        with patch.object(mgmt_uploads, "release_volume", new_callable=AsyncMock) as release:
+            await mgmt_uploads.release_reservation(held)
+            await mgmt_uploads.release_reservation(held)
+            await mgmt_uploads.release_reservation(None)
+        release.assert_awaited_once_with(record)
 
 
 # ---------------------------------------------------------------------------
@@ -639,7 +698,8 @@ class TestWaiter:
         out, celery, _ = _run_waiter(db)
         assert out == {"status": "dispatched"}
         celery.send_task.assert_called_once_with(
-            "tasks.workflow_next.execution", kwargs={"x": 1}, queue="workflows", task_id="exec-1",
+            "tasks.workflow_next.execution", kwargs={"x": 1, "upload_dispatch_token": ANY},
+            queue="workflows", task_id="exec-1",
         )
         # Claims the record (out of waiting, with a token) before dispatching,
         # then marks the dispatch sent under that token.
@@ -1024,7 +1084,7 @@ def _patches(key):
 
 class TestRunEndpoint:
     async def _post(self, client, key, *, files=None, data=None, json_body=None,  # noqa: F811
-                    stored=None, visible_docs=("OLD",)):
+                    stored=None, visible_docs=("OLD",), content=None):
         wf = MagicMock()
         wf.name = "WF"
         wf.steps = [1, 2]
@@ -1043,7 +1103,8 @@ class TestRunEndpoint:
                   new_callable=AsyncMock, return_value=activity),
             patch("app.services.workflow_service.run_workflow",
                   new_callable=AsyncMock, return_value="sess-1") as mock_run,
-            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.reserve_request", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.release_reservation", new_callable=AsyncMock),
             patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
                   return_value=stored) as mock_store,
             patch("app.services.access_control.get_team_access_context", new_callable=AsyncMock),
@@ -1057,6 +1118,9 @@ class TestRunEndpoint:
                 kwargs["files"] = files
             if data is not None:
                 kwargs["data"] = data
+            if content is not None:
+                kwargs["content"] = content
+                kwargs["headers"]["Content-Type"] = "application/json"
             resp = await client.post(f"/api/mgmt/v1/workflows/{WF_ID}/run", **kwargs)
         return resp, mock_run, mock_store
 
@@ -1115,6 +1179,29 @@ class TestRunEndpoint:
         assert err["loc"] == ["body", "document_uuids"]
         mock_run.assert_not_called()
 
+    async def test_invalid_utf8_json_is_400_like_fastapi(self, client):  # noqa: F811
+        resp, mock_run, _ = await self._post(client, _api_key(), content=b'{"model": "\xff\xfe"}')
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "There was an error parsing the body"
+        mock_run.assert_not_called()
+
+    async def test_deeply_nested_json_is_400_like_fastapi(self, client):  # noqa: F811
+        deep = b"[" * 100_000 + b"]" * 100_000
+        resp, mock_run, _ = await self._post(client, _api_key(), content=deep)
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "There was an error parsing the body"
+        mock_run.assert_not_called()
+
+    async def test_deeply_nested_json_in_body_field_is_400(self, client):  # noqa: F811
+        resp, mock_run, mock_store = await self._post(
+            client, _api_key(),
+            files=[("files", ("a.pdf", b"%PDF", "application/pdf"))],
+            data={"body": "[" * 100_000 + "]" * 100_000},
+        )
+        assert resp.status_code in (400, 422)
+        mock_store.assert_not_called()
+        mock_run.assert_not_called()
+
     async def test_bad_json_in_body_field_is_422(self, client):  # noqa: F811
         resp, mock_run, mock_store = await self._post(
             client, _api_key(),
@@ -1142,7 +1229,8 @@ class TestRunEndpoint:
                   new_callable=AsyncMock, return_value=wf),
             patch("app.services.workflow_service.workflow_has_executable_steps",
                   new_callable=AsyncMock, return_value=True),
-            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.reserve_request", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.release_reservation", new_callable=AsyncMock),
             patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
                   side_effect=UploadError(429, "Upload limit reached", {"Retry-After": "60"})),
             patch("app.services.workflow_service.run_workflow", new_callable=AsyncMock) as mock_run,
@@ -1213,7 +1301,8 @@ class TestKBQueryEndpoint:
                   side_effect=lambda u, *a, **k: MagicMock(uuid=u) if u in visible_docs else None),
             patch("app.services.access_control.get_authorized_knowledge_base",
                   new_callable=AsyncMock, return_value=MagicMock(status=kb_status)),
-            patch("app.services.mgmt_uploads.precheck_volume", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.reserve_request", new_callable=AsyncMock),
+            patch("app.services.mgmt_uploads.release_reservation", new_callable=AsyncMock),
             patch("app.services.mgmt_uploads.store_uploads", new_callable=AsyncMock,
                   return_value=[mgmt_uploads.StoredUpload("UP1", "budget.xlsx", False)]) as mock_store,
             patch("app.services.knowledge_query_service.submit_kb_query", new_callable=AsyncMock,

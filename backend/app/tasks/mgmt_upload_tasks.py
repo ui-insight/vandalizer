@@ -107,9 +107,12 @@ def _titles(names: list[str]) -> str:
     return shown
 
 
-# A claim that has not been marked sent within this long belongs to a waiter
-# that died between claiming and dispatching (or between dispatching and
-# saying so); a later delivery may take it over.
+# A claim that has not been marked sent within this long may belong to a
+# waiter that died between claiming and dispatching (or between dispatching
+# and saying so); a later delivery may take it over and send again. If the
+# first send did go out and is only waiting in a busy queue, the run's task
+# makes the duplicate harmless: whichever copy begins first owns the run
+# (claim_run_start) and the other stops.
 CLAIM_LEASE_SECONDS = 120
 
 
@@ -142,6 +145,7 @@ def _state(kind: str, row: dict | None) -> str:
             return "waiting"
         started = bool(row.get("started_at") or row.get("attempts"))
     claim = row.get("upload_dispatch") or {}
+    started = started or bool(claim.get("started_token"))
     if row.get("status") == "queued" and claim.get("token") and not claim.get("sent_at") and not started:
         return "claimed"
     return "done"
@@ -231,6 +235,7 @@ def _claim(db, kind: str, record_id: str, *, from_token: str | None = None) -> s
             filt.update({
                 "upload_dispatch.token": from_token,
                 "upload_dispatch.sent_at": None,
+                "upload_dispatch.started_token": None,
                 "delivery_attempts": {"$in": [0, None]},
             })
         hit = db.workflow_result.update_one(filt, {"$set": {
@@ -242,7 +247,8 @@ def _claim(db, kind: str, record_id: str, *, from_token: str | None = None) -> s
         else:
             filt = {
                 "uuid": record_id, "status": "queued", "upload_dispatch.token": from_token,
-                "upload_dispatch.sent_at": None, "started_at": None,
+                "upload_dispatch.sent_at": None, "upload_dispatch.started_token": None,
+                "started_at": None,
                 "attempts": {"$in": [0, None]},
             }
         hit = db.knowledge_query.update_one(filt, {"$set": {"status": "queued", "upload_dispatch": claim}})
@@ -287,11 +293,29 @@ def _unclaim(db, kind: str, record_id: str, token: str) -> None:
     )
 
 
+def claim_run_start(db, kind: str, record_id: str, token: str) -> bool:
+    """Called by the run's own task as it begins: True if this dispatch
+    (``token``) owns the run. The first dispatch to begin takes it; a copy
+    with another token (a waiter that was taken over may have sent twice)
+    gets False and must stop; the same dispatch delivered again (a broker
+    redelivery, a Celery retry) gets True. Either order, one execution.
+    """
+    hit = _collection(db, kind).update_one(
+        {**_key(kind, record_id), "$or": [
+            {"upload_dispatch.started_token": None},
+            {"upload_dispatch.started_token": token},
+        ]},
+        {"$set": {"upload_dispatch.started_token": token}},
+    )
+    return bool(hit.matched_count)
+
+
 def _dispatch(db, kind: str, record_id: str, token: str, dispatch: dict) -> None:
     try:
         celery_app.send_task(
             dispatch["name"],
-            kwargs=dispatch["kwargs"],
+            # The run's task checks this token as it begins (claim_run_start).
+            kwargs={**dispatch["kwargs"], "upload_dispatch_token": token},
             queue=dispatch["queue"],
             task_id=dispatch["task_id"],
         )
