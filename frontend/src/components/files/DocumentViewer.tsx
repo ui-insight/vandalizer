@@ -482,6 +482,16 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomLevel])
 
+  // The terms and page a render in flight must highlight when it finishes. A
+  // citation clicked mid-render can't highlight itself (applyHighlights waits
+  // for the pages), and the render's own closure holds the earlier citation.
+  const latestTermsRef = useRef(effectiveTerms)
+  const latestPageRef = useRef(effectivePage)
+  useEffect(() => {
+    latestTermsRef.current = effectiveTerms
+    latestPageRef.current = effectivePage
+  }, [effectiveTerms, effectivePage])
+
   // Re-apply highlights when terms change
   useEffect(() => {
     if (isPdf !== true || !pdfDocRef.current) return
@@ -559,13 +569,15 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
       return
     }
 
-    // Apply highlights after rendering
-    if (effectiveTerms.length > 0) {
-      applyHighlights(doc, effectiveTerms, effectivePage, scale).catch(err => {
+    // Apply the current highlights after rendering, not the ones this render
+    // started with: a citation chosen meanwhile was skipped while rendering.
+    const terms = latestTermsRef.current
+    if (terms.length > 0) {
+      applyHighlights(doc, terms, latestPageRef.current, scale).catch(err => {
         console.error('[DocumentViewer] applyHighlights failed:', err)
       })
     }
-  }, [zoomLevel, effectiveTerms, effectivePage])
+  }, [zoomLevel])
 
   const applyHighlights = useCallback(async (doc: pdfjsLib.PDFDocumentProxy, terms: string[], preferPage: number | null = null, scaleOverride?: number) => {
     const container = containerRef.current

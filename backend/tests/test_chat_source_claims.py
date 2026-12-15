@@ -145,3 +145,75 @@ async def test_excel_page_reply_stream_and_saved_content_do_not_invent_docx_or_s
     assert saved.args[1] == answer
     assert saved.kwargs["segments"][-1] == {"kind": "text", "content": answer}
     assert len(saved.kwargs["tool_results"]) == 2
+
+
+def test_long_run_prefixed_attachment_is_readable_under_its_short_label():
+    """A >36-char filename is labelled by its shortened display title in the
+    prompt; that must still count as read, and citing the short name or the
+    unprefixed name must match it."""
+    from app.services.chat_service import build_document_segments, document_segment_labels, source_aliases
+
+    title = "chat-1765-a2-3-NSF-Collaborative-Research-Budget-Justification-Year-1.pdf"
+    book = SimpleNamespace(title="FCOI.xlsx", extension=".xlsx", uuid="book",
+                           raw_text="Disclosures", task_status="complete", text_markers=None,
+                          extraction_nonletter_ratio=0.0)
+    doc = SimpleNamespace(title=title, extension=".pdf", uuid="long",
+                          raw_text="Budget justification text.", task_status="complete", text_markers=None,
+                          extraction_nonletter_ratio=0.0)
+    segments, *_ = build_document_segments([book, doc])
+    assert "doc:" + title not in {s.label for s in segments}  # the label is shortened
+
+    scope = attachment_sources([book, doc], [], segments, [], aliases=source_aliases([book, doc]),
+                               own_labels=document_segment_labels([book, doc]))
+    assert [s.readable for s in scope] == [True, True]
+
+    claim = "I cross-checked the spreadsheet against the attached PDF reference documents."
+    assert ground_source_checks(claim, scope, []) == claim
+    short = next(s.label for s in segments if s.label != "doc:FCOI.xlsx")[len("doc:"):]
+    for cited in (short, title[len("chat-1765-a2-3-"):], short.rsplit("…", 1)[1]):
+        named = f'I verified the spreadsheet against the attached "{cited}".'
+        assert ground_source_checks(named, scope, []) == named, cited
+
+
+def test_an_alias_matching_another_attachments_label_is_not_a_read():
+    """'chat-1-a1-1-budget.pdf' compacted away is unread, even though the
+    attached 'budget.pdf' (its unprefixed name) is in context."""
+    from app.services.chat_service import build_document_segments, document_segment_labels, source_aliases
+
+    def pdf(uuid, title):
+        return SimpleNamespace(title=title, extension=".pdf", uuid=uuid, raw_text="Budget text.",
+                               task_status="complete", text_markers=None, extraction_nonletter_ratio=0.0)
+
+    prefixed, plain = pdf("prefixed", "chat-1-a1-1-budget.pdf"), pdf("plain", "budget.pdf")
+    docs = [prefixed, plain]
+    segments, *_ = build_document_segments(docs)
+    kept = [s for s in segments if s.label == document_segment_labels(docs)["plain"]]
+    assert len(kept) == 1 and len(segments) == 2  # the prefixed one was compacted away
+
+    scope = attachment_sources(docs, [], kept, [], aliases=source_aliases(docs), own_labels=document_segment_labels(docs))
+    assert [(s.uuid, s.readable) for s in scope] == [("prefixed", False), ("plain", True)]
+
+
+def test_an_unread_file_is_not_vouched_for_by_another_files_alias():
+    """'budget.pdf' unread; 'chat-1-a1-1-budget.pdf' read, with alias 'budget.pdf'."""
+    plain = Source("budget.pdf", ".pdf", "plain", False)
+    prefixed = Source("chat-1-a1-1-budget.pdf", ".pdf", "prefixed", True, ("budget.pdf",))
+    claim = 'I verified the spreadsheet against the attached "budget.pdf".'
+    assert ground_source_checks(claim, [BOOK, plain, prefixed], []) == UNVERIFIED_CHECK
+    # With no file titled exactly that, the alias still names the read one.
+    assert ground_source_checks(claim, [BOOK, prefixed], []) == claim
+
+
+def test_an_elided_tail_starting_with_punctuation_is_still_named():
+    """The bare-name match leaves off a tail's leading "-": "…-year-1-budget.pdf"
+    is cited as "Proposal-Budget-…-year-1-budget.pdf" and read as
+    "year-1-budget.pdf"."""
+    from app.services.chat_source_claims import Source
+
+    source = Source(title="Proposal-Budget-Justification-for-the-year-1-budget.pdf", extension=".pdf",
+                    uuid="long", readable=True, aliases=("Proposal-Budget-…-year-1-budget.pdf",))
+    book = Source(title="FCOI.xlsx", extension=".xlsx", uuid="book", readable=True)
+    claim = "I compared FCOI.xlsx against Proposal-Budget-…-year-1-budget.pdf."
+    assert ground_source_checks(claim, [book, source], []) == claim
+    assert source.named("year-1-budget.pdf")
+    assert not source.named("year-2-budget.pdf")

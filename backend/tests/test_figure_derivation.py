@@ -120,3 +120,32 @@ async def test_chat_checks_an_attached_file_without_any_tool_call(chat_harness):
     kwargs = chat_harness.finalize.call_args.kwargs
     assert kwargs["unsupported_figures"] == ["$199,300"]
     assert {"figure": "$131,560", "formula": "52% × $253,000 = $131,560"} in kwargs["calculated_figures"]
+
+
+def test_a_zero_worked_out_from_source_figures_is_calculated():
+    """Two equal source figures that cancel are a remaining balance of $0."""
+    missing, calculated = check_figures("Remaining balance: $50,000 − $50,000 = $0", "Award $50,000. Spent $50,000.")
+    assert missing == [] and [d.label for d in calculated] == ["$0"]
+    # Equal figures never cancel to a non-zero result, and a lone $0 the
+    # sources don't give is still flagged.
+    assert check_figures("Equipment: $0", "Award $50,000.")[0] == ["$0"]
+
+
+def test_a_zero_alone_on_its_line_belongs_to_the_line_above():
+    """PDF table text puts each cell on its own line."""
+    assert check_figures("Equipment: $0", "Equipment\n$0\nTravel\n$5,000")[0] == []
+    assert check_figures("Subawards: $0", "Equipment\n$0\nTravel\n$5,000")[0] == ["$0"]
+
+
+def test_a_zeros_line_can_be_named_after_it():
+    assert check_figures("The proposal requests $0 for equipment", "| Equipment | 0 |")[0] == []
+    assert check_figures("The proposal requests $0 for travel", "| Equipment | 0 |")[0] == ["$0"]
+
+
+def test_a_negative_claim_with_no_figures_is_unchecked_not_not_found():
+    from app.services.citation_grounding import UNCHECKED
+
+    page = "This page covers indirect costs and budgets."
+    assert _judge('The notice does not mention "cost sharing"', page) == UNCHECKED
+    # A comparison whose figure is on no page is still not found.
+    assert _judge("$30,000 exceeds the cap", "The cap is $20,000.") == NOT_FOUND

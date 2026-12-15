@@ -20,7 +20,7 @@ import json
 import logging
 import re
 import time
-from typing import AsyncGenerator, Optional
+from typing import Any, AsyncGenerator, Optional
 
 import anyio
 
@@ -119,7 +119,12 @@ from app.services.llm_service import (
 )
 
 logger = logging.getLogger(__name__)
-DocumentT = TypeVar('DocumentT')
+class _Identified(Protocol):
+    @property
+    def uuid(self) -> str: ...
+
+
+DocumentT = TypeVar('DocumentT', bound=_Identified)
 
 
 class ChatResponseStream(Protocol):
@@ -304,6 +309,19 @@ def _display_title(document: DocumentT, documents: list[DocumentT]) -> str:
     return title if collisions > 1 else compact
 
 
+def source_aliases(documents: list[DocumentT]) -> dict[str, list[str]]:
+    """The names the prompt gives each document besides its full title."""
+    return {
+        d.uuid: [_display_title(d, documents), _semantic_title(getattr(d, "title", "") or "")]
+        for d in documents
+    }
+
+
+def document_segment_labels(documents: list[DocumentT]) -> dict[str, str]:
+    """Each document's context segment label, as build_document_segments names it."""
+    return {d.uuid: f"doc:{_display_title(d, documents)}" for d in documents}
+
+
 def _title_variants(title: str) -> list[str]:
     """How an answer may name a file: with or without its extension."""
     name = (title or "").translate(_DASHES).lower().strip()
@@ -431,15 +449,15 @@ def _cited_document(
                     identity_seen = True
         if nearest:
             best_distance = min(distance for distance, _doc in nearest)
-            matches = {doc.uuid: doc for distance, doc in nearest if distance == best_distance}
-            best = next(iter(matches.values())) if len(matches) == 1 else None
-            best_ambiguous = len(matches) > 1
+            closest = {doc.uuid: doc for distance, doc in nearest if distance == best_distance}
+            best = next(iter(closest.values())) if len(closest) == 1 else None
+            best_ambiguous = len(closest) > 1
     if best_ambiguous:
         return None, True
     return best, identity_seen
 
 
-def _sheet_sections(document) -> list[dict]:
+def _sheet_sections(document: Any) -> list[dict]:
     """Exact worksheet sections from persisted XLSX sheet markers."""
     raw = getattr(document, "raw_text", None) or ""
     markers = []
@@ -471,14 +489,21 @@ def _sheet_context(text: str, start: int, end: int) -> bool:
     )
 
 
-def _named_sheet_document(text: str, start: int, end: int, documents: list) -> object | None:
+def _named_sheet_document(text: str, start: int, end: int, documents: list) -> Any | None:
     """Resolve a filename near a sheet reference, if it names exactly one file."""
     context = text[max(0, start - 100):min(len(text), end + 48)].translate(_DASHES).lower()
     matches = []
     for document in documents:
         variants = _title_variants(getattr(document, "title", ""))
+        # The shortened name the model saw, and its readable tail, as
+        # derive_document_citations accepts them.
+        display = _display_title(document, documents)
+        variants += _title_variants(display)
+        if "…" in display:
+            variants += _title_variants(display.split("…", 1)[1])
         for match in _FILE_NAME_RE.finditer(context):
-            label = match.group(0)
+            # "…cation-year-1.xlsx" repeats only the tail after the elision.
+            label = match.group(0).lstrip("…")
             if any(v == label or v.endswith("-" + label) for v in variants):
                 matches.append(document)
                 break
@@ -497,8 +522,12 @@ def _sheet_grounding_text(text: str) -> str:
     return "\n".join([bare_amounts_as_money(text), *extras])
 
 
-def derive_sheet_citations(text: str, documents: list) -> list[dict]:
-    """Citations for explicit references to marker-backed workbook sheets."""
+def derive_sheet_citations(text: str, documents: list, *, named_only: bool = False) -> list[dict]:
+    """Citations for explicit references to marker-backed workbook sheets.
+
+    ``named_only``: as for ``derive_document_citations``, a sheet name goes to
+    an attached workbook only when the file is named beside it.
+    """
     if not text or not documents:
         return []
     sections_by_doc = {
@@ -508,21 +537,29 @@ def derive_sheet_citations(text: str, documents: list) -> list[dict]:
     }
     if not sections_by_doc:
         return []
-    by_name: dict[str, list[tuple[object, dict]]] = {}
+    by_name: dict[str, list[tuple[Any, dict]]] = {}
     for document, sections in sections_by_doc.values():
         for section in sections:
             by_name.setdefault(section["name"].casefold(), []).append((document, section))
 
     refs: dict[tuple[str, str], dict] = {}
-    for folded, entries in by_name.items():
-        # Longest names first prevents a short sheet name from capturing part
-        # of a longer one. Only marker-backed names can become citations.
+    claimed: list[tuple[int, int]] = []
+    # Longest names first, and a span another name already took is skipped,
+    # so "Budget" never captures part of "Draft Budget". Word boundaries keep
+    # "Year 1" out of "Year 10". Only marker-backed names become citations.
+    for folded, entries in sorted(by_name.items(), key=lambda item: len(item[0]), reverse=True):
         name = entries[0][1]["name"]
-        for match in re.finditer(re.escape(name), text, re.IGNORECASE):
+        for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE):
+            if any(match.start() < end and start < match.end() for start, end in claimed):
+                continue
             if not _sheet_context(text, match.start(), match.end()):
                 continue
+            claimed.append(match.span())
             documents_for_name = [document for document, _section in entries]
-            document = documents_for_name[0] if len(documents_for_name) == 1 else _named_sheet_document(text, match.start(), match.end(), documents_for_name)
+            if len(documents_for_name) == 1 and not named_only:
+                document = documents_for_name[0]
+            else:
+                document = _named_sheet_document(text, match.start(), match.end(), documents_for_name)
             if document is None:
                 continue
             section = next(section for candidate, section in entries if candidate is document)
@@ -530,7 +567,8 @@ def derive_sheet_citations(text: str, documents: list) -> list[dict]:
             refs.setdefault(key, {"document": document, "section": section, "spans": []})["spans"].append(match.span())
 
     citations = []
-    for (doc_uuid, sheet_name), ref in refs.items():
+    # In the order the answer mentions them, not the longest-first match order.
+    for (doc_uuid, sheet_name), ref in sorted(refs.items(), key=lambda item: min(item[1]["spans"])):
         document, section, spans = ref["document"], ref["section"], ref["spans"]
         grounding, passage = ground_citation(
             text, spans, _sheet_grounding_text(section["text"]), _PAGE_REF_RE,
@@ -554,7 +592,7 @@ def derive_sheet_citations(text: str, documents: list) -> list[dict]:
     return citations
 
 
-def derive_document_citations(text: str, documents: list) -> list[dict]:
+def derive_document_citations(text: str, documents: list, *, named_only: bool = False) -> list[dict]:
     """Citation chips for an attached-document answer, from the pages it cites.
 
     Attached-document answers had no citation chips at all: the model was told
@@ -573,10 +611,14 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
     Pages outside the document are ignored, and an
     interpolated page keeps its ``page_approximate`` hedge through to the
     viewer.
+
+    ``named_only`` keeps only references that name an attached file. It is
+    set when a knowledge-base or web lookup this turn supplied passages of its
+    own: a bare "p. 3" may then cite one of those, not the attachment.
     """
     if not text or not documents:
         return []
-    sheet_citations = derive_sheet_citations(text, documents)
+    sheet_citations = derive_sheet_citations(text, documents, named_only=named_only)
 
     candidates = {}
     for doc in documents:
@@ -610,7 +652,7 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
         except ValueError:
             continue
         doc, explicit_identity = _cited_document(text, match.span(), named)
-        if doc is None and explicit_identity:
+        if doc is None and (explicit_identity or named_only):
             continue
         if doc is None:
             doc = only
@@ -684,9 +726,16 @@ def derive_document_citations(text: str, documents: list) -> list[dict]:
             other[0] for other in (page_text(*k) for k in alongside.get((doc_uuid, page), ()))
             if other
         )
+        # Every other page the answer cites, so a comparison whose other
+        # figure sits there is "unchecked", not "not_found".
+        cited = "\n".join(
+            other[0] for other in (page_text(*k) for k in refs if k != (doc_uuid, page))
+            if other
+        )
         grounding, passage = ground_citation(
             text, spans, own_text, _PAGE_REF_RE, joint,
             title=f"{doc.title or ''} {_compact_title(doc.title or '')}",
+            cited_text=cited,
         )
         citations.append({
             "document_uuid": doc.uuid,
@@ -3021,6 +3070,8 @@ async def chat_stream(
     # Citations accumulated this turn: pre-agent KB context (classic path)
     # plus any search_knowledge_base tool calls (agentic path).
     streamed_citations: list[dict] = list(kb_sources)
+    # A search_knowledge_base / web tool emitted passages this turn.
+    retrieval_cited = False
     page_requested = requests_page(message)
     preparing_page = page_requested
 
@@ -3235,6 +3286,13 @@ async def chat_stream(
                                 # classic pre-agent KB path.
                                 if deps and tool_event.tool_call_id in deps.citation_annotations:
                                     tool_citations = deps.citation_annotations.pop(tool_event.tool_call_id)
+                                    # Only a passage with a page or sheet can be
+                                    # what a bare "(p. 2)" means; a web result can't.
+                                    retrieval_cited = retrieval_cited or any(
+                                        isinstance(c, dict) and (c.get("page") is not None or c.get("sheet"))
+                                        for c in tool_citations
+                                    )
+                                    deps.streamed_kb_citations.extend(tool_citations)
                                     streamed_citations.extend(tool_citations)
                                     yield json.dumps({
                                         "kind": "sources",
@@ -3246,7 +3304,11 @@ async def chat_stream(
                 usage = agent_run.result.usage()
                 answer = public_chat_text(ground_source_checks(
                     reconcile_budget_tables(agent_run.result.output, streamed_tool_results),
-                    attachment_sources(documents, file_attachments, compacted.documents, compacted.attachments),
+                    attachment_sources(
+                        documents, file_attachments, compacted.documents, compacted.attachments,
+                        aliases=source_aliases(documents),
+                        own_labels=document_segment_labels(documents),
+                    ),
                     streamed_tool_results,
                 ))
                 # "Mentioned in the document" is not "compliant", and a
@@ -3367,9 +3429,13 @@ async def chat_stream(
                 # retry can add a page that an earlier candidate's chips did not
                 # include; merge those missing pages instead of skipping final
                 # derivation. KB/web answers keep the old behavior because an
-                # inline "p. 3" may belong to a retrieved passage instead.
+                # inline "p. 3" may belong to a retrieved passage instead; when
+                # the passages came from a tool call this turn, only pages that
+                # name an attached file become chips.
                 if not kb_sources:
-                    derived = derive_document_citations(assistant_message, documents)
+                    derived = derive_document_citations(
+                        assistant_message, documents, named_only=retrieval_cited,
+                    )
                     existing = {
                         (c.get("document_uuid"), c.get("page"), c.get("sheet"))
                         for c in streamed_citations
