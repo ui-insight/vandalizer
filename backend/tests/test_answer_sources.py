@@ -1,6 +1,8 @@
 """Tool results read as labelled text for the answer checks."""
 from types import SimpleNamespace
 
+import pytest
+from pydantic_ai import ModelRetry
 from pydantic_ai.messages import ModelResponse, ToolReturnPart
 
 from app.services.answer_sources import tool_text_leaves
@@ -31,10 +33,6 @@ def test_only_the_named_tool_is_read():
 
 # --- Wording checks send a reply back; they never edit it (#1275) ---------
 
-import pytest as _pytest
-from pydantic_ai import ModelRetry as _ModelRetry
-
-
 def _wording_ctx(message, messages=()):
     from types import SimpleNamespace
 
@@ -63,8 +61,8 @@ _REPLIES = [
 ]
 
 
-@_pytest.mark.parametrize("reply", _REPLIES)
-@_pytest.mark.parametrize("validator", ["sponsor_guidance", "write_offers", "requested_extraction"])
+@pytest.mark.parametrize("reply", _REPLIES)
+@pytest.mark.parametrize("validator", ["sponsor_guidance", "write_offers", "requested_extraction"])
 def test_a_wording_check_returns_the_reply_unchanged_or_sends_it_back(validator, reply):
     from app.services.approval_claims import require_requested_extraction
     from app.services.evidence_next_steps import require_sponsor_guidance
@@ -77,7 +75,7 @@ def test_a_wording_check_returns_the_reply_unchanged_or_sends_it_back(validator,
     for _ in range(2):
         try:
             assert check(ctx, reply) == reply
-        except _ModelRetry:
+        except ModelRetry:
             continue
 
 
@@ -85,7 +83,7 @@ def test_retry_once_asks_once_and_never_with_the_last_retry():
     from app.services.answer_sources import retry_once
 
     ctx = _wording_ctx("")
-    with _pytest.raises(_ModelRetry, match="fix it"):
+    with pytest.raises(ModelRetry, match="fix it"):
         retry_once(ctx, "x_retry_used", "fix it")
     assert retry_once(ctx, "x_retry_used", "fix it") is None
     last = _wording_ctx("")
@@ -138,7 +136,7 @@ def _stream_agent_with_checks(n_checks: int, wrap: bool):
                 return output
             setattr(ctx.deps, f"c{index}", True)
             fired.append(ctx.retry)
-            raise _ModelRetry(f"check {index}")
+            raise ModelRetry(f"check {index}")
         return check
 
     for index in range(n_checks):
@@ -170,7 +168,7 @@ async def test_checks_firing_in_a_row_never_exceed_the_turns_retry_budget():
     assert len(calls) == 3
 
     unguarded, _ = _stream_agent_with_checks(4, wrap=False)
-    with _pytest.raises(UnexpectedModelBehavior):
+    with pytest.raises(UnexpectedModelBehavior):
         await _run_streamed(unguarded)
 
 
