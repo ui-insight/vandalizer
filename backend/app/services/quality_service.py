@@ -1830,6 +1830,33 @@ def _edited_after_measurement(rows: list[VerifiedItemMetadata], measured_at: obj
     return measured_at < edited
 
 
+async def _seeded_score_edited(
+    item_kind: str, rows: list[VerifiedItemMetadata], measured_at: object,
+) -> bool:
+    """A catalog score seeded with no run count, then edited here: the edit
+    clears no date (there is none) and _edited_after_measurement can't see
+    it, but check_and_flag_stale_verification raised a config_changed alert
+    under the row's ID. One still unacknowledged, and newer than the score's
+    date when it has one, means the score describes an earlier version."""
+    seeded = [r.item_id for r in rows
+              if r.quality_score is not None and r.last_validated_at is None
+              and not (r.validation_run_count or 0)]
+    if not seeded:
+        return False
+    from app.models.quality_alert import QualityAlert
+
+    query: dict = {"item_kind": item_kind, "item_id": {"$in": seeded}, "alert_type": "config_changed",
+                   "acknowledged": {"$ne": True}}
+    if isinstance(measured_at, str):
+        from dateutil.parser import isoparse
+
+        measured_at = isoparse(measured_at)
+    if isinstance(measured_at, datetime.datetime):
+        query["created_at"] = {"$gt": measured_at if measured_at.tzinfo
+                               else measured_at.replace(tzinfo=datetime.timezone.utc)}
+    return await QualityAlert.find(query).count() > 0
+
+
 def _merge_rows(
     catalog_row: VerifiedItemMetadata, own_row: VerifiedItemMetadata | None, measuring: dict | None,
 ) -> VerifiedItemMetadata:
@@ -1866,6 +1893,11 @@ def _merge_rows(
 
 
 def _older_than_two_weeks(meta: VerifiedItemMetadata | None, latest: dict | None) -> bool:
+    """Whether this install's measurement is over two weeks old. A catalog
+    score with no run here was measured by its author elsewhere: its age
+    says nothing about this install, and it is not reported outdated."""
+    if latest is None:
+        return False
     now = datetime.datetime.now(datetime.timezone.utc)
     if meta and meta.last_validated_at:
         at = meta.last_validated_at
@@ -1996,7 +2028,9 @@ async def item_quality_statuses(
                     measured: dict | None) -> None:
         try:
             # Age and an edit since need no more than the score's date.
-            reasons = ["it was edited after it was validated"] if _edited_after_measurement(present, measured_at) else []
+            edited = (_edited_after_measurement(present, measured_at)
+                      or await _seeded_score_edited(item_kind, present, measured_at))
+            reasons = ["it was edited after it was validated"] if edited else []
             status["stale"] = _older_than_two_weeks(meta, latest)
             # What changed, and drift, need the measuring run whole; one that
             # can't be read leaves them unknown.

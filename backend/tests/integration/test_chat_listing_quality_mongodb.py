@@ -693,3 +693,46 @@ async def test_a_knowledge_base_revalidated_after_a_stale_alert_is_not_outdated(
                        severity="warning", message="Sources changed again",
                        created_at=NOW + datetime.timedelta(minutes=5)).insert()
     assert badge_outdated(await kb_quality_status("kb-again"))
+
+
+async def test_a_catalog_score_measured_elsewhere_is_not_outdated_by_its_age(mongo_client):
+    """A seeded score a month old, with no run on this install, was measured
+    by the catalog's author: its age is not this install's to flag. Once
+    validated here, this install's run is what ages."""
+    from app.services.quality_service import badge_outdated, item_quality_status
+
+    ss = await SearchSet(title="Seeded", uuid="seeded-old", set_type="extraction", status="active", user_id="u1",
+                         created_at=NOW).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=93.0,
+                               quality_tier="excellent", last_validated_at=NOW - datetime.timedelta(days=30),
+                               validation_run_count=3, test_case_count=8).insert()
+
+    status = await item_quality_status("search_set", ss, user_id="u1")
+    assert status["score"] == 93.0 and not badge_outdated(status)
+
+    await ValidationRun(item_kind="search_set", item_id="seeded-old", run_type="extraction", score=91,
+                        num_test_cases=6, user_id="u1", created_at=NOW - datetime.timedelta(days=20)).insert()
+    assert (await item_quality_status("search_set", ss, user_id="u1"))["stale"] is True
+
+
+async def test_an_edit_to_a_seeded_score_with_no_run_count_reads_outdated(mongo_client):
+    """Seeded with a score but no run count or date, then edited here: the
+    edit's config_changed alert is what says the score is for an earlier
+    version. Acknowledged, it no longer counts."""
+    from app.services.quality_service import badge_outdated, item_quality_status
+
+    ss = await SearchSet(title="Seeded, edited", uuid="seeded-edit", set_type="extraction", status="active",
+                         user_id="u1", created_at=NOW).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=93.0,
+                               quality_tier="excellent", validation_run_count=0).insert()
+    assert not badge_outdated(await item_quality_status("search_set", ss, user_id="u1"))
+
+    alert = await QualityAlert(item_kind="search_set", item_id=str(ss.id), item_name="Seeded, edited",
+                               alert_type="config_changed", severity="warning", message="Modified").insert()
+    status = await item_quality_status("search_set", ss, user_id="u1")
+    assert status["score"] == 93.0
+    assert "it was edited after it was validated" in status["change_reasons"] and badge_outdated(status)
+
+    alert.acknowledged = True
+    await alert.save()
+    assert not badge_outdated(await item_quality_status("search_set", ss, user_id="u1"))
