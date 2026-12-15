@@ -634,3 +634,62 @@ async def test_the_run_figures_beside_the_badge_are_the_measured_runs(mongo_clie
     sidecar = await _badge_sidecar("search_set", ss, "u1", [])
 
     assert sidecar["grade"] == "B" and sidecar["accuracy"] == 0.9
+
+
+async def test_an_edit_keeps_the_score_measured_here_not_the_catalogs(mongo_client):
+    """An edit clears the uuid row's date and keeps its score; the card kept
+    the measurement, outdated, instead of falling back to the catalog's seed."""
+    from app.services.quality_service import badge_outdated, item_quality_status
+
+    ss = await SearchSet(title="Catalog template", uuid="seeded", set_type="extraction", status="active",
+                         user_id="u1", created_at=NOW).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id=str(ss.id), quality_score=92.0,
+                               quality_tier="excellent", last_validated_at=NOW - datetime.timedelta(days=30),
+                               validation_run_count=1, test_case_count=8).insert()
+    await ValidationRun(item_kind="search_set", item_id="seeded", run_type="extraction", score=70, num_test_cases=5,
+                        user_id="u1", created_at=NOW - datetime.timedelta(days=2)).insert()
+    await VerifiedItemMetadata(item_kind="search_set", item_id="seeded", quality_score=70.0, quality_tier="good",
+                               last_validated_at=None, validation_run_count=1, test_case_count=5,
+                               updated_at=NOW - datetime.timedelta(days=1)).insert()
+
+    status = await item_quality_status("search_set", ss, user_id="u1")
+
+    assert status["score"] == 70.0 and status["num_test_cases"] == 5
+    assert "it was edited after it was validated" in status["change_reasons"] and badge_outdated(status)
+
+
+async def test_an_optimizer_apply_does_not_change_the_badges_evidence(mongo_client):
+    """The score reads the newest run, as the card always has; the run count,
+    case count and date come from the run that measured the item."""
+    from app.services.quality_service import item_quality_status
+
+    ss = await SearchSet(title="Tuned", uuid="tuned", set_type="extraction", status="active", user_id="u1",
+                         created_at=NOW).insert()
+    measured_at = NOW - datetime.timedelta(hours=3)
+    await ValidationRun(item_kind="search_set", item_id="tuned", run_type="extraction", score=80, num_runs=3,
+                        num_test_cases=6, user_id="u1", created_at=measured_at).insert()
+    await ValidationRun(item_kind="search_set", item_id="tuned", run_type="extraction", score=90,
+                        source="optimizer_apply", user_id="u1", created_at=NOW).insert()
+
+    status = await item_quality_status("search_set", ss, user_id="u1")
+
+    assert status["score"] == 90
+    assert status["num_runs"] == 3 and status["num_test_cases"] == 6
+    assert status["last_validated_at"].startswith(measured_at.isoformat()[:19])
+
+
+async def test_a_knowledge_base_revalidated_after_a_stale_alert_is_not_outdated(mongo_client):
+    from app.services.quality_service import badge_outdated, kb_quality_status
+
+    await QualityAlert(item_kind="knowledge_base", item_id="kb-again", item_name="KB", alert_type="stale",
+                       severity="warning", message="Sources changed",
+                       created_at=NOW - datetime.timedelta(days=1)).insert()
+    await ValidationRun(item_kind="knowledge_base", item_id="kb-again", run_type="knowledge_base", score=88,
+                        user_id="u1", result_snapshot={"quality_tier": "good"}, created_at=NOW).insert()
+
+    assert not badge_outdated(await kb_quality_status("kb-again"))
+    # A stale alert raised after that run still counts.
+    await QualityAlert(item_kind="knowledge_base", item_id="kb-again", item_name="KB", alert_type="stale",
+                       severity="warning", message="Sources changed again",
+                       created_at=NOW + datetime.timedelta(minutes=5)).insert()
+    assert badge_outdated(await kb_quality_status("kb-again"))

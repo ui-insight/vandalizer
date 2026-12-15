@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import json
@@ -1829,6 +1830,41 @@ def _edited_after_measurement(rows: list[VerifiedItemMetadata], measured_at: obj
     return measured_at < edited
 
 
+def _merge_rows(
+    catalog_row: VerifiedItemMetadata, own_row: VerifiedItemMetadata | None, measuring: dict | None,
+) -> VerifiedItemMetadata:
+    """The catalog row with this install's measurement merged in, as Explore
+    merges them (verification_service.with_measured_quality). An edit clears
+    the own row's date and keeps its score (check_and_flag_stale_verification);
+    that merge then drops the row and the card fell back to the catalog's
+    seeded score. A row measured here and then edited keeps its score, dated
+    by the run that measured it, unless the catalog row was measured later;
+    _edited_after_measurement still reports it outdated."""
+    from app.services.verification_service import _MEASURED_FIELDS, with_measured_quality
+
+    edited_here = (own_row is not None and own_row.quality_score is not None
+                   and own_row.last_validated_at is None and (own_row.validation_run_count or 0) > 0)
+    if not edited_here:
+        return with_measured_quality(catalog_row, own_row)  # type: ignore[return-value]
+    assert own_row is not None
+    measured_at = None
+    if measuring and measuring.get("created_at"):
+        from dateutil.parser import isoparse
+
+        measured_at = isoparse(measuring["created_at"])
+        if measured_at.tzinfo is None:
+            measured_at = measured_at.replace(tzinfo=datetime.timezone.utc)
+    catalog_at = catalog_row.last_validated_at
+    if catalog_at is not None and catalog_at.tzinfo is None:
+        catalog_at = catalog_at.replace(tzinfo=datetime.timezone.utc)
+    if catalog_at is not None and (measured_at is None or catalog_at > measured_at):
+        return catalog_row
+    merged = copy.copy(catalog_row)
+    for field in _MEASURED_FIELDS:
+        setattr(merged, field, getattr(own_row, field, None))
+    return merged
+
+
 def _older_than_two_weeks(meta: VerifiedItemMetadata | None, latest: dict | None) -> bool:
     now = datetime.datetime.now(datetime.timezone.utc)
     if meta and meta.last_validated_at:
@@ -1871,8 +1907,6 @@ async def item_quality_statuses(
     """
     import asyncio
 
-    from app.services.verification_service import with_measured_quality
-
     ids = list(dict.fromkeys(i for i in item_ids if i))
     if not ids:
         return {}
@@ -1885,6 +1919,12 @@ async def item_quality_statuses(
     # The score's run, as the card has always read it. The outdated checks
     # read the newest run that measured the item, whole, for the rows shown.
     latest_runs = await get_latest_validations([(item_kind, i) for i in ids], scored_only=True, light=True)
+    # The run that measured the item (an optimizer apply's record tested
+    # nothing): its count, run count and date go with what the badge says
+    # about the evidence, so one badge never mixes two runs.
+    measuring_light = await get_latest_validations(
+        [(item_kind, i) for i in ids], scored_only=True, light=True, measured_only=True,
+    )
     checked = [i for i in ids if i in items]
     measured_runs = await get_latest_validations(
         [(item_kind, i) for i in checked], scored_only=True, measured_only=True,
@@ -1898,10 +1938,11 @@ async def item_quality_statuses(
         own_row = rows.get(item_id)
         catalog_row = rows.get(catalog_ids[item_id]) if catalog_ids.get(item_id) else None
         present = [r for r in (own_row, catalog_row) if r is not None]
-        meta = with_measured_quality(catalog_row, own_row) if catalog_row else own_row
+        latest = latest_runs.get((item_kind, item_id))
+        measuring = measuring_light.get((item_kind, item_id))
+        meta = _merge_rows(catalog_row, own_row, measuring) if catalog_row else own_row
         # Monitoring flags a drop on whichever row holds the results.
         flagged = any(r.regression_pending_review for r in present)
-        latest = latest_runs.get((item_kind, item_id))
         if not latest and not meta:
             out[item_id] = _unvalidated()
             continue
@@ -1926,17 +1967,19 @@ async def item_quality_statuses(
             if quality_config is None:
                 quality_config = (await SystemConfig.get_config()).get_quality_config()
             tier = compute_quality_tier(score, quality_config)
-            measured_at = latest.get("created_at") if latest else None
-            cases = latest.get("num_test_cases") if latest else None
+            evidence = measuring or latest
+            measured_at = evidence.get("created_at") if evidence else None
+            cases = evidence.get("num_test_cases") if evidence else None
+        evidence_run = measuring or latest
         last_at = (meta.last_validated_at.isoformat() if meta and meta.last_validated_at
-                   else latest.get("created_at") if latest else None)
+                   else evidence_run.get("created_at") if evidence_run else None)
         status: dict = {
             "status": "validated",
             "score": score,
             "tier": tier,
             "last_validated_at": last_at,
             "num_test_cases": cases,
-            "num_runs": latest.get("num_runs") if latest else None,
+            "num_runs": evidence_run.get("num_runs") if evidence_run else None,
             "config_changed": False,
             "stale": False,
             # Monitoring already decided this item regressed and nobody has
@@ -1945,7 +1988,7 @@ async def item_quality_statuses(
         }
         out[item_id] = status
         if item_id in items:
-            to_check.append((item_id, status, meta, present, latest, measured_at,
+            to_check.append((item_id, status, meta, present, evidence_run, measured_at,
                              measured_runs.get((item_kind, item_id))))
 
     async def check(item_id: str, status: dict, meta: VerifiedItemMetadata | None,
@@ -1988,16 +2031,23 @@ def badge_outdated(status: dict) -> bool:
                 or status.get("model_changed") or status.get("test_cases_changed"))
 
 
-async def _kb_stale(ids: list[str]) -> bool:
+async def _kb_stale(ids: list[str], since: object = None) -> bool:
     """Whether monitoring raised an unacknowledged "stale" alert for a KB
-    (its sources changed or its score aged), under either ID. Best-effort."""
+    (its sources changed or its score aged), under either ID, after its
+    newest run ``since``: a re-validation answers an earlier alert, which
+    only an admin acknowledging would otherwise clear. Best-effort."""
     from app.models.quality_alert import QualityAlert
 
+    query: dict = {"item_kind": "knowledge_base", "item_id": {"$in": ids}, "alert_type": "stale",
+                   "acknowledged": {"$ne": True}}
+    if isinstance(since, str):
+        from dateutil.parser import isoparse
+
+        since = isoparse(since)
+    if isinstance(since, datetime.datetime):
+        query["created_at"] = {"$gt": since if since.tzinfo else since.replace(tzinfo=datetime.timezone.utc)}
     try:
-        return await QualityAlert.find(
-            {"item_kind": "knowledge_base", "item_id": {"$in": ids}, "alert_type": "stale",
-             "acknowledged": {"$ne": True}},
-        ).count() > 0
+        return await QualityAlert.find(query).count() > 0
     except Exception as e:  # noqa: BLE001
         logger.warning("Stale alert lookup failed for knowledge base %s: %s", ids, e)
         return False
@@ -2039,6 +2089,6 @@ async def kb_quality_status(kb_uuid: str, object_id: str | None = None) -> dict:
         "num_test_cases": latest.get("num_queries_judged"),
         "regression_pending_review": await _kb_pending_review([i for i in (kb_uuid, object_id) if i]),
         # What made the chat badge read "Evaluation outdated" for a KB.
-        "stale": await _kb_stale([i for i in (kb_uuid, object_id) if i]),
+        "stale": await _kb_stale([i for i in (kb_uuid, object_id) if i], since=latest.get("created_at")),
         "stale_reason": "monitoring flagged its result as stale (its sources changed, or the result aged)",
     }
