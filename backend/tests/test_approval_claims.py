@@ -555,6 +555,11 @@ def test_a_negated_other_clause_does_not_forbid_the_requested_run():
     ("Skip the brief and run the budget workflow.", False),
     ("Don't use the project brief, just run the budget workflow.", False),
     ("Run the budget workflow on all three documents.", False),
+    # The negation scopes to the workflow it names (review finding 12).
+    ("Don't use the old budget workflow, run the NSF budget workflow.", False),
+    ("Skip the intro workflow and run the budget workflow.", False),
+    ("Don't run the budget workflow, just tell me what it checks.", True),
+    ("Skip the workflow. I only want a summary.", True),
 ])
 def test_workflow_refusal_needs_the_negation_to_govern_the_run(message, forbidden):
     from app.services.approval_claims import workflow_run_forbidden
@@ -711,3 +716,32 @@ def test_a_save_request_after_a_do_clause_counts():
     from app.services.approval_claims import _save_requested
 
     assert _save_requested("Do a quick check, then save the summary to my folder.")
+
+
+@pytest.mark.parametrize("message,target", [
+    ("Use the extraction results above to draft a memo.", "extraction"),
+    ("Use the extraction values to fill the table.", "extraction"),
+    ("Use the workflow output to summarize the risks.", "workflow"),
+    ("Please use the workflow results in the email.", "workflow"),
+])
+def test_using_what_a_run_produced_is_not_a_run_request(message, target):
+    from app.services.approval_claims import (
+        _EXTRACTION_TARGET, _RUN_PARTICIPLES, _RUN_VERBS, _WORKFLOW_TARGET, _imperative_request,
+    )
+
+    pattern = _EXTRACTION_TARGET if target == "extraction" else _WORKFLOW_TARGET
+    assert not _imperative_request(message, _RUN_VERBS, pattern, _RUN_PARTICIPLES)
+
+
+@pytest.mark.parametrize("message,target", [
+    ("Use the budget extraction on proposal.pdf.", "extraction"),
+    ("Use the extraction results above, then run the budget extraction on the new file.", "extraction"),
+    ("Run the budget workflow.", "workflow"),
+])
+def test_a_run_request_beside_produced_results_still_counts(message, target):
+    from app.services.approval_claims import (
+        _EXTRACTION_TARGET, _RUN_PARTICIPLES, _RUN_VERBS, _WORKFLOW_TARGET, _imperative_request,
+    )
+
+    pattern = _EXTRACTION_TARGET if target == "extraction" else _WORKFLOW_TARGET
+    assert _imperative_request(message, _RUN_VERBS, pattern, _RUN_PARTICIPLES)

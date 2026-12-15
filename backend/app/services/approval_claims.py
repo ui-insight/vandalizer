@@ -305,8 +305,11 @@ def require_requested_save(ctx: RunContext["AgenticChatDeps"], output: str) -> s
 
 _RUN_VERBS = r"(?:use|run|apply|start|execute)"
 _RUN_PARTICIPLES = r"(?:run|ran|executed|applied|used|started)"
-_EXTRACTION_TARGET = r"(?:extract(?:ion|or)?s?\b|\w+extract\b)"
-_WORKFLOW_TARGET = r"\bworkflows?\b"
+# "Use the extraction results above…", "Use the workflow output…": the
+# target names something already produced, not a run to start.
+_PRODUCED = r"(?!['’]s\b)(?!\s+(?:results?|outputs?|values?|fields?|tables?|data|findings|summary|summaries|answers?)\b)"
+_EXTRACTION_TARGET = rf"(?:extract(?:ion|or)?s?\b|\w+extract\b){_PRODUCED}"
+_WORKFLOW_TARGET = rf"\bworkflows?\b{_PRODUCED}"
 _EXTRACTION_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied|not found|unavailable|no pinned)\b", re.IGNORECASE)
 REQUESTED_EXTRACTION_RETRY_INSTRUCTION = (
     "The user explicitly asked to use or run an extraction, but you only described it, asked "
@@ -478,8 +481,20 @@ _WORKFLOW_RUN_FORBIDDEN = re.compile(
 
 
 def workflow_run_forbidden(user_message: str) -> bool:
-    """Whether the user explicitly ruled out a workflow run or preview."""
-    return isinstance(user_message, str) and bool(_WORKFLOW_RUN_FORBIDDEN.search(user_message))
+    """Whether the user explicitly ruled out a workflow run or preview.
+
+    The negation covers the workflow it names: "Don't use the old budget
+    workflow, run the NSF budget workflow" and "Skip the intro workflow and
+    run the budget workflow" rule one out and ask for another. A refusal
+    counts only when no request to run a workflow follows it.
+    """
+    if not isinstance(user_message, str):
+        return False
+    for match in _WORKFLOW_RUN_FORBIDDEN.finditer(user_message):
+        rest = user_message[match.end():]
+        if not _imperative_request(rest, _RUN_VERBS, _WORKFLOW_TARGET, _RUN_PARTICIPLES):
+            return True
+    return False
 
 
 REQUESTED_WORKFLOW_RETRY_INSTRUCTION = (
