@@ -420,6 +420,54 @@ async def _patch_superseded_prompts(wf: Workflow, seed_item: dict, meta: dict) -
     return patched
 
 
+async def _patch_superseded_extraction_fields(wf: Workflow, seed_item: dict, meta: dict) -> int:
+    """Give a catalog workflow's linked extraction set the fields its seed now lists.
+
+    Same guard as ``_patch_superseded_prompts``: a catalog-owned set whose
+    fields are still exactly an earlier shipped list
+    (``_seed_meta.superseded_searchphrases``, comma-separated, in order) gets
+    the seed's missing fields appended. A set anyone has edited no longer
+    matches and is left alone, as is a user's copy. No field is removed or
+    renamed, so a field a past run or test case names keeps its meaning.
+    Returns the number of fields added.
+    """
+    superseded = {
+        tuple(k.strip() for k in raw.split(",") if k.strip())
+        for raw in meta.get("superseded_searchphrases") or []
+    }
+    if not superseded or wf.user_id != SYSTEM_USER:
+        return 0
+    wanted: dict[str, list[str]] = {}
+    for step_data in seed_item.get("steps", []):
+        for task_data in step_data.get("tasks", []):
+            raw = (task_data.get("data") or {}).get("searchphrases")
+            if task_data.get("name") == "Extraction" and isinstance(raw, str):
+                wanted[step_data["name"]] = [k.strip() for k in raw.split(",") if k.strip()]
+    added = 0
+    for step_id in wf.steps:
+        step = await WorkflowStep.get(step_id)
+        if not step or step.name not in wanted:
+            continue
+        for task_id in step.tasks:
+            task = await WorkflowStepTask.get(task_id)
+            ss_uuid = task.data.get("search_set_uuid") if task and task.name == "Extraction" else None
+            if not ss_uuid:
+                continue
+            ss = await SearchSet.find_one(SearchSet.uuid == ss_uuid)
+            if not ss or ss.user_id not in (None, SYSTEM_USER):
+                continue
+            items = await SearchSetItem.find(SearchSetItem.searchset == ss_uuid).to_list()
+            installed = tuple(i.searchphrase for i in items)
+            if installed not in superseded:
+                continue
+            for key in wanted[step.name]:
+                if key in installed:
+                    continue
+                await SearchSetItem(searchphrase=key, searchset=ss_uuid, searchtype="extraction").insert()
+                added += 1
+    return added
+
+
 async def _patch_catalog_rules(wf: Workflow, seed_item: dict) -> int:
     """Give a catalog workflow's extraction set the cross-field rules its seed
     declares (#1013 §4).
@@ -598,6 +646,9 @@ async def seed_workflow(
         corrected = await _patch_superseded_prompts(existing, item, meta)
         if corrected:
             print(f"    (replaced {corrected} superseded prompt(s))")
+        fields_added = await _patch_superseded_extraction_fields(existing, item, meta)
+        if fields_added:
+            print(f"    (added {fields_added} extraction field(s))")
         rules_added = await _patch_catalog_rules(existing, item)
         if rules_added:
             print(f"    (added {rules_added} cross-field rule(s))")
