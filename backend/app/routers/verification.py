@@ -540,6 +540,7 @@ async def import_catalog_items(
             user.user_id,
             space=space,
             team_id=str(user.current_team) if user.current_team else None,
+            user=user,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

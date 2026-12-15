@@ -1270,8 +1270,15 @@ async def _attach_author(item: dict | None) -> dict | None:
 
 async def clone_search_set(
     original: SearchSet, user_id: str, team_id: str | None, *, title: str,
+    include_private: bool = True,
 ) -> SearchSet:
-    """A copy of *original* (fields and test cases) owned by *user_id*."""
+    """A copy of *original* (fields and test cases) owned by *user_id*.
+
+    ``include_private=False`` copies only what running it needs: its fields
+    and settings. Test cases (excerpts of the owner's documents) and the
+    tuning result stay behind, for a copy made for someone who could use the
+    item through a workflow but never open it (``rehome_linked_items``).
+    """
     from app.models.extraction_test_case import ExtractionTestCase
 
     new_uuid = str(uuid_mod.uuid4())
@@ -1284,7 +1291,7 @@ async def clone_search_set(
         team_id=team_id,
         extraction_config=dict(original.extraction_config or {}),
         cross_field_rules=[dict(r) for r in (original.cross_field_rules or [])],
-        tuning_result=dict(original.tuning_result) if original.tuning_result else None,
+        tuning_result=dict(original.tuning_result) if include_private and original.tuning_result else None,
         domain=original.domain,
         item_order=list(original.item_order or []),
         created_by_user_id=user_id,
@@ -1313,6 +1320,8 @@ async def clone_search_set(
     # document-bound cases stay runnable for the new owner even without
     # access to the original document; document_uuid is preserved as a
     # back-reference for UI previews.
+    if not include_private:
+        return new_ss
     orig_test_cases = await ExtractionTestCase.find(
         ExtractionTestCase.search_set_uuid == original.uuid,
     ).to_list()
@@ -1332,6 +1341,7 @@ async def clone_search_set(
 
 async def rehome_linked_items(
     tasks_data: list[dict], original: Workflow, copier: User, team_id: str | None,
+    *, copies: dict[str, str | None] | None = None,
 ) -> None:
     """Make a copy of *original*'s steps work for *copier*, in place.
 
@@ -1342,21 +1352,33 @@ async def rehome_linked_items(
 
     * the copier can open it: kept;
     * the item no longer exists: kept (a run falls back to the inline text);
-    * the copier could read it through the original (the original's creator
-      can open it, so the shared workflow let them see it): copied into the
-      copier's space and the step pointed at the copy, which they can open,
-      edit and run, just as before;
-    * otherwise: cleared, keeping the step's inline text, with a note.
+    * the copier could read it through the original (they can open the
+      original by its access rules, not a share link, and its creator can
+      open the item, so ``get_search_set_linked_by_workflow`` let them see
+      it): copied into the copier's space, fields and settings only (no
+      test cases or tuning result), and the step pointed at the copy, which
+      they can open, edit and run;
+    * otherwise (a share-link copy, or a planted link): cleared, keeping the
+      step's inline text, with a note.
 
     Every link a step can hold goes through here, so the editor, Test step
-    and a run of the copy all read the same items.
+    and a run of the copy all read the same items. Pass one *copies* dict
+    for every task of a workflow, so an item linked from several steps is
+    copied once.
     """
     from app.models.user import User as UserModel
 
     if original.user_id == copier.user_id:
         return
+    copies = {} if copies is None else copies
     owner = await UserModel.find_one(UserModel.user_id == original.user_id)
-    copies: dict[str, str | None] = {}
+    through: bool | None = None
+
+    async def readable_through_original() -> bool:
+        nonlocal through
+        if through is None:
+            through = await access_control.get_authorized_workflow(str(original.id), copier, allow_admin=True) is not None
+        return through
 
     async def resolved(uuid: str) -> str | None:
         if uuid in copies:
@@ -1365,14 +1387,19 @@ async def rehome_linked_items(
             copies[uuid] = uuid
         elif (linked := await SearchSet.find_one(SearchSet.uuid == uuid)) is None:
             copies[uuid] = uuid
-        elif owner is not None and await access_control.get_authorized_search_set(uuid, owner):
+        elif (
+            owner is not None and await readable_through_original()
+            and await access_control.get_authorized_search_set(uuid, owner)
+        ):
             from app.services import name_conflicts
 
             title = await name_conflicts.next_available_name(
                 f"{linked.title} (Copy)",
                 lambda n: name_conflicts.search_set_title_taken(n, linked.set_type, copier.user_id, team_id),
             )
-            copies[uuid] = (await clone_search_set(linked, copier.user_id, team_id, title=title)).uuid
+            copies[uuid] = (await clone_search_set(
+                linked, copier.user_id, team_id, title=title, include_private=False,
+            )).uuid
         else:
             copies[uuid] = None
         return copies[uuid]
@@ -1440,6 +1467,7 @@ async def _clone_underlying_object(
 
         # Clone steps and tasks
         copier = user
+        linked_copies: dict[str, str | None] = {}  # one copy per linked item
         new_step_ids = []
         for step_id in original.steps:
             step = await WorkflowStep.get(step_id)
@@ -1456,7 +1484,9 @@ async def _clone_underlying_object(
 
                             copier = await UserModel.find_one(UserModel.user_id == user_id)
                         if copier is not None:
-                            await rehome_linked_items([task_data], original, copier, team_id)
+                            await rehome_linked_items(
+                                [task_data], original, copier, team_id, copies=linked_copies,
+                            )
                     new_task = WorkflowStepTask(
                         name=task.name,
                         data=task_data,

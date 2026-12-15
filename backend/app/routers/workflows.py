@@ -885,6 +885,7 @@ async def import_into_workflow(
                 keep_documents=set(await svc.step_document_uuids(target)),
                 keep_knowledge_bases=set(await step_knowledge_access.workflow_kb_uuids(target)),
                 keep_linked_items=await access_control.workflow_linked_search_set_uuids(target),
+                links_also_for=target,
             )
         wf = await eis.import_into_workflow(workflow_id, data, user.user_id, team_id=team_id)
     except FixedDocumentAccessError as e:
@@ -1459,6 +1460,7 @@ async def restore_workflow_version(
         )
         await svc.ensure_definition_linked_items_readable(
             version.definition, user, already=await access_control.workflow_linked_search_set_uuids(wf),
+            workflow=wf,
         )
     except FixedDocumentAccessError as e:
         raise HTTPException(status_code=403, detail=str(e))

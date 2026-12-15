@@ -261,13 +261,14 @@ async def _authorize_test_case_write(api_key: ApiKey, tc: ExtractionTestCase, *,
         await _managed_search_set(api_key, tc.search_set_uuid)
         return
     user = await _user_for_key(api_key)
+    # Only a site-admin key learns that the orphan exists.
+    if not user.is_admin:
+        raise HTTPException(status_code=404, detail="Test case not found")
     if not deleting:
         raise HTTPException(
             status_code=409,
             detail="This test case's extraction was deleted, so it can't be updated. Delete it instead.",
         )
-    if not user.is_admin:
-        raise HTTPException(status_code=404, detail="Test case not found")
 
 
 # ---------------------------------------------------------------------------

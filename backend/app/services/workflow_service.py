@@ -352,8 +352,36 @@ async def ensure_step_document_readable(
 LINKED_ITEM_ACCESS_MESSAGE = "You don't have access to the Library item this step is set to use."
 
 
+async def _link_refused(uuid: str, user: User, workflow: "Workflow | None", owners: dict) -> bool:
+    """A link must be one both the editor and the workflow's creator can open.
+
+    Reads through a workflow follow its creator
+    (``access_control.get_search_set_linked_by_workflow``), so a team admin
+    editing a member's workflow must not link something only the admin can
+    open: every member it is shared with could then read it through the
+    workflow. A missing creator can open nothing.
+    """
+    from app.services.access_control import linked_item_refused
+
+    if await linked_item_refused(uuid, user):
+        return True
+    if workflow is None or not workflow.user_id or workflow.user_id == user.user_id:
+        return False
+    if workflow.user_id not in owners:
+        from app.models.user import User as UserModel
+
+        owners[workflow.user_id] = await UserModel.find_one(UserModel.user_id == workflow.user_id)
+    owner = owners[workflow.user_id]
+    if owner is None:
+        from app.models.search_set import SearchSet
+
+        return await SearchSet.find_one(SearchSet.uuid == uuid) is not None
+    return await linked_item_refused(uuid, owner)
+
+
 async def ensure_linked_items_readable(
     task_data: dict | None, user: User, *, already: dict | None = None,
+    workflow: "Workflow | None" = None,
 ) -> None:
     """Refuse task settings that link an extraction, prompt or formatter *user* cannot open.
 
@@ -364,34 +392,37 @@ async def ensure_linked_items_readable(
     with (#1164). A link the settings already had (*already*) is left alone,
     as for documents.
     """
-    from app.services.access_control import LINKED_SEARCH_SET_KEYS, linked_item_refused
+    from app.services.access_control import LINKED_SEARCH_SET_KEYS
 
     data = task_data if isinstance(task_data, dict) else {}
     kept = already if isinstance(already, dict) else {}
+    owners: dict = {}
     for key in LINKED_SEARCH_SET_KEYS:
         uuid = data.get(key)
         if not uuid or not isinstance(uuid, str) or uuid == kept.get(key):
             continue
-        if await linked_item_refused(uuid, user):
+        if await _link_refused(uuid, user, workflow, owners):
             raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
 async def ensure_definition_linked_items_readable(
     definition: dict | None, user: User, *, already: set[str] | None = None,
+    workflow: "Workflow | None" = None,
 ) -> None:
     """``ensure_linked_items_readable`` for a whole definition being written at
     once (a restored version): every task's extraction, prompt and formatter
     link, except those the workflow already has (*already*)."""
-    from app.services.access_control import linked_item_refused, linked_search_set_uuids
+    from app.services.access_control import linked_search_set_uuids
 
     kept = already or set()
+    owners: dict = {}
     definition = definition if isinstance(definition, dict) else {}
     for step in definition.get("steps") or []:
         for task in (step.get("tasks") or []) if isinstance(step, dict) else []:
             for uuid in linked_search_set_uuids(task.get("data") if isinstance(task, dict) else None):
                 if uuid in kept:
                     continue
-                if await linked_item_refused(uuid, user):
+                if await _link_refused(uuid, user, workflow, owners):
                     raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
@@ -606,12 +637,13 @@ async def duplicate_workflow(
     # library_service.rehome_linked_items copies or clears the others (#1164).
     from app.services.library_service import rehome_linked_items
 
+    linked_copies: dict[str, str | None] = {}  # one copy per linked item
     new_step_ids = []
     for step_data in original.get("steps", []):
         new_task_ids = []
         for task_data in step_data.get("tasks", []):
             data = dict(task_data.get("data") or {})
-            await rehome_linked_items([data], wf_check, user, team_id)
+            await rehome_linked_items([data], wf_check, user, team_id, copies=linked_copies)
             new_task = WorkflowStepTask(name=task_data["name"], data=data)
             await new_task.insert()
             new_task_ids.append(new_task.id)
@@ -782,7 +814,7 @@ async def add_task(step_id: str, name: str, user: User, data: dict = {}) -> dict
         return None
 
     await ensure_step_document_readable(data, user)
-    await ensure_linked_items_readable(data, user)
+    await ensure_linked_items_readable(data, user, workflow=parent_wf)
     await step_knowledge_access.ensure_task_kb_readable(name, data, user)
     task = WorkflowStepTask(name=name, data=data)
     await task.insert()
@@ -810,7 +842,7 @@ async def update_task(task_id: str, user: User, name: str | None = None, data: d
 
     if data is not None:
         await ensure_step_document_readable(data, user, already=task.data)
-        await ensure_linked_items_readable(data, user, already=task.data)
+        await ensure_linked_items_readable(data, user, already=task.data, workflow=parent_wf)
     if name is not None or data is not None:
         # Either change can point the task at a knowledge base: new settings,
         # or a new task type that reads settings already there.

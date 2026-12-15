@@ -1017,3 +1017,56 @@ class TestPassiveRunsFollowTheAutomationOwnersAccess:
         db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "API", "output_config": {}}
         process_extraction_outputs.run(str(ObjectId()), "ss-1", ["doc-1"], "owner", results=[{"a": 1}])
         check.assert_not_called()
+
+
+class TestExtractionAccessCheckRetries:
+    """A wrapped transient error (init_db gives up with a RuntimeError whose
+    cause is the connection error) is re-raised as the transient error, so
+    autoretry_for matches it; when the retries are spent the run fails like
+    any other, telling the owner and the caller."""
+
+    def _db(self):
+        db = MagicMock()
+        db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "Watch"}
+        db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "someone-else"}
+        db.extraction_trigger_event.find_one.return_value = {
+            "trigger_context": {"callback_url": "https://hook.example/x"},
+        }
+        return db
+
+    @staticmethod
+    def _wrapped():
+        from pymongo.errors import AutoReconnect
+
+        error = RuntimeError("Could not record the team-visibility cutoff; refusing to start")
+        error.__cause__ = AutoReconnect("blip")
+        return error
+
+    def test_the_transient_cause_is_raised_for_autoretry(self):
+        from pymongo.errors import AutoReconnect
+
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = self._db()
+        with patch("app.tasks.passive_tasks.get_sync_db", return_value=db), \
+             patch("app.services.automation_service.owner_can_open_target_sync", side_effect=self._wrapped()), \
+             patch("app.services.failure_notifications.is_final_attempt", return_value=False):
+            with pytest.raises(AutoReconnect):
+                process_extraction_outputs.run(str(ObjectId()), "ss-1", ["d"], "owner", extraction_event_id=str(ObjectId()))
+        db.extraction_trigger_event.update_one.assert_not_called()
+
+    def test_when_retries_run_out_the_run_fails_and_everyone_is_told(self):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = self._db()
+        with patch("app.tasks.passive_tasks.get_sync_db", return_value=db), \
+             patch("app.services.automation_service.owner_can_open_target_sync", side_effect=self._wrapped()), \
+             patch("app.services.failure_notifications.is_final_attempt", return_value=True), \
+             patch("app.services.failure_notifications.notify_automation_failed") as notify, \
+             patch("app.tasks.passive_tasks.deliver_callback") as callback:
+            out = process_extraction_outputs.run(str(ObjectId()), "ss-1", ["d"], "owner", extraction_event_id=str(ObjectId()))
+        assert "couldn't check" in out["error"]
+        failed = db.extraction_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed"  # so a wait=true caller polling the event sees it
+        notify.assert_called_once()
+        assert callback.delay.call_args.kwargs["payload"]["event"] == "automation.failed"

@@ -1082,3 +1082,221 @@ async def test_a_link_to_a_deleted_item_saves_and_tests_like_a_run(mongo_client,
             "document_uuids": [],
         })
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Final review
+# ---------------------------------------------------------------------------
+
+
+async def _with_test_case_and_tuning(ss: SearchSet) -> None:
+    from app.models.extraction_test_case import ExtractionTestCase
+
+    await ExtractionTestCase(
+        search_set_uuid=ss.uuid, label="Award 12", source_type="text",
+        source_text="Private excerpt from the author's award letter", expected_values={"PI": "Dr. A"},
+        user_id=ss.user_id,
+    ).insert()
+    ss.tuning_result = {"winner": "private tuning"}
+    await ss.save()
+
+
+async def test_a_rehomed_copy_leaves_test_cases_and_tuning_behind_and_is_made_once(mongo_client, cutoff):
+    """Final 1 and 3: the copier gets what running it needs, once, however
+    many steps link it."""
+    from app.models.extraction_test_case import ExtractionTestCase
+
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    await _with_test_case_and_tuning(ss)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    steps = []
+    for n in range(3):
+        task = WorkflowStepTask(name="Extraction", data={"search_set_uuid": ss.uuid})
+        await task.insert()
+        step = WorkflowStep(name=f"Extract {n}", tasks=[task.id])
+        await step.insert()
+        steps.append(step.id)
+    wf.steps = steps
+    await wf.save()
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+
+    dup = await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    team_lib = await _team_library(team_id)
+    team_li = await LibraryItem.find_one({"_id": {"$in": team_lib.items}, "item_id": wf.id})
+    assert await library_service.clone_to_personal(str(team_li.id), u["mate"]) is not None
+
+    mates = await SearchSet.find(SearchSet.user_id == "mate", SearchSet.set_type == "extraction").to_list()
+    assert len(mates) == 2  # one per copy, not one per step
+    for copy in mates:
+        assert copy.tuning_result is None
+        assert await ExtractionTestCase.find(ExtractionTestCase.search_set_uuid == copy.uuid).count() == 0
+        assert await copy.get_items() is not None
+    dup_links = {d["search_set_uuid"] for d in (await _tasks_of_all(dup["id"]))}
+    assert len(dup_links) == 1 and dup_links <= {c.uuid for c in mates}
+
+
+async def _tasks_of_all(workflow_id) -> list[dict]:
+    wf = await Workflow.get(workflow_id)
+    steps = await WorkflowStep.find({"_id": {"$in": wf.steps}}).to_list()
+    tasks = await WorkflowStepTask.find({"_id": {"$in": [t for s in steps for t in s.tasks]}}).to_list()
+    return [t.data for t in tasks]
+
+
+async def test_a_share_link_duplicate_copies_no_linked_item(mongo_client, cutoff):
+    """Final 1: a share link lets the recipient run and copy the workflow,
+    not read what its steps link."""
+    team_id, u = await _setup()
+    outsider = User(user_id="outsider")
+    await outsider.insert()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    await _with_test_case_and_tuning(ss)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    await _with_extraction_step(wf, ss.uuid)
+    wf.share_token = "tok"
+    await wf.save()
+
+    dup = await workflow_service.duplicate_workflow(str(wf.id), outsider, "outsider", share_token="tok")
+    assert dup is not None
+    [data] = await _tasks_of_all(dup["id"])
+    assert data["search_set_uuid"] == "" and "_import_note" in data
+    assert await SearchSet.find(SearchSet.user_id == "outsider").count() == 0
+
+
+async def test_an_unshared_bookmark_cannot_be_cloned_shared_or_used(mongo_client, cutoff):
+    """Final 2: every action through get_authorized_library_item."""
+    team_id, u = await _setup()
+    other_team, _ = await _team_with({"mate2": "member"})
+    await TeamMembership(team=other_team.id, user_id="mate", role="owner").insert()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    for obj, kind in ((ss, "search_set"), (wf, "workflow")):
+        await library_service.add_item(str(team_lib.id), u["author"], str(obj.id), kind)
+        await _bookmark(u["mate"], obj.id, kind)
+        await _unshare(team_id, obj.id, u["author"])
+
+    personal = await library_service.get_or_create_personal_library("mate")
+    entries = await LibraryItem.find({"_id": {"$in": personal.items}}).to_list()
+    assert len(entries) == 2
+    for entry in entries:
+        assert await access_control.get_authorized_library_item(str(entry.id), u["mate"]) is None
+        assert await library_service.clone_to_personal(str(entry.id), u["mate"]) is None
+        with pytest.raises(library_service.ShareError) as refused:
+            await library_service.share_to_team(str(entry.id), u["mate"], str(other_team.id))
+        assert refused.value.status == 404
+        assert not await library_service.touch_item(str(entry.id), u["mate"])
+        # Their own entry can still be tidied (or removed).
+        assert await library_service.update_item(str(entry.id), u["mate"], note="stale") is not None
+    assert await Workflow.find(Workflow.user_id == "mate").count() == 0
+    assert await SearchSet.find(SearchSet.user_id == "mate").count() == 0
+
+
+async def test_a_bookmark_of_a_shared_item_still_clones(mongo_client, cutoff):
+    team_id, u = await _setup()
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+    await _bookmark(u["mate"], wf.id, "workflow")
+    personal = await library_service.get_or_create_personal_library("mate")
+    entry = await LibraryItem.find_one({"_id": {"$in": personal.items}})
+    assert await library_service.clone_to_personal(str(entry.id), u["mate"]) is not None
+
+
+async def test_an_admin_editing_a_members_workflow_cannot_link_what_the_member_cannot_open(mongo_client, cutoff, http):
+    """Final 5: reads through a workflow follow its creator, so a new link
+    must be one the creator can open: add/update task, restore, import into it."""
+    from app.models.workflow import WorkflowVersion
+
+    team_id, u = await _setup()
+    leads = await _saved_prompt("lead", team_id)
+    assert await access_control.get_authorized_search_set(leads.uuid, u["mate"]) is None
+    wf = await workflow_service.create_workflow("Harvest", "mate", team_id=team_id)
+    step = await workflow_service.add_step(str(wf.id), "Ask", u["mate"])
+
+    resp = await http(u["lead"]).post(
+        f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Prompt", "data": {"saved_prompt_uuid": leads.uuid}},
+    )
+    assert resp.status_code == 403, resp.text
+    resp = await http(u["lead"]).post(
+        f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Prompt", "data": {"prompt": "plain"}},
+    )
+    task_id = resp.json()["id"]
+    resp = await http(u["lead"]).patch(f"/api/workflows/tasks/{task_id}", json={"data": {"saved_prompt_uuid": leads.uuid}})
+    assert resp.status_code == 403
+    # A link the member can open is fine from the admin.
+    mates = await _saved_prompt("mate", team_id)
+    resp = await http(u["lead"]).patch(f"/api/workflows/tasks/{task_id}", json={"data": {"saved_prompt_uuid": mates.uuid}})
+    assert resp.status_code == 200, resp.text
+
+    version = WorkflowVersion(
+        workflow_id=str(wf.id), number=9, note="x", source="editor",
+        definition={"steps": [{"name": "Ask", "tasks": [{"name": "Prompt", "data": {"saved_prompt_uuid": leads.uuid}}]}]},
+    )
+    await version.insert()
+    resp = await http(u["lead"]).post(f"/api/workflows/{wf.id}/versions/{version.id}/restore")
+    assert resp.status_code == 403
+
+    resp = await _import(http(u["lead"]), _export_file("Prompt", {"saved_prompt_uuid": leads.uuid}), f"/api/workflows/{wf.id}/import")
+    assert resp.status_code == 200, resp.text
+    assert not await access_control.workflow_linked_search_set_uuids(await Workflow.get(wf.id))
+
+
+async def test_a_catalog_import_cannot_attach_an_item_the_examiner_cannot_open(mongo_client, cutoff, http):
+    """Final 6."""
+    import json
+
+    team_id, u = await _setup()
+    examiner = User(user_id="examiner", is_examiner=True)
+    await examiner.insert()
+    theirs = await _saved_prompt("author", team_id)
+    catalog = {
+        "vandalizer_export": True, "schema_version": 1, "export_type": "catalog",
+        "items": [{"item_kind": "workflow", "definition": {
+            "name": "Catalog flow",
+            "steps": [{"name": "Ask", "tasks": [{"name": "Prompt", "data": {"saved_prompt_uuid": theirs.uuid, "prompt": "inline"}}]}],
+        }}],
+    }
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.dependencies import get_current_user
+    from app.routers import verification
+
+    app = FastAPI()
+    app.include_router(verification.router, prefix="/api/verification")
+    app.dependency_overrides[get_current_user] = lambda: examiner
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/verification/catalog/import",
+            files={"file": ("c.json", json.dumps(catalog).encode(), "application/json")},
+            data={"selected_indices": "[0]"},
+        )
+    assert resp.status_code == 200, resp.text
+    [data] = await _tasks_of_all((await Workflow.find_one(Workflow.user_id == "examiner")).id)
+    assert data["saved_prompt_uuid"] == "" and data["prompt"] == "inline" and "_import_note" in data
+
+
+async def test_an_export_embeds_only_extractions_the_exporter_can_open(mongo_client, cutoff):
+    """Final 7: through the workflow is fine (as the editor shows it); a
+    planted link to another team's extraction is not embedded."""
+    from app.services import export_import_service as eis
+
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    await _with_extraction_step(wf, ss.uuid)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+    exported = await eis.export_workflow(str(wf.id), "", u["mate"])
+    task = exported["items"][0]["steps"][0]["tasks"][0]
+    assert task["data"]["_embedded_search_set"]["title"] == "Budget fields"
+
+    theirs = await _strangers_set()
+    planted = await workflow_service.create_workflow("Harvest", "mate", team_id=team_id)
+    await _with_extraction_step(planted, theirs.uuid)
+    exported = await eis.export_workflow(str(planted.id), "", u["mate"])
+    task = exported["items"][0]["steps"][0]["tasks"][0]
+    assert "_embedded_search_set" not in task["data"] and "_import_note" in task["data"]
+    assert any("can't open" in w for w in exported["items"][0].get("portability_warnings", []) + exported.get("portability_warnings", []))

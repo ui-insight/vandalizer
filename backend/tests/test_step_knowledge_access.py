@@ -437,7 +437,7 @@ async def test_both_import_routes_clear_references_before_saving(monkeypatch):
         {},
         {"keep_fixed_documents": {"fixed_documents": ["owners-file"]},
          "keep_documents": {"owners-doc"}, "keep_knowledge_bases": {"kb-a"},
-         "keep_linked_items": {"ss-a"}},
+         "keep_linked_items": {"ss-a"}, "links_also_for": target},
     ]
     assert all(c[0] == {"steps": []} and c[1] is user for c in calls)
 

@@ -614,8 +614,27 @@ async def get_authorized_library_item(
             user_org_ancestry=user_org_ancestry,
         ):
             continue
+        # A personal entry is a bookmark, not a grant (as in
+        # has_library_backed_object_access): using it to open, copy or share
+        # a workflow or extraction needs access to the object itself, so a
+        # bookmark taken while an item was shared stops working when it is
+        # unshared (#1164). Tidying one's own entry (notes, tags, folders,
+        # ``manage``) is still allowed.
+        if (
+            library.scope == LibraryScope.PERSONAL and not manage
+            and not await _personal_entry_object_viewable(item, user, access)
+        ):
+            continue
         return item
     return None
+
+
+async def _personal_entry_object_viewable(item: LibraryItem, user: User, access: TeamAccessContext) -> bool:
+    if item.kind == LibraryItemKind.WORKFLOW:
+        return await get_authorized_workflow(str(item.item_id), user, team_access=access) is not None
+    if item.kind == LibraryItemKind.SEARCH_SET:
+        return await get_authorized_search_set_by_id(str(item.item_id), user) is not None
+    return True  # knowledge bases keep their own sharing rule
 
 
 # ---------------------------------------------------------------------------
@@ -1050,7 +1069,7 @@ async def get_authorized_search_set_by_id(
     allowed = (
         can_manage_search_set(ss, user, allow_admin=allow_admin, team_access=team_access)
         if manage
-        else can_view_search_set(ss, user, allow_admin=allow_admin)
+        else can_view_search_set(ss, user, allow_admin=allow_admin, team_access=team_access)
     )
     if not allowed:
         allowed = await has_library_backed_object_access(

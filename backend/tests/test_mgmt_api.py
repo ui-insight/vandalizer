@@ -580,6 +580,12 @@ class TestValidationWriteEndpoints:
         tc.save.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_non_admin_issuer_cannot_tell_an_orphaned_test_case_exists(self, client):
+        resp, tc = await self._orphan_write(client, is_admin=False, method="put")
+        assert resp.status_code == 404
+        tc.save.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_a_workflow_plan_write_needs_the_issuer_to_manage_it(self, client):
         key, actor = self._issuer()
         with (

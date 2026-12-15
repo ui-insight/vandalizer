@@ -264,6 +264,7 @@ def _unbound_note(titles: list[str], *, what: str) -> str:
 
 async def _resolve_task_references(
     task_data: dict, task_name: str, user: "User | None" = None, *, internal: bool = False,
+    workflow_id: str | None = None,
 ) -> dict:
     """Resolve external object references in a task and embed their data inline.
 
@@ -309,7 +310,23 @@ async def _resolve_task_references(
     # --- Extraction tasks: embed the search set definition ---
     if task_name == "Extraction" and data.get("search_set_uuid"):
         ss_uuid = data["search_set_uuid"]
-        ss = await SearchSet.find_one(SearchSet.uuid == ss_uuid)
+        if internal or user is None:
+            # System exports (evaluations, fingerprints); every route passes
+            # the exporter, which takes the branch below.
+            ss = await SearchSet.find_one(SearchSet.uuid == ss_uuid)
+        else:
+            # As the editor shows it: the exporter's own access, or through
+            # the workflow being exported (its creator's) (#1164).
+            from app.services import access_control
+
+            ss = await access_control.get_search_set_linked_by_workflow(ss_uuid, user, workflow_id)
+            if ss is None and await SearchSet.find_one(SearchSet.uuid == ss_uuid) is not None:
+                # The link travels without its definition; export_workflow
+                # says so, and an import here clears it if it can't be opened.
+                data["_import_note"] = (
+                    "This step's extraction wasn't included in the export because the "
+                    "exporter couldn't open it. Please select one of your own."
+                )
         if ss:
             items = await SearchSetItem.find(
                 SearchSetItem.searchset == ss_uuid,
@@ -412,7 +429,9 @@ async def export_workflow(
     for step in wf_data.get("steps", []):
         tasks = []
         for t in step.get("tasks", []):
-            resolved_data = await _resolve_task_references(t.get("data", {}), t["name"], user, internal=internal)
+            resolved_data = await _resolve_task_references(
+                t.get("data", {}), t["name"], user, internal=internal, workflow_id=workflow_id,
+            )
             tasks.append({"name": t["name"], "data": resolved_data})
 
             # Collect portability warnings for the user
@@ -421,6 +440,10 @@ async def export_workflow(
                     f"Step '{step['name']}' references a specific document "
                     f"(\"{resolved_data['_embedded_document_ref']['title']}\") "
                     f"that will need to be re-selected after import."
+                )
+            if t["name"] == "Extraction" and resolved_data.get("search_set_uuid") and not resolved_data.get("_embedded_search_set") and resolved_data.get("_import_note"):
+                portability_warnings.append(
+                    f"Step '{step['name']}' uses an extraction you can't open, so its definition was left out."
                 )
             if t["name"] == "KnowledgeBaseQuery" and resolved_data.get("kb_uuid") and not resolved_data.get("_embedded_knowledge_base"):
                 portability_warnings.append(
@@ -499,6 +522,7 @@ async def drop_unreadable_import_references(
     item: dict, user: "User", *, keep_fixed_documents: dict | None = None,
     keep_documents: "set[str] | None" = None, keep_knowledge_bases: "set[str] | None" = None,
     keep_linked_items: "set[str] | None" = None,
+    links_also_for: "Workflow | None" = None,
 ) -> dict:
     """Clear, in place, what an import file points at that *user* can't open.
 
@@ -520,7 +544,10 @@ async def drop_unreadable_import_references(
       step keeps the inline text the file carries.
 
     The ``keep_*`` arguments are what the target workflow already uses when
-    importing into an existing one; those are left as they are.
+    importing into an existing one; those are left as they are. A new link
+    in a file imported into an existing workflow (*links_also_for*) must
+    also be one that workflow's creator can open, since reads through it
+    follow its creator.
 
     Raises ``ValueError`` for a file whose settings aren't in the shape the
     editor writes. Anything else could carry a reference past these checks
@@ -536,6 +563,7 @@ async def drop_unreadable_import_references(
     kept_links = keep_linked_items or set()
     readable: dict[str, bool] = {}
     link_readable: dict[str, bool] = {}
+    link_owners: dict = {}
 
     async def clear_linked_items(data: dict) -> None:
         for key in access_control.LINKED_SEARCH_SET_KEYS:
@@ -548,7 +576,9 @@ async def drop_unreadable_import_references(
             if uuid not in link_readable:
                 # One that doesn't exist here (a file from another deployment)
                 # is kept: it reads nothing, as for documents.
-                link_readable[uuid] = not await access_control.linked_item_refused(uuid, user)
+                from app.services.workflow_service import _link_refused
+
+                link_readable[uuid] = not await _link_refused(uuid, user, links_also_for, link_owners)
             if not link_readable[uuid]:
                 data[key] = ""
                 data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="Library item")
@@ -1354,8 +1384,17 @@ async def import_catalog_items(
     user_id: str,
     space: str | None = None,
     team_id: str | None = None,
+    *,
+    user: "User",
 ) -> list[dict]:
-    """Import selected catalog items. Returns list of created item summaries."""
+    """Import selected catalog items. Returns list of created item summaries.
+
+    A workflow definition goes through ``drop_unreadable_import_references``
+    first, as for the workflow import routes: anything it names (documents,
+    knowledge bases, linked extractions, prompts and formatters) that
+    *user* can't open is cleared, so a catalog file can't be used to attach
+    someone else's item to a new workflow (#1164).
+    """
     err = validate_export_data(data)
     if err:
         raise ValueError(err)
@@ -1371,6 +1410,9 @@ async def import_catalog_items(
         definition = catalog_item.get("definition", {})
 
         if item_kind == "workflow":
+            if not isinstance(definition, dict):
+                raise ValueError("This file isn't a valid catalog export: a workflow has no definition.")
+            await drop_unreadable_import_references(definition, user)
             wrapper = _envelope("workflow", "", [definition])
             wf = await import_workflow(wrapper, user_id, team_id=team_id)
             results.append({"kind": "workflow", "id": wf["id"], "name": wf["name"]})

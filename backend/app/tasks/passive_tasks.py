@@ -1316,8 +1316,22 @@ def process_extraction_outputs(
     # skipped (#1164). Results handed in were extracted by an authorized
     # request.
     if results is None:
-        # A transient failure propagates: the task's autoretry tries again.
-        refused = _owner_lost_target(db, auto, "extraction", search_set_uuid)
+        try:
+            refused = _owner_lost_target(db, auto, "extraction", search_set_uuid)
+        except Exception as exc:
+            if not _is_transient(exc):
+                raise
+            # Raise the transient error itself (init_db wraps one in a
+            # RuntimeError), so autoretry_for matches it and tries again.
+            # When the retries are spent, fail the run like any other.
+            from app.services.failure_notifications import is_final_attempt
+
+            transient = exc if isinstance(exc, TRANSIENT_EXCEPTIONS) else exc.__cause__
+            if transient is None:
+                raise
+            if not is_final_attempt(self, transient):
+                raise transient from exc
+            refused = TARGET_ACCESS_CHECK_FAILED_MESSAGE.format(kind="extraction")
         if refused:
             refused_event = None
             if extraction_event_id:
