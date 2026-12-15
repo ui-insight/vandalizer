@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 from pydantic_ai import ModelRetry, RunContext
-from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
 
 if TYPE_CHECKING:
     from app.services.chat_deps import AgenticChatDeps
@@ -28,7 +28,7 @@ _TEMPLATE_IS_VERIFIED = re.compile(r"\bThe template is verified\b", re.IGNORECAS
 
 
 def _results(ctx: RunContext["AgenticChatDeps"]) -> list[dict]:
-    messages = []
+    messages: list[ModelMessage] = []
     for message in ctx.messages or []:
         if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
             messages = []
@@ -50,14 +50,34 @@ def _results(ctx: RunContext["AgenticChatDeps"]) -> list[dict]:
     return results
 
 
+def _filled(value: object) -> bool:
+    return value is not None and value != "" and value != [] and value != {}
+
+
+def _entity_counts(result: dict) -> list[tuple[int, int, int]]:
+    """(total, populated, empty) for each entity, over the template's fields."""
+    fields = result["fields"]
+    counts = []
+    for entity in result.get("entities") or []:
+        if not isinstance(entity, dict):
+            continue
+        populated = sum(_filled(entity.get(field)) for field in fields)
+        counts.append((len(fields), populated, len(fields) - populated))
+    return counts
+
+
 def _counts(result: dict) -> tuple[int, int, int]:
-    total = len(result["fields"])
-    entities = result.get("entities") or []
-    populated = sum(
-        value is not None and value != "" and value != [] and value != {}
-        for entity in entities if isinstance(entity, dict)
-        for value in entity.values()
-    )
+    """Counts across the whole result: fields × entities, so populated ≤ total.
+
+    One entity gives the plain per-document counts; several give the sum, so a
+    reply that totals them ("16 of 20 fields") reads as correct too.
+    """
+    per_entity = _entity_counts(result)
+    if not per_entity:
+        total = len(result["fields"])
+        return total, 0, total
+    total = sum(item[0] for item in per_entity)
+    populated = sum(item[1] for item in per_entity)
     return total, populated, total - populated
 
 
@@ -111,24 +131,65 @@ def _complete_extraction_table(result: dict, populated: int, empty: int) -> str:
     return "\n".join(lines)
 
 
-def _mismatches(output: str, total: int, populated: int, empty: int) -> bool:
-    return any(
-        (int(match.group(1)), int(match.group(2))) != (populated, total)
-        for match in _OF_FIELDS.finditer(output)
-    ) or any(
-        int(match.group(1)) != populated for match in _POPULATED.finditer(output)
-    ) or any(
-        int(match.group(1)) != empty for match in _NOT_STATED.finditer(output)
-    ) or any(
-        int(match.group(1)) != empty for match in _RETURNED_NOT_STATED.finditer(output)
-    ) or any(
-        int(match.group(1)) != empty for match in _CAME_BACK_EMPTY.finditer(output)
-    ) or any(
-        int(match.group(1)) != total for match in _ALL_FIELDS.finditer(output)
-    ) or any(
-        (int(match.group(1)), int(match.group(2))) != (populated, total)
-        for match in _OUT_OF_TOTAL.finditer(output)
-    )
+_EACH_ENTITY = re.compile(r"\b(?:each|every|per)\s+(?:document|file|entity|record|proposal|award)s?\b", re.IGNORECASE)
+_STATEMENT_SPLIT = re.compile(r"\n+|(?<=[.!?])\s+(?=[A-Z*])")
+
+
+def _stated_counts(statement: str) -> list[tuple[str, int]]:
+    """The (kind, number) counts one statement makes: kind is total, populated or empty."""
+    stated: list[tuple[str, int]] = []
+    for pattern in (_OF_FIELDS, _OUT_OF_TOTAL):
+        for match in pattern.finditer(statement):
+            stated += [("populated", int(match.group(1))), ("total", int(match.group(2)))]
+    stated += [("populated", int(match.group(1))) for match in _POPULATED.finditer(statement)]
+    stated += [
+        ("empty", int(match.group(1)))
+        for pattern in (_NOT_STATED, _RETURNED_NOT_STATED, _CAME_BACK_EMPTY)
+        for match in pattern.finditer(statement)
+    ]
+    stated += [("total", int(match.group(1))) for match in _ALL_FIELDS.finditer(statement)]
+    return stated
+
+
+def _mismatches(output: str, result: dict) -> bool:
+    """Whether a statement's counts fit no single (total, populated, empty) triple.
+
+    The numbers one statement gives are checked together, against one entity's
+    counts or the total across entities: "8 populated; 7 not stated" is wrong
+    when one entity has 8 of 10 and another 3 of 10, though each number alone
+    matches something. "Each document" wording is accepted only when every
+    entity has that same count.
+    """
+    per_entity = _entity_counts(result)
+    overall = _counts(result)
+    shared = set(per_entity) if len(set(per_entity)) == 1 else set()
+    for statement in _STATEMENT_SPLIT.split(output):
+        stated = _stated_counts(statement)
+        if not stated:
+            continue
+        valid = shared if _EACH_ENTITY.search(statement) and len(per_entity) > 1 else {overall, *per_entity}
+        if _fits(stated, valid):
+            continue
+        # "Proposal A: 8 of 10 fields populated; Proposal B: 3 of 10 fields
+        # populated": one sentence, a full count per document. Each clause that
+        # gives its own total and populated count is checked on its own; a
+        # clause with only part of a count ("7 not stated") still has to fit
+        # with the rest of the sentence.
+        clauses = [_stated_counts(clause) for clause in _CLAUSE_SPLIT.split(statement)]
+        clauses = [clause for clause in clauses if clause]
+        if len(clauses) > 1 and all({"total", "populated"} <= {kind for kind, _ in clause} for clause in clauses):
+            if all(_fits(clause, valid) for clause in clauses):
+                continue
+        return True
+    return False
+
+
+_COUNT_INDEX = {"total": 0, "populated": 1, "empty": 2}
+_CLAUSE_SPLIT = re.compile(r";\s*|,\s*(?=[A-Z(]|and\b)|\s+and\s+(?=[A-Z])")
+
+
+def _fits(stated: list[tuple[str, int]], valid: set[tuple[int, int, int]]) -> bool:
+    return any(all(triple[_COUNT_INDEX[kind]] == number for kind, number in stated) for triple in valid)
 
 
 def _correct_counts(output: str, total: int, populated: int, empty: int) -> str:
@@ -159,20 +220,37 @@ def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], out
     output = _PREVIOUSLY_VALIDATED.sub("", output)
     output = _TEMPLATE_IS_VERIFIED.sub("The template is marked verified in the catalog", output)
     total, populated, empty = _counts(result)
+    per_entity = _entity_counts(result)
     missing_fields = _missing_fields(output, result, getattr(deps, "user_message", "") or "")
-    if not _mismatches(output, total, populated, empty) and not missing_fields:
+    if not _mismatches(output, result) and not missing_fields:
         return output
     if getattr(deps, "extraction_count_retry_used", False):
         if missing_fields:
             return _complete_extraction_table(result, populated, empty)
+        if len(per_entity) > 1:
+            # Which entity, or the total, a wrong count meant is ambiguous;
+            # a rewrite could only guess, so leave the reply as the model wrote it.
+            return output
         return _correct_counts(output, total, populated, empty)
     deps.extraction_count_retry_used = True
+    field_count = len(result["fields"])
     completeness = (
-        f" Include all {total} fields by name, including empty fields, with their sources."
+        f" Include all {field_count} fields by name, including empty fields, with their sources."
         if missing_fields else ""
     )
+    if len(per_entity) > 1:
+        breakdown = "; ".join(
+            f"entity {index}: {count} populated and {blank} not stated"
+            for index, (_, count, blank) in enumerate(per_entity, start=1)
+        )
+        summary = (
+            f"The extraction result has {field_count} fields for each of {len(per_entity)} entities "
+            f"({breakdown}; {populated} of {total} populated in all)."
+        )
+    else:
+        summary = f"The extraction result has {total} fields: {populated} populated and {empty} not stated."
     raise ModelRetry(
-        f"The extraction result has {total} fields: {populated} populated and {empty} not stated. "
+        f"{summary} "
         "Correct every field count in your summary to match those values. Preserve the complete "
         f"field table and do not change any extracted value or supporting source.{completeness}"
     )

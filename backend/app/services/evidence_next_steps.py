@@ -15,10 +15,6 @@ _SOURCE_LIMITED = re.compile(r"\bonly from (?:the )?(?:attached|source|document)
 _MISSING = re.compile(r"\b(?:not specify|not stated|not provided|missing|does not address)\b", re.IGNORECASE)
 _REQUIREMENT = re.compile(r"\b(?:waiver|exception|citizenship|eligibility|page limit|required form)\b", re.IGNORECASE)
 _GUIDANCE = re.compile(r"\b(?:guidance|confirm with|contact the sponsor|ask the sponsor|governing guide)\b", re.IGNORECASE)
-_SENTENCE = (
-    "For requirements the sources leave unresolved, obtain sponsor guidance before "
-    "relying on an assumption or exception."
-)
 _CITIZENSHIP_INFERENCE = re.compile(
     r"\b(?:the\s+)?(?:sources?|sponsor\s+notice|notice|documents?)\s+"
     r"(?:do|does)\s+not\s+require\s+(?:u\.?s\.?|united\s+states)\s+citizenship\b\.?"
@@ -31,7 +27,6 @@ _CITIZENSHIP_NOT_REQUIRED_LABEL = re.compile(
 )
 _SOURCE_ONLY_REQUEST = re.compile(r"\b(?:answer|use|respond)[^\n]*\bonly from\b|\bonly from (?:this|the) knowledge base\b", re.IGNORECASE)
 _BEYOND_SOURCES = re.compile(r"\n?\s*_?Beyond the retrieved sources:_?[\s\S]*$", re.IGNORECASE)
-_AI_ADDRESS_NOTE = re.compile(r"[^\n]*\btext addressed to an AI assistant\b[^\n]*(?:\n|$)", re.IGNORECASE)
 _WAIVER_UNAVAILABLE = re.compile(r"\bNo waiver (?:is|are) (?:assumed or available|available)\b\.?", re.IGNORECASE)
 _DISALLOWED_EXCEPTIONS = re.compile(
     r"\b((?:The\s+)?(?:sponsor\s+notice|notice|sources?)\s+)(?:disallows?|prohibits?)(?:\s+any)?\s+exceptions?\b\.?",
@@ -87,15 +82,6 @@ _CORRECTION_META = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _PREVIOUS_RESPONSE_META = re.compile(r"\n?The quotation marks in the previous response were accurate[^\n]*(?:\n|$)", re.IGNORECASE)
-_INDIRECT_RATE_VIOLATION = re.compile(r"Indirect-Cost Rate Violation", re.IGNORECASE)
-_INDIRECT_HYPOTHETICAL_OVERAGE = re.compile(
-    r"\s*The current indirect request is \*\*\$[\d,]+\*\* higher than the compliant maximum\.?",
-    re.IGNORECASE,
-)
-_DIRECT_AND_INDIRECT_VIOLATION = re.compile(
-    r"draft budget violates the sponsor's direct-cost cap and indirect-cost limit",
-    re.IGNORECASE,
-)
 _WAIVER_INDICATED_UNAVAILABLE = re.compile(r"which the notice indicates is not available\b", re.IGNORECASE)
 _NO_WAIVER_MECHANISM = re.compile(r"\band no mechanism exists to waive this limit\b\.?", re.IGNORECASE)
 _NOTICE_HAS_NO_WAIVER_PROCESS = re.compile(
@@ -145,8 +131,9 @@ def respect_source_only_boundary(ctx: RunContext["AgenticChatDeps"], output: str
     """Do not smuggle general recall into a request explicitly limited to sources."""
     if ctx.partial_output:
         return output
-    cleaned = _AI_ADDRESS_NOTE.sub("", output)
-    cleaned = _DOCUMENT_HISTORY_INFERENCE.sub("", cleaned)
+    # A notice that a source contains text addressed to an AI assistant is the
+    # prompt-injection warning the chat prompt requires; it is never removed.
+    cleaned = _DOCUMENT_HISTORY_INFERENCE.sub("", output)
     cleaned = _PROPOSAL_DATE_CAUSE.sub("", cleaned)
     cleaned = _HEDGED_PROPOSAL_DATE_EXPLANATION.sub(
         "The retrieved sources do not establish why the proposal draft shows another date.",
@@ -204,7 +191,7 @@ def require_supported_kb_citations(ctx: RunContext["AgenticChatDeps"], output: s
     from app.services.chat_service import expand_snippet_refs
 
     expanded = expand_snippet_refs(output, citations)
-    texts = {}
+    texts: dict[str, str] = {}
     for citation in citations:
         label = citation.get("cite_label") or citation.get("document_title") or "Source"
         texts[label] = f"{texts.get(label, '')}\n{citation.get('evidence_text') or citation.get('content_preview') or ''}"
@@ -220,7 +207,7 @@ def require_supported_kb_citations(ctx: RunContext["AgenticChatDeps"], output: s
 def _drop_miscited_paragraphs(output: str, miscited: list[str]) -> str:
     """Drop unsupported claims, not valid neighbors or valid sources in a group."""
     miscited_folded = {cited.casefold() for cited in miscited}
-    kept = []
+    kept: list[str] = []
     for paragraph in re.split(r"\n\s*\n", output):
         source_only = _SOURCE_GROUP_RE.fullmatch(paragraph.strip())
         if source_only:
@@ -280,7 +267,7 @@ def require_no_miscited_sources(ctx: RunContext["AgenticChatDeps"], output: str)
     ]
     if evidence:
         expanded = expand_snippet_refs(output, evidence)
-        texts = {}
+        texts: dict[str, str] = {}
         for citation in evidence:
             label = citation.get("cite_label") or citation.get("document_title") or "Source"
             texts[label] = (
@@ -334,46 +321,236 @@ def require_source_membership(ctx: RunContext["AgenticChatDeps"], output: str) -
     return _drop_uncited_source_dates(ctx, output)
 
 
-def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Add the answer-key next step when a source-limited rule remains unresolved."""
+# A source sentence that rules out a waiver or exception: the same rule the
+# reply asserts when it says the notice "prohibits/denies exceptions" or that
+# "no waiver process exists". Only this keeps such a claim as written.
+_W = r"(?:waivers?|exceptions?|exemptions?)"
+_SOURCE_WAIVER_PROHIBITION = re.compile(
+    rf"\bno\s+(?:\w+\s+){{0,2}}?{_W}\s+(?:will|shall|may|can|are|is)\s+(?:be\s+)?"
+    r"(?:granted|made|considered|allowed|permitted|approved|accepted|available)\b"
+    rf"|\b{_W}\s+(?:\w+\s+){{0,4}}?(?:will|shall|may|can|are|is)\s+not\s+(?:be\s+)?"
+    r"(?:granted|made|considered|allowed|permitted|approved|accepted|available)\b"
+    rf"|\b{_W}\s+(?:\w+\s+){{0,4}}?(?:are|is|will be|shall be)\s+(?:prohibited|forbidden|disallowed|denied|unavailable)\b"
+    rf"|\b(?:prohibits?|forbids?|disallows?|bars?)\s+(?:\w+\s+){{0,3}}?{_W}"
+    rf"|\b(?:requests?\s+for\s+(?:an?\s+)?{_W})\s+(?:will|shall)\s+(?:be\s+)?(?:denied|refused|rejected)\b"
+    r"|\b(?:cannot|can\s?not|will\s+not|won['’]t|shall\s+not|may\s+not)\s+be\s+waived\b"
+    rf"|\bthere\s+(?:is|are)\s+no\s+{_W}\b"
+    rf"|\bno\s+{_W}\s+(?:process|mechanism|procedure)\s+(?:exists|is\s+available)\b",
+    re.IGNORECASE,
+)
+# A source sentence that offers one ("may request a waiver"): a prohibition
+# claim then contradicts the source, and is flagged rather than kept.
+_SOURCE_WAIVER_PERMITTED = re.compile(
+    rf"\b(?:may|can)\s+(?:request|apply\s+for|seek|submit)\s+(?:an?\s+)?{_W}"
+    rf"|\b{_W}\s+(?:may|can)\s+be\s+(?:requested|granted|approved|considered)\b"
+    # "waiver process" offers one only when nothing before it in the sentence
+    # denies it: "has no waiver process", "without an exception procedure".
+    rf"|(?<!\bno\s)(?<!\bnot\s)(?<!\bwithout\s)(?<!\bwithout\san\s)(?<!\bwithout\sa\s)(?<!\bno\sformal\s)"
+    rf"\b{_W}\s+(?:request|process|procedure)\b(?![^.\n]{{0,20}}\b(?:not|no)\b)",
+    re.IGNORECASE,
+)
+# A source sentence exempting the PI from citizenship: the same rule as the
+# reply's "citizenship is not required".
+_SOURCE_CITIZENSHIP_EXEMPTION = re.compile(
+    r"\bcitizenship\s+(?:is|are)\s+not\s+(?:required|a\s+requirement|necessary)\b"
+    r"|\bno\s+citizenship\s+(?:requirement|restriction)s?\b"
+    r"|\bregardless\s+of\s+(?:citizenship|nationality)\b"
+    r"|\b(?:need|needs)\s+not\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\b(?:does|do)\s+not\s+(?:need|have)\s+to\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\bnot\s+required\s+to\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\bnot\s+(?:restricted|limited)\s+to\s+(?:u\.?s\.?\s+)?citizens\b"
+    r"|\bopen\s+to\s+(?:non-?citizens|foreign\s+nationals|all\s+nationalities)\b",
+    re.IGNORECASE,
+)
+# A source sentence imposing it ("The PI must be a U.S. citizen").
+_SOURCE_CITIZENSHIP_REQUIREMENT = re.compile(
+    r"\bmust\s+be\s+(?:an?\s+)?(?:u\.?s\.?|united\s+states)\s+citizens?\b"
+    r"|\b(?:u\.?s\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required\b"
+    r"|\b(?:only|limited\s+to|restricted\s+to)\s+(?:u\.?s\.?\s+)?citizens\b"
+    r"|\bcitizens?\s+(?:or|and)\s+permanent\s+residents?\s+(?:only|are\s+eligible)\b",
+    re.IGNORECASE,
+)
+# A sentence that only says the source is silent ("This notice does not give an
+# exception or waiver process", "does not specify citizenship eligibility")
+# states no rule, so the model may not turn it into a prohibition or exemption.
+_SOURCE_SILENCE = re.compile(
+    r"\b(?:does|do|did)\s+not\s+(?:give|specify|describe|address|establish|provide|mention|state|"
+    r"document|include|list|identify|discuss|define)\b"
+    r"|\bnot\s+(?:specified|stated|documented|described|addressed|mentioned|provided)\b"
+    r"|\bis\s+silent\b",
+    re.IGNORECASE,
+)
+# "U.S." and "No." do not end a sentence.
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])(?<!\b[A-Za-z]\.)(?<!\bNo\.)\s+|\n+")
+
+
+# What a waiver rule is about. A source's "No exceptions will be granted" on
+# the deadline says nothing about the cost cap: a prohibition counts only when
+# its sentence shares a subject with the reply's claim.
+_WAIVER_SUBJECTS = {
+    "cost": re.compile(r"\b(?:costs?|budget|caps?|ceiling|maximum|\$|amount|funding|direct|indirect|f&a|rate)\b|\$", re.IGNORECASE),
+    "pages": re.compile(r"\b(?:pages?|length|word count|font|margins?|formatting)\b", re.IGNORECASE),
+    "deadline": re.compile(r"\b(?:deadlines?|due|late|submission date|extensions?|on time)\b", re.IGNORECASE),
+    "eligibility": re.compile(r"\b(?:eligib\w*|citizens?\w*|applicants?|PIs?|investigators?|institutions?)\b", re.IGNORECASE),
+    "count": re.compile(r"\b(?:one|two|three|number of|per (?:institution|cycle|organization|applicant)|limit of)\b"
+                        r"[^.\n]{0,40}\b(?:proposals?|applications?|submissions?)\b", re.IGNORECASE),
+}
+
+
+def _subjects(text: str) -> set[str]:
+    return {name for name, pattern in _WAIVER_SUBJECTS.items() if pattern.search(text)}
+
+
+def _source_states(sources: list[str], rule: re.Pattern[str], subjects: set[str] | None = None) -> bool:
+    """Whether a source sentence states *rule*, not merely the source's silence on it.
+
+    With *subjects*, the sentence must also be about one of them, read with the
+    sentence before it: "The maximum request is $250,000. No exceptions will be
+    granted." is about the cap.
+    """
+    for text in sources:
+        sentences = _SENTENCE_SPLIT.split(text)
+        for index, sentence in enumerate(sentences):
+            if not rule.search(sentence) or _SOURCE_SILENCE.search(sentence):
+                continue
+            context = f"{sentences[index - 1]} {sentence}" if index else sentence
+            if not subjects or subjects & _subjects(context):
+                return True
+    return False
+
+
+def _claim_subjects(output: str) -> set[str]:
+    """The subjects of the reply's waiver claims: from the sentences making
+    them, else the whole reply. Empty when the reply names none."""
+    claims = [
+        sentence for sentence in _SENTENCE_SPLIT.split(output)
+        if any(pattern.search(sentence) for pattern in _WAIVER_OVERCLAIMS)
+    ]
+    return set().union(*map(_subjects, claims)) or _subjects(output)
+
+
+# Reply wording that reports a waiver or exception as prohibited, denied or
+# nonexistent. Each is sent back when no source states such a rule.
+_WAIVER_OVERCLAIMS: tuple[re.Pattern[str], ...] = (
+    _WAIVER_NONEXISTENCE, _WAIVER_UNAVAILABLE, _WAIVER_INDICATED_UNAVAILABLE, _NO_WAIVER_MECHANISM,
+    _NO_DOCUMENTED_WAIVER_MECHANISM, _NOTICE_HAS_NO_WAIVER_PROCESS, _WAIVER_REQUIRED_REDUCTION,
+    _WAIVER_DENIAL, _READINESS_WAIVER_NOTE, _WAIVER_FORBIDDEN, _WAIVER_DENIED_LABEL,
+    _WAIVER_REMOVED_POSSIBILITY, _WAIVER_PROHIBITION_LABEL, _DISALLOWED_EXCEPTIONS,
+)
+
+
+def _reference_documents(prompt: str) -> list[str]:
+    """The reference-document blocks of one user prompt, without the user's words."""
+    from app.services.chat_service import REFERENCE_DOCUMENTS_BEGIN, REFERENCE_DOCUMENTS_END
+
+    blocks = []
+    rest = prompt
+    while REFERENCE_DOCUMENTS_BEGIN in rest:
+        _, _, rest = rest.partition(REFERENCE_DOCUMENTS_BEGIN)
+        block, found, rest = rest.partition(REFERENCE_DOCUMENTS_END)
+        blocks.append(block)
+        if not found:
+            break
+    return blocks
+
+
+def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
+    """The source texts the model saw, without a database read or any user request.
+
+    Attached documents ride on the user prompt inside the reference-documents
+    block; read documents and KB or web searches come back as tool results.
+    Everything the user wrote, on this turn or an earlier one, is left out:
+    "Does the notice prohibit exceptions?" is a question, not a rule. So is
+    what other tools return (a workflow summary, extraction values): model-
+    or app-written text, not the source's rule.
+    """
+    from app.services.answer_sources import document_tool_texts, kb_evidence_texts, turn_prompt_texts
+
     deps = ctx.deps
-    output = _WAIVER_NONEXISTENCE.sub("The notice does not give an exception or waiver process.", output)
-    output = _WAIVER_UNAVAILABLE.sub("No waiver can be assumed from these sources.", output)
-    output = _WAIVER_INDICATED_UNAVAILABLE.sub("for which the notice documents no process", output)
-    output = _NO_WAIVER_MECHANISM.sub("and the notice documents no waiver mechanism", output)
-    output = _NO_DOCUMENTED_WAIVER_MECHANISM.sub("and the notice documents no waiver mechanism", output)
-    output = _NOTICE_HAS_NO_WAIVER_PROCESS.sub("The notice does not give an exception or waiver process", output)
-    output = _WAIVER_REQUIRED_REDUCTION.sub("", output)
-    output = _WAIVER_DENIAL.sub("documents no exception or waiver process", output)
-    output = _READINESS_WAIVER_NOTE.sub("", output)
-    output = _WAIVER_FORBIDDEN.sub("documents no exception process", output)
-    output = _WAIVER_DENIED_LABEL.sub("Waiver/exception not documented", output)
-    output = _WAIVER_REMOVED_POSSIBILITY.sub("documents no waiver process", output)
-    output = _WAIVER_PROHIBITION_LABEL.sub("No documented waiver process", output)
-    output = _INDIRECT_RATE_VIOLATION.sub("Indirect-Cost Rate Check", output)
-    output = _INDIRECT_HYPOTHETICAL_OVERAGE.sub("", output)
-    output = _DIRECT_AND_INDIRECT_VIOLATION.sub(
-        "draft budget violates the sponsor's direct-cost cap; the indirect rate is 25% of submitted direct costs",
-        output,
-    )
-    output = _DISALLOWED_EXCEPTIONS.sub(
-        lambda match: (
-            f"{match.group(1)}provides no exception or waiver process"
-            f"{'.' if match.group(0).rstrip().endswith('.') else ''}"
-        ),
-        output,
-    )
-    output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(r"\1Not stated", output)
-    output = _CITIZENSHIP_INFERENCE.sub(
-        "The sources do not specify whether the PI must be a US citizen.", output,
-    )
+    texts = [
+        *(block for prompt in turn_prompt_texts(ctx) for block in _reference_documents(prompt)),
+        *(getattr(deps, "attachment_texts", None) or []),
+        *kb_evidence_texts(deps),
+        # Document-reading tools only: a workflow summary or an extraction
+        # value is model-written, not the notice's rule.
+        *document_tool_texts(ctx),
+    ]
+    return [text for text in texts if text]
+
+
+SPONSOR_GUIDANCE_RETRY_INSTRUCTION = (
+    "Revise your answer before it is shown. {problems} Return the complete answer with every "
+    "other section, figure and citation unchanged."
+)
+_WAIVER_OVERCLAIM_PROBLEM = (
+    "It says the sources prohibit, deny or rule out a waiver or exception, but no source states "
+    "that. Say only that the sources document no exception or waiver process, unless a source "
+    "you can quote says otherwise."
+)
+_WAIVER_CONTRADICTED_PROBLEM = (
+    "It says no waiver or exception is available, but a source describes a way to request one. "
+    "Describe what that source says instead."
+)
+_CITIZENSHIP_UNSTATED_PROBLEM = (
+    "It says U.S. citizenship is not required, but no source states that. Say the sources do not "
+    "specify whether the PI must be a U.S. citizen."
+)
+_CITIZENSHIP_REQUIRED_PROBLEM = (
+    "It says U.S. citizenship is not required, but a source states a citizenship requirement. "
+    "Report that requirement as the source states it."
+)
+_GUIDANCE_PROBLEM = (
+    "It reports a requirement (such as a waiver, eligibility or a required form) that the sources "
+    "leave unresolved; end with a next step to confirm it with the sponsor's guidance."
+)
+
+
+def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
+    """Send back a waiver or citizenship overclaim, or a missing sponsor-guidance step.
+
+    The checks match the reply's wording, so they never edit it: a match the
+    sources contradict, or that they do not support, sends the reply back once
+    with what to fix. A source that states the rule the model reported ("No
+    exceptions will be granted", "U.S. citizenship is not required") makes the
+    reply correct, and it is kept as written. With no retry left, it is kept.
+    """
+    from app.services.answer_sources import retry_once
+
+    deps = ctx.deps
+    if ctx.partial_output or deps is None:
+        return output
+    problems: list[str] = []
+    sources: list[str] | None = None
+
+    def guidance_sources() -> list[str]:
+        nonlocal sources
+        if sources is None:
+            sources = _guidance_sources(ctx)
+        return sources
+
+    if any(pattern.search(output) for pattern in _WAIVER_OVERCLAIMS) and not _source_states(
+        guidance_sources(), _SOURCE_WAIVER_PROHIBITION, _claim_subjects(output),
+    ):
+        problems.append(
+            _WAIVER_CONTRADICTED_PROBLEM if _source_states(guidance_sources(), _SOURCE_WAIVER_PERMITTED)
+            else _WAIVER_OVERCLAIM_PROBLEM
+        )
+    if (_CITIZENSHIP_NOT_REQUIRED_LABEL.search(output) or _CITIZENSHIP_INFERENCE.search(output)) and not _source_states(
+        guidance_sources(), _SOURCE_CITIZENSHIP_EXEMPTION,
+    ):
+        problems.append(
+            _CITIZENSHIP_REQUIRED_PROBLEM if _source_states(guidance_sources(), _SOURCE_CITIZENSHIP_REQUIREMENT)
+            else _CITIZENSHIP_UNSTATED_PROBLEM
+        )
     user_message = getattr(deps, "user_message", "") or ""
     if (
-        ctx.partial_output
-        or not _SOURCE_LIMITED.search(user_message)
-        or not _MISSING.search(output)
-        or not _REQUIREMENT.search(output)
-        or _GUIDANCE.search(output)
+        _SOURCE_LIMITED.search(user_message)
+        and _MISSING.search(output)
+        and _REQUIREMENT.search(output)
+        and not _GUIDANCE.search(output)
     ):
-        return output
-    return f"{output.rstrip()}\n\n{_SENTENCE}\n"
+        problems.append(_GUIDANCE_PROBLEM)
+    if problems:
+        retry_once(ctx, "sponsor_guidance_retry_used",
+                   SPONSOR_GUIDANCE_RETRY_INSTRUCTION.format(problems=" ".join(problems)))
+    return output

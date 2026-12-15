@@ -190,21 +190,27 @@ def find_quote_offset(doc_text: str, quote: str,
     if any(not part.partition(":")[2].strip() for part in parts):
         return None
     # Accept small gaps only, never reordered evidence or a fabricated collage.
-    offsets: list[int] = []
-    previous = -1
+    # Search positions stay in normalized space (that is what norm_doc.find
+    # takes); only the returned offset and the gap check use original offsets.
+    first_offset: Optional[int] = None
+    search_from = 0
+    previous_end: Optional[int] = None  # original offset just past the last fragment
     for line in parts:
         norm_line, _ = normalize_with_map(line)
         if not norm_line:
             return None
-        line_offset = norm_doc.find(norm_line, previous + 1)
-        if line_offset < 0:
+        line_start = norm_doc.find(norm_line, search_from)
+        if line_start < 0:
             return None
-        original_offset = index_map[line_offset]
-        if previous >= 0 and original_offset - previous > 500:
+        line_end = line_start + len(norm_line)
+        original_start = index_map[line_start]
+        if previous_end is not None and original_start - previous_end > 500:
             return None
-        offsets.append(original_offset)
-        previous = original_offset
-    return offsets[0] if offsets else None
+        if first_offset is None:
+            first_offset = original_start
+        previous_end = index_map[line_end - 1] + 1
+        search_from = line_end
+    return first_offset
 
 
 def page_marker_for_offset(offset: int, markers: list[dict]) -> Optional[dict]:
@@ -409,8 +415,48 @@ def same_value(a: object, b: object) -> bool:
     return False
 
 
+_LABEL_WORD = re.compile(r"[a-z][a-z0-9&/'-]{2,}")
+_LABEL_STOPWORDS = frozenset({"the", "and", "for", "present", "considerations", "field", "status"})
+
+
+_YES_NO_FORMS = {"yes": ("yes", "true"), "true": ("yes", "true"), "no": ("no", "false"), "false": ("no", "false")}
+# The value must end its clause: the quote ends, punctuation follows, or the
+# next label of a flattened form does ("human subjects: no vertebrate animals:
+# yes"). "Human Subjects: No IRB determination has been made" is a sentence
+# that starts with "No", not the value "No".
+_VALUE_END = (
+    r"(?=\s*(?:$|[,;)\]|]|\.(?!\s*\d)|(?:[a-z0-9&/'-]+\s+){0,4}[a-z0-9&/'-]+\s*:))"
+)
+
+
+def _labelled_yes_no(norm_value: str, norm_quote: str, field: Optional[str]) -> bool:
+    """Whether *norm_quote* states *norm_value* as the value of a label.
+
+    "Human Subjects: No" supports "No"; "IRB Protocol No. 2024-118" does not,
+    and neither does a "No" under another field's label or "Human Subjects: No
+    IRB determination has been made". "Yes" and "True" are one value, as are
+    "No" and "False". With *field* given, the label must contain every word of
+    the field's name (bar stopwords such as "present").
+    """
+    field_words = (
+        {word for word in _LABEL_WORD.findall(normalize_with_map(field)[0]) if word not in _LABEL_STOPWORDS}
+        if field else set()
+    )
+    forms = "|".join(re.escape(form) for form in _YES_NO_FORMS.get(norm_value, (norm_value,)))
+    pattern = re.compile(
+        rf"([a-z][a-z0-9 &/'-]{{0,80}}?)\s*[:\-–—]\s*(?:{forms})(?![a-z0-9]){_VALUE_END}"
+    )
+    for match in pattern.finditer(norm_quote):
+        label_words = set(_LABEL_WORD.findall(match.group(1)))
+        # Every word of the field's name must be in the label: one shared word
+        # let "Animal Subjects: Yes" answer "Human Subjects Present".
+        if not field or (field_words and field_words <= label_words) or (not field_words and label_words):
+            return True
+    return False
+
+
 def value_supported_by_quote(
-    value: object, quote: Optional[str], *, enum_field: bool = False,
+    value: object, quote: Optional[str], *, enum_field: bool = False, field: Optional[str] = None,
 ) -> tuple[Optional[bool], str]:
     """Is *value* actually supported by *quote*?
 
@@ -461,6 +507,16 @@ def value_supported_by_quote(
         return None, "empty_value"
 
     if isinstance(value, bool) or norm_value in {"true", "yes", "false", "no"}:
+        # A labelled value comes first: "Human Subjects: No" supports "No"
+        # whatever attachment wording is or isn't nearby. A bare "No"
+        # elsewhere in the quote ("Protocol No. 2024-118") is not a value.
+        # A bool is checked the same way: True with "Human Subjects: Yes".
+        if _labelled_yes_no(norm_value, norm_quote, field):
+            return True, "literal"
+        opposite = "no" if norm_value in {"true", "yes"} else "yes"
+        if _labelled_yes_no(opposite, norm_quote, field):
+            # The label states the other answer: "Human Subjects: No" for True.
+            return False, "literal"
         affirmative_value = value if isinstance(value, bool) else norm_value in {"true", "yes"}
         negated = re.search(
             r"\b(?:not yet attached|not attached|not yet received|not received|missing|absent|not stated|not provided)\b",
@@ -471,6 +527,15 @@ def value_supported_by_quote(
         affirmative = re.search(r"\b(?:attached|present|received|included|provided)\b", norm_quote)
         if affirmative:
             return affirmative_value, "literal"
+        if isinstance(value, bool):
+            # A bool has no verbatim form; without explicit presence wording it
+            # stays out of the value-support measurement, as it was before the
+            # presence checks were added. A "… Present" field still drops it
+            # (see resolve_entity_sources).
+            return None, "non_scalar_value"
+        # A "yes"/"no" string with neither a labelled value nor presence
+        # wording is unsupported; the generic literal match below would accept
+        # any bare "No" ("Protocol No. 2024-118").
         return False, "no_match"
 
     num = _number_with_pct(value_str)
@@ -551,6 +616,7 @@ def resolve_entity_sources(
                 supported, method = value_supported_by_quote(
                     entity.get(field), quote,
                     enum_field=bool(meta.get("enum_values")),
+                    field=field,
                 )
             elif isinstance(src, dict) and src.get("dropped_reason") == "value_changed":
                 # Pass 2 revised the value, so pass 1's quote was withheld
@@ -580,7 +646,14 @@ def resolve_entity_sources(
             # A sponsor requirement is not supplied content. Never present an
             # unsupported "… Present: yes" value as an extraction result: drop
             # the value while retaining the located quote as unassessed evidence.
-            if field.casefold().endswith("present") and (supported is False or method == "non_boolean_presence_value"):
+            presence_unsupported = (
+                supported is False
+                or method == "non_boolean_presence_value"
+                # A True "Present" with no presence wording in its quote is
+                # as unsupported as a "yes" with none.
+                or (entity.get(field) is True and method == "non_scalar_value")
+            )
+            if field.casefold().endswith("present") and presence_unsupported:
                 entity[field] = None
                 sidecar[field]["value_supported"] = None
                 sidecar[field]["value_support_method"] = "unsupported_presence_value_ignored"

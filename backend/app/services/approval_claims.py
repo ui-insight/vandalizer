@@ -187,7 +187,97 @@ def require_announced_action(ctx: RunContext["AgenticChatDeps"], output: str) ->
     raise ModelRetry(ANNOUNCE_RETRY_INSTRUCTION)
 
 
-_SAVE_REQUEST = re.compile(r"\b(?:save|store)\b", re.IGNORECASE)
+# A request is an instruction aimed at the assistant, not a word in a question.
+# The verb must open a clause ("Save the memo", "…, then run the workflow"),
+# follow "please", or follow "can/could/would/will you" or "I want you to";
+# "How do I save a workflow?" or "Can I use the extraction results?" asks
+# about a feature and stages nothing.
+_CLAUSE_START = r"(?:^|[.!?;:,]\s+|\n\s*|\b(?:and|then)\s+)"
+_FILLER = r"(?:(?:ok(?:ay)?|now|then|also|just|and|please|go ahead and)[,\s]+)*"
+_POLITE = (
+    r"\b(?:can|could|would|will) (?:you|we) (?:please )?"
+    r"|\blet['’]?s (?:go ahead and )?"
+    r"|\b(?:i(?:['’]d| would) like|i want|i need|we need|we want) (?:you )?to "
+    r"|\bplease "
+)
+# "I need the budget workflow run on proposal.pdf": the request names the
+# object first and the verb as a participle. "I need the workflow run history"
+# names a thing, not a run.
+_WANT_DONE = r"\b(?:i|we) (?:need|want|would like|['’]d like) (?:the|this|that|my|our|these|those) "
+_PARTICIPLE_NOUN = r"(?!\s+(?:history|logs?|status|results?|ids?|details|times?|summary|failed|fails|report))"
+# A question about the feature, not a request: "How do I…", "Can I…". A
+# question word counts only when it governs the verb: "When the upload
+# finishes, run the workflow" and "Do a quick check, then save it" are requests.
+_QUESTION_START = re.compile(
+    r"^\s*(?:(?:how|what|why|where|when|which|who|whose)\s+(?:do|does|did|is|are|was|were|can|could|would|will|"
+    r"should|shall|may|might|i|we|you)"
+    r"|(?:do|does|did|is|are|was|were|should|may)\s+(?:i|we|you|it|they|this|that|there)"
+    r"|(?:can|could|would|will|shall)\s+(?:i|it|they|this|that|there))\b",
+    re.IGNORECASE,
+)
+# "Could you run…?" and "Can we save…?" end with "?" but ask the assistant.
+_POLITE_START = re.compile(r"^\s*(?:(?:can|could|would|will)\s+(?:you|we)|let['’]?s|please)\b", re.IGNORECASE)
+
+
+def _is_question(sentence: str) -> bool:
+    """A sentence that asks about something rather than asking for it."""
+    text = sentence.strip()
+    if _POLITE_START.match(text):
+        return False
+    return text.endswith("?") or bool(_QUESTION_START.match(text))
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _imperative_request(user_message: str, verbs: str, target: str, participles: str = "") -> bool:
+    """Whether *user_message* instructs the assistant to apply *verbs* to *target*.
+
+    *target* must follow the verb within the same clause ("Run the budget
+    workflow", "Could we run…", "Let's run…"), or precede *participles* after
+    "I need the …" ("I need the budget workflow run on proposal.pdf"). A
+    sentence that opens as a question about the feature ("How do I…", "Can
+    I…") is not one.
+    """
+    forms = [
+        rf"(?:{_CLAUSE_START}{_FILLER}|{_POLITE}){verbs}\b[^\n.!?;]{{0,80}}?{target}",
+        # The object first: "Take the budget workflow and run it on…", "The
+        # budget workflow: please run it".
+        rf"(?:^|{_CLAUSE_START})(?:(?:take|grab|open|pick)\s+)?(?:the|this|that|my|our)\s+[^\n.!?;:]{{0,40}}?{target}"
+        rf"\s*(?:,|:|-|\band\b)\s*{_FILLER}{verbs}\s+(?:it|this|that|them)\b",
+    ]
+    if participles:
+        forms.append(rf"{_WANT_DONE}[^\n.!?;]{{0,60}}?{target}\s+(?:\w+\s+){{0,2}}?{participles}\b{_PARTICIPLE_NOUN}")
+    pattern = re.compile("|".join(forms), re.IGNORECASE)
+    for sentence in _SENTENCE_BOUNDARY.split(user_message or ""):
+        if _is_question(sentence):
+            continue
+        if pattern.search(sentence.strip()):
+            return True
+    return False
+
+
+_SAVE_VERBS = r"(?:save|store)"
+_SAVE_PARTICIPLES = r"(?:saved|stored)"
+_SAVE_TARGET = (
+    r"\b(?:it|this|that|them|documents?|docs?|files?|reports?|summary|summaries|memos?|reviews?|"
+    r"tables?|results?|notes?|drafts?|checklists?|text|answer|response|copy|pdf|docx|txt|markdown|folder)\b"
+)
+# A bare approval of a save the model just offered: "Please save.", "Yes, go
+# ahead and save.", "Save it." The sentence is the verb and nothing more, so
+# "Save time by…" or "Saved searches" never count.
+_BARE_SAVE = re.compile(
+    rf"^\W*{_FILLER}(?:(?:yes|yeah|yep|sure|ok(?:ay)?|right)[,!.\s]+{_FILLER})?(?:please\s+)?(?:save|store)"
+    r"(?:\s+(?:it|this|that|them))?(?:\s+(?:now|please))?\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _save_requested(user_message: str) -> bool:
+    if _imperative_request(user_message, _SAVE_VERBS, _SAVE_TARGET, _SAVE_PARTICIPLES):
+        return True
+    return any(_BARE_SAVE.match(part.strip()) for sentence in _SENTENCE_BOUNDARY.split(user_message or "")
+               for part in re.split(r"[;,]\s*(?=(?:please\s+|go ahead and\s+)?(?:save|store)\b)", sentence, flags=re.IGNORECASE))
+
+
 _SAVE_PREVIEW_PROSE = re.compile(r"\b(?:save|saving|preview)\b", re.IGNORECASE)
 _SAVE_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied)\b", re.IGNORECASE)
 REQUESTED_SAVE_RETRY_INSTRUCTION = (
@@ -203,7 +293,7 @@ def require_requested_save(ctx: RunContext["AgenticChatDeps"], output: str) -> s
     deps = ctx.deps
     if ctx.partial_output or deps is None or getattr(deps, "requested_save_retry_used", False):
         return output
-    if not _SAVE_REQUEST.search(getattr(deps, "user_message", "") or ""):
+    if not _save_requested(getattr(deps, "user_message", "") or ""):
         return output
     if "save_to_folder" in _tools_called_this_turn(ctx.messages):
         return output
@@ -213,7 +303,10 @@ def require_requested_save(ctx: RunContext["AgenticChatDeps"], output: str) -> s
     raise ModelRetry(REQUESTED_SAVE_RETRY_INSTRUCTION)
 
 
-_EXTRACTION_REQUEST = re.compile(r"\b(?:use|run|apply)\b[^\n]*(?:extract|extraction)\b", re.IGNORECASE)
+_RUN_VERBS = r"(?:use|run|apply|start|execute)"
+_RUN_PARTICIPLES = r"(?:run|ran|executed|applied|used|started)"
+_EXTRACTION_TARGET = r"(?:extract(?:ion|or)?s?\b|\w+extract\b)"
+_WORKFLOW_TARGET = r"\bworkflows?\b"
 _EXTRACTION_ERROR = re.compile(r"\b(?:cannot|can't|couldn't|unable|failed|error|permission|denied|not found|unavailable|no pinned)\b", re.IGNORECASE)
 REQUESTED_EXTRACTION_RETRY_INSTRUCTION = (
     "The user explicitly asked to use or run an extraction, but you only described it, asked "
@@ -225,15 +318,35 @@ REQUESTED_EXTRACTION_RETRY_INSTRUCTION = (
 )
 
 
+def _pin_run_key(args: dict) -> str:
+    """The action a run_pin_on_project call describes, ignoring ``confirmed``."""
+    import json
+
+    key = {name: value for name, value in args.items() if name != "confirmed"}
+    if isinstance(key.get("document_uuids"), list):
+        key["document_uuids"] = sorted(dict.fromkeys(key["document_uuids"]))
+    return json.dumps(key, sort_keys=True, default=str)
+
+
 def _project_subset_before_listing(messages: Sequence[ModelMessage] | None) -> bool:
-    """Whether a project subset run was attempted before its UUIDs were listed."""
+    """Whether a project subset run was attempted before its UUIDs were listed.
+
+    A ``confirmed=true`` call is exempt only when the same run (project, pin,
+    subset) was previewed on an earlier user turn: the user is approving that
+    armed card. This pairs with the tool's rule (#1274), which accepts such a
+    confirmed call and refuses one nothing armed.
+    """
     import json
     from pydantic_ai.messages import ModelRequest, ToolCallPart, UserPromptPart
 
     listed = False
+    armed: set[str] = set()
+    previews_this_turn: set[str] = set()
     for message in messages or []:
         if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
             listed = False
+            armed |= previews_this_turn
+            previews_this_turn = set()
             continue
         for part in getattr(message, "parts", ()):
             if not isinstance(part, ToolCallPart):
@@ -241,7 +354,7 @@ def _project_subset_before_listing(messages: Sequence[ModelMessage] | None) -> b
             if part.tool_name == "list_project_documents":
                 listed = True
                 continue
-            if part.tool_name != "run_pin_on_project" or listed:
+            if part.tool_name != "run_pin_on_project":
                 continue
             args = part.args
             if isinstance(args, str):
@@ -249,39 +362,82 @@ def _project_subset_before_listing(messages: Sequence[ModelMessage] | None) -> b
                     args = json.loads(args)
                 except ValueError:
                     args = {}
-            if isinstance(args, dict) and args.get("document_uuids") is not None:
-                return True
+            if not isinstance(args, dict) or args.get("document_uuids") is None:
+                continue
+            key = _pin_run_key(args)
+            if args.get("confirmed") is not True:
+                previews_this_turn.add(key)
+            if listed:
+                continue
+            if args.get("confirmed") is True and key in armed:
+                continue
+            return True
     return False
 
 
-def _project_permission_denied(messages: Sequence[ModelMessage] | None) -> bool:
-    from pydantic_ai.messages import ModelRequest, UserPromptPart
+_PIN_KINDS = {"extraction": "extraction", "workflow": "workflow", "automation": "automation"}
 
-    denied = False
+
+def _project_permission_denied(messages: Sequence[ModelMessage] | None) -> str | None:
+    """The pin type of a run_pin_on_project call refused for lack of edit access.
+
+    Returns ``"pinned item"`` when the call's pin type is unknown, and None when
+    no call this turn was refused.
+    """
+    import json
+    from pydantic_ai.messages import ModelRequest, ToolCallPart, UserPromptPart
+
+    denied: str | None = None
+    kinds: dict[str, str] = {}
     for message in messages or []:
         if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
-            denied = False
+            denied, kinds = None, {}
             continue
         for part in getattr(message, "parts", ()):
+            if isinstance(part, ToolCallPart) and part.tool_name == "run_pin_on_project":
+                args = part.args
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        args = {}
+                kind = args.get("pin_type") if isinstance(args, dict) else None
+                kinds[part.tool_call_id] = _PIN_KINDS.get(str(kind or "").lower(), "pinned item")
             if isinstance(part, ToolReturnPart) and part.tool_name == "run_pin_on_project":
                 content = part.content if isinstance(part.content, dict) else {}
                 if "edit access to this project" in str(content.get("error", "")).lower():
-                    denied = True
+                    denied = kinds.get(part.tool_call_id, "pinned item")
     return denied
+
+
+PERMISSION_DENIED_RETRY_INSTRUCTION = (
+    "run_pin_on_project refused this run because the user does not have edit access to the "
+    "project. Tell the user they need edit access to run its {noun}, and that a project owner or "
+    "editor can run it for them; they can still open and review the project's documents. Do not "
+    "say a document is missing, and do not ask them to upload anything."
+)
+
+
+def _permission_denied_instruction(kind: str) -> str:
+    noun = kind if kind == "pinned item" else f"pinned {kind}"
+    return PERMISSION_DENIED_RETRY_INSTRUCTION.format(noun=noun)
 
 
 def require_requested_extraction(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
     """An explicit extraction request must stage the real tool preview."""
     deps = ctx.deps
-    if not ctx.partial_output and deps is not None and _project_permission_denied(ctx.messages):
-        return (
-            "You have viewer access to this project, so you cannot run its pinned extraction. "
-            "Ask a project owner or editor to run it for you. You can still open and review "
-            "the proposal in the project."
-        )
+    denied = None if ctx.partial_output or deps is None else _project_permission_denied(ctx.messages)
+    if denied:
+        # The tool said why the run failed; a reply that blames a missing
+        # document instead is sent back with the real reason, never replaced.
+        from app.services.answer_sources import retry_once
+
+        if not re.search(r"\bedit access\b", output, re.IGNORECASE):
+            retry_once(ctx, "permission_denied_retry_used", _permission_denied_instruction(denied))
+        return output
     if ctx.partial_output or deps is None or getattr(deps, "requested_extraction_retry_used", False):
         return output
-    if not _EXTRACTION_REQUEST.search(getattr(deps, "user_message", "") or ""):
+    if not _imperative_request(getattr(deps, "user_message", "") or "", _RUN_VERBS, _EXTRACTION_TARGET, _RUN_PARTICIPLES):
         return output
     if _project_subset_before_listing(ctx.messages):
         deps.requested_extraction_retry_used = True
@@ -295,13 +451,28 @@ def require_requested_extraction(ctx: RunContext["AgenticChatDeps"], output: str
     raise ModelRetry(REQUESTED_EXTRACTION_RETRY_INSTRUCTION)
 
 
-_WORKFLOW_REQUEST = re.compile(
-    r"\b(?:run|start|execute|use|apply)\b[^\n]*\bworkflow\b|\bworkflow\b[^\n]*\b(?:run|start|execute)\b",
-    re.IGNORECASE,
+# The negation must govern the run verb itself, inside one clause: "Do not run
+# a workflow" forbids a run; "Don't use the project brief, just run the budget
+# workflow" negates "use the project brief" and asks for the run. A list of run
+# verbs ("preview or run", "run, preview, or start") stays under the negation.
+_RUN_VERB_FORMS = (
+    r"(?:run(?:ning)?|start(?:ing)?|execut(?:e|ing)|us(?:e|ing)|apply(?:ing)?|launch(?:ing)?|"
+    r"trigger(?:ing)?|preview(?:ing)?|stag(?:e|ing)|kick(?:ing)?\s+off)"
+)
+_RUN_VERB_LIST = rf"{_RUN_VERB_FORMS}(?:\s*,\s*(?:or\s+|and\s+)?{_RUN_VERB_FORMS}|\s+(?:or|and|nor)\s+{_RUN_VERB_FORMS})*"
+_RUN_NEGATION = (
+    r"(?:do\s+not|don['’]t|never|without|avoid|stop)"
+    r"(?:\s+(?:want|need)\s+(?:you\s+)?to)?"
 )
 _WORKFLOW_RUN_FORBIDDEN = re.compile(
-    r"\b(?:do not|don't|never|avoid|skip|without)\b[^\n]{0,50}\b(?:run|start|execute|use|apply)\b[^\n]{0,30}\bworkflow\b"
-    r"|\bworkflow\b[^\n]{0,30}\b(?:must not|is not to|not to)\s+(?:be\s+)?(?:run|started|executed)\b",
+    rf"\b{_RUN_NEGATION}\s+(?:(?:yet|actually|now|please|even|go\s+ahead\s+and)\s+)*{_RUN_VERB_LIST}\b"
+    r"[^\n.!?;,]{0,40}?\bworkflows?\b"
+    # "Skip the workflow": the workflow is skip's direct object; "Skip to the
+    # budget workflow" and "Skip ahead and run workflow 2" are not refusals.
+    r"|\b(?:skip|avoid)\s+(?!to\b|ahead\b|over\b|down\b)(?:(?:the|any|a|this|that|all)\s+)?"
+    r"(?:(?!and\b|then\b|to\b|run\b|use\b|start\b)[\w'’-]+\s+){0,3}?workflows?\b(?!\s*\d)"
+    r"|\bworkflows?\b[^\n.!?;,]{0,30}\b(?:must not|should not|shouldn['’]t|is not to|not to)\s+(?:be\s+)?"
+    r"(?:run|started|executed|previewed)\b",
     re.IGNORECASE,
 )
 
@@ -309,6 +480,8 @@ _WORKFLOW_RUN_FORBIDDEN = re.compile(
 def workflow_run_forbidden(user_message: str) -> bool:
     """Whether the user explicitly ruled out a workflow run or preview."""
     return isinstance(user_message, str) and bool(_WORKFLOW_RUN_FORBIDDEN.search(user_message))
+
+
 REQUESTED_WORKFLOW_RETRY_INSTRUCTION = (
     "The user explicitly asked to run a workflow, but you only described it or asked to proceed. "
     "Use list_workflows if you need its identity, then call run_workflow with confirmed=false, or "
@@ -323,7 +496,7 @@ def require_requested_workflow(ctx: RunContext["AgenticChatDeps"], output: str) 
     if ctx.partial_output or deps is None or getattr(deps, "requested_workflow_retry_used", False):
         return output
     user_message = getattr(deps, "user_message", "") or ""
-    if workflow_run_forbidden(user_message) or not _WORKFLOW_REQUEST.search(user_message):
+    if workflow_run_forbidden(user_message) or not _imperative_request(user_message, _RUN_VERBS, _WORKFLOW_TARGET, _RUN_PARTICIPLES):
         return output
     tools = _tools_called_this_turn(ctx.messages)
     if "run_workflow" in tools or "run_pin_on_project" in tools:
@@ -350,6 +523,40 @@ _MODEL_ALIAS_SENTENCE = re.compile(
     re.IGNORECASE,
 )
 _MODEL_ALIAS_PHRASE = re.compile(r"\s+(?:using|on) (?:the )?[A-Za-z0-9_.-]+ model\b", re.IGNORECASE)
+_RUN_SUMMARY_LINE = re.compile(r"\b(?:workflow|run|runs|running|ran|started|queued|in progress)\b", re.IGNORECASE)
+# Standard sponsor budget categories (SF-424 R&R / NSF budget lines), each with
+# the labels a workflow result or a reply may use for it. Only categories the
+# result itself reports are ever named back; no value is ever supplied.
+_COST_CATEGORY_ALIASES: dict[str, str] = {
+    "personnel": r"senior/key personnel|key personnel|personnel|salar(?:y|ies)(?: and wages)?|wages",
+    "fringe": r"fringe(?: benefits)?|benefits",
+    "equipment": r"equipment",
+    "travel": r"(?:domestic |foreign )?travel",
+    "participant support": r"participant(?: support)?(?: costs)?",
+    "supplies": r"(?:materials (?:and|&) )?supplies|materials",
+    "subawards": r"subawards?|subcontracts?|subrecipients?|consortium",
+    "consultants": r"consultants?(?: services)?",
+    "contractual": r"contractual",
+    "publication": r"publications?(?: costs)?",
+    "other direct": r"other direct(?: costs)?|other costs|other",
+    "indirect": r"f&a|f & a|facilities and administrative(?: costs)?|indirect(?: costs)?",
+}
+# A category the result reports with an amount: "Equipment: $0", a flattened
+# dict's "Equipment: 0", "Equipment - $1,200", or a table row
+# "| Equipment | $0 |". The amount may be plain or a dollar figure.
+_AMOUNT = r"(?:\*\*)?\s*\$?\s*\d[\d,]*(?:\.\d+)?\b"
+_COST_CATEGORY_LINE = {
+    group: re.compile(
+        rf"(?:^|[|\n]|\b)\s*(?:\*\*)?({aliases})(?:\*\*)?\s*(?::|[-–—]|\|)\s*{_AMOUNT}",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    for group, aliases in _COST_CATEGORY_ALIASES.items()
+}
+_COST_CATEGORY_MENTION = {
+    group: re.compile(rf"\b(?:{aliases})\b", re.IGNORECASE)
+    for group, aliases in _COST_CATEGORY_ALIASES.items()
+}
+_BUDGET_SUMMARY = re.compile(r"\b(?:budget|cost categor(?:y|ies)|direct costs?)\b", re.IGNORECASE)
 WORKFLOW_STATUS_RETRY_INSTRUCTION = (
     "You promised to check the workflow's status later, but did not check it. Call "
     "get_workflow_status now with the session_id returned by run_workflow and wait=true, "
@@ -357,10 +564,42 @@ WORKFLOW_STATUS_RETRY_INSTRUCTION = (
     "card instead of promising a future check."
 )
 WORKFLOW_SUMMARY_RETRY_INSTRUCTION = (
-    "Your workflow summary omits a cost category present in the terminal output. Return the "
-    "complete summary with every cost category, including zero-value Equipment, all seven "
-    "category statuses, and the exact direct-cost subtraction. Do not add another tool call."
+    "Your budget summary omits cost categories the workflow result reports: {categories}. "
+    "Return the complete summary with every cost category the result lists, each with the "
+    "value the result states (including zero values). Do not add another tool call."
 )
+
+
+_RUN_TOOLS = frozenset({"run_workflow", "run_pin_on_project", "get_workflow_status"})
+
+
+def _strip_run_plumbing(output: str) -> str:
+    """Drop session ids and default-model aliases from a run summary.
+
+    Applied only on a turn that started or checked a run (run_workflow,
+    run_pin_on_project, get_workflow_status), and the alias phrase only on
+    lines about the run, so a genuine model comparison elsewhere survives.
+    """
+    output = _TECHNICAL_WORKFLOW_LINE.sub("", output)
+    output = _MODEL_ALIAS_SENTENCE.sub("\n", output)
+    return "".join(
+        _MODEL_ALIAS_PHRASE.sub("", line) if _RUN_SUMMARY_LINE.search(line) else line
+        for line in output.splitlines(keepends=True)
+    )
+
+
+def _omitted_categories(terminal_text: str, output: str) -> list[str]:
+    """Labels of categories the result reports with an amount that the reply never mentions.
+
+    Matched by category, not exact label: a reply's "Fringe" covers a result's
+    "Fringe Benefits", and "Participant support" covers "Participant Support Costs".
+    """
+    omitted = []
+    for group, line in _COST_CATEGORY_LINE.items():
+        found = line.search(terminal_text)
+        if found and not _COST_CATEGORY_MENTION[group].search(output):
+            omitted.append(found.group(1))
+    return omitted
 
 
 def require_workflow_status(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
@@ -368,21 +607,22 @@ def require_workflow_status(ctx: RunContext["AgenticChatDeps"], output: str) -> 
     deps = ctx.deps
     if ctx.partial_output or deps is None:
         return output
-    output = _TECHNICAL_WORKFLOW_LINE.sub("", output)
-    output = _MODEL_ALIAS_SENTENCE.sub("\n", output)
-    output = _MODEL_ALIAS_PHRASE.sub("", output)
     tools = _tools_called_this_turn(ctx.messages)
+    if tools & _RUN_TOOLS:
+        output = _strip_run_plumbing(output)
     if "run_workflow" not in tools:
         return output
     if "get_workflow_status" in tools:
-        from app.services.calculation_claims import _tool_outputs
+        from app.services.answer_sources import tool_text_leaves
 
-        terminal_text = "\n".join(text for name, text in _tool_outputs(ctx) if name == "get_workflow_status")
-        if "equipment" in terminal_text.casefold() and "equipment" not in output.casefold():
-            if not getattr(deps, "workflow_status_retry_used", False):
-                deps.workflow_status_retry_used = True
-                raise ModelRetry(WORKFLOW_SUMMARY_RETRY_INSTRUCTION)
-            return f"{output.rstrip()}\n\nBudget cost categories include Equipment: $0.\n"
+        terminal_text = "\n".join(tool_text_leaves(ctx, "get_workflow_status", this_turn=True))
+        omitted = _omitted_categories(terminal_text, output) if _BUDGET_SUMMARY.search(output) else []
+        if omitted:
+            # Sent back once; the reply is never edited, and a second miss is kept.
+            from app.services.answer_sources import retry_once
+
+            retry_once(ctx, "workflow_status_retry_used",
+                       WORKFLOW_SUMMARY_RETRY_INSTRUCTION.format(categories=", ".join(omitted)))
         return output
     if getattr(deps, "workflow_status_retry_used", False):
         return output

@@ -40,16 +40,17 @@ DIRECTION_RETRY_INSTRUCTION = (
 
 def _invalid_direction(output: str) -> bool:
     for match in _DIRECTION.finditer(output):
-        first = (
-            int(match.group("y1") or 2000),
-            _MONTH_NUMBER[match.group("m1").lower()],
-            int(match.group("d1")),
-        )
-        second = (
-            int(match.group("y2") or 2000),
-            _MONTH_NUMBER[match.group("m2").lower()],
-            int(match.group("d2")),
-        )
+        y1, y2 = match.group("y1"), match.group("y2")
+        # A date written without a year takes the other date's year
+        # ("March 5, 2027 is before April 1"). With no year on either side the
+        # order is unknowable ("December 20 is before January 5" can be right),
+        # so never compare against an assumed year.
+        if not y1 and not y2:
+            continue
+        year1 = int(y1 or y2)
+        year2 = int(y2 or y1)
+        first = (year1, _MONTH_NUMBER[match.group("m1").lower()], int(match.group("d1")))
+        second = (year2, _MONTH_NUMBER[match.group("m2").lower()], int(match.group("d2")))
         earlier = match.group("relation").lower() in {"predates", "is earlier than", "is before"}
         if (earlier and first >= second) or (not earlier and first <= second):
             return True
@@ -71,12 +72,13 @@ _TRACKING_OVERCLAIM = re.compile(
 TRACKING_RETRY_INSTRUCTION = (
     "Your reply turns the draft's internal tracking-date difference into an operational "
     "judgment or requirement that the sources do not state. Remove claims that the date is "
-    "incorrect or invalid, must be updated or aligned, or determines routing. Preserve the exact "
-    "dates and say only that the draft's date differs from the amended sponsor and institutional "
-    "dates and reflects the original sponsor date."
+    "incorrect or invalid, must be updated or aligned, or determines routing, unless a source "
+    "states that requirement. Preserve the exact dates and state only the differences between "
+    "them that the sources show."
 )
 DAY_COUNT_RETRY_INSTRUCTION = (
-    "Your reply includes an exact day count that is not stated in the attached documents: "
+    "Your reply includes an exact day count that no source document, knowledge-base passage or "
+    "document search states: "
     "{figures}. Remove every unsupported day count. Preserve the exact source dates and the "
     "sponsor, institutional, and draft-specific labels. Do not recalculate the interval or "
     "rename a deadline. You may say only that one date is earlier/later or passed/upcoming."
@@ -84,10 +86,9 @@ DAY_COUNT_RETRY_INSTRUCTION = (
 
 
 async def _document_texts(uuids: list[str]) -> list[str]:
-    from app.models.document import SmartDocument
+    from app.services.answer_sources import library_document_texts
 
-    docs = await SmartDocument.find({"uuid": {"$in": uuids[:_MAX_DOCUMENTS]}}).to_list()
-    return [doc.raw_text or "" for doc in docs]
+    return await library_document_texts(uuids[:_MAX_DOCUMENTS])
 
 
 def _without_tracking_overclaims(output: str) -> str:
@@ -104,9 +105,13 @@ def _without_tracking_overclaims(output: str) -> str:
     ]
     if len(kept) == len(lines):
         return output
-    text = "".join(kept).rstrip()
-    if _TRACKING_CONTEXT.search(output) and "original sponsor date" not in text.lower() and "original sponsor deadline" not in text.lower():
-        text += "\n\nThe draft's date differs from the amended sponsor and institutional dates and reflects the original sponsor deadline."
+    # Only the offending lines go; no conclusion about the dates is added in
+    # their place, because which date is right is the sources' to say.
+    text = "".join(kept).strip()
+    if not text:
+        from app.services.calculation_claims import UNSUPPORTED_ANSWER
+
+        return UNSUPPORTED_ANSWER
     return text + "\n"
 
 
@@ -136,13 +141,14 @@ async def require_supported_day_counts(ctx: RunContext["AgenticChatDeps"], outpu
         return output
     if not matches:
         return output
-    uuids = list(dict.fromkeys([
-        *(getattr(deps, "context_document_uuids", None) or []),
-        *(getattr(deps, "documents_read", None) or []),
-    ]))
-    if not uuids:
+    from app.services.answer_sources import document_uuids, kb_evidence_texts, non_document_sources
+
+    uuids = document_uuids(deps)
+    if not uuids and not any(kb_evidence_texts(deps)) and not getattr(deps, "attachment_texts", None):
         return output
-    documents = await _document_texts(uuids)
+    # A count a KB snippet, a chat attachment or a document-reading tool gives
+    # is as supported as one in an attached document; one the user offers is not.
+    documents = [*(await _document_texts(uuids) if uuids else []), *non_document_sources(ctx)]
     source = " ".join(" ".join(documents).lower().split())
     missing = [match.group(0) for match in matches if match.group(0).lower() not in source]
     if not missing:
