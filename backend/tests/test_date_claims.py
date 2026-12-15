@@ -107,13 +107,38 @@ async def test_unsupported_countdown_is_sent_back(phrase, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reversed_date_direction_is_sent_back_and_sanitized():
+async def test_reversed_date_direction_is_sent_back_once_and_never_edited():
     ctx = _ctx()
     reply = "The draft's November 12, 2026 tracking date predates the institutional deadline of November 9, 2026."
     with pytest.raises(ModelRetry, match="reverses a date relationship"):
         await require_supported_day_counts(ctx, reply)
-    sanitized = await require_supported_day_counts(ctx, reply)
-    assert "predates" not in sanitized
+    # A wording check: with its one send-back used, the reply is kept as written.
+    assert await require_supported_day_counts(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_tracking_date_judgment_is_sent_back_once_and_never_edited():
+    ctx = _ctx()
+    reply = "The draft's internal tracking deadline of November 12 is incorrect and must be updated.\nIt is the draft's date."
+    with pytest.raises(ModelRetry, match="tracking-date difference"):
+        await require_supported_day_counts(ctx, reply)
+    assert await require_supported_day_counts(ctx, reply) == reply
+
+
+@pytest.mark.asyncio
+async def test_after_its_retry_only_the_unsupported_day_count_line_is_dropped():
+    ctx = _ctx()
+    from app.services import date_claims
+    original = date_claims._document_texts
+    date_claims._document_texts = AsyncMock(return_value=["Internal review is 3 days before the sponsor deadline."])
+    try:
+        reply = "Internal review is 3 days before the sponsor deadline.\nThe draft is five days later than the notice.\n"
+        with pytest.raises(ModelRetry, match="five days later"):
+            await require_supported_day_counts(ctx, reply)
+        sanitized = await require_supported_day_counts(ctx, reply)
+        assert sanitized == "Internal review is 3 days before the sponsor deadline.\n"
+    finally:
+        date_claims._document_texts = original
 
 
 @pytest.mark.asyncio

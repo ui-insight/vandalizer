@@ -573,18 +573,27 @@ WORKFLOW_SUMMARY_RETRY_INSTRUCTION = (
 _RUN_TOOLS = frozenset({"run_workflow", "run_pin_on_project", "get_workflow_status"})
 
 
-def _strip_run_plumbing(output: str) -> str:
-    """Drop session ids and default-model aliases from a run summary.
+RUN_PLUMBING_RETRY_INSTRUCTION = (
+    "Your run summary shows internal details (a session ID, or the default model's alias). "
+    "Return the complete answer without them, changing nothing else."
+)
+# The user asked about the model or the run's ID: naming it is the answer.
+_ASKS_ABOUT_RUN_DETAILS = re.compile(r"\b(?:model|llm|session(?:\s+id)?)\b", re.IGNORECASE)
 
-    Applied only on a turn that started or checked a run (run_workflow,
+
+def _has_run_plumbing(output: str, user_message: str) -> bool:
+    """Session ids or a default-model alias in a run summary the user didn't ask for.
+
+    Checked only on a turn that started or checked a run (run_workflow,
     run_pin_on_project, get_workflow_status), and the alias phrase only on
-    lines about the run, so a genuine model comparison elsewhere survives.
+    lines about the run, so a genuine model comparison elsewhere is not one.
     """
-    output = _TECHNICAL_WORKFLOW_LINE.sub("", output)
-    output = _MODEL_ALIAS_SENTENCE.sub("\n", output)
-    return "".join(
-        _MODEL_ALIAS_PHRASE.sub("", line) if _RUN_SUMMARY_LINE.search(line) else line
-        for line in output.splitlines(keepends=True)
+    if _ASKS_ABOUT_RUN_DETAILS.search(user_message):
+        return False
+    return bool(
+        _TECHNICAL_WORKFLOW_LINE.search(output)
+        or _MODEL_ALIAS_SENTENCE.search(output)
+        or any(_RUN_SUMMARY_LINE.search(line) and _MODEL_ALIAS_PHRASE.search(line) for line in output.splitlines())
     )
 
 
@@ -608,8 +617,12 @@ def require_workflow_status(ctx: RunContext["AgenticChatDeps"], output: str) -> 
     if ctx.partial_output or deps is None:
         return output
     tools = _tools_called_this_turn(ctx.messages)
-    if tools & _RUN_TOOLS:
-        output = _strip_run_plumbing(output)
+    if tools & _RUN_TOOLS and _has_run_plumbing(output, getattr(deps, "user_message", "") or ""):
+        # Sent back once, never edited: a model name is the answer when the
+        # user asked which model ran, and the reply is the model's to fix.
+        from app.services.answer_sources import retry_once
+
+        retry_once(ctx, "run_plumbing_retry_used", RUN_PLUMBING_RETRY_INSTRUCTION)
     if "run_workflow" not in tools:
         return output
     if "get_workflow_status" in tools:

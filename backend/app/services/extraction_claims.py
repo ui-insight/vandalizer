@@ -107,30 +107,6 @@ def _source_label(source: object) -> str:
     return label if source.get("verified") else f"{label} · not verified"
 
 
-def _complete_extraction_table(result: dict, populated: int, empty: int) -> str:
-    """Render the requested full result without relying on model completeness."""
-    lines = [
-        f"Here are the extraction results from **{result.get('extraction_set') or 'the extraction template'}**.",
-        "",
-        "| Field | Value | Source |",
-        "| :--- | :--- | :--- |",
-    ]
-    entities = result.get("entities") or []
-    sources = result.get("sources") or []
-    for entity_index, entity in enumerate(entities):
-        if not isinstance(entity, dict):
-            continue
-        if len(entities) > 1:
-            lines.extend([f"| **Entity {entity_index + 1}** | — | — |"])
-        entity_sources = sources[entity_index] if entity_index < len(sources) else {}
-        for field in result["fields"]:
-            value = entity.get(field)
-            source = _source_label(entity_sources.get(field)) if value not in (None, "", [], {}) else "—"
-            lines.append(f"| {_cell(field)} | {_cell(value)} | {_cell(source)} |")
-    lines.extend(["", f"**Summary:** {populated} fields were populated; {empty} fields are not stated in the document.", ""])
-    return "\n".join(lines)
-
-
 _EACH_ENTITY = re.compile(r"\b(?:each|every|per)\s+(?:document|file|entity|record|proposal|award)s?\b", re.IGNORECASE)
 _STATEMENT_SPLIT = re.compile(r"\n+|(?<=[.!?])\s+(?=[A-Z*])")
 
@@ -192,22 +168,12 @@ def _fits(stated: list[tuple[str, int]], valid: set[tuple[int, int, int]]) -> bo
     return any(all(triple[_COUNT_INDEX[kind]] == number for kind, number in stated) for triple in valid)
 
 
-def _correct_counts(output: str, total: int, populated: int, empty: int) -> str:
-    output = _OF_FIELDS.sub(f"{populated} of {total} fields", output)
-    output = _POPULATED.sub(
-        lambda match: f"{populated} fields were {'populated' if 'populated' in match.group(0).lower() else 'extracted'}",
-        output,
-    )
-    output = _NOT_STATED.sub(f"{empty} fields are not stated", output)
-    output = _RETURNED_NOT_STATED.sub(f"{empty} fields are not stated", output)
-    output = _CAME_BACK_EMPTY.sub(f"{empty} fields are not stated", output)
-    output = _ALL_FIELDS.sub(f"all {total} fields", output)
-    output = _OUT_OF_TOTAL.sub(f"{populated} fields with verified sources out of {total} total fields", output)
-    return output
-
-
 def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Retry once on wrong totals, then correct only the numeric phrases."""
+    """Send the reply back once on wrong field counts, missing fields or a
+    catalog flag called a validation; never edit it. After the one send-back
+    the reply is kept as written: a count rewritten by pattern could change a
+    number the model got right for another entity, and a table built here
+    would replace the answer the model wrote."""
     deps = ctx.deps
     if ctx.partial_output or deps is None:
         return output
@@ -215,24 +181,27 @@ def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], out
     if not results:
         return output
     result = results[-1]
-    # Catalog verification is not a measured validation run. Preserve the
-    # catalog fact without implying test cases, a score, or prior evaluation.
-    output = _PREVIOUSLY_VALIDATED.sub("", output)
-    output = _TEMPLATE_IS_VERIFIED.sub("The template is marked verified in the catalog", output)
+    # Catalog verification is not a measured validation run: "(previously
+    # validated)" or "the template is verified" implies test cases and a score.
+    catalog_overclaim = bool(_PREVIOUSLY_VALIDATED.search(output) or _TEMPLATE_IS_VERIFIED.search(output))
     total, populated, empty = _counts(result)
     per_entity = _entity_counts(result)
     missing_fields = _missing_fields(output, result, getattr(deps, "user_message", "") or "")
-    if not _mismatches(output, result) and not missing_fields:
+    miscounted = _mismatches(output, result)
+    if not miscounted and not missing_fields and not catalog_overclaim:
         return output
-    if getattr(deps, "extraction_count_retry_used", False):
-        if missing_fields:
-            return _complete_extraction_table(result, populated, empty)
-        if len(per_entity) > 1:
-            # Which entity, or the total, a wrong count meant is ambiguous;
-            # a rewrite could only guess, so leave the reply as the model wrote it.
-            return output
-        return _correct_counts(output, total, populated, empty)
+    from app.services.answer_sources import retry_budget_spent
+
+    if getattr(deps, "extraction_count_retry_used", False) or retry_budget_spent(ctx):
+        return output
     deps.extraction_count_retry_used = True
+    catalog_note = (
+        " Say the template is marked verified in the catalog; do not call it validated or "
+        "previously validated, which implies a measured validation run."
+        if catalog_overclaim else ""
+    )
+    if not miscounted and not missing_fields:
+        raise ModelRetry(f"Return the complete answer unchanged except for this:{catalog_note}")
     field_count = len(result["fields"])
     completeness = (
         f" Include all {field_count} fields by name, including empty fields, with their sources."
@@ -252,5 +221,5 @@ def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], out
     raise ModelRetry(
         f"{summary} "
         "Correct every field count in your summary to match those values. Preserve the complete "
-        f"field table and do not change any extracted value or supporting source.{completeness}"
+        f"field table and do not change any extracted value or supporting source.{completeness}{catalog_note}"
     )

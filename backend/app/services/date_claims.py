@@ -91,22 +91,19 @@ async def _document_texts(uuids: list[str]) -> list[str]:
     return await library_document_texts(uuids[:_MAX_DOCUMENTS])
 
 
-def _without_tracking_overclaims(output: str) -> str:
-    """Remove only the offending sentences when a retry still overclaims."""
+def _without_unsupported_day_counts(output: str, missing: set[str]) -> str:
+    """Drop only the lines stating a day count no source gives, after its one retry.
+
+    This is a source-grounding drop: each removed line states a count checked
+    against the sources and not found. No conclusion is added in its place.
+    """
     lines = output.splitlines(keepends=True)
     kept = [
         line for line in lines
-        if not (
-            (_TRACKING_CONTEXT.search(line) and _TRACKING_OVERCLAIM.search(line))
-            or _DAY_COMPARISON.search(line)
-            or _invalid_direction(line)
-            or _routing_overclaim(line)
-        )
+        if not any(match.group(0).lower() in missing for match in _DAY_COMPARISON.finditer(line))
     ]
     if len(kept) == len(lines):
         return output
-    # Only the offending lines go; no conclusion about the dates is added in
-    # their place, because which date is right is the sources' to say.
     text = "".join(kept).strip()
     if not text:
         from app.services.calculation_claims import UNSUPPORTED_ANSWER
@@ -120,25 +117,22 @@ async def require_supported_day_counts(ctx: RunContext["AgenticChatDeps"], outpu
     deps = ctx.deps
     if ctx.partial_output or deps is None:
         return output
+    # Reversed date order, routing status and tracking-date judgments are
+    # read from wording: the reply is sent back once and never edited.
+    from app.services.answer_sources import retry_once
+
     if _invalid_direction(output) or _routing_overclaim(output):
-        if getattr(deps, "date_arithmetic_retry_used", False):
-            return _without_tracking_overclaims(output)
-        deps.date_arithmetic_retry_used = True
-        raise ModelRetry(DIRECTION_RETRY_INSTRUCTION)
+        retry_once(ctx, "date_arithmetic_retry_used", DIRECTION_RETRY_INSTRUCTION)
+        return output
     if _TRACKING_CONTEXT.search(output) and _TRACKING_OVERCLAIM.search(output):
         trace_chat_output(
             "date_overclaim", getattr(getattr(deps, "conversation", None), "uuid", ""), None,
             output, output,
             details={"partial_output": ctx.partial_output, "retry_used": getattr(deps, "date_arithmetic_retry_used", False)},
         )
-        if getattr(deps, "date_arithmetic_retry_used", False):
-            return _without_tracking_overclaims(output)
-        deps.date_arithmetic_retry_used = True
-        raise ModelRetry(TRACKING_RETRY_INSTRUCTION)
-    retry_used = getattr(deps, "date_arithmetic_retry_used", False)
-    matches = list(_DAY_COMPARISON.finditer(output))
-    if retry_used and not matches:
+        retry_once(ctx, "date_arithmetic_retry_used", TRACKING_RETRY_INSTRUCTION)
         return output
+    matches = list(_DAY_COMPARISON.finditer(output))
     if not matches:
         return output
     from app.services.answer_sources import document_uuids, kb_evidence_texts, non_document_sources
@@ -154,6 +148,6 @@ async def require_supported_day_counts(ctx: RunContext["AgenticChatDeps"], outpu
     if not missing:
         return output
     if getattr(deps, "date_arithmetic_retry_used", False):
-        return _without_tracking_overclaims(output)
+        return _without_unsupported_day_counts(output, {figure.lower() for figure in missing})
     deps.date_arithmetic_retry_used = True
     raise ModelRetry(DAY_COUNT_RETRY_INSTRUCTION.format(figures=", ".join(missing)))

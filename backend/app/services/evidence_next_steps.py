@@ -69,7 +69,6 @@ _EXTERNAL_DHHS_DATABASE = re.compile(
 )
 _SOURCE_ONLY_ECHO = re.compile(r"(?:^|\n)\s*Answer only from this knowledge base:\s*(?:The rate is not stated\.?)?", re.IGNORECASE)
 _SOURCE_GROUP_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
-_EMPTY_MARKDOWN_BULLET = re.compile(r"(?:^|\n)\s*(?:[*-]|`)\s*(?=\n|$)")
 _WAIVER_NONEXISTENCE = re.compile(
     r"\b(?:The\s+)?(?:attached documents|sponsor notice|notice)\s+(?:explicitly\s+)?(?:states?|confirms?)\s+(?:that\s+)?"
     r"(?:(?:an exception or waiver process|no exception or waiver process)\s+does not exist|no waiver process exists)\b"
@@ -116,46 +115,58 @@ _NO_DOCUMENTED_WAIVER_MECHANISM = re.compile(
 )
 
 
+CORRECTION_HISTORY_RETRY_INSTRUCTION = (
+    "Your reply describes corrections or an earlier response (for example \"I corrected…\" or "
+    "\"my previous response…\"). The user sees only this reply. Return the complete answer "
+    "without that history, changing nothing else."
+)
+
+
 def suppress_correction_boilerplate(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Remove invented correction history after all output retries finish."""
+    """Send a reply that narrates its own corrections back once; never edit it."""
     if ctx.partial_output:
         return output
-    cleaned = _CORRECTION_META.sub("", output)
-    cleaned = _PREVIOUS_RESPONSE_META.sub("", cleaned)
-    if cleaned == output:
-        return output
-    return cleaned.rstrip() + "\n"
+    if _CORRECTION_META.search(output) or _PREVIOUS_RESPONSE_META.search(output):
+        from app.services.answer_sources import retry_once
+
+        retry_once(ctx, "correction_history_retry_used", CORRECTION_HISTORY_RETRY_INSTRUCTION)
+    return output
+
+
+SOURCE_HISTORY_RETRY_INSTRUCTION = (
+    "Your reply explains how or why a document came to say what it says (when it was prepared, "
+    "that it reflects an earlier version, why a date differs). The sources don't state that. "
+    "Return the complete answer with those explanations removed, saying only what the sources "
+    "show, changing nothing else."
+)
+SOURCE_ONLY_RETRY_INSTRUCTION = (
+    "The user asked for an answer from the provided sources only, and your reply adds rules, "
+    "regulations or databases from general knowledge. Return the complete answer using only "
+    "what the sources state; where they are silent, say so."
+)
 
 
 def respect_source_only_boundary(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Do not smuggle general recall into a request explicitly limited to sources."""
+    """Send back once a reply that explains a document's history the sources
+    don't give, or that adds general recall to a sources-only request; never
+    edit it. A notice that a source contains text addressed to an AI assistant
+    is the prompt-injection warning the chat prompt requires, and never matches."""
     if ctx.partial_output:
         return output
-    # A notice that a source contains text addressed to an AI assistant is the
-    # prompt-injection warning the chat prompt requires; it is never removed.
-    cleaned = _DOCUMENT_HISTORY_INFERENCE.sub("", output)
-    cleaned = _PROPOSAL_DATE_CAUSE.sub("", cleaned)
-    cleaned = _HEDGED_PROPOSAL_DATE_EXPLANATION.sub(
-        "The retrieved sources do not establish why the proposal draft shows another date.",
-        cleaned,
+    from app.services.answer_sources import retry_once
+
+    history = (
+        _DOCUMENT_HISTORY_INFERENCE, _PROPOSAL_DATE_CAUSE, _HEDGED_PROPOSAL_DATE_EXPLANATION,
+        _PROPOSAL_PREPARATION_HISTORY, _REFLECTS_ORIGINAL_DATE, _UNAMENDED_DATE_HISTORY,
+        _DRAFT_PREPARATION_HISTORY,
     )
-    cleaned = _PROPOSAL_PREPARATION_HISTORY.sub("\n", cleaned)
-    cleaned = _REFLECTS_ORIGINAL_DATE.sub("matches the original sponsor date", cleaned)
-    cleaned = _UNAMENDED_DATE_HISTORY.sub("", cleaned)
-    cleaned = _DRAFT_PREPARATION_HISTORY.sub("", cleaned)
-    cleaned = _CORRECTION_META.sub("", cleaned)
-    cleaned = _PREVIOUS_RESPONSE_META.sub("", cleaned)
-    cleaned = _EMPTY_MARKDOWN_BULLET.sub("", cleaned)
+    if any(pattern.search(output) for pattern in history):
+        retry_once(ctx, "source_history_retry_used", SOURCE_HISTORY_RETRY_INSTRUCTION)
     user_message = getattr(ctx.deps, "user_message", "") or ""
-    if _SOURCE_ONLY_REQUEST.search(user_message):
-        cleaned = _BEYOND_SOURCES.sub("", cleaned)
-        cleaned = _EXTERNAL_REGULATION.sub("", cleaned)
-        cleaned = _GENERAL_RA_LIMIT_RULE.sub("", cleaned)
-        cleaned = _EXTERNAL_DHHS_DATABASE.sub("", cleaned)
-        cleaned = _SOURCE_ONLY_ECHO.sub("", cleaned)
-    if cleaned == output:
-        return output
-    return cleaned.rstrip() + "\n"
+    recall = (_BEYOND_SOURCES, _EXTERNAL_REGULATION, _GENERAL_RA_LIMIT_RULE, _EXTERNAL_DHHS_DATABASE, _SOURCE_ONLY_ECHO)
+    if _SOURCE_ONLY_REQUEST.search(user_message) and any(pattern.search(output) for pattern in recall):
+        retry_once(ctx, "source_only_retry_used", SOURCE_ONLY_RETRY_INSTRUCTION)
+    return output
 
 
 _KB_CITATION_RETRY_INSTRUCTION = (
@@ -304,10 +315,10 @@ def require_source_membership(ctx: RunContext["AgenticChatDeps"], output: str) -
 
     deps = ctx.deps
     uuids = getattr(deps, "context_document_uuids", None) or []
-    evidence = (
-        getattr(deps, "citation_annotations", None)
-        or getattr(deps, "kb_evidence_citations", None)
-    )
+    from app.services.answer_sources import kb_citations
+
+    # KB passages pre-fetched, still pending, or already streamed this turn.
+    evidence = bool(kb_citations(deps))
     if _AMENDMENT_UNCITED.search(output) and (len(uuids) >= 2 or evidence):
         if not getattr(deps, "citation_retry_used", False):
             deps.citation_retry_used = True

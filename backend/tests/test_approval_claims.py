@@ -442,7 +442,7 @@ def test_model_comparison_survives_in_a_run_summary(monkeypatch):
     assert "0.91 using the gpt-4o model" in cleaned
 
 
-def test_workflow_technical_ids_and_model_alias_are_removed(monkeypatch):
+def test_workflow_technical_ids_and_model_alias_are_sent_back_not_removed(monkeypatch):
     ctx = _workflow_context()
     monkeypatch.setattr(
         "app.services.approval_claims._tools_called_this_turn",
@@ -455,10 +455,18 @@ def test_workflow_technical_ids_and_model_alias_are_removed(monkeypatch):
         "- **Model**: default-llm-large\n"
         "- **Status**: Completed\n"
     )
-    cleaned = require_workflow_status(ctx, output)
-    assert "abc123" not in cleaned
-    assert "default-llm-large" not in cleaned
-    assert "**Status**: Completed" in cleaned
+    with pytest.raises(ModelRetry, match="internal details"):
+        require_workflow_status(ctx, output)
+    # Sent back once; the reply is the model's to fix and is never edited.
+    assert require_workflow_status(ctx, output) == output
+
+
+def test_run_details_the_user_asked_about_are_not_sent_back(monkeypatch):
+    ctx = _workflow_context()
+    ctx.deps.user_message = "Run the budget workflow and tell me which model it used."
+    monkeypatch.setattr("app.services.approval_claims._tools_called_this_turn", lambda messages: {"get_workflow_status"})
+    output = "The workflow completed.\n- **Model**: default-llm-large\n"
+    assert require_workflow_status(ctx, output) == output
 
 
 def test_workflow_started_without_a_future_promise_is_allowed(monkeypatch):
@@ -622,7 +630,7 @@ def test_confirmed_subset_run_that_nothing_armed_is_still_sent_back():
 
 
 @pytest.mark.parametrize("tool", ["run_pin_on_project", "get_workflow_status"])
-def test_session_ids_are_stripped_on_pin_runs_and_status_checks(monkeypatch, tool):
+def test_session_ids_are_sent_back_on_pin_runs_and_status_checks(monkeypatch, tool):
     ctx = _workflow_context()
     monkeypatch.setattr("app.services.approval_claims._tools_called_this_turn", lambda messages: {tool})
     output = (
@@ -631,10 +639,9 @@ def test_session_ids_are_stripped_on_pin_runs_and_status_checks(monkeypatch, too
         "- **Model**: default-llm-large\n"
         "Earlier comparison: 0.91 accuracy on the gpt-4o model versus 0.84.\n"
     )
-    cleaned = require_workflow_status(ctx, output)
-    assert "abc123" not in cleaned
-    assert "default-llm-large" not in cleaned
-    assert "0.91 accuracy on the gpt-4o model" in cleaned
+    with pytest.raises(ModelRetry, match="internal details"):
+        require_workflow_status(ctx, output)
+    assert require_workflow_status(ctx, output) == output
 
 
 def test_category_aliases_count_as_mentioned(monkeypatch):

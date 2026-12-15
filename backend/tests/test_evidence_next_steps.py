@@ -23,6 +23,15 @@ def _sent_back(ctx, output):
     return str(raised.value)
 
 
+def _sent_back_by(validator, ctx, output):
+    """The instruction *validator* sends the reply back with, once; the second
+    pass (its flag set) keeps the reply exactly as written."""
+    with pytest.raises(ModelRetry) as raised:
+        validator(ctx, output)
+    assert validator(ctx, output) == output
+    return str(raised.value)
+
+
 def test_missing_waiver_rule_adds_sponsor_guidance():
     retry = _sent_back(_ctx(), "The notice does not specify a waiver process or a page limit.")
     assert "confirm it with the sponsor's guidance" in retry
@@ -56,35 +65,30 @@ def test_waiver_unavailability_and_prohibition_are_limited_to_documented_evidenc
     assert "document no exception or waiver process" in retry
 
 
-def test_unsupported_document_update_inference_is_removed():
+def test_unsupported_document_update_inference_is_sent_back_not_removed():
     output = "November 12 is after November 9. This suggests the internal tracking document was not updated after the amendment."
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert cleaned == "November 12 is after November 9.\n"
+    assert "don't state that" in _sent_back_by(respect_source_only_boundary, _ctx(), output)
 
 
-def test_proposal_date_causation_is_removed_without_losing_the_source():
+def test_proposal_date_causation_is_sent_back_and_never_edited():
     output = (
         "The proposal draft shows **November 12, 2026** because it reflects the original "
         "sponsor deadline, not the updated one [proposal-draft.pdf, p. 1]. "
         "This is an internal tracking date based on the unamended notice."
     )
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert cleaned == "The proposal draft shows **November 12, 2026** [proposal-draft.pdf, p. 1].\n"
+    assert "how or why a document came to say" in _sent_back_by(respect_source_only_boundary, _ctx(), output)
 
 
-def test_proposal_preparation_history_is_removed():
+def test_proposal_preparation_history_is_sent_back_and_no_conclusion_is_inserted():
     output = (
         "The amendment supersedes the original date [S1].\n\n"
         "The proposal draft likely reflects the pre-amendment date because it was prepared "
         "before the amendment was incorporated or reviewed."
     )
-    cleaned = respect_source_only_boundary(_ctx("Answer only from this knowledge base."), output)
-    assert "likely reflects" not in cleaned
-    assert "prepared before" not in cleaned
-    assert cleaned == (
-        "The amendment supersedes the original date [S1].\n\n"
-        "The retrieved sources do not establish why the proposal draft shows another date.\n"
-    )
+    ctx = _ctx("Answer only from this knowledge base.")
+    _sent_back_by(respect_source_only_boundary, ctx, output)
+    # Kept as written after the one send-back: no sentence of the validator's own.
+    assert "do not establish why" not in respect_source_only_boundary(ctx, output)
 
 
 def test_notice_waiver_statement_does_not_force_a_single_remediation():
@@ -95,15 +99,12 @@ def test_notice_waiver_statement_does_not_force_a_single_remediation():
     assert "document no exception or waiver process" in _sent_back(_ctx(), output)
 
 
-def test_remaining_preparation_history_variants_are_removed():
-    output = (
-        "The draft was prepared before the amendment was issued.\n"
-        "The proposal draft shows November 12 because that date reflects the original notice [S4]."
-    )
-    cleaned = respect_source_only_boundary(_ctx("Answer only from this knowledge base."), output)
-    assert "prepared before" not in cleaned
-    assert "because that date reflects" not in cleaned
-    assert cleaned == "The proposal draft shows November 12 [S4].\n"
+def test_remaining_preparation_history_variants_are_sent_back():
+    for output in (
+        "The draft was prepared before the amendment was issued.",
+        "The proposal draft shows November 12 because that date reflects the original notice [S4].",
+    ):
+        _sent_back_by(respect_source_only_boundary, _ctx("Answer only from this knowledge base."), output)
 
 
 def test_waiver_denial_is_rewritten_without_punctuation_damage():
@@ -114,14 +115,12 @@ def test_waiver_denial_is_rewritten_without_punctuation_damage():
     assert "no source states that" in _sent_back(_ctx(), output)
 
 
-def test_source_only_general_ra_rule_is_removed():
+def test_source_only_general_ra_rule_is_sent_back():
     output = (
         "In research administration, a stated maximum is a hard limit unless a specific exception mechanism exists. "
         "The notice sets a maximum of $180,000."
     )
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert "In research administration" not in cleaned
-    assert cleaned == "The notice sets a maximum of $180,000.\n"
+    assert "sources only" in _sent_back_by(respect_source_only_boundary, _ctx(), output)
 
 
 def test_latest_waiver_and_history_variants_are_also_bounded():
@@ -132,20 +131,12 @@ def test_latest_waiver_and_history_variants_are_also_bounded():
     assert "no source states that" in _sent_back(_ctx(), waiver)
 
     history = "**Why another date:** The proposal draft likely shows the original deadline because it was prepared before the amendment [S4]."
-    cleaned_history = respect_source_only_boundary(_ctx("Answer only from this knowledge base."), history)
-    assert "likely shows" not in cleaned_history
-    assert "prepared before" not in cleaned_history
-    assert "do not establish why" in cleaned_history
+    _sent_back_by(respect_source_only_boundary, _ctx("Answer only from this knowledge base."), history)
 
 
 def test_citizenship_not_required_label_becomes_not_stated():
     output = "**PI citizenship requirement:** Not required. The notice does not specify citizenship eligibility."
     assert "do not specify whether the PI must be a U.S. citizen" in _sent_back(_ctx(), output)
-
-
-def test_empty_markdown_bullet_is_removed():
-    output = "The negotiated rate is not stated.\n\n*\n`\n"
-    assert respect_source_only_boundary(_ctx(), output) == "The negotiated rate is not stated.\n"
 
 
 def test_waiver_forbidden_and_removed_possibility_are_not_overclaimed():
@@ -163,40 +154,37 @@ def test_waiver_nonexistence_is_rewritten_as_no_documented_process():
     assert "no source states that" in _sent_back(_ctx(), output)
 
 
-def test_source_only_answer_drops_external_regulation_reference():
+def test_source_only_answer_with_external_regulation_is_sent_back():
     output = (
         "The notice does not specify citizenship eligibility.\n\n"
         "Next step: Check 2 CFR 200 or agency-specific rules before proceeding."
     )
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert "2 CFR 200" not in cleaned
-    assert cleaned == "The notice does not specify citizenship eligibility.\n"
+    assert "sources only" in _sent_back_by(respect_source_only_boundary, _ctx(), output)
 
 
-def test_final_validator_removes_first_turn_correction_boilerplate():
-    output = "You're right—let me correct the summary to reflect actual counts.\n\nAll 58 fields are shown."
-    cleaned = suppress_correction_boilerplate(_ctx(), output)
-    assert cleaned == "All 58 fields are shown.\n"
-    output = "Here are the corrected extraction results from NIHAwardExtract.\n\nAll 58 fields are shown."
-    assert suppress_correction_boilerplate(_ctx(), output) == "All 58 fields are shown.\n"
-    output = "Here are the corrected results from NIHAwardExtract.\n\nAll 58 fields are shown."
-    assert suppress_correction_boilerplate(_ctx(), output) == "All 58 fields are shown.\n"
-    output = "Here is the corrected summary for NIHAwardExtract.\n\nAll 58 fields are shown."
-    assert suppress_correction_boilerplate(_ctx(), output) == "All 58 fields are shown.\n"
-    output = "Here is the corrected readiness review.\n\nSeven categories are incomplete."
-    assert suppress_correction_boilerplate(_ctx(), output) == "Seven categories are incomplete.\n"
+def test_external_regulation_without_a_sources_only_request_is_left_alone():
+    output = "Next step: Check 2 CFR 200 or agency-specific rules before proceeding."
+    assert respect_source_only_boundary(_ctx("Summarize the notice."), output) == output
 
 
-def test_correction_and_nonexistent_previous_response_meta_is_removed():
+def test_correction_boilerplate_is_sent_back_once_and_never_edited():
+    for output in (
+        "You're right—let me correct the summary to reflect actual counts.\n\nAll 58 fields are shown.",
+        "Here are the corrected extraction results from NIHAwardExtract.\n\nAll 58 fields are shown.",
+        "Here are the corrected results from NIHAwardExtract.\n\nAll 58 fields are shown.",
+        "Here is the corrected summary for NIHAwardExtract.\n\nAll 58 fields are shown.",
+        "Here is the corrected readiness review.\n\nSeven categories are incomplete.",
+    ):
+        assert "without that history" in _sent_back_by(suppress_correction_boilerplate, _ctx(), output)
+
+
+def test_nonexistent_previous_response_meta_is_sent_back():
     output = (
         "Here is the corrected review with every claim cited.\n\n"
         "The cap is $180,000.\n\n"
         "The quotation marks in the previous response were accurate; no revision is needed."
     )
-    cleaned = respect_source_only_boundary(_ctx(), output)
-    assert "corrected review" not in cleaned
-    assert "previous response" not in cleaned
-    assert cleaned == "The cap is $180,000.\n"
+    assert "without that history" in _sent_back_by(suppress_correction_boilerplate, _ctx(), output)
 
 
 def test_indirect_rate_findings_are_not_rewritten_or_given_a_rate():
@@ -212,32 +200,23 @@ def test_indirect_rate_findings_are_not_rewritten_or_given_a_rate():
     assert "25%" not in cleaned
 
 
-def test_source_only_kb_answer_drops_general_knowledge_appendix():
+def test_source_only_kb_answer_with_general_knowledge_appendix_is_sent_back():
     output = (
         "The retrieved sources do not state the negotiated rate.\n\n"
         "_Beyond the retrieved sources:_ Rates are usually negotiated with DHHS."
     )
-    ctx = _ctx("Answer only from this knowledge base.")
-    assert respect_source_only_boundary(ctx, output) == "The retrieved sources do not state the negotiated rate.\n"
+    _sent_back_by(respect_source_only_boundary, _ctx("Answer only from this knowledge base."), output)
 
 
-def test_source_only_answer_drops_external_dhhs_database_recall():
-    output = (
+def test_source_only_answer_with_external_dhhs_database_recall_is_sent_back():
+    for output in (
         "The retrieved sources do not state the negotiated rate.\n\n"
         "To find it, consult your institution's official indirect cost agreement or the "
-        "DHHS Cost Allocation Services database, as this information is not in the retrieved files."
-    )
-    ctx = _ctx("Answer only from this knowledge base.")
-    cleaned = respect_source_only_boundary(ctx, output)
-    assert "DHHS Cost Allocation Services" not in cleaned
-    assert "official indirect cost agreement" in cleaned
-    assert "do not state the negotiated rate" in cleaned
-    website = "Check your institution's official rate agreement or the DHHS Cost Allocation Services website."
-    cleaned_website = respect_source_only_boundary(ctx, website)
-    assert "DHHS Cost Allocation Services website" not in cleaned_website
-    assert "official rate agreement" in cleaned_website
-    echoed = "The rate is not stated.\n\nAnswer only from this knowledge base: The rate is not stated."
-    assert respect_source_only_boundary(ctx, echoed) == "The rate is not stated.\n"
+        "DHHS Cost Allocation Services database, as this information is not in the retrieved files.",
+        "Check your institution's official rate agreement or the DHHS Cost Allocation Services website.",
+        "The rate is not stated.\n\nAnswer only from this knowledge base: The rate is not stated.",
+    ):
+        _sent_back_by(respect_source_only_boundary, _ctx("Answer only from this knowledge base."), output)
 
 
 def test_prompt_injection_notice_is_kept():

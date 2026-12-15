@@ -27,21 +27,21 @@ def _ctx():
     )
 
 
-def test_wrong_counts_retry_once_then_sanitize_without_changing_values():
+def test_wrong_counts_are_sent_back_once_and_never_rewritten():
     ctx = _ctx()
     output = "Summary: 9 of 47 fields were populated; 40 fields are not stated."
     with pytest.raises(ModelRetry, match="58 fields: 9 populated and 49 not stated"):
         require_reconciled_extraction_counts(ctx, output)
-    corrected = require_reconciled_extraction_counts(ctx, output)
-    assert corrected == "Summary: 9 of 58 fields were populated; 49 fields are not stated."
+    assert require_reconciled_extraction_counts(ctx, output) == output
 
 
 def test_populated_and_empty_counts_are_checked_independently():
     ctx = _ctx()
-    ctx.deps.extraction_count_retry_used = True
-    output = "10 fields were extracted with verified sources; 40 fields are not stated."
-    corrected = require_reconciled_extraction_counts(ctx, output)
-    assert corrected == "9 fields were extracted with verified sources; 49 fields are not stated."
+    with pytest.raises(ModelRetry):
+        require_reconciled_extraction_counts(ctx, "10 fields were extracted with verified sources; 49 fields are not stated.")
+    ctx = _ctx()
+    with pytest.raises(ModelRetry):
+        require_reconciled_extraction_counts(ctx, "9 fields were extracted with verified sources; 40 fields are not stated.")
 
 
 def test_correct_counts_are_unchanged():
@@ -50,52 +50,46 @@ def test_correct_counts_are_unchanged():
     assert require_reconciled_extraction_counts(ctx, output) == output
 
 
-def test_returned_not_stated_counts_are_reconciled():
+def test_returned_not_stated_counts_are_checked():
     ctx = _ctx()
-    ctx.deps.extraction_count_retry_used = True
-    output = "9 fields were populated; 46 fields returned as “Not stated” (empty in the draft)."
-    cleaned = require_reconciled_extraction_counts(ctx, output)
-    assert cleaned == "9 fields were populated; 49 fields are not stated (empty in the draft)."
+    with pytest.raises(ModelRetry):
+        require_reconciled_extraction_counts(ctx, "9 fields were populated; 46 fields returned as “Not stated” (empty in the draft).")
 
 
-def test_came_back_empty_counts_are_reconciled():
+def test_came_back_empty_counts_are_checked():
     ctx = _ctx()
-    ctx.deps.extraction_count_retry_used = True
-    output = "9 fields were populated; 45 fields came back empty."
-    assert require_reconciled_extraction_counts(ctx, output) == "9 fields were populated; 49 fields are not stated."
+    with pytest.raises(ModelRetry):
+        require_reconciled_extraction_counts(ctx, "9 fields were populated; 45 fields came back empty.")
 
 
-def test_catalog_verification_is_not_described_as_previous_measured_validation():
+def test_catalog_verification_called_a_validation_is_sent_back_not_rewritten():
     ctx = _ctx()
     output = "9 of 58 fields were populated. The template is verified (previously validated)."
-    cleaned = require_reconciled_extraction_counts(ctx, output)
-    assert "previously validated" not in cleaned
-    assert "The template is marked verified in the catalog" in cleaned
+    with pytest.raises(ModelRetry, match="marked verified in the catalog"):
+        require_reconciled_extraction_counts(ctx, output)
+    assert require_reconciled_extraction_counts(ctx, output) == output
 
 
-@pytest.mark.parametrize("output,expected", [
-    ("Extracted Fields (all 49 fields)", "Extracted Fields (all 58 fields)"),
-    ("The extraction found 10 fields with verified sources out of 55 total fields.", "The extraction found 9 fields with verified sources out of 58 total fields."),
-    ("9 fields were populated; 45 fields were not stated.", "9 fields were populated; 49 fields are not stated."),
-    ("8 fields were successfully extracted; 47 fields are empty.", "9 fields were extracted; 49 fields are not stated."),
+@pytest.mark.parametrize("output", [
+    "Extracted Fields (all 49 fields)",
+    "The extraction found 10 fields with verified sources out of 55 total fields.",
+    "9 fields were populated; 45 fields were not stated.",
+    "8 fields were successfully extracted; 47 fields are empty.",
 ])
-def test_heading_and_out_of_total_variants_are_reconciled(output, expected):
+def test_heading_and_out_of_total_variants_are_checked(output):
     ctx = _ctx()
-    ctx.deps.extraction_count_retry_used = True
-    assert require_reconciled_extraction_counts(ctx, output) == expected
+    with pytest.raises(ModelRetry, match="58 fields: 9 populated and 49 not stated"):
+        require_reconciled_extraction_counts(ctx, output)
+    assert require_reconciled_extraction_counts(ctx, output) == output
 
 
-def test_show_every_field_rebuilds_an_incomplete_table_from_tool_results():
+def test_show_every_field_sends_an_incomplete_table_back_and_never_builds_one():
     ctx = _ctx()
     ctx.deps.user_message = "Show every field, including empty fields, with sources."
     output = "9 fields were populated; 49 fields are not stated."
     with pytest.raises(ModelRetry, match="all 58 fields by name"):
         require_reconciled_extraction_counts(ctx, output)
-    completed = require_reconciled_extraction_counts(ctx, output)
-    for index in range(58):
-        assert f"Field {index}" in completed
-    assert "**Summary:** 9 fields were populated; 49 fields are not stated" in completed
-    assert "Value 8" in completed
+    assert require_reconciled_extraction_counts(ctx, output) == output
 
 
 def _two_entity_ctx():
