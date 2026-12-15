@@ -64,6 +64,7 @@ _GENERIC_LABEL_WORDS = frozenset({
     "total", "totals", "amount", "amounts", "cost", "costs", "line", "item", "items", "value",
     "budget", "budgeted", "request", "requested", "lists", "listed", "shows", "shown", "set",
     "sheet", "per", "cent", "percent", "usd", "dollars", "zero", "there", "its",
+    "year", "years", "month", "months",
 })
 
 
@@ -73,16 +74,30 @@ def _label_words(text: str) -> set[str]:
     }
 
 
+def _row_label(line: str) -> set[str]:
+    """The label a table row or line starts with: its first cell, or the
+    words before its first figure ("| Equipment | 12000 | 0 |" -> Equipment)."""
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        cells = [c for c in stripped.strip("|").split("|") if c.strip()]
+        return _label_words(cells[0]) if cells else set()
+    return _label_words(re.split(r"\d", stripped, maxsplit=1)[0])
+
+
 def _zero_labels(snippets: str) -> list[set[str]]:
-    """For each bare zero in *snippets*, the label words written before it on its line."""
+    """For each bare zero in *snippets*, the label words of its line."""
     labels = []
     for m in _ZERO_RE.finditer(snippets):
         line_start = snippets.rfind("\n", 0, m.start()) + 1
         before = snippets[max(line_start, m.start() - 48):m.start()]
         # Stop at the previous figure: in "Travel 5000 Equipment 0" the zero
-        # is Equipment's.
-        before = re.split(r"\d", before)[-1]
-        labels.append(_label_words(before))
+        # is Equipment's. With only a figure between ("| Equipment | 12000
+        # | 0 |"), the zero belongs to the row's own label.
+        words = _label_words(re.split(r"\d", before)[-1])
+        if not words:
+            line_end = snippets.find("\n", m.end())
+            words = _row_label(snippets[line_start:line_end if line_end >= 0 else len(snippets)])
+        labels.append(words)
     return labels
 
 
@@ -97,7 +112,11 @@ def _zero_supported(answer: str, pattern: re.Pattern, snippet_zero_labels: list[
             continue
         before = re.split(r"\d", answer[max(0, m.start() - 48):m.start()])[-1]
         after = re.split(r"[\d.;\n]", answer[m.end():m.end() + 32])[0]
-        words = _label_words(before) or _label_words(after)
+        # Mirror the row label: "Equipment is $12,000 in Year 1 and $0 in
+        # Year 2" gives the zero to Equipment, the clause's own label.
+        clause_start = max(answer.rfind(sep, 0, m.start()) for sep in ("\n", ". ", "; ")) + 1
+        clause = _row_label(answer[clause_start:m.start()])
+        words = _label_words(before) or clause or _label_words(after)
         # A zero with nothing naming its line can't be matched to one.
         if not words or not any(words & label for label in snippet_zero_labels):
             return False

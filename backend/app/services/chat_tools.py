@@ -3168,6 +3168,10 @@ async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[di
             for a in alerts
         ],
     }
+    if not unscored and latest is not None and getattr(latest, "run_type", None) == "workflow":
+        # A workflow is graded on checks; its test-case count is always 0 and
+        # would read as "Scored on only 0 test cases".
+        sidecar.update(num_test_cases=None, accuracy=None, num_checks=latest.num_checks)
     try:
         from app.services import workflow_service
 

@@ -96,9 +96,12 @@ class TestRetrievalThisTurn:
         assert derive_document_citations(bare, [_doc()], named_only=True) == []
         assert [c["page"] for c in derive_document_citations(named, [_doc()], named_only=True)] == [2]
 
-    async def test_a_kb_search_this_turn_stops_a_bare_page_becoming_an_attachment_chip(
-        self, chat_harness, monkeypatch,
-    ):
+    @staticmethod
+    async def _stream(monkeypatch, tool_name, citation, answer="Letters of commitment are due Oct 5, 2026 (p. 2)."):
+        """Stream one reply about the attached PDF after one retrieval tool call."""
+        import json
+        from types import SimpleNamespace as NS
+
         from pydantic_ai import Agent, RunContext, Tool
         from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
@@ -110,33 +113,29 @@ class TestRetrievalThisTurn:
         monkeypatch.setattr(chat, "SmartDocument", SimpleNamespace(
             uuid="uuid", find_one=AsyncMock(return_value=doc),
         ))
+        seen_deps: list = []
 
-        async def search_knowledge_base(ctx: RunContext) -> dict:
-            ctx.deps.citation_annotations[ctx.tool_call_id] = [{
-                "ref": 1, "document_title": "Award Terms.pdf", "page": 2,
-                "content_preview": "Letters of commitment are due Oct 5, 2026.",
-            }]
-            return {"results": [{"text": "Letters of commitment are due Oct 5, 2026.", "page": 2}]}
+        async def retrieve(ctx: RunContext) -> dict:
+            seen_deps.append(ctx.deps)
+            ctx.deps.citation_annotations[ctx.tool_call_id] = [citation]
+            return {"results": [{"text": "Letters of commitment are due Oct 5, 2026."}]}
 
         async def respond(messages, info):
             searched = any(
-                getattr(part, "tool_name", None) == "search_knowledge_base"
+                getattr(part, "tool_name", None) == tool_name
                 for message in messages for part in getattr(message, "parts", ())
             )
             if not searched:
-                yield {0: DeltaToolCall(name="search_knowledge_base", json_args="{}")}
+                yield {0: DeltaToolCall(name=tool_name, json_args="{}")}
             else:
-                for character in "Letters of commitment are due Oct 5, 2026 (p. 2).":
+                for character in answer:
                     yield character
 
         agent = Agent(
             FunctionModel(stream_function=respond),
             deps_type=object,
-            tools=[Tool(search_knowledge_base, takes_ctx=True)],
+            tools=[Tool(retrieve, takes_ctx=True, name=tool_name)],
         )
-        import json
-        from types import SimpleNamespace as NS
-
         # chat_harness.run fixes document_uuids to []; call the stream itself.
         monkeypatch.setattr(chat, "create_agentic_chat_agent", lambda *a, **k: agent)
         chunks = [json.loads(chunk) async for chunk in chat.chat_stream(
@@ -145,4 +144,38 @@ class TestRetrievalThisTurn:
         )]
         assert not [c for c in chunks if c["kind"] == "error"]
         sources = [s for c in chunks if c["kind"] == "sources" for s in c["sources"]]
+        return doc, sources, seen_deps[0]
+
+    async def test_a_kb_search_this_turn_stops_a_bare_page_becoming_an_attachment_chip(
+        self, chat_harness, monkeypatch,
+    ):
+        doc, sources, deps = await self._stream(monkeypatch, "search_knowledge_base", {
+            "ref": 1, "document_title": "Award Terms.pdf", "page": 2,
+            "content_preview": "Letters of commitment are due Oct 5, 2026.",
+        })
         assert sources and all(s.get("document_uuid") != doc.uuid for s in sources)
+        # The popped chips stay available to output validation on deps.
+        assert [c["document_title"] for c in deps.streamed_kb_citations] == ["Award Terms.pdf"]
+        assert deps.citation_annotations == {}
+
+    async def test_a_web_result_without_pages_keeps_the_attachment_page_chip(
+        self, chat_harness, monkeypatch,
+    ):
+        doc, sources, _deps = await self._stream(monkeypatch, "web_search", {
+            "document_title": "nsf.gov", "url": "https://nsf.gov/letters", "page": None,
+            "content_preview": "Letters of commitment",
+        })
+        assert [(s.get("document_uuid"), s.get("page")) for s in sources if s.get("document_uuid")] == [(doc.uuid, 2)]
+
+    async def test_a_kb_sheet_this_turn_does_not_become_a_sheet_chip_on_an_attached_workbook(
+        self, chat_harness, monkeypatch,
+    ):
+        """A KB spreadsheet and an attached workbook both have a Budget sheet."""
+        from tests.test_chat_sheet_citations import _sheets_workbook
+
+        book = _sheets_workbook(("Budget", [("Travel", 9000)]))
+        answer = "The Budget sheet lists Travel $9,000."
+        assert derive_document_citations(answer, [book], named_only=True) == []
+        named = "The Budget sheet in budget.xlsx lists Travel $9,000."
+        assert [c["sheet"] for c in derive_document_citations(named, [book], named_only=True)] == ["Budget"]
+        assert [c["sheet"] for c in derive_document_citations(answer, [book])] == ["Budget"]

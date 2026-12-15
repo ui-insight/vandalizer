@@ -175,14 +175,16 @@ _INFERENTIAL_CLAIM = re.compile(
 def _judge(claim: str, page: str, title: str = "", elsewhere: str = "") -> str:
     anchors, missing = _missing_anchors(claim, page)
     if missing:
-        # A comparison whose other operand is established on another page the
-        # answer cites (*elsewhere*) is not verifiable from this page alone,
-        # but it is not proof the passage is absent either. An operand stated
-        # on no cited page is: "$30,000 exceeds the cap" against a page saying
-        # $20,000 stays not_found, whatever comparison word it uses.
-        if (
-            anchors and elsewhere and _INFERENTIAL_CLAIM.search(claim)
-            and not _missing_anchors(claim, page + "\n" + elsewhere)[1]
+        # A comparison is not verifiable from this page alone when the page
+        # states some of its figures (the other operand may come from the
+        # question or another source), or when the figures it lacks are on
+        # another page the answer cites (*elsewhere*). That is not proof the
+        # passage is absent. A comparison whose figures are on neither is:
+        # "$30,000 exceeds the cap" against a page saying $20,000 stays
+        # not_found, whatever comparison word it uses.
+        if anchors and _INFERENTIAL_CLAIM.search(claim) and (
+            missing < anchors
+            or (elsewhere and not _missing_anchors(claim, page + "\n" + elsewhere)[1])
         ):
             return UNCHECKED
         return NOT_FOUND

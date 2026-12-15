@@ -317,6 +317,11 @@ def source_aliases(documents: list[DocumentT]) -> dict[str, list[str]]:
     }
 
 
+def document_segment_labels(documents: list[DocumentT]) -> dict[str, str]:
+    """Each document's context segment label, as build_document_segments names it."""
+    return {d.uuid: f"doc:{_display_title(d, documents)}" for d in documents}
+
+
 def _title_variants(title: str) -> list[str]:
     """How an answer may name a file: with or without its extension."""
     name = (title or "").translate(_DASHES).lower().strip()
@@ -510,8 +515,12 @@ def _sheet_grounding_text(text: str) -> str:
     return "\n".join([bare_amounts_as_money(text), *extras])
 
 
-def derive_sheet_citations(text: str, documents: list) -> list[dict]:
-    """Citations for explicit references to marker-backed workbook sheets."""
+def derive_sheet_citations(text: str, documents: list, *, named_only: bool = False) -> list[dict]:
+    """Citations for explicit references to marker-backed workbook sheets.
+
+    ``named_only``: as for ``derive_document_citations``, a sheet name goes to
+    an attached workbook only when the file is named beside it.
+    """
     if not text or not documents:
         return []
     sections_by_doc = {
@@ -540,7 +549,10 @@ def derive_sheet_citations(text: str, documents: list) -> list[dict]:
                 continue
             claimed.append(match.span())
             documents_for_name = [document for document, _section in entries]
-            document = documents_for_name[0] if len(documents_for_name) == 1 else _named_sheet_document(text, match.start(), match.end(), documents_for_name)
+            if len(documents_for_name) == 1 and not named_only:
+                document = documents_for_name[0]
+            else:
+                document = _named_sheet_document(text, match.start(), match.end(), documents_for_name)
             if document is None:
                 continue
             section = next(section for candidate, section in entries if candidate is document)
@@ -599,7 +611,7 @@ def derive_document_citations(text: str, documents: list, *, named_only: bool = 
     """
     if not text or not documents:
         return []
-    sheet_citations = derive_sheet_citations(text, documents)
+    sheet_citations = derive_sheet_citations(text, documents, named_only=named_only)
 
     candidates = {}
     for doc in documents:
@@ -3267,7 +3279,13 @@ async def chat_stream(
                                 # classic pre-agent KB path.
                                 if deps and tool_event.tool_call_id in deps.citation_annotations:
                                     tool_citations = deps.citation_annotations.pop(tool_event.tool_call_id)
-                                    retrieval_cited = retrieval_cited or bool(tool_citations)
+                                    # Only a passage with a page or sheet can be
+                                    # what a bare "(p. 2)" means; a web result can't.
+                                    retrieval_cited = retrieval_cited or any(
+                                        isinstance(c, dict) and (c.get("page") is not None or c.get("sheet"))
+                                        for c in tool_citations
+                                    )
+                                    deps.streamed_kb_citations.extend(tool_citations)
                                     streamed_citations.extend(tool_citations)
                                     yield json.dumps({
                                         "kind": "sources",
@@ -3282,6 +3300,7 @@ async def chat_stream(
                     attachment_sources(
                         documents, file_attachments, compacted.documents, compacted.attachments,
                         aliases=source_aliases(documents),
+                        own_labels=document_segment_labels(documents),
                     ),
                     streamed_tool_results,
                 ))

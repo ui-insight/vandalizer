@@ -75,18 +75,24 @@ def attachment_sources(
     document_segments: list["DocumentSegment"],
     attachment_segments: list["DocumentSegment"],
     aliases: dict[str, list[str]] | None = None,
+    own_labels: dict[str, str] | None = None,
 ) -> list[Source]:
     """Use the post-compaction segments, not raw text the model never received.
 
-    ``aliases`` maps a document's uuid to the other names its segment and the
-    prompt use for it (the shortened display title of a long filename).
+    ``own_labels`` maps a document's uuid to the label of the segment built
+    for it (``doc:`` plus its display title); a document is read only if that
+    segment survived. ``aliases`` are other names the answer may use for it
+    (the shortened display title, the name without an upload prefix). They
+    only match file names in the answer: an alias can equal another
+    attachment's label, so it never decides what was read.
     """
     labels = {segment.label for segment in [*document_segments, *attachment_segments] if segment.text.strip()}
 
     def doc_source(doc: "SmartDocument") -> Source:
         title = doc.title or doc.uuid
         names = tuple(n for n in dict.fromkeys((aliases or {}).get(doc.uuid, [])) if n and n != title)
-        readable = bool(doc.raw_text) and any(f"doc:{n}" in labels for n in (title, *names))
+        label = (own_labels or {}).get(doc.uuid) or f"doc:{title}"
+        readable = bool(doc.raw_text) and label in labels
         return Source(title, doc.extension or "", doc.uuid, readable, names)
 
     return [doc_source(doc) for doc in documents] + [
