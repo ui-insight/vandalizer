@@ -326,20 +326,55 @@ def require_source_membership(ctx: RunContext["AgenticChatDeps"], output: str) -
     return _drop_uncited_source_dates(ctx, output)
 
 
-# Source wording that itself rules out a waiver or exception. When a source
-# says so, the model's "prohibits/denies exceptions" is a faithful report and
-# must not be weakened to "documents no process".
-_SOURCE_WAIVER_RULE = re.compile(
-    r"\b(?:no|not|never|cannot|can ?not|won['’]?t|prohibit\w*|forbid\w*|disallow\w*|den(?:y|ies|ied))\b"
-    r"[^.\n]{0,80}\b(?:waiv\w*|exceptions?|exemptions?)\b"
-    r"|\b(?:waiv\w*|exceptions?|exemptions?)\b[^.\n]{0,80}"
-    r"\b(?:not|never|prohibited|forbidden|disallowed|denied|unavailable)\b",
+# A source sentence that rules out a waiver or exception: the same rule the
+# reply asserts when it says the notice "prohibits/denies exceptions" or that
+# "no waiver process exists". Only this keeps such a claim as written.
+_W = r"(?:waivers?|exceptions?|exemptions?)"
+_SOURCE_WAIVER_PROHIBITION = re.compile(
+    rf"\bno\s+(?:\w+\s+){{0,2}}?{_W}\s+(?:will|shall|may|can|are|is)\s+(?:be\s+)?"
+    r"(?:granted|made|considered|allowed|permitted|approved|accepted|available)\b"
+    rf"|\b{_W}\s+(?:\w+\s+){{0,4}}?(?:will|shall|may|can|are|is)\s+not\s+(?:be\s+)?"
+    r"(?:granted|made|considered|allowed|permitted|approved|accepted|available)\b"
+    rf"|\b{_W}\s+(?:\w+\s+){{0,4}}?(?:are|is|will be|shall be)\s+(?:prohibited|forbidden|disallowed|denied|unavailable)\b"
+    rf"|\b(?:prohibits?|forbids?|disallows?|bars?)\s+(?:\w+\s+){{0,3}}?{_W}"
+    rf"|\b(?:requests?\s+for\s+(?:an?\s+)?{_W})\s+(?:will|shall)\s+(?:be\s+)?(?:denied|refused|rejected)\b"
+    r"|\b(?:cannot|can\s?not|will\s+not|won['’]t|shall\s+not|may\s+not)\s+be\s+waived\b"
+    r"|\bwithout\s+exception\b"
+    rf"|\bthere\s+(?:is|are)\s+no\s+{_W}\b"
+    rf"|\bno\s+{_W}\s+(?:process|mechanism|procedure)\s+(?:exists|is\s+available)\b",
     re.IGNORECASE,
 )
-# A source sentence about citizenship (or nationality/residency status) lets
-# the model report it, including "citizenship is not required".
-_SOURCE_CITIZENSHIP = re.compile(
-    r"\bcitizen\w*|\bnationality\b|\bpermanent residen\w*|\bforeign nationals?\b",
+# A source sentence that offers one ("may request a waiver"): a prohibition
+# claim then contradicts the source, and is flagged rather than kept.
+_SOURCE_WAIVER_PERMITTED = re.compile(
+    rf"\b(?:may|can)\s+(?:request|apply\s+for|seek|submit)\s+(?:an?\s+)?{_W}"
+    rf"|\b{_W}\s+(?:may|can)\s+be\s+(?:requested|granted|approved|considered)\b"
+    rf"|\b{_W}\s+(?:request|process|procedure)\b(?![^.\n]{{0,20}}\b(?:not|no)\b)",
+    re.IGNORECASE,
+)
+_WAIVER_CONTRADICTION_NOTE = (
+    "Note: the sources describe a way to request a waiver or exception; check it before "
+    "relying on any statement above that none is available."
+)
+# A source sentence exempting the PI from citizenship: the same rule as the
+# reply's "citizenship is not required".
+_SOURCE_CITIZENSHIP_EXEMPTION = re.compile(
+    r"\bcitizenship\s+(?:is|are)\s+not\s+(?:required|a\s+requirement|necessary)\b"
+    r"|\bno\s+citizenship\s+(?:requirement|restriction)s?\b"
+    r"|\bregardless\s+of\s+(?:citizenship|nationality)\b"
+    r"|\b(?:need|needs)\s+not\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\b(?:does|do)\s+not\s+(?:need|have)\s+to\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\bnot\s+required\s+to\s+be\s+(?:an?\s+)?(?:u\.?s\.?\s+)?citizens?\b"
+    r"|\bnot\s+(?:restricted|limited)\s+to\s+(?:u\.?s\.?\s+)?citizens\b"
+    r"|\bopen\s+to\s+(?:non-?citizens|foreign\s+nationals|all\s+nationalities)\b",
+    re.IGNORECASE,
+)
+# A source sentence imposing it ("The PI must be a U.S. citizen").
+_SOURCE_CITIZENSHIP_REQUIREMENT = re.compile(
+    r"\bmust\s+be\s+(?:an?\s+)?(?:u\.?s\.?|united\s+states)\s+citizens?\b"
+    r"|\b(?:u\.?s\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required\b"
+    r"|\b(?:only|limited\s+to|restricted\s+to)\s+(?:u\.?s\.?\s+)?citizens\b"
+    r"|\bcitizens?\s+(?:or|and)\s+permanent\s+residents?\s+(?:only|are\s+eligible)\b",
     re.IGNORECASE,
 )
 # A sentence that only says the source is silent ("This notice does not give an
@@ -352,7 +387,8 @@ _SOURCE_SILENCE = re.compile(
     r"|\bis\s+silent\b",
     re.IGNORECASE,
 )
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+# "U.S." and "No." do not end a sentence.
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])(?<!\b[A-Za-z]\.)(?<!\bNo\.)\s+|\n+")
 
 
 def _source_states(sources: list[str], rule: re.Pattern[str]) -> bool:
@@ -362,6 +398,8 @@ def _source_states(sources: list[str], rule: re.Pattern[str]) -> bool:
         for text in sources
         for sentence in _SENTENCE_SPLIT.split(text)
     )
+
+
 _WAIVER_REWRITES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (_WAIVER_NONEXISTENCE, "The notice does not give an exception or waiver process."),
     (_WAIVER_UNAVAILABLE, "No waiver can be assumed from these sources."),
@@ -386,20 +424,34 @@ _WAIVER_REWRITES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], s
 )
 
 
-def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
-    """Every source text the model saw this turn, without a database read.
+def _reference_documents(prompt: str) -> list[str]:
+    """The reference-document blocks of one user prompt, without the user's words."""
+    from app.services.chat_service import REFERENCE_DOCUMENTS_BEGIN, REFERENCE_DOCUMENTS_END
 
-    Attached documents ride on the user prompt; read documents, KB searches
-    and other tools come back as tool results. The user's own words are left
+    blocks = []
+    rest = prompt
+    while REFERENCE_DOCUMENTS_BEGIN in rest:
+        _, _, rest = rest.partition(REFERENCE_DOCUMENTS_BEGIN)
+        block, found, rest = rest.partition(REFERENCE_DOCUMENTS_END)
+        blocks.append(block)
+        if not found:
+            break
+    return blocks
+
+
+def _guidance_sources(ctx: RunContext["AgenticChatDeps"]) -> list[str]:
+    """The source texts the model saw, without a database read or any user request.
+
+    Attached documents ride on the user prompt inside the reference-documents
+    block; read documents, KB searches and other tools come back as tool
+    results. Everything the user wrote, on this turn or an earlier one, is left
     out: "Does the notice prohibit exceptions?" is a question, not a rule.
     """
     from app.services.answer_sources import kb_evidence_texts, tool_text_leaves, turn_prompt_texts
 
     deps = ctx.deps
-    user_message = (getattr(deps, "user_message", "") or "").strip()
-    prompts = [text.replace(user_message, "") if user_message else text for text in turn_prompt_texts(ctx)]
     texts = [
-        *prompts,
+        *(block for prompt in turn_prompt_texts(ctx) for block in _reference_documents(prompt)),
         *(getattr(deps, "attachment_texts", None) or []),
         *kb_evidence_texts(deps),
         *tool_text_leaves(ctx),
@@ -416,14 +468,22 @@ def require_sponsor_guidance(ctx: RunContext["AgenticChatDeps"], output: str) ->
     """
     deps = ctx.deps
     sources = _guidance_sources(ctx)
-    if not _source_states(sources, _SOURCE_WAIVER_RULE):
-        for pattern, replacement in _WAIVER_REWRITES:
-            output = pattern.sub(replacement, output)
-    if not _source_states(sources, _SOURCE_CITIZENSHIP):
-        output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(r"\1Not stated", output)
-        output = _CITIZENSHIP_INFERENCE.sub(
-            "The sources do not specify whether the PI must be a US citizen.", output,
-        )
+    if not _source_states(sources, _SOURCE_WAIVER_PROHIBITION):
+        if _source_states(sources, _SOURCE_WAIVER_PERMITTED):
+            # The source offers a waiver: weakening "prohibits" to "documents no
+            # process" would still be wrong, so flag the contradiction instead.
+            if any(pattern.search(output) for pattern, _ in _WAIVER_REWRITES) and _WAIVER_CONTRADICTION_NOTE not in output:
+                output = f"{output.rstrip()}\n\n{_WAIVER_CONTRADICTION_NOTE}\n"
+        else:
+            for pattern, replacement in _WAIVER_REWRITES:
+                output = pattern.sub(replacement, output)
+    if not _source_states(sources, _SOURCE_CITIZENSHIP_EXEMPTION):
+        if _source_states(sources, _SOURCE_CITIZENSHIP_REQUIREMENT):
+            label, sentence = r"\1Required by the sources", "The sources state a citizenship requirement."
+        else:
+            label, sentence = r"\1Not stated", "The sources do not specify whether the PI must be a US citizen."
+        output = _CITIZENSHIP_NOT_REQUIRED_LABEL.sub(label, output)
+        output = _CITIZENSHIP_INFERENCE.sub(sentence, output)
     user_message = getattr(deps, "user_message", "") or ""
     if (
         ctx.partial_output

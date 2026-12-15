@@ -130,3 +130,34 @@ def test_wrong_multi_entity_count_is_retried_but_never_rewritten_into_an_impossi
     with pytest.raises(ModelRetry, match="10 fields for each of 2 entities"):
         require_reconciled_extraction_counts(ctx, output)
     assert require_reconciled_extraction_counts(ctx, output) == output
+
+
+def _uneven_entity_ctx():
+    fields = [f"Field {index}" for index in range(10)]
+    entities = []
+    for populated in (8, 3):
+        entity = {field: None for field in fields}
+        for index in range(populated):
+            entity[f"Field {index}"] = f"Value {index}"
+        entities.append(entity)
+    ctx = _ctx()
+    ctx.messages[1] = ModelResponse(parts=[ToolReturnPart(
+        tool_name="run_extraction", tool_call_id="extract-1", content={"fields": fields, "entities": entities},
+    )])
+    return ctx
+
+
+@pytest.mark.parametrize("output,ok", [
+    ("8 fields were populated; 2 fields are not stated.", True),
+    ("3 fields were populated; 7 fields are not stated.", True),
+    ("11 of 20 fields were populated; 9 fields are not stated.", True),
+    ("8 fields were populated; 7 fields are not stated.", False),
+    ("Each document: 8 of 10 fields were populated.", False),
+])
+def test_one_statements_counts_must_fit_one_triple(output, ok):
+    ctx = _uneven_entity_ctx()
+    if ok:
+        assert require_reconciled_extraction_counts(ctx, output) == output
+    else:
+        with pytest.raises(ModelRetry):
+            require_reconciled_extraction_counts(ctx, output)

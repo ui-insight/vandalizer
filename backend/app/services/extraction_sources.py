@@ -415,8 +415,33 @@ def same_value(a: object, b: object) -> bool:
     return False
 
 
+_LABEL_WORD = re.compile(r"[a-z][a-z0-9&/'-]{2,}")
+_LABEL_STOPWORDS = frozenset({"the", "and", "for", "present", "considerations", "field", "status"})
+
+
+def _labelled_yes_no(norm_value: str, norm_quote: str, field: Optional[str]) -> bool:
+    """Whether *norm_quote* states *norm_value* as the value of a label.
+
+    "Human Subjects: No" supports "No"; "IRB Protocol No. 2024-118" does not,
+    and neither does a "No" under another field's label. With *field* given,
+    the label must share a word with the field name.
+    """
+    field_words = (
+        {word for word in _LABEL_WORD.findall(normalize_with_map(field)[0]) if word not in _LABEL_STOPWORDS}
+        if field else set()
+    )
+    pattern = re.compile(
+        rf"([a-z][a-z0-9 &/'-]{{0,80}}?)\s*[:\-–—]\s*{re.escape(norm_value)}(?![a-z0-9]|\.\s*\d)"
+    )
+    for match in pattern.finditer(norm_quote):
+        label_words = set(_LABEL_WORD.findall(match.group(1)))
+        if not field or field_words & label_words:
+            return True
+    return False
+
+
 def value_supported_by_quote(
-    value: object, quote: Optional[str], *, enum_field: bool = False,
+    value: object, quote: Optional[str], *, enum_field: bool = False, field: Optional[str] = None,
 ) -> tuple[Optional[bool], str]:
     """Is *value* actually supported by *quote*?
 
@@ -467,9 +492,10 @@ def value_supported_by_quote(
         return None, "empty_value"
 
     if isinstance(value, bool) or norm_value in {"true", "yes", "false", "no"}:
-        # The literal label/value match comes first: "Human Subjects: No"
-        # supports "No" whatever attachment wording is or isn't nearby.
-        if not isinstance(value, bool) and _literal_match(norm_value, norm_quote, numeric=False):
+        # A labelled value comes first: "Human Subjects: No" supports "No"
+        # whatever attachment wording is or isn't nearby. A bare "No"
+        # elsewhere in the quote ("Protocol No. 2024-118") is not a value.
+        if not isinstance(value, bool) and _labelled_yes_no(norm_value, norm_quote, field):
             return True, "literal"
         affirmative_value = value if isinstance(value, bool) else norm_value in {"true", "yes"}
         negated = re.search(
@@ -483,10 +509,14 @@ def value_supported_by_quote(
             return affirmative_value, "literal"
         if isinstance(value, bool):
             # A bool has no verbatim form; without explicit presence wording it
-            # stays out of the measurement, as before.
+            # stays out of the value-support measurement, as it was before the
+            # presence checks were added. A "… Present" field still drops it
+            # (see resolve_entity_sources).
             return None, "non_scalar_value"
-        # A "yes"/"no" string with no literal or presence evidence falls
-        # through to the ordinary checks below, which find no match.
+        # A "yes"/"no" string with neither a labelled value nor presence
+        # wording is unsupported; the generic literal match below would accept
+        # any bare "No" ("Protocol No. 2024-118").
+        return False, "no_match"
 
     num = _number_with_pct(value_str)
     if _literal_match(norm_value, norm_quote, numeric=num is not None):
@@ -566,6 +596,7 @@ def resolve_entity_sources(
                 supported, method = value_supported_by_quote(
                     entity.get(field), quote,
                     enum_field=bool(meta.get("enum_values")),
+                    field=field,
                 )
             elif isinstance(src, dict) and src.get("dropped_reason") == "value_changed":
                 # Pass 2 revised the value, so pass 1's quote was withheld
@@ -595,7 +626,14 @@ def resolve_entity_sources(
             # A sponsor requirement is not supplied content. Never present an
             # unsupported "… Present: yes" value as an extraction result: drop
             # the value while retaining the located quote as unassessed evidence.
-            if field.casefold().endswith("present") and (supported is False or method == "non_boolean_presence_value"):
+            presence_unsupported = (
+                supported is False
+                or method == "non_boolean_presence_value"
+                # A True "Present" with no presence wording in its quote is
+                # as unsupported as a "yes" with none.
+                or (entity.get(field) is True and method == "non_scalar_value")
+            )
+            if field.casefold().endswith("present") and presence_unsupported:
                 entity[field] = None
                 sidecar[field]["value_supported"] = None
                 sidecar[field]["value_support_method"] = "unsupported_presence_value_ignored"

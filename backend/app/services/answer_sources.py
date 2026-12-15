@@ -20,24 +20,43 @@ if TYPE_CHECKING:
 MAX_DOCUMENTS = 20
 
 
+def _parsed_json(value: str) -> Any:
+    stripped = value.strip()
+    if stripped[:1] not in "{[":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, (dict, list)) else None
+
+
 def _string_leaves(value: Any, out: list[str]) -> None:
+    """Flatten a tool result into readable lines.
+
+    A dict item becomes ``"key: value"`` so its label survives (a budget
+    ``{"Equipment": "$45,000"}`` reads "Equipment: $45,000"); a JSON string is
+    parsed and flattened the same way.
+    """
     if isinstance(value, str):
-        stripped = value.strip()
-        if stripped[:1] in "{[":
-            try:
-                parsed = json.loads(stripped)
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, (dict, list)):
-                _string_leaves(parsed, out)
-                return
-        out.append(value)
+        parsed = _parsed_json(value)
+        if parsed is not None:
+            _string_leaves(parsed, out)
+        else:
+            out.append(value)
     elif isinstance(value, dict):
-        for item in value.values():
-            _string_leaves(item, out)
+        for key, item in value.items():
+            if isinstance(item, str) and _parsed_json(item) is None:
+                out.append(f"{key}: {item}")
+            elif isinstance(item, (int, float, bool)) or item is None:
+                out.append(f"{key}: {item}")
+            else:
+                _string_leaves(item, out)
     elif isinstance(value, (list, tuple)):
         for item in value:
             _string_leaves(item, out)
+    elif isinstance(value, (int, float)):
+        out.append(str(value))
 
 
 def tool_text_leaves(ctx: "RunContext[AgenticChatDeps]", tool_name: str | None = None) -> list[str]:
@@ -54,16 +73,28 @@ def tool_text_leaves(ctx: "RunContext[AgenticChatDeps]", tool_name: str | None =
     return out
 
 
-def kb_evidence_texts(deps: Any) -> list[str]:
-    """Knowledge-base snippets: pre-fetched ones and any agentic search results still held."""
-    citations = [
-        *(getattr(deps, "kb_evidence_citations", None) or []),
+def streamed_and_pending_citations(deps: Any) -> list[dict]:
+    """Agentic KB search citations: those the streaming loop already emitted
+    (``streamed_kb_citations``; it pops ``citation_annotations`` as it streams)
+    and any not yet emitted."""
+    return [
+        *(getattr(deps, "streamed_kb_citations", None) or []),
         *[
             citation
             for annotations in (getattr(deps, "citation_annotations", None) or {}).values()
             for citation in annotations
         ],
     ]
+
+
+def kb_citations(deps: Any) -> list[dict]:
+    """Every KB citation of this turn: pre-fetched snippets and agentic search results."""
+    return [*(getattr(deps, "kb_evidence_citations", None) or []), *streamed_and_pending_citations(deps)]
+
+
+def kb_evidence_texts(deps: Any) -> list[str]:
+    """Knowledge-base snippet texts: pre-fetched ones and agentic search results."""
+    citations = kb_citations(deps)
     return [
         citation.get("evidence_text") or citation.get("content_preview") or ""
         for citation in citations

@@ -477,10 +477,7 @@ def test_questions_about_workflows_stage_nothing(message):
 
 
 def test_a_negated_other_clause_does_not_forbid_the_requested_run():
-    from app.services.approval_claims import workflow_run_forbidden
-
     message = "Don't use the project brief, just run the budget workflow."
-    assert workflow_run_forbidden(message) is False
     ctx = SimpleNamespace(
         partial_output=False, messages=[],
         deps=SimpleNamespace(user_message=message, requested_workflow_retry_used=False),
@@ -489,18 +486,52 @@ def test_a_negated_other_clause_does_not_forbid_the_requested_run():
         require_requested_workflow(ctx, "I will run the budget workflow. Shall I proceed?")
 
 
-@pytest.mark.parametrize("message", [
-    "Do not run a workflow.",
-    "Use NIHAwardExtract only. Don't run any workflow.",
-    "Answer without running the budget workflow.",
-    "Skip the workflow this time.",
-    "Never start a workflow from this chat.",
-    "The workflow must not be run yet.",
+@pytest.mark.parametrize("message,forbidden", [
+    ("Do not run a workflow.", True),
+    ("Use NIHAwardExtract only. Don't run any workflow.", True),
+    ("Answer without running the budget workflow.", True),
+    ("Skip the workflow this time.", True),
+    ("Never start a workflow from this chat.", True),
+    ("The workflow must not be run yet.", True),
+    ("Don't preview or run any workflow.", True),
+    ("Do not run, preview, or start any workflow.", True),
+    ("Please don't go ahead and run the workflow.", True),
+    ("I don't want you to run the workflow.", True),
+    ("Skip to the budget workflow.", False),
+    ("Skip ahead and run workflow 2", False),
+    ("Skip the brief and run the budget workflow.", False),
+    ("Don't use the project brief, just run the budget workflow.", False),
+    ("Run the budget workflow on all three documents.", False),
 ])
-def test_explicit_workflow_refusals_are_still_honoured(message):
+def test_workflow_refusal_needs_the_negation_to_govern_the_run(message, forbidden):
     from app.services.approval_claims import workflow_run_forbidden
 
-    assert workflow_run_forbidden(message) is True
+    assert workflow_run_forbidden(message) is forbidden
+
+
+@pytest.mark.parametrize("message,requested", [
+    ("Could we run the budget workflow on these files?", True),
+    ("Can we run the budget workflow?", True),
+    ("Let's run the budget workflow.", True),
+    ("I need the budget workflow run on proposal.pdf.", True),
+    ("We want the readiness workflow run on the draft.", True),
+    ("How do I run the budget workflow?", False),
+    ("Can I run the workflow myself later?", False),
+    ("I need the workflow run history for last week.", False),
+    ("I need to know why the workflow run failed.", False),
+    ("What does the budget workflow check?", False),
+])
+def test_workflow_requests_in_both_directions(message, requested):
+    ctx = SimpleNamespace(
+        partial_output=False, messages=[],
+        deps=SimpleNamespace(user_message=message, requested_workflow_retry_used=False),
+    )
+    reply = "The budget workflow checks direct costs against the cap."
+    if requested:
+        with pytest.raises(ModelRetry, match="run_workflow with confirmed=false"):
+            require_requested_workflow(ctx, reply)
+    else:
+        assert require_requested_workflow(ctx, reply) == reply
 
 
 def test_preview_then_confirmed_subset_run_on_the_next_turn_is_accepted():
@@ -525,3 +556,66 @@ def test_preview_then_confirmed_subset_run_on_the_next_turn_is_accepted():
     ]
     assert require_requested_extraction(ctx, "The extraction ran on proposal-draft.pdf.") == "The extraction ran on proposal-draft.pdf."
     assert ctx.deps.requested_extraction_retry_used is False
+
+
+def test_confirmed_subset_run_that_nothing_armed_is_still_sent_back():
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    ctx = _extraction_context("Approved, run the extraction on that file.")
+    ctx.messages = [
+        ModelRequest(parts=[UserPromptPart(content="Use the pinned extraction on the proposal draft only.")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="run_pin_on_project", tool_call_id="p1", args={
+            "pin_type": "extraction", "target_id": "ss-1", "document_uuids": ["other"], "confirmed": False,
+        })]),
+        ModelRequest(parts=[UserPromptPart(content="Approved, run the extraction on that file.")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="run_pin_on_project", tool_call_id="p2", args={
+            "pin_type": "extraction", "target_id": "ss-1", "document_uuids": ["guessed"], "confirmed": True,
+        })]),
+    ]
+    with pytest.raises(ModelRetry, match="list_project_documents first"):
+        require_requested_extraction(ctx, "The extraction ran.")
+
+
+@pytest.mark.parametrize("tool", ["run_pin_on_project", "get_workflow_status"])
+def test_session_ids_are_stripped_on_pin_runs_and_status_checks(monkeypatch, tool):
+    ctx = _workflow_context()
+    monkeypatch.setattr("app.services.approval_claims._tools_called_this_turn", lambda messages: {tool})
+    output = (
+        "The workflow completed using the default-llm-large model.\n"
+        "- **Session ID**: abc123\n"
+        "- **Model**: default-llm-large\n"
+        "Earlier comparison: 0.91 accuracy on the gpt-4o model versus 0.84.\n"
+    )
+    cleaned = require_workflow_status(ctx, output)
+    assert "abc123" not in cleaned
+    assert "default-llm-large" not in cleaned
+    assert "0.91 accuracy on the gpt-4o model" in cleaned
+
+
+def test_category_aliases_count_as_mentioned(monkeypatch):
+    ctx = _workflow_context()
+    ctx.messages = _status_messages(
+        "Fringe Benefits: $30,000\nParticipant Support Costs: $0\nMaterials and Supplies: $4,000\n"
+        "Other Direct Costs: $1,000\nF&A: $50,000"
+    )
+    monkeypatch.setattr(
+        "app.services.approval_claims._tools_called_this_turn",
+        lambda messages: {"run_workflow", "get_workflow_status"},
+    )
+    reply = "Budget: Fringe: $30,000; Participant support: $0; Supplies: $4,000; Other direct: $1,000; Indirect: $50,000."
+    assert require_workflow_status(ctx, reply) == reply
+    assert ctx.deps.workflow_status_retry_used is False
+
+
+def test_budget_category_check_reads_labels_from_a_dict_result(monkeypatch):
+    ctx = _workflow_context()
+    ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="status",
+        content={"status": "completed", "budget": {"Personnel": "$120,000", "Equipment": "$45,000"}},
+    )])]
+    monkeypatch.setattr(
+        "app.services.approval_claims._tools_called_this_turn",
+        lambda messages: {"run_workflow", "get_workflow_status"},
+    )
+    with pytest.raises(ModelRetry, match="Equipment"):
+        require_workflow_status(ctx, "Budget: Personnel $120,000.")

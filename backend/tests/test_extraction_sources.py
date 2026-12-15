@@ -691,3 +691,20 @@ class TestReviewRegressions:
     def test_composite_gap_is_measured_between_fragments(self):
         doc = "Personnel: $120,000\n" + ("filler text. " * 60) + "\nEquipment: $0"
         assert find_quote_offset(doc, "Personnel: $120,000 Equipment: $0") is None
+
+    def test_a_bare_no_elsewhere_in_the_quote_is_not_the_value(self):
+        quote = "IRB Protocol No. 2024-118 was approved for this study."
+        assert value_supported_by_quote("No", quote, field="Human Subjects") == (False, "no_match")
+        assert value_supported_by_quote("No", quote) == (False, "no_match")
+
+    def test_a_no_under_another_fields_label_is_not_the_value(self):
+        quote = "Animal Use: No. Human Subjects: Yes."
+        assert value_supported_by_quote("No", quote, field="Human Subjects Considerations") == (False, "no_match")
+        assert value_supported_by_quote("Yes", quote, field="Human Subjects Considerations") == (True, "literal")
+
+    def test_true_presence_without_presence_wording_is_dropped(self):
+        quote = "Include a budget justification with the application."
+        entities = [{"Budget Justification Present": True, SOURCE_KEY: {"Budget Justification Present": {"quote": quote}}}]
+        resolve_entity_sources(entities, quote, {})
+        assert entities[0]["Budget Justification Present"] is None
+        assert entities[0][SOURCE_KEY]["Budget Justification Present"]["value_support_method"] == "unsupported_presence_value_ignored"

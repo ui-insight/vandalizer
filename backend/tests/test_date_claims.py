@@ -181,3 +181,15 @@ async def test_a_year_is_borrowed_from_the_other_date():
     ctx = _ctx()
     with pytest.raises(ModelRetry, match="reverses a date relationship"):
         await require_supported_day_counts(ctx, "April 1 is before March 5, 2027.")
+
+
+@pytest.mark.asyncio
+async def test_day_count_from_an_already_streamed_kb_search_is_supported():
+    ctx = _ctx()
+    ctx.deps.context_document_uuids = []
+    ctx.deps.citation_annotations = {}
+    ctx.deps.streamed_kb_citations = [{"evidence_text": "Proposals are due to OSP 5 days before the sponsor deadline."}]
+    reply = "Proposals are due to OSP 5 days before the sponsor deadline."
+    assert await require_supported_day_counts(ctx, reply) == reply
+    with pytest.raises(ModelRetry, match="Remove every unsupported day count"):
+        await require_supported_day_counts(ctx, "Proposals are due to OSP 9 days before the sponsor deadline.")

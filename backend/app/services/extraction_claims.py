@@ -81,11 +81,6 @@ def _counts(result: dict) -> tuple[int, int, int]:
     return total, populated, total - populated
 
 
-def _valid_counts(result: dict) -> set[tuple[int, int, int]]:
-    """Every (total, populated, empty) triple a correct summary may state."""
-    return {_counts(result), *_entity_counts(result)}
-
-
 def _missing_fields(output: str, result: dict, user_message: str) -> list[str]:
     if not _COMPLETE_TABLE_REQUEST.search(user_message):
         return []
@@ -136,31 +131,47 @@ def _complete_extraction_table(result: dict, populated: int, empty: int) -> str:
     return "\n".join(lines)
 
 
-def _mismatches(output: str, valid: set[tuple[int, int, int]]) -> bool:
-    """Whether any stated count fits none of the result's valid count triples.
+_EACH_ENTITY = re.compile(r"\b(?:each|every|per)\s+(?:document|file|entity|record|proposal|award)s?\b", re.IGNORECASE)
+_STATEMENT_SPLIT = re.compile(r"\n+|(?<=[.!?])\s+(?=[A-Z*])")
 
-    With several entities a reply may report one entity's counts ("8 of 10
-    fields" per document) or the total across them; either is correct.
-    """
-    totals = {total for total, _, _ in valid}
-    populated = {count for _, count, _ in valid}
-    empty = {count for _, _, count in valid}
-    pairs = {(count, total) for total, count, _ in valid}
-    return any(
-        (int(match.group(1)), int(match.group(2))) not in pairs
-        for match in _OF_FIELDS.finditer(output)
-    ) or any(
-        int(match.group(1)) not in populated for match in _POPULATED.finditer(output)
-    ) or any(
-        int(match.group(1)) not in empty
+
+def _stated_counts(statement: str) -> list[tuple[str, int]]:
+    """The (kind, number) counts one statement makes: kind is total, populated or empty."""
+    stated: list[tuple[str, int]] = []
+    for pattern in (_OF_FIELDS, _OUT_OF_TOTAL):
+        for match in pattern.finditer(statement):
+            stated += [("populated", int(match.group(1))), ("total", int(match.group(2)))]
+    stated += [("populated", int(match.group(1))) for match in _POPULATED.finditer(statement)]
+    stated += [
+        ("empty", int(match.group(1)))
         for pattern in (_NOT_STATED, _RETURNED_NOT_STATED, _CAME_BACK_EMPTY)
-        for match in pattern.finditer(output)
-    ) or any(
-        int(match.group(1)) not in totals for match in _ALL_FIELDS.finditer(output)
-    ) or any(
-        (int(match.group(1)), int(match.group(2))) not in pairs
-        for match in _OUT_OF_TOTAL.finditer(output)
-    )
+        for match in pattern.finditer(statement)
+    ]
+    stated += [("total", int(match.group(1))) for match in _ALL_FIELDS.finditer(statement)]
+    return stated
+
+
+def _mismatches(output: str, result: dict) -> bool:
+    """Whether a statement's counts fit no single (total, populated, empty) triple.
+
+    The numbers one statement gives are checked together, against one entity's
+    counts or the total across entities: "8 populated; 7 not stated" is wrong
+    when one entity has 8 of 10 and another 3 of 10, though each number alone
+    matches something. "Each document" wording is accepted only when every
+    entity has that same count.
+    """
+    per_entity = _entity_counts(result)
+    overall = _counts(result)
+    shared = set(per_entity) if len(set(per_entity)) == 1 else set()
+    for statement in _STATEMENT_SPLIT.split(output):
+        stated = _stated_counts(statement)
+        if not stated:
+            continue
+        valid = shared if _EACH_ENTITY.search(statement) and len(per_entity) > 1 else {overall, *per_entity}
+        index = {"total": 0, "populated": 1, "empty": 2}
+        if not any(all(triple[index[kind]] == number for kind, number in stated) for triple in valid):
+            return True
+    return False
 
 
 def _correct_counts(output: str, total: int, populated: int, empty: int) -> str:
@@ -193,7 +204,7 @@ def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], out
     total, populated, empty = _counts(result)
     per_entity = _entity_counts(result)
     missing_fields = _missing_fields(output, result, getattr(deps, "user_message", "") or "")
-    if not _mismatches(output, _valid_counts(result)) and not missing_fields:
+    if not _mismatches(output, result) and not missing_fields:
         return output
     if getattr(deps, "extraction_count_retry_used", False):
         if missing_fields:
