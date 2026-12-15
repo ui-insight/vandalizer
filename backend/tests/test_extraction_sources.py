@@ -678,8 +678,27 @@ class TestReviewRegressions:
         assert src["value_supported"] is True
         assert src["value_support_method"] == "literal"
 
+    def test_a_bool_is_supported_by_its_labelled_value(self):
+        # True with "Human Subjects: Yes" is the quote stating it, as "Yes" is.
+        assert value_supported_by_quote(True, "Human Subjects: Yes") == (True, "literal")
+        assert value_supported_by_quote(False, "Human Subjects: No.") == (True, "literal")
+        assert value_supported_by_quote(True, "Human Subjects: No") == (False, "literal")
+
     def test_bool_without_presence_wording_stays_out_of_the_measurement(self):
-        assert value_supported_by_quote(True, "Human Subjects: Yes") == (None, "non_scalar_value")
+        assert value_supported_by_quote(True, "See the human subjects section.") == (None, "non_scalar_value")
+
+    def test_a_labelled_true_presence_value_is_kept(self):
+        quote = "Human Subjects: Yes"
+        entities = [{"Human Subjects Present": True, SOURCE_KEY: {"Human Subjects Present": {"quote": quote}}}]
+        resolve_entity_sources(entities, quote, {})
+        assert entities[0]["Human Subjects Present"] is True
+
+    def test_a_no_that_opens_a_longer_phrase_is_not_the_value(self):
+        field = "Human Subjects Present"
+        quote = "Human Subjects: No IRB determination has been made"
+        assert value_supported_by_quote("No", quote, field=field) == (False, "no_match")
+        # A flattened form's next label still ends the value.
+        assert value_supported_by_quote("No", "Human Subjects: No\nVertebrate Animals: Yes", field=field) == (True, "literal")
 
     def test_composite_quote_positions_survive_normalization_drift(self):
         # Leading whitespace and soft hyphens make original offsets run far
@@ -699,7 +718,8 @@ class TestReviewRegressions:
 
     def test_a_no_under_another_fields_label_is_not_the_value(self):
         quote = "Animal Use: No. Human Subjects: Yes."
-        assert value_supported_by_quote("No", quote, field="Human Subjects Considerations") == (False, "no_match")
+        # The field's own label says "Yes", so "No" is contradicted, not merely unmatched.
+        assert value_supported_by_quote("No", quote, field="Human Subjects Considerations") == (False, "literal")
         assert value_supported_by_quote("Yes", quote, field="Human Subjects Considerations") == (True, "literal")
 
     def test_true_presence_without_presence_wording_is_dropped(self):

@@ -59,14 +59,24 @@ def _string_leaves(value: Any, out: list[str]) -> None:
         out.append(str(value))
 
 
-def tool_text_leaves(ctx: "RunContext[AgenticChatDeps]", tool_name: str | None = None) -> list[str]:
+def tool_text_leaves(
+    ctx: "RunContext[AgenticChatDeps]", tool_name: str | None = None, *, this_turn: bool = False,
+) -> list[str]:
     """Every string a tool (or only *tool_name*) returned, unescaped.
 
     JSON dumps escape quotes, dashes and newlines, so a verbatim quote or a
-    "Label: value" line would not match the dumped text.
+    "Label: value" line would not match the dumped text. With *this_turn*, only
+    results after the user's latest message count, not an earlier turn's run.
     """
+    messages = list(getattr(ctx, "messages", None) or [])
+    if this_turn:
+        for index in range(len(messages) - 1, -1, -1):
+            message = messages[index]
+            if isinstance(message, ModelRequest) and any(isinstance(p, UserPromptPart) for p in message.parts):
+                messages = messages[index + 1:]
+                break
     out: list[str] = []
-    for message in getattr(ctx, "messages", None) or []:
+    for message in messages:
         for part in getattr(message, "parts", ()):
             if isinstance(part, ToolReturnPart) and (tool_name is None or part.tool_name == tool_name):
                 _string_leaves(part.content, out)
@@ -144,3 +154,23 @@ async def library_document_texts(uuids: list[str]) -> list[str]:
 
     docs = await SmartDocument.find({"uuid": {"$in": uuids[:MAX_DOCUMENTS]}}).to_list()
     return [doc.raw_text or "" for doc in docs]
+
+
+def retry_once(ctx: "RunContext[AgenticChatDeps]", flag: str, instruction: str) -> None:
+    """Send the reply back once, under *flag*, with *instruction*; never edit it.
+
+    A check that matches the reply's wording can be wrong, so it asks the model
+    to revise rather than changing the text itself. It asks at most once per
+    turn, and never with the turn's last output retry: the reply is then kept
+    as written instead of failing the turn.
+    """
+    from pydantic_ai import ModelRetry
+
+    deps = ctx.deps
+    if ctx.partial_output or deps is None or getattr(deps, flag, False):
+        return
+    retry, max_retries = getattr(ctx, "retry", 0), getattr(ctx, "max_retries", None)
+    if isinstance(retry, int) and isinstance(max_retries, int) and retry >= max_retries:
+        return
+    setattr(deps, flag, True)
+    raise ModelRetry(instruction)

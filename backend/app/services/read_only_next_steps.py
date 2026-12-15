@@ -1,4 +1,4 @@
-"""Keep read-only answers from ending in an unrequested write-artifact sales pitch."""
+"""Send back a read-only answer that ends in an unrequested write-artifact sales pitch."""
 from __future__ import annotations
 
 import re
@@ -27,10 +27,28 @@ _EMPTY_VIEWER_CHOICES = re.compile(
 _REDUNDANT_OFFER_FOLLOW_UP = re.compile(r"^\s*Would you like to do that instead\??\s*$", re.IGNORECASE)
 
 
+# Whole verb forms only: a stem such as "propos" or "appl" also matched
+# "proposal" and "application", so "Review this proposal document" counted as
+# asking for a document.
 _WRITE_VERB = re.compile(
-    r"\b(?:creat|mak|built?|sav|stor|generat|draft|writ|set up|add|export|keep|propos|run|appl|track)\w*"
+    r"\b(?:creat(?:e|es|ed|ing)|mak(?:e|es|ing)|made|build(?:s|ing)?|built|sav(?:e|es|ed|ing)|"
+    r"stor(?:e|es|ed|ing)|generat(?:e|es|ed|ing)|draft(?:s|ed|ing)?|writ(?:e|es|ing)|wrote|written|"
+    r"set(?:ting)? up|add(?:s|ed|ing)?|export(?:s|ed|ing)?|keep(?:s|ing)?|kept|propos(?:e|es|ed|ing)|"
+    r"run(?:s|ning)?|ran|appl(?:y|ies|ied|ying)|track(?:s|ed|ing)?)\b"
     r"(?P<object>[^\n.!?;]{0,60})",
     re.IGNORECASE,
+)
+WRITE_OFFER_RETRY_INSTRUCTION = (
+    "Revise your answer before it is shown. {problems} Return the complete answer otherwise "
+    "unchanged."
+)
+_UNREQUESTED_OFFER_PROBLEM = (
+    "It ends by offering to create, save or run something the user did not ask for. End with "
+    "the answer itself, or a next step about what the user asked."
+)
+_EMPTY_CHOICES_PROBLEM = (
+    "It introduces options (\"To proceed, you have two options\") and lists none. List the "
+    "options, or leave out that heading."
 )
 
 
@@ -59,30 +77,31 @@ def _pop_last_line(lines: list[str]) -> list[str]:
 
 
 def suppress_unsolicited_write_offers(ctx: RunContext["AgenticChatDeps"], output: str) -> str:
-    """Remove a closing CTA offering an artifact the user did not mention.
+    """Send back a closing CTA offering an artifact the user did not mention.
 
     Only the reply's final follow-up is considered (its last sentence, plus a
     trailing "Would you like to do that instead?"); an offer in the body is
     part of the answer. An offer of something the user asked about is kept.
+    The check reads wording, so it never edits the reply: it sends it back
+    once, and with no retry left the reply is kept as written.
     """
+    from app.services.answer_sources import retry_once
+
     if ctx.partial_output:
         return output
-    # An options heading with no options under it is an empty scaffold; drop it
-    # rather than guess which next step applies.
-    cleaned = _EMPTY_VIEWER_CHOICES.sub("", output)
+    problems = []
+    if _EMPTY_VIEWER_CHOICES.search(output):
+        problems.append(_EMPTY_CHOICES_PROBLEM)
     user_message = getattr(getattr(ctx, "deps", None), "user_message", "") or ""
-    lines = cleaned.splitlines()
+    lines = _EMPTY_VIEWER_CHOICES.sub("", output).splitlines()
     sentences = _pop_last_line(lines)
-    follow_up = bool(sentences) and bool(_REDUNDANT_OFFER_FOLLOW_UP.match(sentences[-1]))
-    if follow_up:
+    if sentences and _REDUNDANT_OFFER_FOLLOW_UP.match(sentences[-1]):
         sentences.pop()
         if not sentences:
             sentences = _pop_last_line(lines)
     offer = sentences[-1] if sentences else ""
     if offer and _OFFER.search(offer) and _ARTIFACT.search(offer) and not _artifact_requested(offer, user_message):
-        rest = " ".join(sentences[:-1])
-        text = "\n".join([*lines, rest] if rest else lines).rstrip()
-        return text + "\n" if text else ""
-    if cleaned != output:
-        return cleaned.rstrip() + "\n"
+        problems.append(_UNREQUESTED_OFFER_PROBLEM)
+    if problems:
+        retry_once(ctx, "write_offer_retry_used", WRITE_OFFER_RETRY_INSTRUCTION.format(problems=" ".join(problems)))
     return output

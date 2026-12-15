@@ -419,19 +419,32 @@ _LABEL_WORD = re.compile(r"[a-z][a-z0-9&/'-]{2,}")
 _LABEL_STOPWORDS = frozenset({"the", "and", "for", "present", "considerations", "field", "status"})
 
 
+_YES_NO_FORMS = {"yes": ("yes", "true"), "true": ("yes", "true"), "no": ("no", "false"), "false": ("no", "false")}
+# The value must end its clause: the quote ends, punctuation follows, or the
+# next label of a flattened form does ("human subjects: no vertebrate animals:
+# yes"). "Human Subjects: No IRB determination has been made" is a sentence
+# that starts with "No", not the value "No".
+_VALUE_END = (
+    r"(?=\s*(?:$|[,;)\]|]|\.(?!\s*\d)|(?:[a-z0-9&/'-]+\s+){0,4}[a-z0-9&/'-]+\s*:))"
+)
+
+
 def _labelled_yes_no(norm_value: str, norm_quote: str, field: Optional[str]) -> bool:
     """Whether *norm_quote* states *norm_value* as the value of a label.
 
     "Human Subjects: No" supports "No"; "IRB Protocol No. 2024-118" does not,
-    and neither does a "No" under another field's label. With *field* given,
-    the label must share a word with the field name.
+    and neither does a "No" under another field's label or "Human Subjects: No
+    IRB determination has been made". "Yes" and "True" are one value, as are
+    "No" and "False". With *field* given, the label must share a word with the
+    field name.
     """
     field_words = (
         {word for word in _LABEL_WORD.findall(normalize_with_map(field)[0]) if word not in _LABEL_STOPWORDS}
         if field else set()
     )
+    forms = "|".join(re.escape(form) for form in _YES_NO_FORMS.get(norm_value, (norm_value,)))
     pattern = re.compile(
-        rf"([a-z][a-z0-9 &/'-]{{0,80}}?)\s*[:\-–—]\s*{re.escape(norm_value)}(?![a-z0-9]|\.\s*\d)"
+        rf"([a-z][a-z0-9 &/'-]{{0,80}}?)\s*[:\-–—]\s*(?:{forms})(?![a-z0-9]){_VALUE_END}"
     )
     for match in pattern.finditer(norm_quote):
         label_words = set(_LABEL_WORD.findall(match.group(1)))
@@ -495,8 +508,13 @@ def value_supported_by_quote(
         # A labelled value comes first: "Human Subjects: No" supports "No"
         # whatever attachment wording is or isn't nearby. A bare "No"
         # elsewhere in the quote ("Protocol No. 2024-118") is not a value.
-        if not isinstance(value, bool) and _labelled_yes_no(norm_value, norm_quote, field):
+        # A bool is checked the same way: True with "Human Subjects: Yes".
+        if _labelled_yes_no(norm_value, norm_quote, field):
             return True, "literal"
+        opposite = "no" if norm_value in {"true", "yes"} else "yes"
+        if _labelled_yes_no(opposite, norm_quote, field):
+            # The label states the other answer: "Human Subjects: No" for True.
+            return False, "literal"
         affirmative_value = value if isinstance(value, bool) else norm_value in {"true", "yes"}
         negated = re.search(
             r"\b(?:not yet attached|not attached|not yet received|not received|missing|absent|not stated|not provided)\b",

@@ -107,6 +107,15 @@ class AgenticChatDeps:
     requested_workflow_retry_used: bool = False
     extraction_count_retry_used: bool = False
     workflow_status_retry_used: bool = False
+    # Once-only flags for checks that match the reply's wording and so send it
+    # back rather than edit it (answer_sources.retry_once): a waiver or
+    # citizenship overclaim or a missing sponsor-guidance step, an unrequested
+    # offer to create or save something, and a run refused for edit access.
+    sponsor_guidance_retry_used: bool = False
+    write_offer_retry_used: bool = False
+    permission_denied_retry_used: bool = False
+    # Once-only flag for help_claims.require_workflow_sharing_help.
+    workflow_sharing_help_retry_used: bool = False
 
     # Once-only flag for calculation_claims.require_calculated_figures: a
     # reply stating figures about a document that it never calculated, and for

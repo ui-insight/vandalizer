@@ -1,13 +1,26 @@
-"""Read-only findings end at the finding, not at an unsolicited write CTA."""
+"""Read-only findings end at the finding, not at an unsolicited write CTA.
+
+The check reads wording, so it never edits the reply: an unrequested closing
+offer sends the reply back once, and the reply is otherwise kept as written.
+"""
 from types import SimpleNamespace
 
 import pytest
+from pydantic_ai import ModelRetry
 
 from app.services.read_only_next_steps import suppress_unsolicited_write_offers
 
 
 def _ctx():
-    return SimpleNamespace(partial_output=False, deps=SimpleNamespace())
+    return SimpleNamespace(partial_output=False, retry=0, max_retries=3, deps=SimpleNamespace())
+
+
+def _sent_back(ctx, output):
+    with pytest.raises(ModelRetry) as raised:
+        suppress_unsolicited_write_offers(ctx, output)
+    # Asked once: the next pass keeps the reply exactly as written.
+    assert suppress_unsolicited_write_offers(ctx, output) == output
+    return str(raised.value)
 
 
 @pytest.mark.parametrize("cta", [
@@ -26,20 +39,18 @@ def _ctx():
     "Want me to save this full report to your folder?",
     "Would you like me to check the NIHAwardExtract template's quality metrics?",
 ])
-def test_unsolicited_write_offer_is_removed(cta):
+def test_unsolicited_write_offer_is_sent_back(cta):
     output = f"The proposal exceeds the cap by $20,000.\n\n{cta}\n"
-    cleaned = suppress_unsolicited_write_offers(_ctx(), output)
-    assert cleaned == "The proposal exceeds the cap by $20,000.\n"
+    assert "offering to create, save or run something the user did not ask for" in _sent_back(_ctx(), output)
 
 
-def test_workflow_preview_offer_and_redundant_followup_are_removed():
+def test_workflow_preview_offer_with_a_redundant_followup_is_sent_back():
     output = (
         "9 fields were populated; 49 fields are not stated.\n\n"
         "If you now want to run a workflow, I can stage that preview for you. "
         "Would you like to do that instead?\n"
     )
-    cleaned = suppress_unsolicited_write_offers(_ctx(), output)
-    assert cleaned == "9 fields were populated; 49 fields are not stated.\n"
+    assert "did not ask for" in _sent_back(_ctx(), output)
 
 
 def test_requested_factual_next_step_is_preserved():
@@ -47,13 +58,12 @@ def test_requested_factual_next_step_is_preserved():
     assert suppress_unsolicited_write_offers(_ctx(), output) == output
 
 
-def test_empty_options_scaffold_is_dropped_without_inventing_a_next_step():
+def test_empty_options_scaffold_is_sent_back_without_inventing_a_next_step():
     output = "You have viewer access.\n\n**To proceed, you have two options:**\n\nWhich would you prefer?"
-    cleaned = suppress_unsolicited_write_offers(_ctx(), output)
-    assert cleaned == "You have viewer access.\n"
-    # The scaffold says nothing about extractions or proposals; neither does the fix.
-    assert "extraction" not in cleaned
-    assert "proposal" not in cleaned
+    retry = _sent_back(_ctx(), output)
+    assert "lists none" in retry
+    # The scaffold says nothing about extractions or proposals; neither does the retry.
+    assert "extraction" not in retry and "proposal" not in retry
 
 
 def test_partial_output_is_not_rewritten():
@@ -64,7 +74,7 @@ def test_partial_output_is_not_rewritten():
 
 
 def _ctx_message(message):
-    return SimpleNamespace(partial_output=False, deps=SimpleNamespace(user_message=message))
+    return SimpleNamespace(partial_output=False, retry=0, max_retries=3, deps=SimpleNamespace(user_message=message))
 
 
 def test_offer_of_an_artifact_the_user_asked_about_is_kept():
@@ -88,19 +98,22 @@ def test_an_offer_inside_the_answer_body_is_kept():
     assert suppress_unsolicited_write_offers(_ctx(), output) == output
 
 
-def test_only_the_closing_offer_sentence_is_removed():
+def test_a_closing_offer_sentence_in_the_last_line_is_sent_back():
     output = "The cap is $180,000. Want me to create a workflow for this?\n"
-    assert suppress_unsolicited_write_offers(_ctx(), output) == "The cap is $180,000.\n"
+    assert "did not ask for" in _sent_back(_ctx(), output)
 
 
 @pytest.mark.parametrize("message", [
     "Summarize this document.",
     "What does the workflow output say about the budget?",
     "Review the proposal against the notice.",
+    # "proposal" and "application" are not the verbs propose and apply.
+    "Review this proposal document for missing sections.",
+    "Check the application files for the budget justification.",
 ])
 def test_mentioning_an_artifact_is_not_asking_for_one(message):
     output = "The review is done.\n\nWant me to save this review as a document in Files?\n"
-    assert suppress_unsolicited_write_offers(_ctx_message(message), output) == "The review is done.\n"
+    assert "did not ask for" in _sent_back(_ctx_message(message), output)
 
 
 @pytest.mark.parametrize("message", [
@@ -114,3 +127,10 @@ def test_asking_to_create_or_save_the_artifact_keeps_the_offer(message):
         "Would you like me to save this review as a document, make a checklist, or create a workflow?\n"
     )
     assert suppress_unsolicited_write_offers(_ctx_message(message), output) == output
+
+
+def test_no_retry_left_keeps_the_offer_as_written():
+    ctx = _ctx()
+    ctx.retry = 3
+    output = "The cap is $180,000.\n\nWant me to create a workflow for this?\n"
+    assert suppress_unsolicited_write_offers(ctx, output) == output
