@@ -24,6 +24,8 @@ from app.services.help_content import HELP_TOPICS, find_topics
         ("what is a knowledge base", "knowledge-bases"),
         ("change default chat model", "system-config"),
         ("system config", "system-config"),
+        ("share my unevaluated workflow for examiner review", "workflow-sharing"),
+        ("ask an examiner to test this workflow", "workflow-sharing"),
         ("add member to team as admin", "teams"),
         ("invite member", "teams"),
     ],
@@ -56,6 +58,13 @@ def test_topics_carry_the_real_ui_paths():
     teams = find_topics("teams")[0]
     assert "Manage teams" in teams["body"] and "Invite" in teams["body"]
     assert "owner or admin" in teams["requires"]
+
+    sharing = find_topics("workflow-sharing")[0]["body"]
+    assert "Library → Mine" in sharing
+    assert "More actions (⋯) → Share…" in sharing
+    assert "I haven't validated it yet — ask an examiner to test it" in sharing
+    assert "Ask for a look" in sharing
+    assert "Automations" not in sharing
 
 
 def _ctx(*, is_admin: bool, team_role: str | None):

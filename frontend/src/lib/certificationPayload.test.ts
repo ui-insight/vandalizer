@@ -47,6 +47,29 @@ const valid = [
 ] as const
 it.each(valid)('accepts the supported %s response without coercion', (name, payload) => { expect(issue(name, payload)).toBeNull() })
 it.each(valid)('rejects missing data for %s rather than inventing successful defaults', (name) => { expect(issue(name, {})).toContain('Check your saved course state') })
+it('accepts exact incremental reflection state and rejects malformed saved answers', () => {
+  const saved = { module_id: 'ai_literacy', stored: true, message: 'Answer saved; 1 remaining.',
+    saved_answers: { experience: 'A few chatbots', comfort: 'Cautious' }, answered_keys: ['experience', 'comfort'],
+    remaining_keys: ['concern'], assessment_complete: false,
+    next_question: { question: 'What is your biggest concern?', options: ['Accuracy', 'Understanding'] } }
+  expect(issue('submit_certification_assessment', saved)).toBeNull()
+  expect(issue('submit_certification_assessment', { ...saved, saved_answers: { comfort: 2 } })).not.toBeNull()
+  expect(issue('submit_certification_assessment', { ...saved, remaining_keys: 'concern' })).not.toBeNull()
+  expect(issue('submit_certification_assessment', { ...saved, next_question: { options: [] } })).not.toBeNull()
+})
+it('accepts saved earned XP when supplied and rejects malformed values', () => {
+  expect(issue('get_certification_progress', { ...progress, modules: [{ ...progress.modules[0], xp_earned: 125 }] })).toBeNull()
+  expect(issue('get_certification_progress', { ...progress, modules: [{ ...progress.modules[0], xp_earned: '125' }] })).not.toBeNull()
+})
+it('accepts carried credit and rejects contradictory reflection and reward states', () => {
+  expect(issue('get_certification_progress', { ...progress, modules: [{ ...progress.modules[0], xp_earned: 0, xp_carried: 100 }] })).toBeNull()
+  const reflection = { module_id: 'ai_literacy', stored: true, message: 'Saved', saved_answers: { experience: 'One' }, answered_keys: ['experience'], remaining_keys: ['comfort'], assessment_complete: true }
+  expect(issue('submit_certification_assessment', reflection)).not.toBeNull()
+  const projection = { ...checks, xp_to_award: 125, base_xp_to_award: 100, star_bonus_to_award: 50 }
+  expect(issue('check_certification_module', projection)).not.toBeNull()
+  const receipt = { ...completion, base_xp_awarded: 100, star_bonus_awarded: 50 }
+  expect(issue('complete_certification_module', receipt)).not.toBeNull()
+})
 it.each([null, '', [], 0, { modules: {} }, { ...progress, certified: 'false' }, { ...progress, modules_total: 2 }, { ...progress, certified: true }, { ...progress, next_module_id: 'foreign' }, { ...progress, total_xp: -1 }, { ...progress, modules: [...progress.modules, ...progress.modules], modules_total: 2 }])('rejects malformed or contradictory progress %j', payload => { expect(issue('get_certification_progress', payload)).not.toBeNull() })
 it.each([{ ...lesson, is_last: 'false' }, { ...lesson, lesson_number: 2 }, { ...lesson, content: {} }, { ...lesson, knowledge_check: { question: 'Choose', options: [{ text: 'A', correct: true, explanation: 'A' }, { text: 'B', correct: true, explanation: 'B' }] } }])('rejects unsafe lesson structure %j', payload => { expect(issue('get_certification_lesson', payload)).not.toBeNull() })
 it('requires a complete version identity when enrollment is supplied', () => {

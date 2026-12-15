@@ -43,6 +43,8 @@ async def test_later_legacy_module_is_accessible_but_still_requires_its_original
         assert denied.status_code == 400
         assert (await saved_progress()).total_xp == 0
         answers = {key: 'My original process decision and explanation.' for key in service.ASSESSMENT_KEYS['process_mapping']}
+        import json
+        context.deps.user_message = f'Use submit_certification_assessment now with exactly this answers object: {json.dumps(answers)}'
         saved = await chat_tools.submit_certification_assessment(context, 'process_mapping', answers, **identity)
         assert saved['stored'] is True
         allowed = await client.post('/certification/modules/process_mapping/validate', params=identity)

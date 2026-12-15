@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from motor.motor_asyncio import AsyncIOMotorCollection
     from app.models.certification import CertificationProgress
+    from app.services.certification_programs import CertificationProgram
     from app.services.certification_versions.catalog import CoursePackage
 
 from typing import Self
@@ -21,7 +22,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from pymongo.errors import DuplicateKeyError
 
-from app.models.certification import CertificationCredential
+from app.models.certification import CertificationCredential, CertificationProgramId
+from app.services.certification_programs import PROGRAMS, program_storage_key
 from .catalog import CourseCatalogError
 from .enrollments import EnrollmentConflict, EnrollmentRepository
 from .credential_scope import CredentialScope, scope_from_contract
@@ -68,6 +70,15 @@ class CompetencyCredentialSnapshot(CredentialSnapshotFields):
 
 
 CredentialRecord = CredentialSnapshot | CompetencyCredentialSnapshot
+PROGRAM_CREDENTIAL_PROVENANCE = 'unversioned_program_completion'
+
+
+def program_id_for_record(record: CredentialRecord) -> CertificationProgramId | None:
+    """Recover public program identity from its deterministic storage key."""
+    if record.provenance != PROGRAM_CREDENTIAL_PROVENANCE:
+        return None
+    return next((program_id for program_id in PROGRAMS
+                 if record.enrollment_id == program_storage_key(record.user_id, program_id)), None)
 
 
 def parse_credential_snapshot(value: object) -> CredentialRecord:
@@ -93,6 +104,8 @@ class CredentialRepository:
             record = parse_credential_snapshot(json.loads(raw['record_json']))
             if (record.credential_id, record.user_id, record.enrollment_id) != (raw['uuid'], raw['user_id'], raw['enrollment_id']):
                 raise CourseCatalogError('The preserved credential identity is inconsistent')
+            if record.provenance == PROGRAM_CREDENTIAL_PROVENANCE and program_id_for_record(record) is None:
+                raise CourseCatalogError('The preserved program credential identity is inconsistent')
             # Dates are used to render the original issuance, never repaired or
             # substituted with today's date when a stored payload is malformed.
             datetime.datetime.fromisoformat(record.recorded_at)
@@ -111,6 +124,9 @@ class CredentialRepository:
     async def for_enrollment(self, user_id: str, enrollment_id: str | None) -> CredentialRecord | None:
         raw = await self.records.find_one({'enrollment_id': enrollment_id, 'user_id': user_id})
         return self.decode(raw) if raw else None
+
+    async def for_program(self, user_id: str, program_id: CertificationProgramId) -> CredentialRecord | None:
+        return await self.for_enrollment(user_id, program_storage_key(user_id, program_id))
 
     async def list(self, user_id: str) -> list[CredentialRecord]:
         rows = await self.records.find({'user_id': user_id}).to_list(None)
@@ -178,6 +194,49 @@ class CredentialRepository:
             **({'credential_scope': scope_from_contract(package, contract),
                 'credential_title': package.manifest.title} if contract else {}),
         ))
+
+    @staticmethod
+    def prepare_program(progress: CertificationProgress, program: CertificationProgram, learner_name: str) -> CredentialSnapshot:
+        """Freeze a schema-1 issuance for one unversioned program.
+
+        This deliberately has no read/backfill path: callers prepare it as part
+        of the completion that first earns the program, then persist the same
+        payload on any interrupted replay.
+        """
+        if getattr(progress, 'enrollment_id', None) or getattr(progress, 'course_version', None):
+            raise EnrollmentConflict('A program credential requires unversioned course progress')
+        earned = program.progress(progress)
+        if not earned['certified']:
+            raise EnrollmentConflict('Complete program evidence is required for new issuance')
+        # Pre-split module credit can have unknown dates. Preserve that fact as
+        # null rather than blocking graduation or substituting today's date.
+        storage_key = program_storage_key(progress.user_id, program.id)
+        evidence = tuple({
+            'module_id': module_id,
+            'progress_id': str(progress.id),
+            'completed_at': progress.modules[module_id].get('completed_at'),
+            'stars': progress.modules[module_id].get('stars'),
+            'attempt_id': progress.modules[module_id].get('completion_attempt_id'),
+            'basis': 'stored_module_credit',
+        } for module_id in program.module_ids)
+        return CredentialSnapshot(
+            credential_id=uuid5(NAMESPACE_URL, 'vandalizer:credential:' + storage_key).hex,
+            user_id=progress.user_id,
+            enrollment_id=storage_key,
+            learner_name=learner_name or progress.user_id,
+            credential_title=program.title,
+            course_title=program.title,
+            course_version=None,
+            manifest_sha256=None,
+            rubric_id=None,
+            provenance=PROGRAM_CREDENTIAL_PROVENANCE,
+            certified_at=earned['certified_at'],
+            recorded_at=datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+            level=earned['level'],
+            module_ids=program.module_ids,
+            evidence=evidence,
+            outcome_evidence_status='Stored module credit for the unversioned certification program',
+        )
 
     async def persist(self, record: CredentialRecord) -> CredentialRecord:
         """Insert the already frozen payload, including on an interrupted retry."""

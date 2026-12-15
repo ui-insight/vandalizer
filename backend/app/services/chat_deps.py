@@ -154,3 +154,6 @@ class AgenticChatDeps:
     lesson_restated_retry_used: bool = False
     # Once-only flag for approval_claims.require_chosen_module.
     chosen_module_retry_used: bool = False
+    # Once-only flags for certification operation routing and tool-bound XP/progress narration.
+    certification_operation_retry_used: bool = False
+    certification_narration_retry_used: bool = False

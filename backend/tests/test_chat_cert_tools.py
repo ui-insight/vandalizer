@@ -27,6 +27,7 @@ def _make_context(**overrides):
         user: MagicMock = field(default_factory=lambda: MagicMock(user_id="user1"))
         user_id: str = "user1"
         team_id: str | None = "team1"
+        user_message: str = ""
 
     ctx = MagicMock()
     ctx.deps = FakeDeps(**{k: v for k, v in overrides.items() if k in FakeDeps.__dataclass_fields__})
@@ -49,6 +50,15 @@ def _progress(modules=None, **overrides):
     return base
 
 
+@pytest.fixture(autouse=True)
+def _default_progress_record(request):
+    if request.node.name.startswith('test_progress_service_contract'):
+        yield
+    else:
+        with patch('app.services.certification_service.get_progress_dict', new=AsyncMock(return_value=_progress())):
+            yield
+
+
 # ---------------------------------------------------------------------------
 # get_certification_progress
 # ---------------------------------------------------------------------------
@@ -60,14 +70,16 @@ def _progress(modules=None, **overrides):
 async def test_progress_service_contract(state, legacy_streak):
     from app.services import certification_service as cert_svc
 
+    required = cert_svc.PROGRAMS["essentials"].module_ids
     completed_ids = {
-        "new": [],
-        "active": cert_svc.MODULE_ORDER[:2],
-        "certified": cert_svc.MODULE_ORDER,
+        "new": (),
+        "active": required[:2],
+        "certified": required,
     }[state]
     stored = SimpleNamespace(**_progress(
-        modules={mid: {"completed": True, "stars": 3} for mid in completed_ids},
-        total_xp=0 if state == "new" else 150,
+        enrollment_id=None, course_version=None, selected_program="essentials",
+        modules={mid: {"completed": True, "stars": 3, "xp_earned": cert_svc.MODULE_XP[mid] + 75} for mid in completed_ids},
+        total_xp=sum(cert_svc.MODULE_XP[mid] + 75 for mid in completed_ids),
         level="novice" if state == "new" else "apprentice",
         certified=state == "certified",
     ))
@@ -81,9 +93,10 @@ async def test_progress_service_contract(state, legacy_streak):
 
     get_record.assert_awaited_once_with("user1")
     assert result["modules_completed"] == len(completed_ids)
-    assert result["modules_total"] == len(cert_svc.MODULE_ORDER)
+    assert result["modules_total"] == len(required)
+    assert result["course_title"] == "Vandalizer Essentials"
     assert result["next_module_id"] == (
-        cert_svc.MODULE_ORDER[len(completed_ids)] if state != "certified" else None
+        required[len(completed_ids)] if state != "certified" else None
     )
     assert result["certified"] is (state == "certified")
     assert result["total_xp"] == stored.total_xp
@@ -442,6 +455,31 @@ async def test_check_returns_the_counter_completion_needs():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('module_id,stars,expected', [
+    ('ai_literacy', 3, (50, 75, 125)),
+    ('multi_step', 1, (150, 25, 175)),
+    ('governance', 0, (300, 0, 300)),
+])
+async def test_check_projects_base_and_every_star_bonus(module_id, stars, expected):
+    validation = {'passed': True, 'stars': stars, 'checks': [{'name': 'Evidence', 'passed': True, 'detail': ''}]}
+    with patch('app.services.certification_service.validate_module', new=AsyncMock(return_value=validation)):
+        result = await check_certification_module(_make_context(), module_id)
+    assert (result['base_xp_to_award'], result['star_bonus_to_award'], result['xp_to_award']) == expected
+    assert result['total_xp_after'] == 150 + expected[2]
+    assert result['modules_completed_after'] == 1
+
+
+@pytest.mark.asyncio
+async def test_star_upgrade_projection_does_not_repeat_base_or_module_count():
+    progress = _progress({'ai_literacy': {'completed': True, 'stars': 1, 'xp_earned': 75, 'attempts': 1}})
+    with patch('app.services.certification_service.validate_module', new=AsyncMock(return_value={'passed': True, 'stars': 3, 'checks': [{'name': 'Answers', 'passed': True, 'detail': ''}]})), \
+         patch('app.services.certification_service.get_progress_dict', new=AsyncMock(return_value=progress)):
+        result = await check_certification_module(_make_context(), 'ai_literacy')
+    assert result['base_xp_to_award'] == 0 and result['star_bonus_to_award'] == 50
+    assert result['xp_to_award'] == 50 and result['modules_completed_after'] == 1
+
+
+@pytest.mark.asyncio
 async def test_check_module_unknown_id_errors():
     result = await check_certification_module(_make_context(), "bogus")
     assert "error" in result
@@ -552,36 +590,129 @@ async def test_assessment_rejects_hands_on_module():
 
 
 @pytest.mark.asyncio
-async def test_assessment_rejects_missing_keys():
+async def test_assessment_rejects_blank_answers_without_requiring_unrelated_keys():
     result = await submit_certification_assessment(
         _make_context(), "ai_literacy", {"experience": "some", "comfort": "  "},
     )
     assert "error" in result
     assert "comfort" in result["error"]
-    assert "concern" in result["error"]
+    assert "concern" not in result["error"]
 
 
 @pytest.mark.asyncio
-async def test_assessment_stores_only_required_keys_stripped():
+async def test_assessment_rejects_invented_keys_without_a_write():
     store = AsyncMock(return_value={"stored": True})
-    answers = {
-        "experience": "  I use AI weekly  ",
-        "comfort": "pretty comfortable",
-        "concern": "hallucinations",
-        "extra_key": "should be dropped",
-    }
     with patch("app.services.certification_service.store_assessment", new=store):
         result = await submit_certification_assessment(
-            _make_context(), "ai_literacy", answers,
+            _make_context(user_message='Save my answer'), "workflow_design", {"q1_split": "When the work changes"},
         )
+    assert "q1_split" in result["error"]
+    assert "step_splitting" in result["hint"]
+    store.assert_not_awaited()
 
-    assert result["stored"] is True
-    stored_answers = store.await_args.args[2]
-    assert stored_answers == {
-        "experience": "I use AI weekly",
-        "comfort": "pretty comfortable",
-        "concern": "hallucinations",
-    }
+
+@pytest.mark.asyncio
+async def test_assessment_saves_the_exact_current_answer_and_next_question():
+    answer = "My biggest concern is a fluent but unsupported answer being mistaken for an institutional decision, so I want clear evidence and human review."
+    store = AsyncMock(return_value={"stored": True})
+    existing = _progress({"ai_literacy": {"self_assessment": {"experience": "A few chatbots", "comfort": "Cautious"}}})
+    with patch("app.services.certification_service.store_assessment", new=store), \
+         patch("app.services.certification_service.get_progress_dict", new=AsyncMock(return_value=existing)):
+        result = await submit_certification_assessment(
+            _make_context(user_message=answer), "ai_literacy", {"concern": answer},
+        )
+    assert result["stored"] is True and result["assessment_complete"] is True
+    assert result["saved_answers"]["concern"] == answer
+    assert result["answered_keys"] == ["experience", "comfort", "concern"]
+    assert result["remaining_keys"] == []
+    assert store.await_args.args[2] == {"concern": answer}
+    assert store.await_args.kwargs["merge"] is True
+
+
+@pytest.mark.asyncio
+async def test_assessment_trailing_punctuation_difference_still_stores_original_text():
+    original = 'I am concerned about unsupported answers and want human review.'
+    store = AsyncMock(return_value={"stored": True})
+    existing = _progress({"ai_literacy": {"self_assessment": {"experience": "A few chatbots", "comfort": "Cautious"}}})
+    with patch("app.services.certification_service.store_assessment", new=store), \
+         patch("app.services.certification_service.get_progress_dict", new=AsyncMock(return_value=existing)):
+        result = await submit_certification_assessment(
+            _make_context(user_message=original), "ai_literacy", {"concern": original[:-1]},
+        )
+    assert result["saved_answers"]["concern"] == original
+    assert store.await_args.args[2] == {"concern": original}
+
+
+@pytest.mark.asyncio
+async def test_assessment_rejects_meaning_reversal_without_saving():
+    learner = "I am concerned about unsupported answers and want human review."
+    substituted = "I don't have major concerns, but I want to learn the right way to use it"
+    store = AsyncMock(return_value={"stored": True})
+    existing = _progress({"ai_literacy": {"self_assessment": {"experience": "A few chatbots", "comfort": "Cautious"}}})
+    with patch("app.services.certification_service.store_assessment", new=store), \
+         patch("app.services.certification_service.get_progress_dict", new=AsyncMock(return_value=existing)):
+        result = await submit_certification_assessment(
+            _make_context(user_message=learner), "ai_literacy", {"concern": substituted},
+        )
+    assert "does not match" in result["error"]
+    store.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_assessment_partial_save_does_not_reask_or_require_all_answers():
+    answer = "I split work when the purpose changes."
+    store = AsyncMock(return_value={"stored": True})
+    with patch("app.services.certification_service.store_assessment", new=store):
+        result = await submit_certification_assessment(
+            _make_context(user_message=answer), "workflow_design", {"step_splitting": answer},
+        )
+    assert result["stored"] is True and result["assessment_complete"] is False
+    assert result["remaining_keys"] == ["pattern", "concern", "human_role"]
+    assert result["next_question"]["key"] == "pattern"
+    assert "Do not re-ask" in result["next_step"]
+
+
+@pytest.mark.asyncio
+async def test_assessment_rejects_out_of_order_and_duplicated_substring_answers():
+    store = AsyncMock(return_value={"stored": True})
+    with patch("app.services.certification_service.store_assessment", new=store):
+        out_of_order = await submit_certification_assessment(
+            _make_context(user_message="second"), "ai_literacy", {"comfort": "second"},
+        )
+        duplicated = await submit_certification_assessment(
+            _make_context(user_message="2"), "ai_literacy", {"experience": "2", "comfort": "2", "concern": "2"},
+        )
+    assert "next unanswered key is 'experience'" in out_of_order["error"]
+    assert "explicit learner-supplied answers object" in duplicated["error"]
+    store.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_assessment_explicit_bulk_object_preserves_each_supplied_value():
+    import json
+    answers = {"step_splitting": "By purpose", "pattern": "Prompt for short documents", "concern": "Losing conditions", "human_role": "Review evidence"}
+    message = f'Use submit_certification_assessment now with exactly this answers object: {json.dumps(answers)}'
+    store = AsyncMock(return_value={"stored": True})
+    with patch("app.services.certification_service.store_assessment", new=store):
+        result = await submit_certification_assessment(_make_context(user_message=message), "workflow_design", answers)
+    assert result["assessment_complete"] is True and result["saved_answers"] == answers
+
+
+@pytest.mark.asyncio
+async def test_assessment_explicit_option_maps_but_fuzzy_substitution_does_not():
+    question = (await get_certification_module(_make_context(), "ai_literacy"))["assessment_questions"][0]
+    option = question["options"][1]
+    store = AsyncMock(return_value={"stored": True})
+    with patch("app.services.certification_service.store_assessment", new=store):
+        selected = await submit_certification_assessment(
+            _make_context(user_message="option 2"), "ai_literacy", {"experience": option},
+        )
+        rejected = await submit_certification_assessment(
+            _make_context(user_message="I have tried a chatbot a few times"), "ai_literacy", {"experience": option},
+        )
+    assert selected["saved_answers"]["experience"] == option
+    assert "does not match" in rejected["error"]
+    store.assert_awaited_once()
 
 
 @pytest.mark.asyncio

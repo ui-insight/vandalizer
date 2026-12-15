@@ -75,6 +75,9 @@ class ModuleRow(BaseModel):
     attempts: Count | None = None
     # Base XP plus every star's bonus; absent on cards saved before it existed.
     max_xp: Count | None = None
+    # Saved earned XP, not the module's base XP; absent on historical rows.
+    xp_earned: Count | None = None
+    xp_carried: Count | None = None
     saved_assessment: SavedAssessment | None = None
 
     @model_validator(mode='after')
@@ -142,6 +145,8 @@ class ModuleResult(Result):
     # Base XP plus every star's bonus, and the per-star bonus, when known.
     max_xp: Count | None = None
     star_bonus_xp: Count | None = None
+    xp_earned: Count | None = None
+    xp_carried: Count | None = None
     overview: str
     instructions: list[Text]
     agent_guidance: list[Text] = Field(default_factory=list)
@@ -235,6 +240,16 @@ class CheckResult(Result):
     # The counter a following completion is fenced against. Optional so cards
     # saved before checks carried it stay readable.
     expected_attempts: Count | None = None
+    # Read-only projection from this exact check and current saved progress.
+    base_xp: Count | None = None
+    star_bonus_xp: Count | None = None
+    base_xp_to_award: Count | None = None
+    star_bonus_to_award: Count | None = None
+    xp_to_award: Count | None = None
+    total_xp_after: Count | None = None
+    modules_completed_after: Count | None = None
+    modules_total: Count | None = None
+    certified_after: bool | None = None
 
     @model_validator(mode='after')
     def required_summary(self) -> Self:
@@ -243,6 +258,15 @@ class CheckResult(Result):
             if (any(check.role is None for check in self.checks) or not required
                     or self.passed != all(check.passed for check in required)):
                 raise ValueError('The summary must match every required check')
+        if self.xp_to_award is not None:
+            if (self.base_xp_to_award is None or self.star_bonus_to_award is None
+                    or self.xp_to_award != self.base_xp_to_award + self.star_bonus_to_award):
+                raise ValueError('Projected XP must equal its base and star-bonus parts')
+            if (self.total_xp_after is None or self.modules_completed_after is None or self.modules_total is None
+                    or self.certified_after is None or self.modules_total < 1
+                    or not 1 <= self.modules_completed_after <= self.modules_total
+                    or self.certified_after != (self.modules_completed_after == self.modules_total)):
+                raise ValueError('Projected module counts and certification must agree')
         return self
 
 
@@ -261,6 +285,11 @@ class CompletionResult(Result):
     # What made up the award; absent on receipts saved before they were sent.
     base_xp: Count | None = None
     star_bonus_xp: Count | None = None
+    base_xp_awarded: Count | None = None
+    star_bonus_awarded: Count | None = None
+    modules_completed: Count | None = None
+    modules_total: Count | None = None
+    next_module_id: Text | None = None
 
     @model_validator(mode='after')
     def reward(self) -> Self:
@@ -271,6 +300,15 @@ class CompletionResult(Result):
                 raise ValueError('Transferred credit must separate carried XP from new rewards')
         elif self.xp_carried is not None or self.source_enrollment_id is not None:
             raise ValueError('Transfer metadata requires its explicit credit origin')
+        if self.base_xp_awarded is not None or self.star_bonus_awarded is not None:
+            if (self.base_xp_awarded is None or self.star_bonus_awarded is None
+                    or self.xp_earned != self.base_xp_awarded + self.star_bonus_awarded):
+                raise ValueError('Confirmed XP must equal its base and star-bonus parts')
+        if self.modules_completed is not None:
+            if (self.modules_completed is None or self.modules_total is None or self.modules_total < 1
+                    or not 0 <= self.modules_completed <= self.modules_total
+                    or self.certified != (self.modules_completed == self.modules_total)):
+                raise ValueError('Confirmed module counts and certification must agree')
         return self
 
 
@@ -286,11 +324,24 @@ class ReflectionResult(Result):
     module_id: Text
     stored: bool
     message: Text
+    # Exact saved state; optional so historical reflection cards stay readable.
+    saved_answers: dict[str, str] | None = None
+    answered_keys: list[Text] | None = None
+    remaining_keys: list[Text] | None = None
+    assessment_complete: bool | None = None
+    next_question: dict | None = None
 
     @model_validator(mode='after')
     def saved(self) -> Self:
         if self.stored is not True:
             raise ValueError('A saved-answer response must confirm storage')
+        if self.assessment_complete is not None:
+            if self.remaining_keys is None or self.assessment_complete != (len(self.remaining_keys) == 0):
+                raise ValueError('Reflection completion must agree with remaining answers')
+            if not self.assessment_complete and self.next_question is None:
+                raise ValueError('An incomplete reflection needs its next question')
+            if self.assessment_complete and self.next_question is not None:
+                raise ValueError('A complete reflection cannot have a next question')
         return self
 
 
@@ -313,10 +364,10 @@ def certification_result(schema: type[Result]) -> Callable[[Callable[P, Awaitabl
                     return result
                 schema.model_validate(result)
                 return result
-            except (ValidationError, KeyError, TypeError, AttributeError):
-                # Log the operation name only: validation errors may contain
-                # learner answers or source data and must not enter this log.
-                logger.warning('Certification response contract failed for %s', function.__name__)
+            except (ValidationError, KeyError, TypeError, AttributeError) as exc:
+                # Log the operation and exception type only: validation errors
+                # may contain learner answers or source data.
+                logger.warning('Certification response contract failed for %s (%s)', function.__name__, type(exc).__name__)
                 return {
                     'error': 'The certification response could not be confirmed.',
                     'code': 'certification_response_invalid',

@@ -10,7 +10,7 @@ const complete = vi.fn()
 const provision = vi.fn()
 const submitAssessment = vi.fn()
 const toast = vi.fn()
-const panelState: { progress: CertificationProgress | null; userId: string | null; isOpen: boolean; course?: CourseDefinition; assessmentDestination?: AssessmentDestination } = { progress: null, userId: 'alice', isOpen: true }
+const panelState: { progress: CertificationProgress | null; userId: string | null; isOpen: boolean; course?: CourseDefinition; assessmentDestination?: AssessmentDestination; programsRequest?: number } = { progress: null, userId: 'alice', isOpen: true }
 const consumeAssessmentDestination = vi.fn()
 
 vi.mock('../../contexts/CertificationPanelContext', () => ({
@@ -22,6 +22,7 @@ vi.mock('../../contexts/CertificationPanelContext', () => ({
     setMode: vi.fn(),
     progress: panelState.progress,
     course: panelState.course,
+    programsRequest: panelState.programsRequest,
     assessmentDestination: panelState.assessmentDestination,
     consumeAssessmentDestination,
     loading: false,
@@ -90,6 +91,7 @@ beforeEach(() => {
   panelState.isOpen = true
   panelState.course = undefined
   panelState.assessmentDestination = undefined
+  panelState.programsRequest = 0
   localStorage.setItem('cert-active-module:alice', 'foundations')
   validate.mockResolvedValue(threeStars)
   complete.mockResolvedValue({ module_id: 'foundations', stars: 3, xp_earned: 25 } as CompletionResult)
@@ -337,4 +339,40 @@ it.each(['learner', 'enrollment', 'manifest', 'module'])('discards delayed check
   await act(async () => finish({ ...threeStars, checks: [{ name: 'Old course feedback', passed: true, detail: 'Original course only.' }] }))
   expect(screen.queryByText('Old course feedback')).not.toBeInTheDocument()
   expect(complete).not.toHaveBeenCalled()
+})
+
+it('switches from Essentials to the independent Architect curriculum and certificate', async () => {
+  const api = await import('../../api/certification')
+  const select = vi.spyOn(api, 'selectCertificationProgram').mockResolvedValue({})
+  const download = vi.spyOn(api, 'downloadCertificate').mockResolvedValue()
+  const programs = [
+    { program_id: 'essentials' as const, course_title: 'Vandalizer Essentials', description: 'Everyday work',
+      module_ids: MODULES.slice(0, 3).map(module => module.id), modules_completed: 0, certified: false },
+    { program_id: 'architect' as const, course_title: 'Vandalizer Architect', description: 'Advanced workflows',
+      module_ids: MODULES.slice(3).map(module => module.id), modules_completed: 8, certified: true },
+  ]
+  localStorage.removeItem('cert-active-module:alice')
+  panelState.progress = { ...progressWith(0, false), ...programs[0], programs }
+  const view = render(<CertificationPanel />)
+  expect(screen.getByText('3 modules. Work at your own pace.', { exact: false })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Vandalizer Essentials/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Open AI Literacy' })).toBeVisible()
+  expect(screen.getByText(/Optional walkthrough/).closest('details')).not.toHaveAttribute('open')
+  expect(screen.queryByRole('button', { name: /1 Workflow Design/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Open AI Literacy' }))
+  expect(screen.getByRole('button', { name: 'Curriculum' })).toBeVisible()
+  panelState.programsRequest = 1
+  view.rerender(<CertificationPanel />)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: /Vandalizer Architect/ })))
+  expect(select).toHaveBeenCalledWith('architect')
+  panelState.progress = { ...panelState.progress, ...programs[1] }
+  view.rerender(<CertificationPanel />)
+  expect(screen.getByRole('button', { name: /1 Workflow Design/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /1 AI Literacy/ })).toBeNull()
+  const certificate = screen.getByRole('button', { name: 'Download certificate (PDF)' })
+  expect(certificate.closest('details')).toBeNull()
+  await act(async () => fireEvent.click(certificate))
+  expect(download).toHaveBeenCalledWith(undefined, 'architect')
+  select.mockRestore()
+  download.mockRestore()
 })

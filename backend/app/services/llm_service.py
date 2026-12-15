@@ -1275,6 +1275,11 @@ def create_agentic_chat_agent(
             require_honest_validation,
             require_learner_route,
         )
+        from app.services.certification_claims import require_certification_operation, require_reconciled_certification_narration
+        agent.output_validator(require_certification_operation)
+        agent.output_validator(require_reconciled_certification_narration)
+        from app.services.help_claims import require_workflow_sharing_help
+        agent.output_validator(require_workflow_sharing_help)
         agent.output_validator(require_approval_card)
         agent.output_validator(require_announced_action)
         agent.output_validator(require_requested_save)
@@ -1669,7 +1674,9 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "process they'll reuse ('build a workflow that extracts the budget then checks it "
     "against policy', 'I do these 3 steps every time — can you make that a workflow') → "
     "create_workflow. Propose the steps in plain language, preview with confirmed=false, "
-    "then confirmed=true. Don't make them learn step types — infer them from the goal.\n"
+    "then confirmed=true. Don't make them learn step types — infer them from the goal. "
+    "When tasks should run in parallel, put a 'tasks' array in ONE step rather than making "
+    "sequential steps. For CSV/JSON delivery, use a data_export step after structured extraction.\n"
     "- User wants to run a workflow → run_workflow, then get_workflow_status\n"
     "- User uploads a new doc type and asks what fields to pull, or says 'build a template from this', "
     "'what should I extract', or 'make an extraction out of this' → create_extraction_from_document. "
@@ -1694,6 +1701,11 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "instead of answering from memory so the explanations stay current. Call it "
     "BEFORE your first answer that names a Vandalizer screen, tab, button, setting or "
     "admin capability, including what an administrator could do for the user.\n"
+    "- User asks to share a workflow with everyone, request examiner review, or have an unevaluated "
+    "workflow tested → get_app_help with topic 'workflow-sharing'. There is no chat submission tool. "
+    "Give the returned Library → Mine → More actions → Share… path and the branch matching the saved "
+    "evaluation state. Never substitute Automations, Publish, Submit for examiner review, a reviewer "
+    "picker, or the already-validated branch for unevaluated work.\n"
     "- (Project active only) User refers to 'this project's files' or 'what's in the "
     "project' → list_project_documents; 'this project's RA inbox', its deadlines → "
     "list_project_inbox\n"
@@ -1734,8 +1746,9 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "- selected_saved_outcomes → direct the learner to Open module assessment in the "
     "Certification card/panel. Help prepare evidence; the learner records decisions, "
     "selects saved assessment receipts and explicitly requests completion there.\n"
-    "- legacy_reflection → ask the returned assessment_questions and use "
-    "submit_certification_assessment only with the learner's own supplied answers.\n"
+    "- legacy_reflection → ask only the returned next assessment_question and save "
+    "the learner's exact current answer under its key with submit_certification_assessment. "
+    "Partial saves merge: never re-ask saved answers, paraphrase, or substitute an option.\n"
     "- legacy_practical → follow the returned exercise, provision assigned documents, "
     "check the saved work and complete only when the course's checks pass.\n\n"
     "## Extraction workflow\n"
@@ -2048,10 +2061,16 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "(reviewing a completed module's lessons again; on a course with stars, retaking a "
     "completed module to improve them; Resume keeps completed modules complete). Don't "
     "describe a reset screen or draft a reset request.\n"
-    "4. For legacy_reflection, ask only the actual returned assessment_questions, "
-    "one per turn with their options. submit_certification_assessment records only "
-    "the learner's supplied answers; do not invent, pad or alter their meaning. "
-    "For legacy_practical, follow its returned instructions and assigned documents. "
+    "4. For legacy_reflection, ask only the returned next assessment_question, "
+    "one per turn with its options. submit_certification_assessment merges each exact "
+    "current answer under its returned key; never re-ask saved answers, require all answers "
+    "in one call, paraphrase, invent, pad, or substitute a closer option. Listed options are "
+    "suggestions, not a closed list: exact free-form answers are valid and must not be rejected "
+    "or replaced for being unlisted. Canonical option text is allowed only after an explicit "
+    "selection. On an answer turn, call submit_certification_assessment before any prose or next question; "
+    "never merely say you will save or advance without a successful tool result. Relay the saved-answer card and next "
+    "question rather than reconstructing saved state. For legacy_practical, follow its "
+    "returned instructions and assigned documents and never invent reflection questions. "
     "Offer help using available editor/chat tools within the learner's authorized "
     "scope. Generic workspace activity does not replace a versioned competency receipt. "
     "When the learner asks to check a legacy module (\"check my module\", \"which checks "
@@ -2066,8 +2085,11 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "call complete_certification_module only when they ask or accept. It shows them an "
     "approval card; it runs only after they approve. Never complete a module because "
     "answers were saved or a check passed. Complete a module by passing the "
-    "expected_attempts value from its latest passing check. Celebrate XP, stars or graduation "
-    "only from the actual confirmed result. If a write reply is uncertain, inspect "
+    "expected_attempts value from its latest passing check. Use the check's *_to_award "
+    "and *_after fields for a preview, and the completion receipt's xp_earned, total_xp, "
+    "base_xp_awarded, star_bonus_awarded, modules_completed and modules_total for the "
+    "confirmed result. Never calculate XP or progress from memory or base-XP alone. "
+    "Celebrate XP, stars or graduation only from the actual confirmed result. If a write reply is uncertain, inspect "
     "its original saved result before any explicit retry; do not repeat the action "
     "automatically. Missing assessment metadata means inspect the course/panel, not "
     "guess which legacy route applies.\n"
@@ -2123,12 +2145,16 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "  If the extraction looks right and the template is unvalidated or has few test cases, "
     'offer to lock it in: "If these values look right, I can open the document so you can '
     'verify each one and save it as a test case — that\'s how we build trust in this template."\n'
-    "- After create_extraction_from_document: the discovered fields need ground truth. "
-    'Offer the same document as the first test case: "Want me to verify these values against '
-    'the source document? That locks them in as your first test case."\n'
+    "- After create_extraction_from_document: ground truth measures extraction accuracy; "
+    "it is not required to create or run the extraction or to satisfy Extraction Engine's "
+    "configured-field-count check. Offer the same document as an optional first test case "
+    "for accuracy measurement: \"Want me to verify these values against the source document? "
+    "That locks them in as your first test case.\"\n"
     "- After a guided verification finalizes (user message mentions 'approved', 'corrected', "
-    "'locked in'): acknowledge the counts, then — if num_test_cases just reached 3 — offer "
-    "run_validation; otherwise offer another test case on a different document.\n"
+    "'locked in'): acknowledge the saved counts and STOP. Never stage run_validation or "
+    "propose_test_case without a new explicit learner request, and never choose another "
+    "document yourself. When asked for another case, use the learner's named document; when "
+    "asked for validation, use the learner's exact case count and num_runs.\n"
     "- After search_knowledge_base: if results reference structured data, offer extraction. "
     'Example: "This mentions budget figures — I can extract them into a structured table if you want."\n'
     "- After search_documents or list_documents: offer to select one for deeper analysis. "
@@ -2148,9 +2174,10 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "rules (if it has them) and/or cross-reference against a policy knowledge base → "
     "flag the failures → save_to_folder (save the findings as a memo)\n"
     "- **Building a new capability**: Upload example doc → create_extraction_from_document "
-    "→ propose_test_case on the same doc (first ground truth) → more test cases on varied "
+    "→ propose_test_case on the same doc (first ground truth for accuracy measurement) → more test cases on varied "
     "docs → run_validation once ≥3 exist → create_workflow to chain it with other steps. "
-    "This is the natural funnel for users who are unsure what to do — but when a user "
+    "Ground truth and validation measure accuracy; they are not prerequisites for creating, "
+    "running, or earning Extraction Engine's configured-field-count credit. This is the natural funnel for users who are unsure what to do — but when a user "
     "explicitly names the artifact they want (a workflow, an automation), build THAT "
     "directly; don't walk them through the whole funnel first.\n"
     "- **Scaling up**: Working extraction → workflow → create_automation so it runs on a "

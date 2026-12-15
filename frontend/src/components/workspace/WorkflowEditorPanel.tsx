@@ -8534,19 +8534,19 @@ function ValidateTab({
               )
             })()}
 
-            {/* Share — offered at any score; the server takes any score */}
-            {workflowId && (
-              <EditorShareCallout
-                itemKind="workflow"
-                itemId={workflowId}
-                itemTitle={itemTitle}
-                kindNoun="workflow"
-                score={qualityHistory.length > 0 ? qualityHistory[0].score : null}
-                verified={verified}
-              />
-            )}
-
           </>
+        )}
+
+        {/* Share — offered before evaluation and at any score; the server takes any score. */}
+        {workflowId && (
+          <EditorShareCallout
+            itemKind="workflow"
+            itemId={workflowId}
+            itemTitle={itemTitle}
+            kindNoun="workflow"
+            score={qualityHistory.length > 0 ? qualityHistory[0].score : null}
+            verified={verified}
+          />
         )}
 
         </section>
