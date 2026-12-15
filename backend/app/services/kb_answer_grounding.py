@@ -93,7 +93,8 @@ def _zero_labels(snippets: str) -> list[set[str]]:
     """
     labels: list[set[str]] = []
     seen: set[frozenset[str]] = set()
-    for line in snippets.split("\n"):
+    lines = snippets.split("\n")
+    for i, line in enumerate(lines):
         row: set[str] | None = None
         for m in _ZERO_RE.finditer(line):
             # Stop at the previous figure: in "Travel 5000 Equipment 0" the
@@ -103,6 +104,12 @@ def _zero_labels(snippets: str) -> list[set[str]]:
             if not words:
                 if row is None:
                     row = _row_label(line)
+                    # PDF table text puts each cell on its own line
+                    # ("Equipment\n$0"): a zero alone on its line is the
+                    # nearest line above's.
+                    if not row:
+                        above = next((ln for ln in reversed(lines[max(0, i - 3):i]) if ln.strip()), "")
+                        row = _label_words(re.split(r"\d", above, maxsplit=1)[0]) if above else set()
                 words = row
             key = frozenset(words)
             if key not in seen:
@@ -134,12 +141,15 @@ def _zero_supported(
         # Mirror the row label: "Equipment is $12,000 in Year 1 and $0 in
         # Year 2" gives the zero to Equipment, the clause's own label.
         clause = _row_label(answer[clause_start:m.start()])
-        words = _label_words(before) or clause or _label_words(after)
-        if not words:
+        words = _label_words(before) or clause
+        after_words = _label_words(after)
+        if not words and not after_words:
             if explicit:
                 continue
             return False
-        if not any(words & label for label in snippet_zero_labels):
+        # The line can be named after the figure ("requests $0 for
+        # equipment") even when other words come before it.
+        if not any((words & label) or (after_words & label) for label in snippet_zero_labels):
             return False
     return True
 
@@ -288,13 +298,15 @@ def check_figures(answer: str, snippets: str) -> tuple[list[str], list["Derivati
     derived = {d.label for d in calculated}
     missing = [
         label for value, label in answer_money.items()
-        if (not _zero_supported(answer, _MONEY_RE, zero_labels, 0 in snippet_money) if value == 0
-            else value not in snippet_money and label not in derived)
+        # A zero worked out from source figures ($50,000 - $50,000 = $0)
+        # is derived, like any other figure.
+        if (not _zero_supported(answer, _MONEY_RE, zero_labels, 0 in snippet_money) and label not in derived
+            if value == 0 else value not in snippet_money and label not in derived)
     ]
     missing += [
         label for value, label in answer_pct.items()
-        if (not _zero_supported(answer, _PERCENT_RE, zero_labels, 0 in snippet_pct) if value == 0
-            else value not in snippet_pct and label not in derived)
+        if (not _zero_supported(answer, _PERCENT_RE, zero_labels, 0 in snippet_pct) and label not in derived
+            if value == 0 else value not in snippet_pct and label not in derived)
     ]
     order = {label: answer.find(label) for label in missing}
     return sorted(missing, key=lambda label: order[label]), calculated

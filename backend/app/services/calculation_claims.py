@@ -211,7 +211,8 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
     calculation_retry_used = getattr(deps, "calculation_retry_used", False)
     uuids = list(dict.fromkeys([*(getattr(deps, "context_document_uuids", None) or []),
                                 *(getattr(deps, "documents_read", None) or [])]))
-    if (not uuids and not getattr(deps, "citation_annotations", None) and not getattr(deps, "kb_evidence_citations", None)) or (
+    if (not uuids and not getattr(deps, "citation_annotations", None) and not getattr(deps, "kb_evidence_citations", None)
+            and not getattr(deps, "streamed_kb_citations", None)) or (
         not unsupported_figures(output, "") and not _QUOTED_SPAN.search(output) and not _SOURCE_DATE.search(output)
     ):
         return output
@@ -221,6 +222,8 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
         citation.get("evidence_text") or citation.get("content_preview") or ""
         for citation in [
             *(getattr(deps, "kb_evidence_citations", None) or []),
+            # The streaming layer pops a KB search's citations once its chips are sent.
+            *(getattr(deps, "streamed_kb_citations", None) or []),
             *[
                 item
                 for annotations in (getattr(deps, "citation_annotations", None) or {}).values()
@@ -256,7 +259,8 @@ async def require_calculated_figures(ctx: RunContext["AgenticChatDeps"], output:
             raise ModelRetry(EXACT_QUOTE_RETRY_INSTRUCTION)
         if unsupported_quotes:
             output = _paraphrase_unsupported_quotes(output, evidence_documents)
-        if (len(uuids) > 1 or getattr(deps, "citation_annotations", None) or getattr(deps, "kb_evidence_citations", None)) and _has_uncited_document_figure(ctx, output):
+        if (len(uuids) > 1 or getattr(deps, "citation_annotations", None) or getattr(deps, "kb_evidence_citations", None)
+                or getattr(deps, "streamed_kb_citations", None)) and _has_uncited_document_figure(ctx, output):
             if not getattr(deps, "citation_retry_used", False):
                 deps.citation_retry_used = True
                 raise ModelRetry(CITATION_RETRY_INSTRUCTION)
