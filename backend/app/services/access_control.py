@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -505,9 +506,23 @@ async def has_library_backed_object_access(
     if not library_items:
         return False
 
+    # A bookmark in someone's personal library records that they could open
+    # the item once; it is not a grant. For a new team-stamped item, whether
+    # a teammate may open it is decided by the team library (Share files it
+    # there, unsharing removes it), so a bookmark taken while it was shared
+    # must not outlive the unshare (#1164). Legacy items keep the old rule.
+    personal_counts = True
+    if object_team_id:
+        from app.services import team_visibility
+
+        stamped = SimpleNamespace(id=object_oid, team_id=object_team_id)
+        personal_counts = team_visibility.is_legacy(stamped, await team_visibility.get_cutoff())
+
     for item in library_items:
         parent_libraries = await Library.find({"items": item.id}).to_list()
         for library in parent_libraries:
+            if library.scope == LibraryScope.PERSONAL and not personal_counts:
+                continue
             # A bookmark is not ownership: anyone who can see an item can
             # file it in their own library or in a team library they belong
             # to, which used to let them edit or delete it (#1164). Only the
@@ -1057,21 +1072,31 @@ async def get_authorized_search_set_by_id(
 LINKED_SEARCH_SET_KEYS = ("search_set_uuid", "saved_prompt_uuid", "saved_formatter_uuid")
 
 
-async def workflow_links_search_set(workflow: "Workflow", search_set_uuid: str) -> bool:
-    """Whether a step of *workflow* links the SearchSet *search_set_uuid*."""
+def linked_search_set_uuids(task_data: object) -> set[str]:
+    """The extraction, prompt and formatter uuids one task's settings link."""
+    data = task_data if isinstance(task_data, dict) else {}
+    return {v for key in LINKED_SEARCH_SET_KEYS if isinstance(v := data.get(key), str) and v}
+
+
+async def workflow_linked_search_set_uuids(workflow: "Workflow") -> set[str]:
+    """Every SearchSet uuid the steps of *workflow* link."""
     from app.models.workflow import WorkflowStep, WorkflowStepTask
 
     if not workflow.steps:
-        return False
+        return set()
     steps = await WorkflowStep.find({"_id": {"$in": list(workflow.steps)}}).to_list()
     task_ids = [t for step in steps for t in (step.tasks or [])]
     if not task_ids:
-        return False
+        return set()
+    linked: set[str] = set()
     for task in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list():
-        data = task.data or {}
-        if any(data.get(key) == search_set_uuid for key in LINKED_SEARCH_SET_KEYS):
-            return True
-    return False
+        linked |= linked_search_set_uuids(task.data)
+    return linked
+
+
+async def workflow_links_search_set(workflow: "Workflow", search_set_uuid: str) -> bool:
+    """Whether a step of *workflow* links the SearchSet *search_set_uuid*."""
+    return search_set_uuid in await workflow_linked_search_set_uuids(workflow)
 
 
 async def get_search_set_linked_by_workflow(

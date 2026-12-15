@@ -120,128 +120,123 @@ def test_an_item_created_after_the_cutoff_is_never_legacy():
 
 
 class _Migrations:
-    """An app_migrations collection with Mongo's upserting $min semantics."""
+    """An app_migrations collection with Mongo's upserting $setOnInsert."""
 
     def __init__(self, fail_times: int = 0):
         self.docs: dict = {}
         self.fail_times = fail_times
+        self.writes = 0
 
     async def update_one(self, flt, update, upsert=False):
+        self.writes += 1
         if self.fail_times:
             self.fail_times -= 1
             raise RuntimeError("mongo unreachable")
-        (field, value), = update["$min"].items()
-        doc = self.docs.get(flt["_id"])
-        if doc is None:
-            if upsert:
-                self.docs[flt["_id"]] = {"_id": flt["_id"], field: value}
-            return
-        stored = doc[field]
-        stored = stored if stored.tzinfo else stored.replace(tzinfo=datetime.timezone.utc)
-        if value < stored:
-            doc[field] = value
+        assert set(update) == {"$setOnInsert"}, "the cutoff is only ever inserted, never moved"
+        if flt["_id"] not in self.docs and upsert:
+            self.docs[flt["_id"]] = {"_id": flt["_id"], **update["$setOnInsert"]}
 
     async def find_one(self, flt):
         return self.docs.get(flt["_id"])
 
 
-def _fresh_process(monkeypatch, started: datetime.datetime | None = None):
-    """A process that has cached nothing (and, if given, started at *started*)."""
-    monkeypatch.setattr(team_visibility, "_cutoff", None)
-    monkeypatch.setattr(team_visibility, "_process_started", started)
+def _db(coll):
+    return {team_visibility.MIGRATIONS_COLLECTION: coll}
 
 
 @pytest.mark.asyncio
-async def test_the_cutoff_is_recorded_once_and_later_processes_leave_it(monkeypatch):
+async def test_the_cutoff_is_recorded_once_and_never_moved(monkeypatch):
     coll = _Migrations()
-    db = {team_visibility.MIGRATIONS_COLLECTION: coll}
-    _fresh_process(monkeypatch)
-    first = await team_visibility.ensure_cutoff(db)
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    first = await team_visibility.ensure_cutoff(_db(coll))
 
     # A later process start (a fresh process: nothing cached) reads it back.
-    _fresh_process(monkeypatch, first + datetime.timedelta(days=3))
-    later = await team_visibility.ensure_cutoff(db)
-    assert later == first
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    assert await team_visibility.ensure_cutoff(_db(coll)) == first
     assert list(coll.docs) == [team_visibility.CUTOFF_ID]
 
-    # A record another process wrote first wins.
-    _fresh_process(monkeypatch)
-    coll.docs[team_visibility.CUTOFF_ID]["cutoff"] = CUTOFF.replace(tzinfo=None)  # Mongo returns naive UTC
-    assert await team_visibility.ensure_cutoff(db) == CUTOFF
+    # A record another process wrote first wins, earlier or later.
+    for other in (CUTOFF, CUTOFF + datetime.timedelta(days=400)):
+        monkeypatch.setattr(team_visibility, "_cutoff", None)
+        coll.docs[team_visibility.CUTOFF_ID]["cutoff"] = other.replace(tzinfo=None)  # Mongo returns naive UTC
+        assert await team_visibility.ensure_cutoff(_db(coll)) == other
 
 
 @pytest.mark.asyncio
-async def test_a_cutoff_recorded_late_still_predates_what_the_process_made_meanwhile(monkeypatch):
-    """Recording fails at startup and succeeds on first use, an hour later.
-    An item the process created in that hour must count as new: the cutoff
-    is the process's start, not the time of the late write."""
-    started = datetime.datetime(2026, 12, 1, 9, 0, 0, tzinfo=datetime.timezone.utc)
-    _fresh_process(monkeypatch, started)
-    coll = _Migrations(fail_times=1)
-    db = {team_visibility.MIGRATIONS_COLLECTION: coll}
-    with pytest.raises(RuntimeError):
-        await team_visibility.ensure_cutoff(db)  # at startup: Mongo is down
+async def test_recording_is_retried_briefly_then_startup_fails(monkeypatch):
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    sleep = AsyncMock()
+    monkeypatch.setattr(team_visibility.asyncio, "sleep", sleep)
 
-    made_in_the_gap = SimpleNamespace(
-        id=ObjectId.from_datetime(started + datetime.timedelta(minutes=30)), team_id=TEAM,
-    )
-    cutoff = await team_visibility.ensure_cutoff(db)  # first use, an hour on
-    assert cutoff == started
-    assert not team_visibility.is_legacy(made_in_the_gap, cutoff)
+    coll = _Migrations(fail_times=2)
+    cutoff = await team_visibility.record_cutoff_or_fail(_db(coll), attempts=3)
+    assert cutoff == team_visibility._cutoff and coll.writes == 3
+
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    down = _Migrations(fail_times=99)
+    with pytest.raises(RuntimeError, match="refusing to start"):
+        await team_visibility.record_cutoff_or_fail(_db(down), attempts=3)
+    assert down.writes == 3
+    assert team_visibility._cutoff is None
 
 
 @pytest.mark.asyncio
-async def test_a_process_that_started_before_a_late_record_moves_it_back(monkeypatch):
-    """Two processes: A starts first but can't record; B starts later and
-    records its own start. A's items from before B's record must not become
-    legacy, so A's write moves the cutoff back to A's start; never forward."""
-    a_started = datetime.datetime(2026, 12, 1, 9, 0, 0, tzinfo=datetime.timezone.utc)
-    b_started = a_started + datetime.timedelta(minutes=20)
+async def test_get_cutoff_never_records_it(monkeypatch):
+    """Only init_db writes the cutoff. Code that runs without it (scripts,
+    tests) reads the stored value, or treats nothing as legacy."""
     coll = _Migrations()
-    db = {team_visibility.MIGRATIONS_COLLECTION: coll}
+    collection = SimpleNamespace(database=_db(coll))
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
+    with patch("app.models.search_set.SearchSet.get_motor_collection", return_value=collection):
+        assert await team_visibility.get_cutoff() is None
+        assert coll.writes == 0 and coll.docs == {}
 
-    _fresh_process(monkeypatch, b_started)
-    assert await team_visibility.ensure_cutoff(db) == b_started
-
-    _fresh_process(monkeypatch, a_started)
-    assert await team_visibility.ensure_cutoff(db) == a_started
-    a_item = SimpleNamespace(id=ObjectId.from_datetime(a_started + datetime.timedelta(minutes=5)), team_id=TEAM)
-    assert not team_visibility.is_legacy(a_item, a_started)
-
-    _fresh_process(monkeypatch, b_started + datetime.timedelta(days=1))
-    assert await team_visibility.ensure_cutoff(db) == a_started
-
-
-def test_the_process_start_is_noted_once(monkeypatch):
-    monkeypatch.setattr(team_visibility, "_process_started", None)
-    first = team_visibility.note_process_start()
-    assert first.microsecond == 0
-    assert team_visibility.note_process_start() == first
+        coll.docs[team_visibility.CUTOFF_ID] = {"_id": team_visibility.CUTOFF_ID, "cutoff": CUTOFF.replace(tzinfo=None)}
+        assert await team_visibility.get_cutoff() == CUTOFF
+    assert coll.writes == 0
 
 
 @pytest.mark.asyncio
 async def test_an_unreadable_cutoff_treats_nothing_as_legacy(monkeypatch):
     monkeypatch.setattr(team_visibility, "_cutoff", None)
-    with patch.object(team_visibility, "ensure_cutoff", AsyncMock(side_effect=RuntimeError("mongo down"))):
+    with patch("app.models.search_set.SearchSet.get_motor_collection", side_effect=RuntimeError("not initialized")):
         cutoff = await team_visibility.get_cutoff()
     assert cutoff is None
     assert not team_visibility.is_legacy(_item(True), cutoff)
+
+
+def _init_db_without_mongo(monkeypatch):
+    from app import database
+
+    monkeypatch.setattr(database, "_beanie_inited", True)
+    monkeypatch.setattr(database, "_rebind_models", lambda db: True)
+    return database, SimpleNamespace(mongo_host="mongodb://localhost:1", mongo_db="x")
 
 
 @pytest.mark.asyncio
 async def test_init_db_records_the_cutoff_in_every_process(monkeypatch):
     """Web and Celery alike: workers call init_db(skip_indexes=True), and the
     cutoff must exist before either creates an item."""
-    from app import database
-
-    ensure = AsyncMock()
-    monkeypatch.setattr(team_visibility, "ensure_cutoff", ensure)
-    monkeypatch.setattr(database, "_beanie_inited", True)
-    monkeypatch.setattr(database, "_rebind_models", lambda db: True)
-    settings = SimpleNamespace(mongo_host="mongodb://localhost:1", mongo_db="x")
+    database, settings = _init_db_without_mongo(monkeypatch)
+    record = AsyncMock()
+    monkeypatch.setattr(team_visibility, "record_cutoff_or_fail", record)
     with patch.object(database, "AsyncIOMotorClient", MagicMock()):
         await database.init_db(settings, skip_indexes=True)
-    ensure.assert_awaited_once()
+    record.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_process_that_cannot_record_the_cutoff_does_not_start(monkeypatch):
+    database, settings = _init_db_without_mongo(monkeypatch)
+    monkeypatch.setattr(
+        team_visibility, "record_cutoff_or_fail",
+        AsyncMock(side_effect=RuntimeError("Could not record the team-visibility cutoff; refusing to start")),
+    )
+    rebind = MagicMock(return_value=True)
+    monkeypatch.setattr(database, "_rebind_models", rebind)
+    with patch.object(database, "AsyncIOMotorClient", MagicMock()), pytest.raises(RuntimeError, match="refusing"):
+        await database.init_db(settings, skip_indexes=True)
+    rebind.assert_not_called()  # it never got as far as serving
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +262,7 @@ async def test_team_clauses_without_a_cutoff_or_shared_items_match_nothing(monke
     monkeypatch.setattr(team_visibility, "_cutoff", None)
     with (
         patch.object(team_visibility, "team_shared_object_ids", AsyncMock(return_value=[])),
-        patch.object(team_visibility, "ensure_cutoff", AsyncMock(side_effect=RuntimeError("down"))),
+        patch("app.models.search_set.SearchSet.get_motor_collection", side_effect=RuntimeError("down")),
     ):
         clauses = await team_visibility.team_visible_clauses(TEAM, LibraryItemKind.WORKFLOW)
     assert clauses == [{"_id": {"$in": []}}]
@@ -304,7 +299,7 @@ async def test_list_search_sets_no_longer_lists_by_team_stamp_alone():
 async def test_an_item_made_in_the_same_second_as_the_cutoff_is_new(monkeypatch):
     """An ObjectId keeps whole seconds; the cutoff is recorded the same way,
     so an item made in the second the rule began is on the strict side."""
-    _fresh_process(monkeypatch)
+    monkeypatch.setattr(team_visibility, "_cutoff", None)
     coll = _Migrations()
     cutoff = await team_visibility.ensure_cutoff({team_visibility.MIGRATIONS_COLLECTION: coll})
     assert cutoff.microsecond == 0

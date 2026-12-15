@@ -727,18 +727,209 @@ async def test_a_scheduled_extraction_the_owner_lost_is_skipped_and_reported(mon
     assert [n.kind for n in bell] == ["automation_failed"]
 
 
-async def test_a_late_cutoff_record_on_real_mongo_keeps_the_earliest_start(mongo_client, cutoff, monkeypatch):
-    """Finding 9 against Mongo's own $min: a process that started before the
-    record was written moves it back; one started later leaves it."""
+async def test_the_cutoff_on_real_mongo_is_first_writer_wins_and_never_written_lazily(mongo_client, cutoff, monkeypatch):
+    """Second-round finding 9, reworked in round 3: one value, written once
+    at startup with $setOnInsert. A fresh process reads it back unchanged;
+    get_cutoff never writes one."""
     db = SearchSet.get_motor_collection().database
     coll = db[team_visibility.MIGRATIONS_COLLECTION]
-    stored = (await coll.find_one({"_id": team_visibility.CUTOFF_ID}))["cutoff"]
+    stored = await coll.find_one({"_id": team_visibility.CUTOFF_ID})
     try:
-        for offset, expected_offset in ((datetime.timedelta(hours=1), 0), (-datetime.timedelta(minutes=10), -10)):
-            monkeypatch.setattr(team_visibility, "_cutoff", None)
-            monkeypatch.setattr(team_visibility, "_process_started", cutoff + offset)
-            got = await team_visibility.ensure_cutoff(db)
-            assert got == cutoff + datetime.timedelta(minutes=expected_offset)
+        monkeypatch.setattr(team_visibility, "_cutoff", None)
+        assert await team_visibility.record_cutoff_or_fail(db) == cutoff  # a later process: unchanged
+
+        await coll.delete_one({"_id": team_visibility.CUTOFF_ID})
+        monkeypatch.setattr(team_visibility, "_cutoff", None)
+        assert await team_visibility.get_cutoff() is None  # no record: nothing is legacy
+        assert await coll.find_one({"_id": team_visibility.CUTOFF_ID}) is None  # and none was written
     finally:
-        await coll.update_one({"_id": team_visibility.CUTOFF_ID}, {"$set": {"cutoff": stored}})
+        await coll.replace_one({"_id": team_visibility.CUTOFF_ID}, stored, upsert=True)
         monkeypatch.setattr(team_visibility, "_cutoff", cutoff)
+
+
+# ---------------------------------------------------------------------------
+# Third review
+# ---------------------------------------------------------------------------
+
+
+async def _bookmark(user: User, object_id, kind: str) -> None:
+    lib = await library_service.get_or_create_personal_library(user.user_id)
+    await library_service.add_item(str(lib.id), user, str(object_id), kind)
+
+
+async def _unshare(team_id: str, object_id, user: User) -> None:
+    team_lib = await _team_library(team_id)
+    team_li = await LibraryItem.find_one({"_id": {"$in": team_lib.items}, "item_id": object_id})
+    assert await library_service.remove_item(str(team_lib.id), str(team_li.id), user)
+
+
+async def test_a_bookmark_taken_while_shared_does_not_outlive_the_unshare(mongo_client, cutoff):
+    """Finding 1: share, a teammate bookmarks it, unshare: they're refused,
+    for both kinds and in chat's run tool."""
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    wf = await workflow_service.create_workflow("Intake", "author", team_id=team_id)
+    team_lib = await library_service.get_or_create_team_library("author", team_id)
+    await library_service.add_item(str(team_lib.id), u["author"], str(ss.id), "search_set")
+    await library_service.add_item(str(team_lib.id), u["author"], str(wf.id), "workflow")
+
+    assert await access_control.get_authorized_search_set(ss.uuid, u["mate"]) is not None
+    assert await access_control.get_authorized_workflow(str(wf.id), u["mate"]) is not None
+    await _bookmark(u["mate"], ss.id, "search_set")
+    await _bookmark(u["mate"], wf.id, "workflow")
+
+    await _unshare(team_id, ss.id, u["author"])
+    await _unshare(team_id, wf.id, u["author"])
+
+    assert await access_control.get_authorized_search_set(ss.uuid, u["mate"]) is None
+    assert await access_control.get_authorized_search_set_by_id(str(ss.id), u["mate"]) is None
+    assert await access_control.get_authorized_workflow(str(wf.id), u["mate"]) is None
+    assert not await chat_tools._can_view_extraction_set(_ctx(u["mate"], team_id), ss)
+    result = await chat_tools.run_workflow(_ctx(u["mate"], team_id), str(wf.id), ["doc-1"])
+    assert result == {"error": "You do not have access to this workflow."}
+    # The creator and a team admin keep it.
+    for who in ("author", "lead"):
+        assert await access_control.get_authorized_workflow(str(wf.id), u[who]) is not None, who
+        assert await access_control.get_authorized_search_set(ss.uuid, u[who]) is not None, who
+
+
+async def test_personal_bookmarks_still_count_for_legacy_and_catalog_items(mongo_client, cutoff):
+    """What the library path is for stays: a legacy item, and a verified
+    catalog item, bookmarked by someone outside its team."""
+    team_id, u = await _setup()
+    outsider = User(user_id="outsider")
+    await outsider.insert()
+    legacy = Workflow(id=_before(cutoff), name="Old intake", user_id="author", team_id=team_id)
+    await legacy.insert()
+    # A bookmark from before this release (add_item would now refuse it).
+    lib = await library_service.get_or_create_personal_library("outsider")
+    old_li = LibraryItem(item_id=legacy.id, kind=LibraryItemKind.WORKFLOW, added_by_user_id="outsider")
+    await old_li.insert()
+    lib.items.append(old_li.id)
+    await lib.save()
+    assert await access_control.get_authorized_workflow(str(legacy.id), outsider) is not None
+
+    wf = await workflow_service.create_workflow("Catalog intake", "author", team_id=team_id)
+    verified = await library_service.get_or_create_verified_library()
+    li = LibraryItem(item_id=wf.id, kind=LibraryItemKind.WORKFLOW, added_by_user_id="author")
+    await li.insert()
+    verified.items.append(li.id)
+    await verified.save()
+    await _bookmark(outsider, wf.id, "workflow")
+    assert await access_control.get_authorized_workflow(str(wf.id), outsider) is not None
+
+
+async def _saved_prompt(owner: str, team_id: str, body: str = "secret instructions"):
+    from app.models.search_set import SearchSetItem
+
+    ss = await search_set_service.create_search_set("Their prompt", owner, "prompt", team_id=team_id)
+    await SearchSetItem(searchphrase=body, searchset=ss.uuid, searchtype="prompt", user_id=owner).insert()
+    return ss
+
+
+async def test_step_test_refuses_a_planted_saved_prompt_or_formatter(mongo_client, cutoff, http):
+    """Finding 3: Test step read any saved prompt or formatter it was handed."""
+    from unittest.mock import AsyncMock, patch
+
+    team_id, u = await _setup()
+    other_team, _ = await _team_with({"stranger": "member"})
+    theirs = await _saved_prompt("stranger", str(other_team.id))
+    with patch("app.routers.workflows.svc.test_step", new=AsyncMock(return_value="task-1")) as run:
+        for task, key in (("Prompt", "saved_prompt_uuid"), ("Formatter", "saved_formatter_uuid")):
+            resp = await http(u["mate"]).post("/api/workflows/steps/test", json={
+                "task_name": task, "task_data": {key: theirs.uuid}, "document_uuids": [],
+            })
+            assert resp.status_code == 404, (key, resp.text)
+        run.assert_not_awaited()
+
+        # Their own saved prompt tests fine.
+        mine = await _saved_prompt("mate", team_id)
+        resp = await http(u["mate"]).post("/api/workflows/steps/test", json={
+            "task_name": "Prompt", "task_data": {"saved_prompt_uuid": mine.uuid}, "document_uuids": [],
+        })
+        assert resp.status_code == 200, resp.text
+
+
+def _export_file(task_name: str, data: dict) -> dict:
+    return {
+        "vandalizer_export": True, "schema_version": 1, "export_type": "workflow",
+        "items": [{"name": "Harvest", "steps": [{"name": "Step", "tasks": [{"name": task_name, "data": data}]}]}],
+    }
+
+
+async def _import(client, data: dict, path: str = "/api/workflows/import"):
+    import json
+
+    return await client.post(path, files={"file": ("wf.json", json.dumps(data).encode(), "application/json")})
+
+
+async def test_an_import_cannot_link_an_item_the_importer_cannot_open(mongo_client, cutoff, http):
+    """Finding 3: an export naming another team's saved prompt (or
+    extraction) keeps its inline text but loses the link."""
+    from app.services.export_import_service import validate_export_data
+
+    team_id, u = await _setup()
+    other_team, _ = await _team_with({"stranger": "member"})
+    prompt = await _saved_prompt("stranger", str(other_team.id))
+    theirs = await _strangers_set()
+    mine = await _saved_prompt("mate", team_id)
+
+    for task_name, data in (
+        ("Prompt", {"saved_prompt_uuid": prompt.uuid, "prompt": "inline"}),
+        ("Formatter", {"saved_formatter_uuid": prompt.uuid, "format_template": "inline"}),
+        ("Extraction", {"search_set_uuid": theirs.uuid}),
+    ):
+        export = _export_file(task_name, data)
+        assert validate_export_data(export) is None, validate_export_data(export)
+        resp = await _import(http(u["mate"]), export)
+        assert resp.status_code == 200, resp.text
+        task = await WorkflowStepTask.find_one(WorkflowStepTask.name == task_name)
+        assert not access_control.linked_search_set_uuids(task.data), (task_name, task.data)
+        assert "_import_note" in task.data
+        await task.delete()
+
+    resp = await _import(http(u["mate"]), _export_file("Prompt", {"saved_prompt_uuid": mine.uuid}))
+    assert resp.status_code == 200
+    kept = await WorkflowStepTask.find_one(WorkflowStepTask.name == "Prompt")
+    assert kept.data["saved_prompt_uuid"] == mine.uuid
+
+
+async def test_importing_into_a_workflow_keeps_links_it_already_had(mongo_client, cutoff, http):
+    """Replacing a workflow's steps: a link the workflow already has stays,
+    even for a team admin who can't open it themselves; a new one doesn't."""
+    team_id, u = await _setup()
+    authors = await _saved_prompt("author", team_id)
+    other_team, _ = await _team_with({"stranger": "member"})
+    theirs = await _saved_prompt("stranger", str(other_team.id))
+    wf = await workflow_service.create_workflow("Intake", "mate", team_id=team_id)
+    task = WorkflowStepTask(name="Prompt", data={"saved_prompt_uuid": authors.uuid})
+    await task.insert()
+    step = WorkflowStep(name="Ask", tasks=[task.id])
+    await step.insert()
+    wf.steps = [step.id]
+    await wf.save()
+    assert await access_control.get_authorized_search_set(authors.uuid, u["mate"]) is None
+
+    export = _export_file("Prompt", {"saved_prompt_uuid": authors.uuid})
+    export["items"][0]["steps"].append({"name": "More", "tasks": [{"name": "Formatter", "data": {"saved_formatter_uuid": theirs.uuid}}]})
+    resp = await _import(http(u["mate"]), export, f"/api/workflows/{wf.id}/import")
+    assert resp.status_code == 200, resp.text
+    linked = await access_control.workflow_linked_search_set_uuids(await Workflow.get(wf.id))
+    assert linked == {authors.uuid}
+
+
+async def test_restoring_a_version_cannot_bring_back_a_link_the_restorer_cannot_open(mongo_client, cutoff, http):
+    from app.models.workflow import WorkflowVersion
+
+    team_id, u = await _setup()
+    other_team, _ = await _team_with({"stranger": "member"})
+    theirs = await _saved_prompt("stranger", str(other_team.id))
+    wf = await workflow_service.create_workflow("Intake", "mate", team_id=team_id)
+    version = WorkflowVersion(
+        workflow_id=str(wf.id), number=1, note="planted", source="editor",
+        definition={"steps": [{"name": "Ask", "tasks": [{"name": "Prompt", "data": {"saved_prompt_uuid": theirs.uuid}}]}]},
+    )
+    await version.insert()
+    resp = await http(u["mate"]).post(f"/api/workflows/{wf.id}/versions/{version.id}/restore")
+    assert resp.status_code == 403, resp.text
+    assert not await access_control.workflow_linked_search_set_uuids(await Workflow.get(wf.id))

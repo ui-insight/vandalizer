@@ -498,6 +498,7 @@ _IMPORT_CLEARED_NOTE = (
 async def drop_unreadable_import_references(
     item: dict, user: "User", *, keep_fixed_documents: dict | None = None,
     keep_documents: "set[str] | None" = None, keep_knowledge_bases: "set[str] | None" = None,
+    keep_linked_items: "set[str] | None" = None,
 ) -> dict:
     """Clear, in place, what an import file points at that *user* can't open.
 
@@ -513,6 +514,11 @@ async def drop_unreadable_import_references(
       is kept: the Input tab and the run already report it as missing, which
       is more honest than quietly running on fewer documents.
 
+    * a step's link to a Library extraction, prompt or formatter is cleared
+      the same way. A run reads the linked item directly, so keeping a link
+      the importer can't open would hand them its contents (#1164). The
+      step keeps the inline text the file carries.
+
     The ``keep_*`` arguments are what the target workflow already uses when
     importing into an existing one; those are left as they are.
 
@@ -527,7 +533,25 @@ async def drop_unreadable_import_references(
     kept_fixed = set(fixed_document_uuids({**(keep_fixed_documents or {}), "trigger_type": None}))
     kept_documents = keep_documents or set()
     kept_kbs = keep_knowledge_bases or set()
+    kept_links = keep_linked_items or set()
     readable: dict[str, bool] = {}
+    link_readable: dict[str, bool] = {}
+
+    async def clear_linked_items(data: dict) -> None:
+        for key in access_control.LINKED_SEARCH_SET_KEYS:
+            uuid = data.get(key)
+            if not isinstance(uuid, str) or not uuid.strip() or uuid in kept_links:
+                continue
+            # The import replaces this one with a copy made from the file.
+            if key == "search_set_uuid" and data.get("_embedded_search_set"):
+                continue
+            if uuid not in link_readable:
+                link_readable[uuid] = bool(
+                    await access_control.get_authorized_search_set(uuid, user, allow_admin=True)
+                )
+            if not link_readable[uuid]:
+                data[key] = ""
+                data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="Library item")
 
     async def can_read(doc_uuid: str) -> bool:
         if doc_uuid not in readable:
@@ -627,6 +651,7 @@ async def drop_unreadable_import_references(
                 raise malformed
             await clear_document(data, "selected_document_uuid")
             await clear_document(data, "template_document_uuid")
+            await clear_linked_items(data)
             kb_uuid = data.get("kb_uuid")
             if (
                 task.get("name") == KB_TASK_NAME and isinstance(kb_uuid, str) and kb_uuid.strip()

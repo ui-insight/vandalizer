@@ -884,6 +884,7 @@ async def import_into_workflow(
                 items[0], user, keep_fixed_documents=target.input_config,
                 keep_documents=set(await svc.step_document_uuids(target)),
                 keep_knowledge_bases=set(await step_knowledge_access.workflow_kb_uuids(target)),
+                keep_linked_items=await access_control.workflow_linked_search_set_uuids(target),
             )
         wf = await eis.import_into_workflow(workflow_id, data, user.user_id, team_id=team_id)
     except FixedDocumentAccessError as e:
@@ -1287,16 +1288,13 @@ async def test_step(request: Request, req: TestStepRequest, user: User = Depends
         await step_knowledge_access.ensure_task_kb_readable(req.task_name, req.task_data, user)
     except FixedDocumentAccessError as e:
         raise HTTPException(status_code=403, detail=str(e))
-    if req.task_name == "Extraction":
-        search_set_uuid = (req.task_data or {}).get("search_set_uuid")
-        if search_set_uuid:
-            # As a run does: an extraction the workflow's step links is
-            # usable by anyone who can open the workflow (#1164).
-            ss = await access_control.get_search_set_linked_by_workflow(
-                search_set_uuid, user, req.workflow_id,
-            )
-            if not ss:
-                raise HTTPException(status_code=404, detail="Search set not found")
+    # A test reads the extraction, prompt or formatter the settings link, so
+    # each needs view access: the caller's own, or through the workflow
+    # whose step links it, as a run does (#1164).
+    for linked_uuid in sorted(access_control.linked_search_set_uuids(req.task_data)):
+        ss = await access_control.get_search_set_linked_by_workflow(linked_uuid, user, req.workflow_id)
+        if not ss:
+            raise HTTPException(status_code=404, detail="Search set not found")
     # Authorize the workflow before reading anything off it, so this cannot
     # be used to learn another tenant's configured model.
     workflow_input_config = None
@@ -1457,6 +1455,9 @@ async def restore_workflow_version(
         )
         await step_knowledge_access.ensure_definition_kbs_readable(
             version.definition, user, already=await step_knowledge_access.workflow_kb_uuids(wf),
+        )
+        await svc.ensure_definition_linked_items_readable(
+            version.definition, user, already=await access_control.workflow_linked_search_set_uuids(wf),
         )
     except FixedDocumentAccessError as e:
         raise HTTPException(status_code=403, detail=str(e))

@@ -11,11 +11,10 @@ Items that existed before this rule keep the old one, so nothing anyone uses
 today disappears. Which items those are is decided from data no later code
 can change:
 
-* the **cutoff**, the time the first process running this code started
-  (web or Celery, recorded from ``init_db``), in the ``app_migrations``
-  collection. Later processes never move it, except one that started before
-  it was written (its first write failed), which moves it back to its own
-  start; and
+* the **cutoff**, a time recorded once, by the first process that runs this
+  code (web or Celery, from ``init_db``), in the ``app_migrations``
+  collection, and never changed afterwards. A process that can't record or
+  read it does not start; and
 * the time in the item's own ``_id``: a Mongo ObjectId records when it was
   made, and a clone, copy or import gets a new one.
 
@@ -42,6 +41,7 @@ still open it, but a picker follows the Library's Team tab.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 from typing import Any, cast
@@ -59,29 +59,12 @@ logger = logging.getLogger(__name__)
 MIGRATIONS_COLLECTION = "app_migrations"
 CUTOFF_ID = "team_visibility_cutoff"
 
-# The cutoff only ever moves earlier, and only in the rare case below, so a
-# process keeps it after the first read.
+# Recorded once and never changed, so a process keeps it after the first read.
 _cutoff: datetime.datetime | None = None
 
-# When this process began running this code (``note_process_start``, called
-# first thing by ``init_db``). Whole seconds, rounded down.
-_process_started: datetime.datetime | None = None
-
-
-def _now_seconds() -> datetime.datetime:
-    return datetime.datetime.now(tz=datetime.timezone.utc).replace(microsecond=0)
-
-
-def note_process_start() -> datetime.datetime:
-    """Remember when this process started, the first time it is called.
-
-    Nothing can create an item before ``init_db`` runs, so this is no later
-    than anything this process makes.
-    """
-    global _process_started
-    if _process_started is None:
-        _process_started = _now_seconds()
-    return _process_started
+# How long ``init_db`` keeps trying before refusing to start.
+RECORD_ATTEMPTS = 5
+RECORD_RETRY_SECONDS = 1.0
 
 
 def _utc(value: datetime.datetime) -> datetime.datetime:
@@ -91,14 +74,12 @@ def _utc(value: datetime.datetime) -> datetime.datetime:
 async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
     """Record the cutoff if no process has yet, and return the stored one.
 
-    The value written is when this process started, not when the write
-    happens: if recording fails at startup and succeeds later, items this
-    process made in between must still count as new. ``$min`` keeps the
-    earliest start any process records, so the record only moves earlier,
-    and only for a process that started before it was written (that gap);
-    every process started afterwards leaves it as it is. Earlier is the
-    strict side: it can only make an item new, never legacy. Two processes
-    racing to create it both end up with the earlier value.
+    ``$setOnInsert`` writes it only when the record does not exist, so the
+    first writer wins and every later call, from any process, reads that one
+    value back unchanged. ``init_db`` calls this before a process serves a
+    request or runs a task, and refuses to start when it fails
+    (``record_cutoff_or_fail``), so no process creates an item before the
+    cutoff exists and all of them hold the same value.
     """
     global _cutoff
     if _cutoff is not None:
@@ -106,9 +87,9 @@ async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
     coll = db[MIGRATIONS_COLLECTION]
     # Whole seconds, as an ObjectId records them: an item made in the same
     # second as the cutoff then counts as new, the strict side.
-    started = min(note_process_start(), _now_seconds())
+    now = datetime.datetime.now(tz=datetime.timezone.utc).replace(microsecond=0)
     try:
-        await coll.update_one({"_id": CUTOFF_ID}, {"$min": {"cutoff": started}}, upsert=True)
+        await coll.update_one({"_id": CUTOFF_ID}, {"$setOnInsert": {"cutoff": now}}, upsert=True)
     except DuplicateKeyError:
         pass  # another process created it at the same moment; read theirs
     record = await coll.find_one({"_id": CUTOFF_ID})
@@ -118,23 +99,53 @@ async def ensure_cutoff(db: AsyncIOMotorDatabase) -> datetime.datetime:
     return _cutoff
 
 
-async def get_cutoff() -> datetime.datetime | None:
-    """The cutoff, or None when it cannot be read (then nothing is legacy).
+async def record_cutoff_or_fail(
+    db: AsyncIOMotorDatabase, *, attempts: int = RECORD_ATTEMPTS, delay: float = RECORD_RETRY_SECONDS,
+) -> datetime.datetime:
+    """``ensure_cutoff``, retried briefly; raises when it still can't be recorded.
 
-    ``init_db`` records it in every process before any request or task runs,
-    so this normally answers from the cache. None fails closed: teammates
-    lose legacy items until the database answers, but nothing is exposed.
+    Startup must stop rather than run without it: a process that served
+    requests first and recorded later could stamp its own items as made
+    before the cutoff, which would expose them as legacy.
     """
+    last: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return await ensure_cutoff(db)
+        except Exception as exc:  # retried, then re-raised below
+            last = exc
+            logger.warning(
+                "Could not record the team-visibility cutoff (attempt %d of %d)", attempt + 1, attempts,
+                exc_info=True,
+            )
+            if attempt + 1 < attempts:
+                await asyncio.sleep(delay * (attempt + 1))
+    raise RuntimeError("Could not record the team-visibility cutoff; refusing to start") from last
+
+
+async def get_cutoff() -> datetime.datetime | None:
+    """The cutoff, or None when there is none (then nothing is legacy).
+
+    Never writes it: only ``init_db`` records it. In a process that has run
+    ``init_db`` this answers from the cache. Code that runs without it
+    (scripts, tests) reads the stored value, and when there is none, or it
+    can't be read, nothing counts as legacy: that hides, never exposes.
+    """
+    global _cutoff
     if _cutoff is not None:
         return _cutoff
     try:
         from app.models.search_set import SearchSet
 
         db = cast(AsyncIOMotorDatabase, SearchSet.get_motor_collection().database)
-        return await ensure_cutoff(db)
+        record = await db[MIGRATIONS_COLLECTION].find_one({"_id": CUTOFF_ID})
     except Exception:
         logger.warning("Could not read the team-visibility cutoff; treating no item as legacy", exc_info=True)
         return None
+    if not record:
+        return None
+    _cutoff = _utc(record["cutoff"])
+    return _cutoff
 
 
 def _object_time(object_id: Any) -> datetime.datetime | None:

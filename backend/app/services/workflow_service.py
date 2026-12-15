@@ -376,6 +376,25 @@ async def ensure_linked_items_readable(
             raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
+async def ensure_definition_linked_items_readable(
+    definition: dict | None, user: User, *, already: set[str] | None = None,
+) -> None:
+    """``ensure_linked_items_readable`` for a whole definition being written at
+    once (a restored version): every task's extraction, prompt and formatter
+    link, except those the workflow already has (*already*)."""
+    from app.services.access_control import get_authorized_search_set, linked_search_set_uuids
+
+    kept = already or set()
+    definition = definition if isinstance(definition, dict) else {}
+    for step in definition.get("steps") or []:
+        for task in (step.get("tasks") or []) if isinstance(step, dict) else []:
+            for uuid in linked_search_set_uuids(task.get("data") if isinstance(task, dict) else None):
+                if uuid in kept:
+                    continue
+                if await get_authorized_search_set(uuid, user, allow_admin=True) is None:
+                    raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
+
+
 async def ensure_definition_documents_readable(
     definition: dict | None, user: User, *, already_input_config: dict | None = None,
     already_step_documents: set[str] | None = None,

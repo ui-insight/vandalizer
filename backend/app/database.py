@@ -279,20 +279,15 @@ async def _ensure_team_visibility_cutoff(db: AsyncIOMotorDatabase) -> None:
     """Record, once for the whole deployment, when the #1164 sharing rule began.
 
     Every process does this before it serves a request or runs a task, web
-    and Celery alike, so no item is created before the cutoff exists and
-    every process reads the same one (``team_visibility``). It is cached per
-    process after the first call. A failure is logged and retried on first
-    use; meanwhile no item counts as legacy, which hides rather than exposes,
-    and the later write records this process's start, not the time of the
-    retry, so what it made in between still counts as new.
+    and Celery alike (the worker's rebind fast path included), so no item is
+    created before the cutoff exists and every process reads the same one
+    (``team_visibility``). It is cached per process after the first call. It
+    is retried briefly; if it still fails, startup fails: running without it
+    could later count this process's new items as legacy.
     """
-    from app.services.team_visibility import ensure_cutoff, note_process_start
+    from app.services.team_visibility import record_cutoff_or_fail
 
-    note_process_start()
-    try:
-        await ensure_cutoff(db)
-    except Exception:
-        logger.warning("Could not record the team-visibility cutoff", exc_info=True)
+    await record_cutoff_or_fail(db)
 
 
 async def init_db(
