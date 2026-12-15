@@ -23,16 +23,37 @@ def _find_returning(count: int) -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
+TEAM_CLAUSES = [{"team_id": "team1", "_id": {"$lt": "legacy-bound"}}, {"_id": {"$in": ["shared"]}}]
+
+
+@pytest.fixture(autouse=True)
+def _team_visible_clauses():
+    """The team clause is whatever every member sees (#1164); stub its lookups."""
+    async def clauses(team_id, _kind):
+        return list(TEAM_CLAUSES) if team_id else []
+
+    with patch("app.services.team_visibility.team_visible_clauses", side_effect=clauses) as m:
+        yield m
+
+
 class TestScopeQueries:
-    def test_library_scope_with_team_includes_own_and_team_items(self):
-        q = nc._library_scope("user1", "team1")
+    @pytest.mark.asyncio
+    async def test_library_scope_with_team_includes_own_and_team_visible_items(self):
+        q = await nc._library_scope("user1", "team1", nc.LibraryItemKind.WORKFLOW)
         assert q == {"$or": [
             {"user_id": "user1", "team_id": {"$in": ["team1", None]}},
-            {"team_id": "team1"},
+            *TEAM_CLAUSES,
         ]}
 
-    def test_library_scope_without_team_is_personal_only(self):
-        assert nc._library_scope("user1", None) == {"user_id": "user1"}
+    @pytest.mark.asyncio
+    async def test_library_scope_never_matches_every_team_stamped_item(self):
+        """A teammate's unshared item must not conflict, or its name leaks."""
+        q = await nc._library_scope("user1", "team1", nc.LibraryItemKind.SEARCH_SET)
+        assert {"team_id": "team1"} not in q["$or"]
+
+    @pytest.mark.asyncio
+    async def test_library_scope_without_team_is_personal_only(self):
+        assert await nc._library_scope("user1", None, nc.LibraryItemKind.WORKFLOW) == {"user_id": "user1"}
 
     def test_kb_scope_excludes_implicit_and_includes_team_shared(self):
         q = nc._kb_scope("user1", "team1")

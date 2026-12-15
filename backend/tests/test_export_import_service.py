@@ -150,7 +150,7 @@ class TestResolveTaskReferences:
             MockSSI.find = MagicMock(return_value=items_query)
 
             result = await _resolve_task_references(
-                {"search_set_uuid": "ss-1"}, "Extraction",
+                {"search_set_uuid": "ss-1"}, "Extraction", internal=True,
             )
 
         embedded = result["_embedded_search_set"]
@@ -400,3 +400,36 @@ class TestImportBookmarksPersonally:
         ensure.assert_awaited_once()
         assert ensure.await_args.args[2] == "u1"
         assert ensure.await_args.kwargs.get("team_id") is None
+
+
+
+class TestExportEmbedsOnlyWhatTheExporterCanOpen:
+    """#1164: the extraction a step links is embedded only for an exporter
+    who can open it, directly or through the workflow being exported."""
+
+    @pytest.mark.asyncio
+    async def test_a_refused_extraction_travels_as_a_bare_link_with_a_note(self):
+        from types import SimpleNamespace
+
+        with patch("app.services.export_import_service.SearchSet") as MockSS, \
+             patch("app.services.access_control.get_search_set_linked_by_workflow", AsyncMock(return_value=None)) as linked:
+            MockSS.find_one = AsyncMock(return_value=MagicMock(title="Private"))
+            result = await _resolve_task_references(
+                {"search_set_uuid": "ss-1"}, "Extraction", SimpleNamespace(user_id="u"), workflow_id="wf-1",
+            )
+        assert linked.await_args.args[1:] == (SimpleNamespace(user_id="u"), "wf-1")
+        assert "_embedded_search_set" not in result
+        assert result["search_set_uuid"] == "ss-1" and "_import_note" in result
+
+    @pytest.mark.asyncio
+    async def test_every_export_route_passes_the_exporter(self):
+        """Embedding without a check is only for system exports (no user):
+        each route that exports for a person passes them."""
+        import inspect
+
+        from app.routers import mgmt, workflows
+
+        for module in (workflows, mgmt):
+            src = inspect.getsource(module)
+            for line in [ln for ln in src.splitlines() if "export_workflow(" in ln and "await" in ln]:
+                assert line.rstrip().endswith("user)"), line

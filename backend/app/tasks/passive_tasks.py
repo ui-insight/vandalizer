@@ -49,6 +49,100 @@ def _find_automation(db: Database[dict], automation_id: str | None) -> dict | No
         return None
 
 
+def _owner_created_target(db: Database[dict], owner_user_id: str | None, action_type: str, target_id: str) -> bool:
+    """The common case, answered without starting the async access check:
+    an automation over its owner's own workflow or extraction."""
+    if not owner_user_id:
+        return False
+    try:
+        if action_type == "extraction":
+            target = db.search_set.find_one({"uuid": target_id}, {"user_id": 1})
+        else:
+            target = db.workflow.find_one({"_id": ObjectId(target_id)}, {"user_id": 1})
+    except Exception:
+        return False
+    return target is not None and target.get("user_id") == owner_user_id
+
+
+def _owner_lost_target(
+    db: Database[dict], automation_doc: dict | None, action_type: str, target_id: str,
+) -> str | None:
+    """The refusal message when an automation's owner can no longer open what it runs.
+
+    None when the run may go ahead: there is no automation (the workflow's
+    own watch, which runs as its creator), or the owner can still open the
+    target. A transient failure (the database briefly unreachable) is
+    raised, so the caller can retry; any other failure refuses this run with
+    a message that says the check failed, not that access was lost.
+    """
+    if not automation_doc:
+        return None
+    if _owner_created_target(db, automation_doc.get("user_id"), action_type, target_id):
+        return None
+    from app.services.automation_service import (
+        TARGET_ACCESS_LOST_MESSAGE,
+        owner_can_open_target_sync,
+    )
+
+    kind = "extraction" if action_type == "extraction" else "workflow"
+    try:
+        allowed = owner_can_open_target_sync(automation_doc.get("user_id"), action_type, target_id)
+    except Exception as exc:
+        if _is_transient(exc):
+            raise
+        logger.exception("Could not check automation %s's access to its target", automation_doc.get("_id"))
+        return TARGET_ACCESS_CHECK_FAILED_MESSAGE.format(kind=kind)
+    if allowed:
+        return None
+    return TARGET_ACCESS_LOST_MESSAGE.format(kind=kind)
+
+
+TARGET_ACCESS_CHECK_FAILED_MESSAGE = (
+    "Vandalizer couldn't check that this automation's owner can open the {kind} "
+    "it runs, so this run was skipped. It will run again on its next trigger."
+)
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """A transient error, or one raised because of one (init_db wraps a
+    connection failure it gave up retrying)."""
+    return isinstance(exc, TRANSIENT_EXCEPTIONS) or isinstance(exc.__cause__, TRANSIENT_EXCEPTIONS)
+
+
+def _finish_refused_run(
+    db: Database[dict], *, event_id: str, trigger_ctx: dict, automation_doc: dict | None,
+    action_type: str, error: str, user_id: str,
+) -> None:
+    """The bookkeeping every failed run gets, for a run refused before it
+    started: the owner's bell, the temporary API input documents removed,
+    and the caller's ``automation.failed`` callback."""
+    from app.services.failure_notifications import notify_automation_failed
+
+    notify_automation_failed(db, automation=automation_doc, error=error)
+    temp_uuids = trigger_ctx.get("temp_doc_uuids") or []
+    if temp_uuids:
+        db.smart_document.delete_many({"uuid": {"$in": temp_uuids}})
+    cb_url = trigger_ctx.get("callback_url")
+    if cb_url:
+        now = datetime.now(timezone.utc)
+        deliver_callback.delay(
+            trigger_event_id=event_id,
+            callback_url=cb_url,
+            payload={
+                "event": "automation.failed",
+                "trigger_event_id": event_id,
+                "automation_id": str((automation_doc or {}).get("_id") or trigger_ctx.get("automation_id") or ""),
+                "action_type": action_type,
+                "status": "failed",
+                "output": None,
+                "error": error,
+                "completed_at": now.isoformat(),
+                "timestamp": now.isoformat(),
+            },
+            user_id=user_id,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Beat task: process pending triggers (every 60s)
 # ---------------------------------------------------------------------------
@@ -512,6 +606,36 @@ def execute_workflow_passive(self: Task, trigger_event_id: str) -> dict:
             {"$set": {"status": "failed", "error": "Workflow not found"}},
         )
         return {"error": "Workflow not found"}
+
+    # An automation runs on its owner's access, as Run now does: a workflow
+    # the owner can no longer open is skipped, not run on a schedule that
+    # outlived their access (#1164).
+    trigger_ctx = event.get("trigger_context") or {}
+    automation_doc = _find_automation(db, trigger_ctx.get("automation_id"))
+    try:
+        refused = _owner_lost_target(db, automation_doc, "workflow", str(workflow["_id"]))
+    except Exception as exc:
+        if not _is_transient(exc):
+            raise
+        # The database blinked: hand the event back for the trigger sweep to
+        # pick up again in a minute, unclaimed and with no attempt spent.
+        retry_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+        db.workflow_trigger_event.update_one(
+            {"_id": event["_id"]},
+            {"$set": {"status": "pending", "process_after": retry_at, "next_retry_at": retry_at}},
+        )
+        return {"status": "retry_scheduled", "reason": "access check unavailable"}
+    if refused:
+        db.workflow_trigger_event.update_one(
+            {"_id": event["_id"]},
+            {"$set": {"status": "failed", "error": refused,
+                      "completed_at": datetime.now(timezone.utc)}},
+        )
+        _finish_refused_run(
+            db, event_id=str(event["_id"]), trigger_ctx=trigger_ctx, automation_doc=automation_doc,
+            action_type="workflow", error=refused, user_id=workflow.get("user_id", ""),
+        )
+        return {"error": refused}
 
     sys_config = db.system_config.find_one() or {}
     # Bound before the try so the failure handler can reference it even when the
@@ -1186,6 +1310,44 @@ def process_extraction_outputs(
                           "completed_at": datetime.now(timezone.utc)}},
             )
         return {"error": "Automation not found"}
+
+    # A run that extracts here (schedule, folder watch) runs on the owner's
+    # access, as Run now does; an extraction they can no longer open is
+    # skipped (#1164). Results handed in were extracted by an authorized
+    # request.
+    if results is None:
+        try:
+            refused = _owner_lost_target(db, auto, "extraction", search_set_uuid)
+        except Exception as exc:
+            if not _is_transient(exc):
+                raise
+            # Raise the transient error itself (init_db wraps one in a
+            # RuntimeError), so autoretry_for matches it and tries again.
+            # When the retries are spent, fail the run like any other.
+            from app.services.failure_notifications import is_final_attempt
+
+            transient = exc if isinstance(exc, TRANSIENT_EXCEPTIONS) else exc.__cause__
+            if transient is None:
+                raise
+            if not is_final_attempt(self, transient):
+                raise transient from exc
+            refused = TARGET_ACCESS_CHECK_FAILED_MESSAGE.format(kind="extraction")
+        if refused:
+            refused_event = None
+            if extraction_event_id:
+                db.extraction_trigger_event.update_one(
+                    {"_id": ObjectId(extraction_event_id)},
+                    {"$set": {"status": "failed", "error": refused,
+                              "completed_at": datetime.now(timezone.utc)}},
+                )
+                refused_event = db.extraction_trigger_event.find_one(
+                    {"_id": ObjectId(extraction_event_id)}, {"trigger_context": 1},
+                )
+            _finish_refused_run(
+                db, event_id=extraction_event_id or "", trigger_ctx=(refused_event or {}).get("trigger_context") or {},
+                automation_doc=auto, action_type="extraction", error=refused, user_id=user_id,
+            )
+            return {"error": refused}
 
     # Mark extraction event as running
     ext_started_at = datetime.now(timezone.utc)

@@ -475,7 +475,7 @@ class _RealAccessHarness:
             "title": "Victim KB", **self.kb_fields,
         })
         ss = SimpleNamespace(**{
-            "id": "ss-oid", "uuid": "ss-1", "user_id": "victim", "team_id": "team-uuid",
+            "id": "507f1f77bcf86cd799439012", "uuid": "ss-1", "user_id": "victim", "team_id": "team-uuid",
             "is_global": False, "title": "Victim budget fields",
             "extraction_config_override": None,
             "extraction_config_override_set_at": None, **self.ss_fields,
@@ -496,9 +496,13 @@ class _RealAccessHarness:
             patch.object(ss_mod, "SearchSet"),
             patch("app.services.organization_service.get_user_org_ancestry",
                   new_callable=AsyncMock, return_value=[]),
+            # The #1164 cutoff: the fixtures' items were made before it, so
+            # their team stamp still shows them to the team.
+            patch("app.services.team_visibility._cutoff",
+                  datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)),
         ]
         (MK, ME, MW, MTM, MT, MLI, MLIB, MVR, MVM, MKB, MWF,
-         MSS, _org) = [p.__enter__() for p in patches]
+         MSS, _org, _cutoff) = [p.__enter__() for p in patches]
         self._stack = patches
 
         MK.find = MagicMock(return_value=_find_chain([_run(uuid="kb-run", kb_uuid="kb-1")]))

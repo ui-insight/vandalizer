@@ -1268,6 +1268,234 @@ async def _attach_author(item: dict | None) -> dict | None:
     return item
 
 
+async def clone_search_set(
+    original: SearchSet, user_id: str, team_id: str | None, *, title: str,
+    include_private: bool = True,
+) -> SearchSet:
+    """A copy of *original* (fields and test cases) owned by *user_id*.
+
+    ``include_private=False`` copies only what running it needs: its fields
+    and settings. Test cases (excerpts of the owner's documents) and the
+    tuning result stay behind, for a copy made for someone who could use the
+    item through a workflow but never open it (``rehome_linked_items``).
+    """
+    from app.models.extraction_test_case import ExtractionTestCase
+
+    new_uuid = str(uuid_mod.uuid4())
+    new_ss = SearchSet(
+        title=title,
+        uuid=new_uuid,
+        status=original.status,
+        set_type=original.set_type,
+        user_id=user_id,
+        team_id=team_id,
+        extraction_config=dict(original.extraction_config or {}),
+        cross_field_rules=[dict(r) for r in (original.cross_field_rules or [])],
+        tuning_result=dict(original.tuning_result) if include_private and original.tuning_result else None,
+        # What it runs with: the optimizer's applied config wins at run time
+        # (effective_extraction_config), so a copy without it would run
+        # differently from the original.
+        extraction_config_override=(
+            dict(original.extraction_config_override) if original.extraction_config_override else None
+        ),
+        extraction_config_override_set_at=original.extraction_config_override_set_at,
+        domain=original.domain,
+        item_order=list(original.item_order or []),
+        created_by_user_id=user_id,
+    )
+    await new_ss.insert()
+
+    # Clone items, preserving identifiers so the cloned extraction_config
+    # (which references field IDs) stays consistent.
+    orig_items = await original.get_items()
+    for oi in orig_items:
+        new_item = SearchSetItem(
+            searchphrase=oi.searchphrase,
+            searchset=new_uuid,
+            searchtype=oi.searchtype,
+            text_blocks=list(oi.text_blocks or []),
+            pdf_binding=oi.pdf_binding,
+            title=oi.title,
+            is_optional=oi.is_optional,
+            enum_values=list(oi.enum_values or []),
+            description=oi.description,
+            user_id=user_id,
+        )
+        await new_item.insert()
+
+    # Clone test cases. source_text is snapshotted at creation, so
+    # document-bound cases stay runnable for the new owner even without
+    # access to the original document; document_uuid is preserved as a
+    # back-reference for UI previews.
+    if not include_private:
+        return new_ss
+    orig_test_cases = await ExtractionTestCase.find(
+        ExtractionTestCase.search_set_uuid == original.uuid,
+    ).to_list()
+    for tc in orig_test_cases:
+        new_tc = ExtractionTestCase(
+            search_set_uuid=new_uuid,
+            label=tc.label,
+            source_type=tc.source_type,
+            source_text=tc.source_text,
+            document_uuid=tc.document_uuid,
+            expected_values=dict(tc.expected_values or {}),
+            user_id=user_id,
+        )
+        await new_tc.insert()
+    return new_ss
+
+
+async def rehome_linked_items(
+    tasks_data: list[dict], original: Workflow, copier: User, team_id: str | None,
+    *, copies: dict[str, str | None] | None = None,
+) -> None:
+    """Make a copy of *original*'s steps work for *copier*, in place.
+
+    A copy is a new workflow whose creator is the copier, so it opens only
+    the extractions, prompts and formatters its creator can
+    (``access_control.get_search_set_linked_by_workflow``). It must not
+    inherit the original's access either (#1164). So for each link:
+
+    * the copier can open it: kept;
+    * the item no longer exists: kept (a run falls back to the inline text);
+    * the copier could read it through the original (they can open the
+      original by its access rules, not a share link, and its creator can
+      open the item, so ``get_search_set_linked_by_workflow`` let them see
+      it): copied into the copier's space, fields and settings only (no
+      test cases or tuning result), and the step pointed at the copy, which
+      they can open, edit and run;
+    * otherwise (a share-link copy, or a planted link): cleared, keeping the
+      step's inline text, with a note.
+
+    Every link a step can hold goes through here, so the editor, Test step
+    and a run of the copy all read the same items. Pass one *copies* dict
+    for every task of a workflow, so an item linked from several steps is
+    copied once.
+    """
+    from app.models.user import User as UserModel
+
+    if original.user_id == copier.user_id:
+        return
+    copies = {} if copies is None else copies
+    owner = await UserModel.find_one(UserModel.user_id == original.user_id)
+    through: bool | None = None
+
+    async def readable_through_original() -> bool:
+        nonlocal through
+        if through is None:
+            through = await access_control.get_authorized_workflow(str(original.id), copier, allow_admin=True) is not None
+        return through
+
+    async def resolved(uuid: str) -> str | None:
+        if uuid in copies:
+            return copies[uuid]
+        if await access_control.get_authorized_search_set(uuid, copier, allow_admin=True):
+            copies[uuid] = uuid
+        elif (linked := await SearchSet.find_one(SearchSet.uuid == uuid)) is None:
+            copies[uuid] = uuid
+        elif (
+            owner is not None and await readable_through_original()
+            and await access_control.get_authorized_search_set(uuid, owner)
+        ):
+            from app.services import name_conflicts
+
+            title = await name_conflicts.next_available_name(
+                f"{linked.title} (Copy)",
+                lambda n: name_conflicts.search_set_title_taken(n, linked.set_type, copier.user_id, team_id),
+            )
+            copy = await clone_search_set(
+                linked, copier.user_id, team_id, title=title, include_private=False,
+            )
+            # Listed in their Library like any copy, so it isn't an invisible
+            # item holding a name (discard_rehomed_copies undoes it).
+            await ensure_bookmark(_persisted_id(copy), LibraryItemKind.SEARCH_SET, copier.user_id)
+            copies[uuid] = copy.uuid
+        else:
+            copies[uuid] = None
+        return copies[uuid]
+
+    for data in tasks_data:
+        for key in access_control.LINKED_SEARCH_SET_KEYS:
+            uuid = data.get(key)
+            if not isinstance(uuid, str) or not uuid:
+                continue
+            target = await resolved(uuid)
+            if target is None:
+                data[key] = ""
+                data["_import_note"] = (
+                    "This step used a Library item you don't have access to, so the copy "
+                    "uses the text it showed instead. Pick one of your own to link it again."
+                )
+            else:
+                data[key] = target
+
+
+async def _clone_workflow_steps(
+    original: Workflow, new_wf: Workflow, user_id: str, team_id: str | None,
+    copier: "User | None", linked_copies: dict[str, str | None], new_step_ids: list[PydanticObjectId],
+) -> None:
+    """The step and task copies for ``_clone_underlying_object``."""
+    for step_id in original.steps:
+        step = await WorkflowStep.get(step_id)
+        if not step:
+            continue
+        new_task_ids = []
+        for task_id in step.tasks:
+            task = await WorkflowStepTask.get(task_id)
+            if task:
+                task_data = dict(task.data or {})
+                if access_control.linked_search_set_uuids(task_data):
+                    if copier is None:
+                        from app.models.user import User as UserModel
+
+                        copier = await UserModel.find_one(UserModel.user_id == user_id)
+                    if copier is not None:
+                        await rehome_linked_items(
+                            [task_data], original, copier, team_id, copies=linked_copies,
+                        )
+                new_task = WorkflowStepTask(
+                    name=task.name,
+                    data=task_data,
+                )
+                await new_task.insert()
+                new_task_ids.append(_persisted_id(new_task))
+        new_step = WorkflowStep(
+            name=step.name,
+            tasks=new_task_ids,
+            data=dict(step.data or {}),
+            is_output=step.is_output,
+        )
+        await new_step.insert()
+        new_step_ids.append(_persisted_id(new_step))
+
+    new_wf.steps = new_step_ids
+    await new_wf.save()
+
+
+async def discard_rehomed_copies(copies: dict[str, str | None]) -> None:
+    """Delete the copies ``rehome_linked_items`` made (and their bookmarks),
+    for a copy of a workflow that failed part-way."""
+    from app.services import search_set_service
+
+    for original_uuid, copy_uuid in copies.items():
+        if not copy_uuid or copy_uuid == original_uuid:
+            continue
+        try:
+            copy = await SearchSet.find_one(SearchSet.uuid == copy_uuid)
+            if copy is None:
+                continue
+            entries = await LibraryItem.find(
+                LibraryItem.item_id == _persisted_id(copy), LibraryItem.kind == LibraryItemKind.SEARCH_SET,
+            ).to_list()
+            for entry in entries:
+                await Library.find({"items": entry.id}).update_many({"$pull": {"items": entry.id}})
+                await entry.delete()
+            await search_set_service.delete_search_set(copy_uuid)
+        except Exception:
+            logger.exception("Could not remove the copy %s made for a failed workflow copy", copy_uuid)
+
+
 async def _clone_underlying_object(
     item: LibraryItem,
     user_id: str,
@@ -1314,96 +1542,23 @@ async def _clone_underlying_object(
         await new_wf.insert()
 
         # Clone steps and tasks
-        new_step_ids = []
-        for step_id in original.steps:
-            step = await WorkflowStep.get(step_id)
-            if not step:
-                continue
-            new_task_ids = []
-            for task_id in step.tasks:
-                task = await WorkflowStepTask.get(task_id)
-                if task:
-                    new_task = WorkflowStepTask(
-                        name=task.name,
-                        data=dict(task.data or {}),
-                    )
-                    await new_task.insert()
-                    new_task_ids.append(_persisted_id(new_task))
-            new_step = WorkflowStep(
-                name=step.name,
-                tasks=new_task_ids,
-                data=dict(step.data or {}),
-                is_output=step.is_output,
-            )
-            await new_step.insert()
-            new_step_ids.append(_persisted_id(new_step))
-
-        new_wf.steps = new_step_ids
-        await new_wf.save()
+        copier = user
+        linked_copies: dict[str, str | None] = {}  # one copy per linked item
+        new_step_ids: list[PydanticObjectId] = []
+        try:
+            await _clone_workflow_steps(original, new_wf, user_id, team_id, copier, linked_copies, new_step_ids)
+        except Exception:
+            await discard_rehomed_copies(linked_copies)
+            raise
         return _persisted_id(new_wf)
 
     elif item.kind == LibraryItemKind.SEARCH_SET:
-        from app.models.extraction_test_case import ExtractionTestCase
-
         original = await SearchSet.get(item.item_id)
         if not original:
             raise CloneSourceMissingError(
                 f"SearchSet {item.item_id} not found for library item {item.id}"
             )
-        new_uuid = str(uuid_mod.uuid4())
-        new_ss = SearchSet(
-            title=f"{original.title} {copy_suffix}",
-            uuid=new_uuid,
-            status=original.status,
-            set_type=original.set_type,
-            user_id=user_id,
-            team_id=team_id,
-            extraction_config=dict(original.extraction_config or {}),
-            cross_field_rules=[dict(r) for r in (original.cross_field_rules or [])],
-            tuning_result=dict(original.tuning_result) if original.tuning_result else None,
-            domain=original.domain,
-            item_order=list(original.item_order or []),
-            created_by_user_id=user_id,
-        )
-        await new_ss.insert()
-
-        # Clone items, preserving identifiers so the cloned extraction_config
-        # (which references field IDs) stays consistent.
-        orig_items = await original.get_items()
-        for oi in orig_items:
-            new_item = SearchSetItem(
-                searchphrase=oi.searchphrase,
-                searchset=new_uuid,
-                searchtype=oi.searchtype,
-                text_blocks=list(oi.text_blocks or []),
-                pdf_binding=oi.pdf_binding,
-                title=oi.title,
-                is_optional=oi.is_optional,
-                enum_values=list(oi.enum_values or []),
-                description=oi.description,
-                user_id=user_id,
-            )
-            await new_item.insert()
-
-        # Clone test cases. source_text is snapshotted at creation, so
-        # document-bound cases stay runnable for the new owner even without
-        # access to the original document; document_uuid is preserved as a
-        # back-reference for UI previews.
-        orig_test_cases = await ExtractionTestCase.find(
-            ExtractionTestCase.search_set_uuid == original.uuid,
-        ).to_list()
-        for tc in orig_test_cases:
-            new_tc = ExtractionTestCase(
-                search_set_uuid=new_uuid,
-                label=tc.label,
-                source_type=tc.source_type,
-                source_text=tc.source_text,
-                document_uuid=tc.document_uuid,
-                expected_values=dict(tc.expected_values or {}),
-                user_id=user_id,
-            )
-            await new_tc.insert()
-
+        new_ss = await clone_search_set(original, user_id, team_id, title=f"{original.title} {copy_suffix}")
         return _persisted_id(new_ss)
 
     elif item.kind == LibraryItemKind.KNOWLEDGE_BASE:

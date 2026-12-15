@@ -79,6 +79,17 @@ async def list_search_sets(
     # Scope queries to the user's current team (matches Library behavior)
     current_team = str(user.current_team) if user.current_team else None
 
+    # Teammates' items follow the Library: those shared to the current team's
+    # library, plus the team's legacy items (see team_visibility). The team
+    # stamp alone used to list a teammate's never-shared item (#1164).
+    from app.models.library import LibraryItemKind
+    from app.services import team_visibility
+
+    team_clauses = (
+        await team_visibility.team_visible_clauses(current_team, LibraryItemKind.SEARCH_SET)
+        if scope != "mine" else []
+    )
+
     if scope == "mine":
         # User's own search sets within the current team
         query: dict = {"user_id": user.user_id}
@@ -87,13 +98,13 @@ async def list_search_sets(
     elif scope == "team":
         if not current_team:
             return []
-        query = {"team_id": current_team, "user_id": {"$ne": user.user_id}}
+        query = {"$or": team_clauses, "user_id": {"$ne": user.user_id}}
     else:
-        # Default: user's own (in current team) + all current team items
+        # Default: user's own (in current team) + what the team can see
         if current_team:
             conditions: list[dict] = [
                 {"user_id": user.user_id, "team_id": {"$in": [current_team, None]}},
-                {"team_id": current_team},
+                *team_clauses,
             ]
             query = {"$or": conditions}
         else:
@@ -188,6 +199,12 @@ async def delete_search_set(search_set_uuid: str) -> bool:
         return False
     # Delete associated items
     await SearchSetItem.find(SearchSetItem.searchset == search_set_uuid).delete()
+    # ...and its test cases, which only mean something with their extraction:
+    # left behind, they could not be run and blocked nothing but the
+    # management API, which could no longer authorize changing them.
+    from app.models.extraction_test_case import ExtractionTestCase
+
+    await ExtractionTestCase.find(ExtractionTestCase.search_set_uuid == search_set_uuid).delete()
     await ss.delete()
     return True
 

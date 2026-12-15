@@ -1,4 +1,5 @@
 """Every chat tool has one capability, and an off capability's tools are withheld."""
+import datetime
 import json
 from types import SimpleNamespace
 
@@ -341,7 +342,9 @@ def _skill(uuid="s1", title="Award review", when="Reviewing a new award notice",
 def _doc(uuid, *, team="t1", when="Reviewing a new award notice", content="Check every deadline.", **extra):
     config = {"content": content, **({"when_to_use": when} if when else {})}
     return SimpleNamespace(**{"uuid": uuid, "title": f"Skill {uuid}", "set_type": "prompt", "extraction_config": config,
-                              "team_id": team, "is_global": False, "verified": False, "user_id": "someone", **extra})
+                              "team_id": team, "is_global": False, "verified": False, "user_id": "someone",
+                              # Made before the #1164 cutoff below: team-visible by its stamp.
+                              "id": "64b000000000000000000001", **extra})
 
 
 def _version(doc):
@@ -371,7 +374,7 @@ async def test_a_core_skill_is_used_only_as_accepted_in_its_own_team_with_a_when
     user = SimpleNamespace(user_id="u1", current_team="t1", core_skills=[
         {"uuid": uuid, "version": pinned.get(uuid, "")} for uuid in ["ok", "edited", "elsewhere", "no-line", "unshared"]
     ])
-    access = TeamAccessContext(team_uuids={"t1", "t2"})
+    access = TeamAccessContext(team_uuids={"t1", "t2"}, legacy_cutoff=datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc))
     states = {s.uuid: s for s in await skill_service.core_skill_states(user, access)}
     assert {uuid: s.status for uuid, s in states.items()} == {
         "ok": "ok", "edited": "changed", "elsewhere": "other_team", "no-line": "no_line", "unshared": "unavailable",

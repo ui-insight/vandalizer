@@ -7,6 +7,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.config import Settings
+from app.services import access_control as ac
 from app.utils.security import create_access_token
 
 _TEST_SETTINGS = Settings(jwt_secret_key="test-secret-key", environment="development")
@@ -58,6 +59,7 @@ class TestBrowserAutomationSessionAuth:
         workflow_result.id = "workflow-result-oid"
         workflow_result.workflow = "workflow-oid"
         workflow = MagicMock()
+        workflow.id = _WORKFLOW_RESULT_ID
         workflow.user_id = "user1"
         workflow.team_id = None
         session = MagicMock()
@@ -83,7 +85,7 @@ class TestBrowserAutomationSessionAuth:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get_result.return_value = workflow_result
             mock_get_workflow.return_value = workflow
-            mock_team_access.return_value = MagicMock()
+            mock_team_access.return_value = ac.TeamAccessContext()
 
             resp = await client.post(
                 "/api/browser-automation/sessions",
@@ -111,8 +113,10 @@ class TestBrowserAutomationSessionAuth:
         workflow_result.id = "workflow-result-oid"
         workflow_result.workflow = "workflow-oid"
         workflow = MagicMock()
+        workflow.id = _WORKFLOW_RESULT_ID
         workflow.user_id = "owner"
         workflow.team_id = None
+        workflow.share_token = None
         mock_service = MagicMock()
 
         with (
@@ -124,6 +128,15 @@ class TestBrowserAutomationSessionAuth:
                 "app.routers.browser_automation.access_control.get_team_access_context",
                 new_callable=AsyncMock,
             ) as mock_team_access,
+            # Not in any library the viewer can open, and not under review.
+            patch(
+                "app.services.access_control.has_library_backed_object_access",
+                AsyncMock(return_value=False),
+            ),
+            patch(
+                "app.services.access_control.has_open_verification_review_access",
+                AsyncMock(return_value=False),
+            ),
             patch(
                 "app.services.browser_automation.BrowserAutomationService.get_instance",
                 return_value=mock_service,
@@ -132,7 +145,7 @@ class TestBrowserAutomationSessionAuth:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get_result.return_value = workflow_result
             mock_get_workflow.return_value = workflow
-            mock_team_access.return_value = MagicMock()
+            mock_team_access.return_value = ac.TeamAccessContext()
 
             resp = await client.post(
                 "/api/browser-automation/sessions",

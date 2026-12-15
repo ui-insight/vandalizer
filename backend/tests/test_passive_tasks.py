@@ -638,6 +638,8 @@ class TestExecuteWorkflowPassiveRecordsItsAutomation:
             "_id": wf_id, "user_id": "u1", "steps": [],
             "input_config": {"fixed_documents": [{"uuid": "gone", "title": "Gone.pdf"}]},
         }
+        # The automation's owner is the workflow's creator, so it may run it.
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": "u1", "name": "Nightly"}
         db.system_config.find_one.return_value = {}
         db.smart_document.find.return_value = []
         db.smart_document.find_one.return_value = None
@@ -860,3 +862,211 @@ class TestExecuteWorkflowPassiveOversizeInput:
         assert len(run.errors) == 1
         assert any(s.get("status") == "pending" for s in run.event_sets)
         run.check.assert_not_called()
+
+
+class TestPassiveRunsFollowTheAutomationOwnersAccess:
+    """A schedule or folder watch whose owner can no longer open what it runs
+    is skipped with a recorded failure and a bell, not run (#1164)."""
+
+    def _workflow_db(self, owner: str, **ctx):
+        event_id, wf_id, auto_id = ObjectId(), ObjectId(), ObjectId()
+        db = MagicMock()
+        db.workflow_trigger_event.find_one.return_value = {
+            "_id": event_id, "workflow": wf_id, "status": "queued", "documents": [], "trigger_type": "schedule",
+            "trigger_context": {"automation_id": str(auto_id), **ctx},
+        }
+        db.workflow_trigger_event.update_one.return_value.modified_count = 1
+        db.workflow.find_one.return_value = {"_id": wf_id, "user_id": "someone-else", "steps": []}
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": owner, "name": "Nightly"}
+        return db, event_id
+
+    @patch("app.tasks.passive_tasks.deliver_callback")
+    @patch("app.services.failure_notifications.notify_automation_failed")
+    @patch("app.services.automation_service.owner_can_open_target_sync", return_value=False)
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_workflow_the_owner_lost_is_skipped_and_reported(self, mock_get_db, check, notify, callback):
+        from app.tasks.passive_tasks import execute_workflow_passive
+
+        db, event_id = self._workflow_db("owner", callback_url="https://hook.example/x", temp_doc_uuids=["tmp-1"])
+        mock_get_db.return_value = db
+
+        out = execute_workflow_passive(str(event_id))
+
+        # The same bookkeeping as any failed run: temp input removed, callback told.
+        db.smart_document.delete_many.assert_called_once_with({"uuid": {"$in": ["tmp-1"]}})
+        payload = callback.delay.call_args.kwargs["payload"]
+        assert payload["event"] == "automation.failed" and payload["action_type"] == "workflow"
+        assert "can no longer open" in payload["error"]
+
+        assert "can no longer open the workflow" in out["error"]
+        check.assert_called_once()
+        assert check.call_args[0][:2] == ("owner", "workflow")
+        db.workflow_result.insert_one.assert_not_called()
+        failed = db.workflow_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed" and "can no longer open" in failed["error"]
+        notify.assert_called_once()
+        assert notify.call_args.kwargs["automation"]["user_id"] == "owner"
+
+    @patch("app.services.failure_notifications.notify_automation_failed")
+    @patch("app.services.automation_service.owner_can_open_target_sync", side_effect=ValueError("bad data"))
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_check_that_fails_unexpectedly_refuses_without_saying_access_was_lost(self, mock_get_db, _check, notify):
+        from app.tasks.passive_tasks import execute_workflow_passive
+
+        db, event_id = self._workflow_db("owner")
+        mock_get_db.return_value = db
+        out = execute_workflow_passive(str(event_id))
+        assert "couldn't check" in out["error"]
+        assert "no longer open" not in out["error"] and "Share" not in out["error"]
+        db.workflow_result.insert_one.assert_not_called()
+        notify.assert_called_once()
+
+    @pytest.mark.parametrize("exc", [
+        "connection", "wrapped",
+    ])
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_transient_failure_hands_the_run_back_for_a_retry(self, mock_get_db, exc):
+        from pymongo.errors import AutoReconnect
+
+        from app.tasks.passive_tasks import execute_workflow_passive
+
+        if exc == "connection":
+            error: Exception = AutoReconnect("blip")
+        else:
+            error = RuntimeError("Could not record the team-visibility cutoff; refusing to start")
+            error.__cause__ = AutoReconnect("blip")
+        db, event_id = self._workflow_db("owner")
+        mock_get_db.return_value = db
+        with patch("app.services.automation_service.owner_can_open_target_sync", side_effect=error), \
+             patch("app.services.failure_notifications.notify_automation_failed") as notify:
+            out = execute_workflow_passive(str(event_id))
+        assert out["status"] == "retry_scheduled"
+        handed_back = db.workflow_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert handed_back["status"] == "pending" and handed_back["process_after"]
+        notify.assert_not_called()
+        db.workflow_result.insert_one.assert_not_called()
+
+    @patch("app.services.automation_service.owner_can_open_target_sync")
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_a_transient_failure_lets_the_extraction_task_autoretry(self, mock_get_db, check):
+        from pymongo.errors import AutoReconnect
+
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        check.side_effect = AutoReconnect("blip")
+        db = MagicMock()
+        mock_get_db.return_value = db
+        db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "Watch"}
+        db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "someone-else"}
+        with pytest.raises(AutoReconnect):
+            process_extraction_outputs.run(str(ObjectId()), "ss-1", ["doc-1"], "owner", extraction_event_id=str(ObjectId()))
+        db.extraction_trigger_event.update_one.assert_not_called()
+
+    @patch("app.services.automation_service.owner_can_open_target_sync")
+    def test_the_owners_own_target_skips_the_access_check(self, check):
+        from app.tasks.passive_tasks import _owner_lost_target
+
+        db = MagicMock()
+        db.workflow.find_one.return_value = {"user_id": "owner"}
+        assert _owner_lost_target(db, {"user_id": "owner"}, "workflow", str(ObjectId())) is None
+        check.assert_not_called()
+
+    def test_a_run_with_no_automation_is_not_checked(self):
+        from app.tasks.passive_tasks import _owner_lost_target
+
+        assert _owner_lost_target(MagicMock(), None, "workflow", str(ObjectId())) is None
+
+    @patch("app.tasks.passive_tasks.deliver_callback")
+    @patch("app.services.failure_notifications.notify_automation_failed")
+    @patch("app.services.automation_service.owner_can_open_target_sync", return_value=False)
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_an_extraction_the_owner_lost_is_skipped_and_reported(self, mock_get_db, check, notify, callback):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        auto_id, event_id = ObjectId(), ObjectId()
+        db = MagicMock()
+        mock_get_db.return_value = db
+        db.automation.find_one.return_value = {"_id": auto_id, "user_id": "owner", "name": "Watch"}
+        db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "someone-else"}
+        db.extraction_trigger_event.find_one.return_value = {
+            "trigger_context": {"callback_url": "https://hook.example/x", "temp_doc_uuids": ["tmp-1"]},
+        }
+
+        out = process_extraction_outputs.run(
+            str(auto_id), "ss-1", ["doc-1"], "owner", extraction_event_id=str(event_id),
+        )
+
+        assert "can no longer open the extraction" in out["error"]
+        assert check.call_args[0] == ("owner", "extraction", "ss-1")
+        db.search_set_item.find.assert_not_called()
+        failed = db.extraction_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed"
+        notify.assert_called_once()
+        db.smart_document.delete_many.assert_called_once_with({"uuid": {"$in": ["tmp-1"]}})
+        payload = callback.delay.call_args.kwargs["payload"]
+        assert payload["event"] == "automation.failed" and payload["action_type"] == "extraction"
+        assert payload["automation_id"] == str(auto_id)
+
+    @patch("app.services.automation_service.owner_can_open_target_sync")
+    @patch("app.tasks.passive_tasks.get_sync_db")
+    def test_results_handed_in_by_an_authorized_request_are_not_rechecked(self, mock_get_db, check):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = MagicMock()
+        mock_get_db.return_value = db
+        db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "API", "output_config": {}}
+        process_extraction_outputs.run(str(ObjectId()), "ss-1", ["doc-1"], "owner", results=[{"a": 1}])
+        check.assert_not_called()
+
+
+class TestExtractionAccessCheckRetries:
+    """A wrapped transient error (init_db gives up with a RuntimeError whose
+    cause is the connection error) is re-raised as the transient error, so
+    autoretry_for matches it; when the retries are spent the run fails like
+    any other, telling the owner and the caller."""
+
+    def _db(self):
+        db = MagicMock()
+        db.automation.find_one.return_value = {"_id": ObjectId(), "user_id": "owner", "name": "Watch"}
+        db.search_set.find_one.return_value = {"uuid": "ss-1", "user_id": "someone-else"}
+        db.extraction_trigger_event.find_one.return_value = {
+            "trigger_context": {"callback_url": "https://hook.example/x"},
+        }
+        return db
+
+    @staticmethod
+    def _wrapped():
+        from pymongo.errors import AutoReconnect
+
+        error = RuntimeError("Could not record the team-visibility cutoff; refusing to start")
+        error.__cause__ = AutoReconnect("blip")
+        return error
+
+    def test_the_transient_cause_is_raised_for_autoretry(self):
+        from pymongo.errors import AutoReconnect
+
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = self._db()
+        with patch("app.tasks.passive_tasks.get_sync_db", return_value=db), \
+             patch("app.services.automation_service.owner_can_open_target_sync", side_effect=self._wrapped()), \
+             patch("app.services.failure_notifications.is_final_attempt", return_value=False):
+            with pytest.raises(AutoReconnect):
+                process_extraction_outputs.run(str(ObjectId()), "ss-1", ["d"], "owner", extraction_event_id=str(ObjectId()))
+        db.extraction_trigger_event.update_one.assert_not_called()
+
+    def test_when_retries_run_out_the_run_fails_and_everyone_is_told(self):
+        from app.tasks.passive_tasks import process_extraction_outputs
+
+        db = self._db()
+        with patch("app.tasks.passive_tasks.get_sync_db", return_value=db), \
+             patch("app.services.automation_service.owner_can_open_target_sync", side_effect=self._wrapped()), \
+             patch("app.services.failure_notifications.is_final_attempt", return_value=True), \
+             patch("app.services.failure_notifications.notify_automation_failed") as notify, \
+             patch("app.tasks.passive_tasks.deliver_callback") as callback:
+            out = process_extraction_outputs.run(str(ObjectId()), "ss-1", ["d"], "owner", extraction_event_id=str(ObjectId()))
+        assert "couldn't check" in out["error"]
+        failed = db.extraction_trigger_event.update_one.call_args_list[-1][0][1]["$set"]
+        assert failed["status"] == "failed"  # so a wait=true caller polling the event sees it
+        notify.assert_called_once()
+        assert callback.delay.call_args.kwargs["payload"]["event"] == "automation.failed"

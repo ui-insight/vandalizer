@@ -297,7 +297,10 @@ class TestCatalogRoutes:
         assert mock_import_catalog.await_count == 1
         assert mock_import_catalog.await_args.args[1] == [0]
         assert mock_import_catalog.await_args.args[2] == "reviewer"
-        assert mock_import_catalog.await_args.kwargs == {"space": None, "team_id": None}
+        kwargs = mock_import_catalog.await_args.kwargs
+        # The importer is passed so the workflow's references are checked (#1164).
+        assert kwargs["user"].user_id == "reviewer"
+        assert {k: v for k, v in kwargs.items() if k != "user"} == {"space": None, "team_id": None}
 
     @pytest.mark.asyncio
     async def test_catalog_export_requires_examiner_access(self, client):

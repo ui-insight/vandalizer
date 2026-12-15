@@ -9,7 +9,7 @@ are never rejected — callers route them through :func:`next_available_name`
 to get an auto-suffixed variant ("Budget Analyzer (Copy 2)") instead.
 
 "Same scope" mirrors what the default library listings show together:
-the creator's own items plus their team's items (see ``list_workflows`` /
+the creator's own items plus the team items every member sees (see ``list_workflows`` /
 ``list_search_sets``), and for knowledge bases the owner's own plus
 team-shared KBs (see ``build_kb_list_query``). Matching is case-insensitive
 on the already-normalized name.
@@ -85,13 +85,18 @@ def ensure_model_identity_available(
                     )
 
 
-def _library_scope(user_id: str | None, team_id: str | None) -> dict:
+async def _library_scope(user_id: str | None, team_id: str | None, kind: LibraryItemKind) -> dict:
     # Mirrors the default (no-scope) query in workflow_service.list_workflows
-    # and search_set_service.list_search_sets: own items + current team items.
+    # and search_set_service.list_search_sets: own items + the team items
+    # every member sees (shared to the team library, or legacy). A teammate's
+    # unshared item is out of scope, so it neither blocks a name nor reveals
+    # that it exists (#1164).
+    from app.services import team_visibility
+
     if team_id:
         return {"$or": [
             {"user_id": user_id, "team_id": {"$in": [team_id, None]}},
-            {"team_id": team_id},
+            *await team_visibility.team_visible_clauses(team_id, kind),
         ]}
     return {"user_id": user_id}
 
@@ -107,10 +112,12 @@ def _kb_scope(user_id: str, team_id: str | None) -> dict:
     return {"$and": [{"$or": or_clauses}, {"implicit": {"$ne": True}}]}
 
 
-def _workflow_conflict_query(
+async def _workflow_conflict_query(
     name: str, user_id: str, team_id: str | None, exclude_id: str | None = None,
 ) -> dict:
-    query: dict = {"$and": [_library_scope(user_id, team_id), {"name": _exact_name(name)}]}
+    query: dict = {"$and": [
+        await _library_scope(user_id, team_id, LibraryItemKind.WORKFLOW), {"name": _exact_name(name)},
+    ]}
     if exclude_id:
         query["$and"].append({"_id": {"$ne": ObjectId(exclude_id)}})
     return query
@@ -119,7 +126,7 @@ def _workflow_conflict_query(
 async def workflow_name_taken(
     name: str, user_id: str, team_id: str | None, exclude_id: str | None = None,
 ) -> bool:
-    query = _workflow_conflict_query(name, user_id, team_id, exclude_id=exclude_id)
+    query = await _workflow_conflict_query(name, user_id, team_id, exclude_id=exclude_id)
     return await Workflow.find(query).count() > 0
 
 
@@ -137,7 +144,7 @@ async def describe_workflow_name_conflict(
     she didn't"). Say where the conflicting workflow actually is, in its exact
     capitalization, so the user can find it — or at least believe us.
     """
-    query = _workflow_conflict_query(name, user_id, team_id, exclude_id=exclude_id)
+    query = await _workflow_conflict_query(name, user_id, team_id, exclude_id=exclude_id)
     existing = await Workflow.find_one(query)
     if existing is None:
         return None
@@ -184,7 +191,7 @@ async def search_set_title_taken(
     exclude_uuid: str | None = None,
 ) -> bool:
     query: dict = {"$and": [
-        _library_scope(user_id, team_id),
+        await _library_scope(user_id, team_id, LibraryItemKind.SEARCH_SET),
         {"set_type": set_type, "title": _exact_name(title)},
     ]}
     if exclude_uuid:

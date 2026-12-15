@@ -16,6 +16,14 @@ import app.database as database
 from app.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def _cutoff_recorded():
+    """init_db records the #1164 team-visibility cutoff before anything else
+    and refuses to start without it; these tests mock Mongo, so stub it."""
+    with patch("app.services.team_visibility.record_cutoff_or_fail", new=AsyncMock()):
+        yield
+
+
 def _settings() -> Settings:
     return Settings(jwt_secret_key="test-secret-key", environment="development")
 

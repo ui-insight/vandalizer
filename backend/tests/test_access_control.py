@@ -1,8 +1,10 @@
 """Tests for app.services.access_control."""
 
+import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from bson import ObjectId
 
 from app.models.library import LibraryScope
 from app.services.access_control import (
@@ -123,12 +125,20 @@ def _make_library_folder(
     return folder
 
 
+# Items made before the #1164 cutoff stay visible to their whole team; their
+# ObjectId says when they were made (team_visibility).
+CUTOFF = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
+LEGACY_ID = ObjectId.from_datetime(CUTOFF - datetime.timedelta(days=30))
+NEW_ID = ObjectId.from_datetime(CUTOFF + datetime.timedelta(days=1))
+
+
 def _team_access(team_uuids=None, roles=None, team_object_ids=None, object_roles=None):
     return TeamAccessContext(
         team_uuids=team_uuids or set(),
         team_object_ids=team_object_ids or set(),
         roles_by_uuid=roles or {},
         roles_by_object_id=object_roles or {},
+        legacy_cutoff=CUTOFF,
     )
 
 
@@ -354,14 +364,25 @@ class TestCanViewWorkflow:
         access = _team_access()
         assert can_view_workflow(wf, user, access) is True
 
-    def test_team_member_can_view(self):
+    def test_team_member_can_view_a_legacy_workflow(self):
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-abc")
+        wf.id = LEGACY_ID
         access = _team_access(
             team_uuids={"team-abc"},
             roles={"team-abc": "member"},
         )
         assert can_view_workflow(wf, user, access) is True
+
+    def test_team_member_cannot_view_a_newer_unshared_workflow(self):
+        """#1164: the team stamp alone; sharing to the team library lets them in."""
+        user = _make_user("member1")
+        wf = _make_workflow("owner1", team_id="team-abc")
+        wf.id = NEW_ID
+        access = _team_access(team_uuids={"team-abc"}, roles={"team-abc": "member"})
+        assert can_view_workflow(wf, user, access) is False
+        admin = _team_access(team_uuids={"team-abc"}, roles={"team-abc": "admin"})
+        assert can_view_workflow(wf, user, admin) is True
 
     def test_non_member_cannot_view(self):
         user = _make_user("outsider")
@@ -379,6 +400,7 @@ class TestCanViewWorkflow:
     def test_team_object_id_membership_allows_view(self):
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-obj-1")
+        wf.id = LEGACY_ID
         access = _team_access(
             team_object_ids={"team-obj-1"},
             object_roles={"team-obj-1": "member"},
@@ -429,6 +451,7 @@ class TestCanManageWorkflow:
     def test_team_object_id_admin_role_allows_manage(self):
         user = _make_user("team-admin")
         wf = _make_workflow("owner1", team_id="team-obj-1")
+        wf.id = LEGACY_ID
         access = _team_access(
             team_object_ids={"team-obj-1"},
             object_roles={"team-obj-1": "admin"},
@@ -765,7 +788,11 @@ class TestCanManageSearchSet:
         ss.team_id = "team-1"
         member = _team_access(team_uuids={"team-1"}, roles={"team-1": "member"})
         assert can_manage_search_set(ss, user, team_access=member) is False
-        # ...but can still open and run it.
+        # ...nor, since the second half of #1164, open it until it is shared,
+        # unless it is a legacy item.
+        ss.id = NEW_ID
+        assert can_view_search_set(ss, user, team_access=member) is False
+        ss.id = LEGACY_ID
         assert can_view_search_set(ss, user, team_access=member) is True
 
     @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -1361,7 +1388,7 @@ class TestGetAuthorizedWorkflow:
         (view access only) cannot author validation artifacts."""
         user = _make_user("member1")
         wf = _make_workflow("owner1", team_id="team-abc")
-        wf.id = "workflow-oid"
+        wf.id = LEGACY_ID  # made before the cutoff: team-visible by its stamp
 
         with (
             patch("app.models.workflow.Workflow") as MockWF,

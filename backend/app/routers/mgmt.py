@@ -233,6 +233,44 @@ async def _user_for_key(api_key: ApiKey) -> User:
     return user
 
 
+async def _managed_search_set(api_key: ApiKey, search_set_uuid: str) -> SearchSet:
+    """The search set, if the key's issuer may change it, else 404.
+
+    Validation writes change an extraction's shared quality record, which its
+    creator, a team owner/admin or a site admin may do. Keys are issued by
+    site admins, so this keeps working for them and stops a key whose issuer
+    has since lost that role (#1164).
+    """
+    from app.services.access_control import get_authorized_search_set
+
+    user = await _user_for_key(api_key)
+    ss = await get_authorized_search_set(search_set_uuid, user, manage=True, allow_admin=True)
+    if not ss:
+        raise HTTPException(status_code=404, detail="Search set not found")
+    return ss
+
+
+async def _authorize_test_case_write(api_key: ApiKey, tc: ExtractionTestCase, *, deleting: bool) -> None:
+    """Changing a test case needs manage on its extraction (_managed_search_set).
+
+    A test case whose extraction is gone (older deletes left them behind)
+    has nothing to manage: a site-admin key may delete it, and nobody may
+    update it, since it can no longer be run.
+    """
+    if await SearchSet.find_one(SearchSet.uuid == tc.search_set_uuid) is not None:
+        await _managed_search_set(api_key, tc.search_set_uuid)
+        return
+    user = await _user_for_key(api_key)
+    # Only a site-admin key learns that the orphan exists.
+    if not user.is_admin:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    if not deleting:
+        raise HTTPException(
+            status_code=409,
+            detail="This test case's extraction was deleted, so it can't be updated. Delete it instead.",
+        )
+
+
 # ---------------------------------------------------------------------------
 # /stats
 # ---------------------------------------------------------------------------
@@ -1113,6 +1151,7 @@ async def create_test_case(
     api_key: ApiKey = Depends(require_mgmt_scope("validation:write")),
 ) -> TestCaseItem:
     user = await _user_for_key(api_key)
+    await _managed_search_set(api_key, body.search_set_uuid)
     tc = ExtractionTestCase(
         search_set_uuid=body.search_set_uuid,
         label=body.label,
@@ -1136,6 +1175,9 @@ async def create_test_cases_bulk(
     user = await _user_for_key(api_key)
     if not body.cases:
         raise HTTPException(status_code=400, detail="cases must not be empty")
+    # Every target before any write, so a refused one creates nothing.
+    for uuid in dict.fromkeys(c.search_set_uuid for c in body.cases):
+        await _managed_search_set(api_key, uuid)
     created: list[ExtractionTestCase] = []
     for c in body.cases:
         tc = ExtractionTestCase(
@@ -1159,11 +1201,12 @@ async def create_test_cases_bulk(
 async def update_test_case(
     uuid: str,
     body: UpdateTestCaseBody,
-    _: ApiKey = Depends(require_mgmt_scope("validation:write")),
+    api_key: ApiKey = Depends(require_mgmt_scope("validation:write")),
 ) -> TestCaseItem:
     tc = await ExtractionTestCase.find_one(ExtractionTestCase.uuid == uuid)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
+    await _authorize_test_case_write(api_key, tc, deleting=False)
     updates = body.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(tc, field, value)
@@ -1174,11 +1217,12 @@ async def update_test_case(
 @router.delete("/validation/test-cases/{uuid}", response_model=None)
 async def delete_test_case(
     uuid: str,
-    _: ApiKey = Depends(require_mgmt_scope("validation:write")),
+    api_key: ApiKey = Depends(require_mgmt_scope("validation:write")),
 ) -> dict[str, object]:
     tc = await ExtractionTestCase.find_one(ExtractionTestCase.uuid == uuid)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
+    await _authorize_test_case_write(api_key, tc, deleting=True)
     await tc.delete()
     return {"uuid": uuid, "deleted": True}
 
@@ -1187,13 +1231,11 @@ async def delete_test_case(
 async def update_cross_field_rules(
     search_set_uuid: str,
     body: UpdateCrossFieldRulesBody,
-    _: ApiKey = Depends(require_mgmt_scope("validation:write")),
+    api_key: ApiKey = Depends(require_mgmt_scope("validation:write")),
 ) -> dict[str, object]:
     from app.services.cross_field_rules import normalize_rules, validate_rule_shape
 
-    ss = await SearchSet.find_one(SearchSet.uuid == search_set_uuid)
-    if not ss:
-        raise HTTPException(status_code=404, detail="Search set not found")
+    ss = await _managed_search_set(api_key, search_set_uuid)
 
     for r in body.rules:
         ok, err = validate_rule_shape(r)
@@ -1222,15 +1264,19 @@ async def update_cross_field_rules(
 async def update_workflow_plan(
     workflow_id: str,
     body: UpdateWorkflowPlanBody,
-    _: ApiKey = Depends(require_mgmt_scope("validation:write")),
+    api_key: ApiKey = Depends(require_mgmt_scope("validation:write")),
 ) -> WorkflowPlanResponse:
     from beanie import PydanticObjectId
 
+    from app.services.access_control import get_authorized_workflow
+
     try:
-        oid = PydanticObjectId(workflow_id)
+        PydanticObjectId(workflow_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid workflow id")
-    wf = await Workflow.get(oid)
+    # Same rule as _managed_search_set: the plan is the workflow's own.
+    user = await _user_for_key(api_key)
+    wf = await get_authorized_workflow(workflow_id, user, validate=True, allow_admin=True)
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
     if body.validation_plan is not None:

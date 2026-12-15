@@ -424,6 +424,7 @@ async def test_both_import_routes_clear_references_before_saving(monkeypatch):
     monkeypatch.setattr(routes, "_workflow_response_from_dict", AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(routes.svc, "step_document_uuids", AsyncMock(return_value=["owners-doc"]))
     monkeypatch.setattr(kb_access, "workflow_kb_uuids", AsyncMock(return_value=["kb-a"]))
+    monkeypatch.setattr(routes.access_control, "workflow_linked_search_set_uuids", AsyncMock(return_value={"ss-a"}))
     user = SimpleNamespace(user_id="bob", current_team=None)
 
     def upload():
@@ -435,7 +436,8 @@ async def test_both_import_routes_clear_references_before_saving(monkeypatch):
     assert [c[2] for c in calls] == [
         {},
         {"keep_fixed_documents": {"fixed_documents": ["owners-file"]},
-         "keep_documents": {"owners-doc"}, "keep_knowledge_bases": {"kb-a"}},
+         "keep_documents": {"owners-doc"}, "keep_knowledge_bases": {"kb-a"},
+         "keep_linked_items": {"ss-a"}, "links_also_for": target},
     ]
     assert all(c[0] == {"steps": []} and c[1] is user for c in calls)
 

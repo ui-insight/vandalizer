@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -40,6 +42,10 @@ class TeamAccessContext:
     team_object_ids: set[str] = field(default_factory=set)
     roles_by_uuid: dict[str, str] = field(default_factory=dict)
     roles_by_object_id: dict[str, str] = field(default_factory=dict)
+    # When the #1164 sharing rule began (team_visibility.get_cutoff). A
+    # team-stamped item made before it stays visible to its whole team. None
+    # (unknown, or a context built by hand) means no item counts as legacy.
+    legacy_cutoff: datetime.datetime | None = None
 
 
 def _has_team_membership(team_id: str | None, team_access: TeamAccessContext) -> bool:
@@ -55,6 +61,23 @@ def _team_role(team_id: str | None, team_access: TeamAccessContext) -> str | Non
         team_access.roles_by_uuid.get(team_id)
         or team_access.roles_by_object_id.get(team_id)
     )
+
+
+def _team_stamp_grants_view(item: object, team_access: TeamAccessContext | None) -> bool:
+    """Whether an item's team stamp alone lets *team_access* view it.
+
+    An owner or admin of the stamped team always may. A plain member may only
+    when the item is legacy, i.e. made before the #1164 cutoff; a newer one
+    must be shared to the team library first (``team_visibility``).
+    """
+    from app.services import team_visibility
+
+    team_id = getattr(item, "team_id", None)
+    if not team_id or team_access is None or not _has_team_membership(team_id, team_access):
+        return False
+    if _team_role(team_id, team_access) in TEAM_MANAGE_ROLES:
+        return True
+    return team_visibility.is_legacy(item, team_access.legacy_cutoff)
 
 
 def _org_scope_allows(
@@ -104,11 +127,16 @@ async def get_team_access_context(user: User) -> TeamAccessContext:
             roles_by_uuid[team.uuid] = role
             roles_by_object_id[str(team.id)] = role
 
+    from app.services import team_visibility
+
     return TeamAccessContext(
         team_uuids=set(roles_by_uuid.keys()),
         team_object_ids=set(roles_by_object_id.keys()),
         roles_by_uuid=roles_by_uuid,
         roles_by_object_id=roles_by_object_id,
+        # Only a member of some team can be let in by a team stamp, so a
+        # person with no team never needs it.
+        legacy_cutoff=await team_visibility.get_cutoff(),
     )
 
 
@@ -478,9 +506,23 @@ async def has_library_backed_object_access(
     if not library_items:
         return False
 
+    # A bookmark in someone's personal library records that they could open
+    # the item once; it is not a grant. For a new team-stamped item, whether
+    # a teammate may open it is decided by the team library (Share files it
+    # there, unsharing removes it), so a bookmark taken while it was shared
+    # must not outlive the unshare (#1164). Legacy items keep the old rule.
+    personal_counts = True
+    if object_team_id:
+        from app.services import team_visibility
+
+        stamped = SimpleNamespace(id=object_oid, team_id=object_team_id)
+        personal_counts = team_visibility.is_legacy(stamped, await team_visibility.get_cutoff())
+
     for item in library_items:
         parent_libraries = await Library.find({"items": item.id}).to_list()
         for library in parent_libraries:
+            if library.scope == LibraryScope.PERSONAL and not personal_counts:
+                continue
             # A bookmark is not ownership: anyone who can see an item can
             # file it in their own library or in a team library they belong
             # to, which used to let them edit or delete it (#1164). Only the
@@ -572,8 +614,27 @@ async def get_authorized_library_item(
             user_org_ancestry=user_org_ancestry,
         ):
             continue
+        # A personal entry is a bookmark, not a grant (as in
+        # has_library_backed_object_access): using it to open, copy or share
+        # a workflow or extraction needs access to the object itself, so a
+        # bookmark taken while an item was shared stops working when it is
+        # unshared (#1164). Tidying one's own entry (notes, tags, folders,
+        # ``manage``) is still allowed.
+        if (
+            library.scope == LibraryScope.PERSONAL and not manage
+            and not await _personal_entry_object_viewable(item, user, access)
+        ):
+            continue
         return item
     return None
+
+
+async def _personal_entry_object_viewable(item: LibraryItem, user: User, access: TeamAccessContext) -> bool:
+    if item.kind == LibraryItemKind.WORKFLOW:
+        return await get_authorized_workflow(str(item.item_id), user, team_access=access) is not None
+    if item.kind == LibraryItemKind.SEARCH_SET:
+        return await get_authorized_search_set_by_id(str(item.item_id), user) is not None
+    return True  # knowledge bases keep their own sharing rule
 
 
 # ---------------------------------------------------------------------------
@@ -588,11 +649,19 @@ def can_view_workflow(
     *,
     allow_admin: bool = False,
 ) -> bool:
+    """Open and run: the creator, an owner/admin of its team, or any member
+    of its team when the workflow is legacy (see ``team_visibility``).
+
+    A newer workflow reaches its other teammates only once it is shared to the
+    team library; ``get_authorized_workflow`` lets them in through that
+    bookmark (``has_library_backed_object_access``). The team stamp alone used
+    to be enough, so teammates could open a workflow never shared (#1164).
+    """
     if allow_admin and user.is_admin:
         return True
     if workflow.user_id == user.user_id:
         return True
-    return _has_team_membership(workflow.team_id, team_access)
+    return _team_stamp_grants_view(workflow, team_access)
 
 
 def can_manage_workflow(
@@ -890,10 +959,9 @@ def can_view_search_set(
         return True
     if search_set.is_global:
         return True
-    if search_set.team_id and team_access:
-        if search_set.team_id in team_access.team_uuids or search_set.team_id in team_access.team_object_ids:
-            return True
-    return False
+    # Same rule as can_view_workflow: a newer item reaches plain members only
+    # once it is shared to the team library (#1164).
+    return _team_stamp_grants_view(search_set, team_access)
 
 
 def can_manage_search_set(
@@ -1001,7 +1069,7 @@ async def get_authorized_search_set_by_id(
     allowed = (
         can_manage_search_set(ss, user, allow_admin=allow_admin, team_access=team_access)
         if manage
-        else can_view_search_set(ss, user, allow_admin=allow_admin)
+        else can_view_search_set(ss, user, allow_admin=allow_admin, team_access=team_access)
     )
     if not allowed:
         allowed = await has_library_backed_object_access(
@@ -1016,3 +1084,106 @@ async def get_authorized_search_set_by_id(
     if not allowed and not manage:
         allowed = await has_open_verification_review_access("search_set", ss.id, user)
     return ss if allowed else None
+
+
+# Task settings in a workflow step that link a SearchSet (an extraction, or a
+# saved Library prompt or formatter).
+LINKED_SEARCH_SET_KEYS = ("search_set_uuid", "saved_prompt_uuid", "saved_formatter_uuid")
+
+
+def linked_search_set_uuids(task_data: object) -> set[str]:
+    """The extraction, prompt and formatter uuids one task's settings link."""
+    data = task_data if isinstance(task_data, dict) else {}
+    return {v for key in LINKED_SEARCH_SET_KEYS if isinstance(v := data.get(key), str) and v}
+
+
+async def workflow_linked_search_set_uuids(workflow: "Workflow") -> set[str]:
+    """Every SearchSet uuid the steps of *workflow* link."""
+    from app.models.workflow import WorkflowStep, WorkflowStepTask
+
+    if not workflow.steps:
+        return set()
+    steps = await WorkflowStep.find({"_id": {"$in": list(workflow.steps)}}).to_list()
+    task_ids = [t for step in steps for t in (step.tasks or [])]
+    if not task_ids:
+        return set()
+    linked: set[str] = set()
+    for task in await WorkflowStepTask.find({"_id": {"$in": task_ids}}).to_list():
+        linked |= linked_search_set_uuids(task.data)
+    return linked
+
+
+async def workflow_links_search_set(workflow: "Workflow", search_set_uuid: str) -> bool:
+    """Whether a step of *workflow* links the SearchSet *search_set_uuid*."""
+    return search_set_uuid in await workflow_linked_search_set_uuids(workflow)
+
+
+def shared_link_allowed(key: str) -> bool:
+    """Whether a step's *key* link may use a Skill's share link.
+
+    Only the saved prompt: a Skill shared by link is usable wherever chat
+    uses a Skill, and a step's prompt is that. ``get_authorized_search_set``
+    still admits only prompt-type items through it, never an extraction or
+    formatter.
+    """
+    return key == "saved_prompt_uuid"
+
+
+async def linked_item_refused(
+    search_set_uuid: str, user: User, workflow_id: str | None = None, *, allow_shared: bool = False,
+) -> bool:
+    """Whether a step's link to *search_set_uuid* must be refused for *user*.
+
+    Only an item that exists and that *user* can't open (directly, or
+    through *workflow_id* when given) is refused. A link to an item that no
+    longer exists is not: a run falls back to the step's inline text, so
+    saving or testing it reads nothing. Uuids are always generated by the
+    server, so such a link can't later come to name someone else's item.
+    """
+    from app.models.search_set import SearchSet
+
+    if await get_search_set_linked_by_workflow(
+        search_set_uuid, user, workflow_id, allow_shared=allow_shared,
+    ) is not None:
+        return False
+    return await SearchSet.find_one(SearchSet.uuid == search_set_uuid) is not None
+
+
+async def get_search_set_linked_by_workflow(
+    search_set_uuid: str,
+    user: User,
+    workflow_id: str | None,
+    *,
+    allow_shared: bool = False,
+) -> "SearchSet | None":
+    """View-only access to *search_set_uuid* for someone who can open a workflow linking it.
+
+    A workflow shared to the team is a copy whose steps still name the
+    sharer's own extraction, prompt or formatter. Its runs read that item
+    directly, so anyone who may run the workflow must also be able to see
+    and test what its steps use, or the editor and Test step fail on a
+    workflow that runs (#1164). This never grants manage, and only for an
+    item the workflow actually links.
+
+    A step's link is only as good as its author's access: anyone can write
+    any uuid into a step of their own workflow, so the item must be one the
+    workflow's creator can open. Otherwise a workflow would be a key to
+    every other team's extractions. (``workflow_service.ensure_linked_items_readable``
+    also refuses such links when a step is saved.)
+
+    ``allow_shared`` (pass it for a step's ``saved_prompt_uuid`` only, see
+    ``shared_link_allowed``) also admits a Skill's share-link recipient, as
+    chat's Skill tools do.
+    """
+    ss = await get_authorized_search_set(search_set_uuid, user, allow_admin=True, allow_shared=allow_shared)
+    if ss is not None or not workflow_id:
+        return ss
+    wf = await get_authorized_workflow(workflow_id, user, allow_admin=True)
+    if wf is None or wf.user_id == user.user_id:
+        return None  # no workflow, or their own: their own access already said no
+    if not await workflow_links_search_set(wf, search_set_uuid):
+        return None
+    owner = await User.find_one(User.user_id == wf.user_id)
+    if owner is None:
+        return None
+    return await get_authorized_search_set(search_set_uuid, owner, allow_shared=allow_shared)

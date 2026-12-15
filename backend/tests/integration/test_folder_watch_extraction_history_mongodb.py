@@ -38,7 +38,8 @@ async def _setup(sync_db):
         action_type="extraction", action_id="ss-subaward", enabled=True,
     )
     await auto.insert()
-    sync_db.search_set.insert_one({"uuid": "ss-subaward", "title": "Subaward_extraction"})
+    # The owner's own set: an automation runs only what its owner can open (#1164).
+    sync_db.search_set.insert_one({"uuid": "ss-subaward", "title": "Subaward_extraction", "user_id": "owner"})
     sync_db.search_set_item.insert_many([
         {"searchset": "ss-subaward", "searchtype": "extraction", "searchphrase": "Subaward number"},
         {"searchset": "ss-subaward", "searchtype": "extraction", "searchphrase": "Total amount"},

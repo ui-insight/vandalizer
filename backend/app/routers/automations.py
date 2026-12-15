@@ -75,6 +75,30 @@ async def _validate_action_target(
             raise HTTPException(status_code=404, detail="Linked extraction not found")
 
 
+async def _automation_owner(auto: Automation, caller: User) -> User:
+    """The person who set the automation up, whose access its target follows."""
+    if auto.user_id == caller.user_id:
+        return caller
+    owner = await User.find_one(User.user_id == auto.user_id)
+    if not owner:
+        raise HTTPException(status_code=404, detail="This automation's owner no longer exists.")
+    return owner
+
+
+async def _authorize_target_for_owner(auto: Automation, caller: User) -> None:
+    """The linked workflow or extraction must be one the automation's owner can open.
+
+    One rule for both kinds and for every way an automation is started (run
+    now, the API trigger): a teammate who may run a team-shared automation
+    runs it on the owner's behalf, so a target the owner kept unshared still
+    works for them, and a target the owner has lost access to stops working
+    for everyone (#1164). Background triggers (schedule, folder watch) run
+    the same targets without a person attached.
+    """
+    owner = await _automation_owner(auto, caller)
+    await _validate_action_target(auto.action_type, auto.action_id, owner)
+
+
 async def _authorize_existing_documents(document_uuids: list[str], user: User) -> list[str]:
     team_access = await access_control.get_team_access_context(user)
     authorized_document_uuids: list[str] = []
@@ -577,7 +601,16 @@ async def update_automation(automation_id: str, req: UpdateAutomationRequest, us
     )
     action_type = req.action_type if req.action_type is not None else current.action_type
     action_id = None if clear_action_id else (req.action_id if req.action_id is not None else current.action_id)
-    await _validate_action_target(action_type, action_id, user)
+    # Check the target only when this edit changes it, so an automation whose
+    # target its owner can no longer open (or whose owner is gone) can still
+    # be renamed or switched off; running it is refused instead.
+    if (action_type, action_id) != (current.action_type, current.action_id):
+        await _validate_action_target(action_type, action_id, user)
+        # It runs on its owner's access (_authorize_target_for_owner), so a
+        # co-manager cannot point it at something the owner cannot open.
+        if current.user_id != user.user_id:
+            owner = await _automation_owner(current, user)
+            await _validate_action_target(action_type, action_id, owner)
 
     # The editor saves a changed schedule without restating trigger_type, so
     # the effective type decides whether this config is a schedule.
@@ -647,6 +680,9 @@ async def run_automation_now(
             return recovered
     if not auto.action_id:
         raise HTTPException(status_code=400, detail="This automation has no action target selected yet.")
+    # Before anything is reserved: a refusal is a plain 404, not a launch
+    # whose outcome is unknown.
+    await _authorize_target_for_owner(auto, user)
 
     if chosen:
         chosen = await _authorize_existing_documents(chosen, user)
@@ -772,6 +808,10 @@ async def trigger_automation(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=f"Invalid callback_url: {e}")
 
+    # Before any input is stored: a refused trigger must not leave documents,
+    # files or processing tasks behind.
+    await _authorize_target_for_owner(auto, user)
+
     settings = Settings()
     team_id = str(user.current_team) if user.current_team else None
     existing_doc_uuids: list[str] = []
@@ -868,6 +908,8 @@ async def _dispatch_action(
             status_code=400,
             detail="This automation has no action target selected yet.",
         )
+    # Callers authorize the target for the automation's owner first
+    # (_authorize_target_for_owner), before reserving or preparing anything.
     if auto.action_type in WORKFLOW_ACTION_TYPES:
         # Resolve document UUIDs to ObjectIds for the trigger event
         doc_records = await SmartDocument.find(
@@ -931,9 +973,6 @@ async def _dispatch_action(
         }
 
     elif auto.action_type == "extraction":
-        ss = await get_authorized_search_set(auto.action_id, user)
-        if not ss:
-            raise HTTPException(status_code=404, detail="Linked extraction not found")
 
         # Create tracking event for extractions
         trigger_ctx: dict = {}

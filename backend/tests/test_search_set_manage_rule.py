@@ -5,10 +5,12 @@ your own library. Manage is now the creator, an owner/admin of the item's
 team, or a site admin; everyone who can see it can still open and run it.
 """
 
+import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from bson import ObjectId
 
 from app.models.library import LibraryScope
 from app.services import access_control as ac
@@ -181,9 +183,27 @@ async def test_a_workflows_creator_and_its_team_admins_still_manage_it(who, acce
 
 
 @pytest.mark.asyncio
-async def test_a_member_can_still_open_it():
+def _since(cutoff_after_oid: bool):
+    """A member's context whose #1164 cutoff falls after (legacy) or before
+    (new) the time in OID."""
+    made = ObjectId(OID).generation_time
+    access = _access("member")
+    access.legacy_cutoff = made + datetime.timedelta(days=1 if cutoff_after_oid else -1)
+    return access
+
+
+@pytest.mark.asyncio
+async def test_a_member_can_still_open_a_legacy_item():
     ss = _search_set()
-    assert await _authorized(_user(), ss, _access("member"), None, manage=False) is ss
+    assert await _authorized(_user(), ss, _since(True), None, manage=False) is ss
+
+
+@pytest.mark.asyncio
+async def test_a_member_opens_a_newer_item_only_once_it_is_in_the_team_library():
+    # The team stamp alone no longer shows it to them (second half of #1164).
+    ss = _search_set()
+    assert await _authorized(_user(), ss, _since(False), None, manage=False) is None
+    assert await _authorized(_user(), ss, _since(False), TEAM, manage=False) is ss
 
 
 @pytest.mark.asyncio

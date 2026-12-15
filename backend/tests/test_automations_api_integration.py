@@ -295,6 +295,13 @@ class TestTriggerAuth:
 class TestTriggerInputValidation:
     """Validate the three input modes: files, document_uuids, text."""
 
+    @pytest.fixture(autouse=True)
+    def _target_authorized(self):
+        # The owner's target check runs before inputs (#1164); these tests
+        # are about the inputs.
+        with patch("app.routers.automations._authorize_target_for_owner", new_callable=AsyncMock):
+            yield
+
     @pytest.mark.asyncio
     async def test_no_input_returns_400(self, client):
         """Trigger with empty body (no files, no doc UUIDs, no text)."""
@@ -477,6 +484,7 @@ class TestTriggerTextInput:
              patch("app.routers.automations.SmartDocument", MockSmartDoc), \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event), \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto
@@ -634,6 +642,7 @@ class TestTriggerWorkflowAction:
              patch("app.routers.automations.SmartDocument.find") as mock_find, \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event) as mock_create_trigger, \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto
@@ -677,6 +686,7 @@ class TestTriggerWorkflowAction:
              patch("app.routers.automations.SmartDocument.find") as mock_find, \
              patch("app.services.activity_service.activity_start", new_callable=AsyncMock, return_value=activity), \
              patch("app.services.passive_triggers.create_api_trigger", return_value=trigger_event), \
+             patch("app.routers.automations.get_authorized_workflow", new_callable=AsyncMock, return_value=MagicMock()), \
              patch("app.tasks.passive_tasks.execute_workflow_passive.delay") as mock_exec:
             MockUser.find_one = AsyncMock(return_value=user)
             mock_get.return_value = auto

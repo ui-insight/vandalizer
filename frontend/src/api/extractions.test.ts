@@ -55,6 +55,16 @@ describe('SearchSet CRUD', () => {
     expect(mockFetch.mock.calls[0][0]).toBe('/api/extractions/search-sets/ss-1')
   })
 
+  it('getSearchSet and listItems read through a workflow when given one', async () => {
+    // A shared workflow's step links its author's own extraction (#1164).
+    mockFetch.mockResolvedValueOnce(jsonResponse({ uuid: 'ss-1', title: 'Test' }))
+    mockFetch.mockResolvedValueOnce(jsonResponse([]))
+    await getSearchSet('ss-1', 'wf-1')
+    await listItems('ss-1', 'wf-1')
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/extractions/search-sets/ss-1?workflow_id=wf-1')
+    expect(mockFetch.mock.calls[1][0]).toBe('/api/extractions/search-sets/ss-1/items?workflow_id=wf-1')
+  })
+
   it('updateSearchSet sends PATCH', async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({ uuid: 'ss-1', title: 'Updated' }))
     await updateSearchSet('ss-1', { title: 'Updated' })

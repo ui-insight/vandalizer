@@ -46,6 +46,7 @@ def _make_automation(action_type="extraction", action_id="search-set-1"):
     auto.action_type = action_type
     auto.action_id = action_id
     auto.output_config = {}
+    auto.user_id = "testuser"  # set up by the caller in these tests
     return auto
 
 
@@ -138,7 +139,9 @@ class TestAutomationTriggerAuth:
 
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Document not found: foreign-doc"
-        mock_get_search_set.assert_not_awaited()
+        # Only the target check, which now comes before any input is
+        # handled (#1164); the extraction itself never ran.
+        assert mock_get_search_set.await_count == 1
 
     @pytest.mark.asyncio
     async def test_trigger_authorizes_existing_documents_before_extraction(self, client):

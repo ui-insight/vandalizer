@@ -6076,8 +6076,19 @@ async def _build_workspace_inventory(
             "soft_deleted": {"$ne": True},
             "$or": [{"team_id": team_id}, {"user_id": user_id}],
         }
-        ss_filter: dict = {"$or": [{"team_id": team_id}, {"user_id": user_id}]}
-        wf_filter: dict = {"$or": [{"team_id": team_id}, {"user_id": user_id}]}
+        # A teammate's template or workflow counts once it is shared to the
+        # team library, or when it is legacy; not by team stamp alone (#1164).
+        from app.models.library import LibraryItemKind
+        from app.services import team_visibility
+
+        ss_filter: dict = {"$or": [
+            *await team_visibility.team_visible_clauses(team_id, LibraryItemKind.SEARCH_SET),
+            {"user_id": user_id},
+        ]}
+        wf_filter: dict = {"$or": [
+            *await team_visibility.team_visible_clauses(team_id, LibraryItemKind.WORKFLOW),
+            {"user_id": user_id},
+        ]}
         kb_filter: dict = {"$or": [{"team_id": team_id}, {"user_id": user_id}]}
     else:
         doc_filter = {"user_id": user_id, "soft_deleted": {"$ne": True}}

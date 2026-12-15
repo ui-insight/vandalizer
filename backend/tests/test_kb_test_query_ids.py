@@ -22,6 +22,15 @@ from app.services.kb_test_query_ids import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _cutoff_recorded():
+    """init_db records the #1164 team-visibility cutoff before anything else
+    and refuses to start without it; these tests mock Mongo, so stub it."""
+    with patch("app.services.team_visibility.record_cutoff_or_fail", new=AsyncMock()):
+        yield
+
+
+
 class TestPrefix:
     def test_single_word_title_keeps_the_word(self):
         assert kb_id_prefix("FCOI", "abc") == "FCOI"

@@ -19,8 +19,15 @@ export function listSearchSets(params?: { scope?: string; search?: string }) {
   return apiFetch<SearchSet[]>(`/api/extractions/search-sets${qs ? `?${qs}` : ''}`)
 }
 
-export function getSearchSet(uuid: string) {
-  return apiFetch<SearchSet>(`/api/extractions/search-sets/${uuid}`)
+// workflowId: read it as that workflow's step uses it. A workflow shared to
+// the team still links its author's own extraction, prompt or formatter;
+// anyone who can open the workflow may read (never edit) what it links.
+function viaWorkflow(workflowId?: string | null) {
+  return workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : ''
+}
+
+export function getSearchSet(uuid: string, workflowId?: string | null) {
+  return apiFetch<SearchSet>(`/api/extractions/search-sets/${uuid}${viaWorkflow(workflowId)}`)
 }
 
 // A Skill's share link: only someone who can edit the Skill can create it;
@@ -60,8 +67,8 @@ export function addItem(searchSetUuid: string, data: { searchphrase: string; sea
   })
 }
 
-export function listItems(searchSetUuid: string) {
-  return apiFetch<SearchSetItem[]>(`/api/extractions/search-sets/${searchSetUuid}/items`)
+export function listItems(searchSetUuid: string, workflowId?: string | null) {
+  return apiFetch<SearchSetItem[]>(`/api/extractions/search-sets/${searchSetUuid}/items${viaWorkflow(workflowId)}`)
 }
 
 export function updateItem(itemId: string, data: { searchphrase?: string; title?: string; is_optional?: boolean; enum_values?: string[]; description?: string }) {

@@ -275,6 +275,21 @@ async def _run_pre_index_migrations(db: AsyncIOMotorDatabase) -> None:
         )
 
 
+async def _ensure_team_visibility_cutoff(db: AsyncIOMotorDatabase) -> None:
+    """Record, once for the whole deployment, when the #1164 sharing rule began.
+
+    Every process does this before it serves a request or runs a task, web
+    and Celery alike (the worker's rebind fast path included), so no item is
+    created before the cutoff exists and every process reads the same one
+    (``team_visibility``). It is cached per process after the first call. It
+    is retried briefly; if it still fails, startup fails: running without it
+    could later count this process's new items as legacy.
+    """
+    from app.services.team_visibility import record_cutoff_or_fail
+
+    await record_cutoff_or_fail(db)
+
+
 async def init_db(
     settings: Settings, skip_indexes: bool = False, *, warm_pool: bool = False,
 ) -> None:
@@ -309,6 +324,7 @@ async def init_db(
         socketTimeoutMS=30000,
     )
     effective_skip = skip_indexes or _indexes_ensured
+    await _ensure_team_visibility_cutoff(_client[settings.mongo_db])
     # Rebinding is only a substitute for a run that would skip indexes anyway:
     # a default call in a process that has not ensured them still does.
     if effective_skip and _beanie_inited and _rebind_models(_client[settings.mongo_db]):

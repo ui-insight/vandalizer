@@ -13,9 +13,10 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, WebSocket, WebSoc
 from pydantic import BaseModel
 
 from app.dependencies import get_current_user
+from app.models.library import LibraryItemKind
 from app.models.user import User
 from app.models.workflow import Workflow, WorkflowResult
-from app.services import access_control
+from app.services import access_control, team_visibility
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -44,8 +45,18 @@ async def _get_authorized_workflow_result(workflow_result_id: str, user: User) -
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow result not found")
 
+    # A run carries no owner, so who may drive a browser for it is decided by
+    # the workflow: its creator, its team by the stamp rule, or a team whose
+    # library it is shared to (#1164). Deliberately narrower than
+    # get_authorized_workflow, which also admits verified-catalog viewers and
+    # examiners: anyone could then drive a session on another person's run.
     team_access = await access_control.get_team_access_context(user)
-    if not access_control.can_view_workflow(workflow, user, team_access):
+    allowed = access_control.can_view_workflow(workflow, user, team_access) or (
+        await team_visibility.in_a_team_library_of(
+            LibraryItemKind.WORKFLOW, workflow.id, team_access.team_object_ids,
+        )
+    )
+    if not allowed:
         raise HTTPException(status_code=404, detail="Workflow result not found")
 
     return result

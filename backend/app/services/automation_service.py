@@ -107,3 +107,46 @@ async def apply_automation_update(
     auto.updated_at = datetime.datetime.now(tz=datetime.timezone.utc)
     await auto.save()
     return auto
+
+
+TARGET_ACCESS_LOST_MESSAGE = (
+    "This automation's owner can no longer open the {kind} it runs, so it was "
+    "skipped. Share the {kind} with the owner again, or point the automation "
+    "at one they can open."
+)
+
+
+async def owner_can_open_target(owner_user_id: str | None, action_type: str | None, action_id: str | None) -> bool:
+    """Whether the automation's owner may still open the workflow or extraction it runs.
+
+    The same rule as Run now and the API trigger
+    (``routers.automations._authorize_target_for_owner``), for runs that
+    start with no person attached: a schedule, a folder watch, a chain. An
+    owner keeps their own items and their team's legacy ones; an item the
+    owner lost access to (unshared, or they left its team) stops running
+    (#1164).
+    """
+    from app.services.access_control import get_authorized_search_set, get_authorized_workflow
+
+    if not owner_user_id or not action_id:
+        return False
+    owner = await User.find_one(User.user_id == owner_user_id)
+    if owner is None:
+        return False
+    if action_type == "extraction":
+        return await get_authorized_search_set(action_id, owner) is not None
+    return await get_authorized_workflow(action_id, owner) is not None
+
+
+def owner_can_open_target_sync(owner_user_id: str | None, action_type: str | None, action_id: str | None) -> bool:
+    """``owner_can_open_target`` for the synchronous Celery worker."""
+    async def _check() -> bool:
+        from app.config import Settings
+        from app.database import init_db
+
+        await init_db(Settings(), skip_indexes=True)
+        return await owner_can_open_target(owner_user_id, action_type, action_id)
+
+    from app.tasks import run_task_async
+
+    return bool(run_task_async(_check()))

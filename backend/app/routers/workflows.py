@@ -28,7 +28,7 @@ from app.models.user import User
 from app.models.workflow_optimization_run import WorkflowOptimizationRun
 from app.services.extraction_dispatch import record_extraction_dispatch
 from app.services import access_control
-from app.services.access_control import get_authorized_search_set, get_authorized_workflow
+from app.services.access_control import get_authorized_workflow
 from app.schemas.workflows import (
     AddStepRequest,
     AddTaskRequest,
@@ -884,6 +884,8 @@ async def import_into_workflow(
                 items[0], user, keep_fixed_documents=target.input_config,
                 keep_documents=set(await svc.step_document_uuids(target)),
                 keep_knowledge_bases=set(await step_knowledge_access.workflow_kb_uuids(target)),
+                keep_linked_items=await access_control.workflow_linked_search_set_uuids(target),
+                links_also_for=target,
             )
         wf = await eis.import_into_workflow(workflow_id, data, user.user_id, team_id=team_id)
     except FixedDocumentAccessError as e:
@@ -1287,12 +1289,21 @@ async def test_step(request: Request, req: TestStepRequest, user: User = Depends
         await step_knowledge_access.ensure_task_kb_readable(req.task_name, req.task_data, user)
     except FixedDocumentAccessError as e:
         raise HTTPException(status_code=403, detail=str(e))
-    if req.task_name == "Extraction":
-        search_set_uuid = (req.task_data or {}).get("search_set_uuid")
-        if search_set_uuid:
-            ss = await get_authorized_search_set(search_set_uuid, user)
-            if not ss:
-                raise HTTPException(status_code=404, detail="Search set not found")
+    # A test reads the extraction, prompt or formatter the settings link, so
+    # each needs view access: the caller's own, or through the workflow
+    # whose step links it, as a run does (#1164).
+    # A link to an item that no longer exists is skipped, as a run skips it
+    # and uses the step's inline text.
+    # A Skill shared by link may be the step's prompt, as in chat.
+    task_links = req.task_data if isinstance(req.task_data, dict) else {}
+    for key in access_control.LINKED_SEARCH_SET_KEYS:
+        linked_uuid = task_links.get(key)
+        if not linked_uuid or not isinstance(linked_uuid, str):
+            continue
+        if await access_control.linked_item_refused(
+            linked_uuid, user, req.workflow_id, allow_shared=access_control.shared_link_allowed(key),
+        ):
+            raise HTTPException(status_code=404, detail="Search set not found")
     # Authorize the workflow before reading anything off it, so this cannot
     # be used to learn another tenant's configured model.
     workflow_input_config = None
@@ -1453,6 +1464,10 @@ async def restore_workflow_version(
         )
         await step_knowledge_access.ensure_definition_kbs_readable(
             version.definition, user, already=await step_knowledge_access.workflow_kb_uuids(wf),
+        )
+        await svc.ensure_definition_linked_items_readable(
+            version.definition, user, already=await access_control.workflow_linked_search_set_uuids(wf),
+            workflow=wf,
         )
     except FixedDocumentAccessError as e:
         raise HTTPException(status_code=403, detail=str(e))
