@@ -205,12 +205,26 @@ _POLITE = (
 # names a thing, not a run.
 _WANT_DONE = r"\b(?:i|we) (?:need|want|would like|['’]d like) (?:the|this|that|my|our|these|those) "
 _PARTICIPLE_NOUN = r"(?!\s+(?:history|logs?|status|results?|ids?|details|times?|summary|failed|fails|report))"
-# A question about the feature, not a request: "How do I…", "Can I…".
+# A question about the feature, not a request: "How do I…", "Can I…". A
+# question word counts only when it governs the verb: "When the upload
+# finishes, run the workflow" and "Do a quick check, then save it" are requests.
 _QUESTION_START = re.compile(
-    r"^\s*(?:how|what|why|where|when|which|who|whose|does|do|did|is|are|was|were|should|may|"
-    r"(?:can|could|would|will|shall)\s+(?:i|it|they|this|that|there))\b",
+    r"^\s*(?:(?:how|what|why|where|when|which|who|whose)\s+(?:do|does|did|is|are|was|were|can|could|would|will|"
+    r"should|shall|may|might|i|we|you)"
+    r"|(?:do|does|did|is|are|was|were|should|may)\s+(?:i|we|you|it|they|this|that|there)"
+    r"|(?:can|could|would|will|shall)\s+(?:i|it|they|this|that|there))\b",
     re.IGNORECASE,
 )
+# "Could you run…?" and "Can we save…?" end with "?" but ask the assistant.
+_POLITE_START = re.compile(r"^\s*(?:(?:can|could|would|will)\s+(?:you|we)|let['’]?s|please)\b", re.IGNORECASE)
+
+
+def _is_question(sentence: str) -> bool:
+    """A sentence that asks about something rather than asking for it."""
+    text = sentence.strip()
+    if _POLITE_START.match(text):
+        return False
+    return text.endswith("?") or bool(_QUESTION_START.match(text))
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -223,12 +237,18 @@ def _imperative_request(user_message: str, verbs: str, target: str, participles:
     sentence that opens as a question about the feature ("How do I…", "Can
     I…") is not one.
     """
-    forms = [rf"(?:{_CLAUSE_START}{_FILLER}|{_POLITE}){verbs}\b[^\n.!?;]{{0,80}}?{target}"]
+    forms = [
+        rf"(?:{_CLAUSE_START}{_FILLER}|{_POLITE}){verbs}\b[^\n.!?;]{{0,80}}?{target}",
+        # The object first: "Take the budget workflow and run it on…", "The
+        # budget workflow: please run it".
+        rf"(?:^|{_CLAUSE_START})(?:(?:take|grab|open|pick)\s+)?(?:the|this|that|my|our)\s+[^\n.!?;:]{{0,40}}?{target}"
+        rf"\s*(?:,|:|-|\band\b)\s*{_FILLER}{verbs}\s+(?:it|this|that|them)\b",
+    ]
     if participles:
         forms.append(rf"{_WANT_DONE}[^\n.!?;]{{0,60}}?{target}\s+(?:\w+\s+){{0,2}}?{participles}\b{_PARTICIPLE_NOUN}")
     pattern = re.compile("|".join(forms), re.IGNORECASE)
     for sentence in _SENTENCE_BOUNDARY.split(user_message or ""):
-        if _QUESTION_START.search(sentence):
+        if _is_question(sentence):
             continue
         if pattern.search(sentence.strip()):
             return True

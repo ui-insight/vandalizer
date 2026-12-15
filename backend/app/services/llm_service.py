@@ -1290,8 +1290,12 @@ def create_agentic_chat_agent(
         # send it back while the run has a retry left. First, so the checks
         # below never spend that retry on markup.
         from app.services.tool_call_markup import require_no_tool_call_markup
+        # Every reply check shares the turn's output retries; wrapped, none
+        # sends a reply back once only the reserve is left, so a turn whose
+        # checks keep firing still ends in an answer rather than an error.
+        from app.services.answer_sources import within_retry_budget
 
-        agent.output_validator(unseen_draft_retry(require_no_tool_call_markup))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_no_tool_call_markup)))
         from app.services.approval_claims import (
             require_announced_action,
             require_approval_card,
@@ -1307,50 +1311,50 @@ def create_agentic_chat_agent(
             require_honest_validation,
             require_learner_route,
         )
-        agent.output_validator(unseen_draft_retry(require_approval_card))
-        agent.output_validator(unseen_draft_retry(require_announced_action))
-        agent.output_validator(unseen_draft_retry(require_requested_save))
-        agent.output_validator(unseen_draft_retry(require_requested_extraction))
-        agent.output_validator(unseen_draft_retry(require_requested_workflow))
-        agent.output_validator(unseen_draft_retry(require_workflow_status))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_approval_card)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_announced_action)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_save)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_extraction)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_requested_workflow)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_workflow_status)))
         # "Validated" for a knowledge base no one validated (no chat tool can).
-        agent.output_validator(unseen_draft_retry(require_honest_validation))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_validation)))
         # Instructions for a node the editor does not offer (Code, Browser Automation…).
-        agent.output_validator(unseen_draft_retry(require_available_nodes))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_available_nodes)))
         # Approve/share requests for course work must name the learner's real route.
-        agent.output_validator(unseen_draft_retry(require_learner_route))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_learner_route)))
         # A course-entry message must be answered from the learner's enrollment.
-        agent.output_validator(unseen_draft_retry(require_course_read))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_course_read)))
         # Skipping to a module's exercise with lessons unread, unasked.
-        agent.output_validator(unseen_draft_retry(require_lessons_in_order))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_lessons_in_order)))
         # A module the learner chose ("from 1 AI Literacy") that wasn't opened.
-        agent.output_validator(unseen_draft_retry(require_chosen_module))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_chosen_module)))
         # A summary of the lesson card it sits under, which can reverse it.
-        agent.output_validator(unseen_draft_retry(require_lesson_not_restated))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_lesson_not_restated)))
         # Totals and differences about a document worked out in the model's
         # head (budget ticket): redo them with the calculate tool.
         from app.services.calculation_claims import require_calculated_figures
-        agent.output_validator(unseen_draft_retry(require_calculated_figures))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_calculated_figures)))
         from app.services.exact_quote_claims import require_exact_quotations
-        agent.output_validator(unseen_draft_retry(require_exact_quotations))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_exact_quotations)))
         from app.services.date_claims import require_supported_day_counts
-        agent.output_validator(unseen_draft_retry(require_supported_day_counts))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_day_counts)))
         from app.services.read_only_next_steps import suppress_unsolicited_write_offers
-        agent.output_validator(unseen_draft_retry(suppress_unsolicited_write_offers))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(suppress_unsolicited_write_offers)))
         from app.services.extraction_claims import require_reconciled_extraction_counts
-        agent.output_validator(unseen_draft_retry(require_reconciled_extraction_counts))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_reconciled_extraction_counts)))
         from app.services.evidence_next_steps import require_supported_kb_citations
-        agent.output_validator(unseen_draft_retry(require_supported_kb_citations))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_kb_citations)))
         # One year's figure shown for another, or years that don't add up to
         # the total beside them (budget summary ticket): every number is in
         # the file, so only a check by row and year catches it.
         from app.services.chat_spreadsheet_figures import require_spreadsheet_figures
-        agent.output_validator(unseen_draft_retry(require_spreadsheet_figures))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_spreadsheet_figures)))
         # "All steps completed / saved" while this reply's approval cards wait.
         from app.services.approval_claims import require_approved_action_ran, require_honest_completion
-        agent.output_validator(unseen_draft_retry(require_honest_completion))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_completion)))
         # An approved card whose action the reply never carried out.
-        agent.output_validator(unseen_draft_retry(require_approved_action_ran))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_approved_action_ran)))
         # Last evidence gate: earlier date/quotation retries can introduce a
         # new wrong KB page after the first citation validator has run.
         # The source-only and sponsor-guidance passes run once, here, after
@@ -1362,12 +1366,12 @@ def create_agentic_chat_agent(
             respect_source_only_boundary,
             suppress_correction_boilerplate,
         )
-        agent.output_validator(unseen_draft_retry(require_no_miscited_sources))
-        agent.output_validator(unseen_draft_retry(require_source_membership))
-        agent.output_validator(unseen_draft_retry(respect_source_only_boundary))
-        agent.output_validator(unseen_draft_retry(require_supported_day_counts))
-        agent.output_validator(unseen_draft_retry(require_sponsor_guidance))
-        agent.output_validator(unseen_draft_retry(suppress_correction_boilerplate))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_no_miscited_sources)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_source_membership)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(respect_source_only_boundary)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_supported_day_counts)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_sponsor_guidance)))
+        agent.output_validator(within_retry_budget(unseen_draft_retry(suppress_correction_boilerplate)))
         _agentic_chat_agent_cache[cache_key] = agent
 
     return _agentic_chat_agent_cache[cache_key]

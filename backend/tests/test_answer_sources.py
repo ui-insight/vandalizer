@@ -89,7 +89,7 @@ def test_retry_once_asks_once_and_never_with_the_last_retry():
         retry_once(ctx, "x_retry_used", "fix it")
     assert retry_once(ctx, "x_retry_used", "fix it") is None
     last = _wording_ctx("")
-    last.retry = 3
+    last.retry = 2  # of 3: the last retry is kept back
     assert retry_once(last, "x_retry_used", "fix it") is None
     assert not getattr(last.deps, "x_retry_used", False)
 
@@ -108,3 +108,91 @@ def test_this_turns_tool_results_leave_out_an_earlier_turns():
     ])
     assert tool_text_leaves(ctx, "get_workflow_status", this_turn=True) == ["Travel: $4,000"]
     assert len(tool_text_leaves(ctx, "get_workflow_status")) == 2
+
+
+def _stream_agent_with_checks(n_checks: int, wrap: bool):
+    """A streaming agent with the chat budget and *n_checks* once-only checks
+    that each send the reply back the first time they run."""
+    from types import SimpleNamespace
+
+    from pydantic_ai import Agent, RunContext
+    from pydantic_ai.models.function import FunctionModel
+
+    from app.services.answer_sources import within_retry_budget
+    from app.services.llm_service import CHAT_OUTPUT_RETRIES
+
+    calls: list[int] = []
+
+    async def stream(messages, info):
+        calls.append(1)
+        for character in "The cap is $180,000.":
+            yield character
+
+    agent = Agent(FunctionModel(stream_function=stream), deps_type=SimpleNamespace, output_type=str,
+                  retries={"output": CHAT_OUTPUT_RETRIES})
+    fired: list[int] = []
+
+    def make(index):
+        def check(ctx: RunContext[SimpleNamespace], output: str) -> str:
+            if ctx.partial_output or getattr(ctx.deps, f"c{index}", False):
+                return output
+            setattr(ctx.deps, f"c{index}", True)
+            fired.append(ctx.retry)
+            raise _ModelRetry(f"check {index}")
+        return check
+
+    for index in range(n_checks):
+        agent.output_validator(within_retry_budget(make(index)) if wrap else make(index))
+    return agent, calls
+
+
+async def _run_streamed(agent):
+    from types import SimpleNamespace
+
+    from pydantic_ai import Agent
+
+    async with agent.iter("q", deps=SimpleNamespace()) as run:
+        async for node in run:
+            if Agent.is_model_request_node(node):
+                async with node.stream(run.ctx) as stream:
+                    async for _ in stream.stream_text(debounce_by=None):
+                        pass
+    return run.result.output
+
+
+async def test_checks_firing_in_a_row_never_exceed_the_turns_retry_budget():
+    from pydantic_ai.exceptions import UnexpectedModelBehavior
+
+    agent, calls = _stream_agent_with_checks(4, wrap=True)
+    assert await _run_streamed(agent) == "The cap is $180,000."
+    # Sent back on the first two attempts only; the third is kept as written,
+    # and the reserve attempt is never needed.
+    assert len(calls) == 3
+
+    unguarded, _ = _stream_agent_with_checks(4, wrap=False)
+    with _pytest.raises(UnexpectedModelBehavior):
+        await _run_streamed(unguarded)
+
+
+def test_every_chat_reply_check_is_registered_within_the_retry_budget():
+    import inspect
+    import re
+
+    from app.services import llm_service
+
+    source = inspect.getsource(llm_service.create_agentic_chat_agent)
+    registrations = re.findall(r"agent\.output_validator\(([^\n]*)\)\n", source)
+    assert registrations
+    assert all(call.startswith("within_retry_budget(") for call in registrations), registrations
+
+
+def test_the_wrapper_keeps_a_validators_signature():
+    from pydantic_ai._output import OutputValidator
+
+    from app.services.answer_sources import within_retry_budget
+    from app.services.calculation_claims import require_calculated_figures
+    from app.services.evidence_next_steps import require_sponsor_guidance
+
+    assert OutputValidator(within_retry_budget(require_sponsor_guidance))._takes_ctx
+    wrapped_async = OutputValidator(within_retry_budget(require_calculated_figures))
+    assert wrapped_async._takes_ctx and wrapped_async._is_async

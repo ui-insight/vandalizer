@@ -678,3 +678,29 @@ def test_save_wording_that_asks_for_no_save_is_not_one(message):
     from app.services.approval_claims import _save_requested
 
     assert not _save_requested(message)
+
+
+@pytest.mark.parametrize("message", [
+    "When the upload finishes, run the budget workflow on proposal.pdf.",
+    "Take the budget workflow and run it on proposal.pdf.",
+    "The budget workflow: please run it.",
+])
+def test_a_run_request_that_opens_with_when_or_names_the_workflow_first(message):
+    from app.services.approval_claims import _RUN_PARTICIPLES, _RUN_VERBS, _WORKFLOW_TARGET, _imperative_request
+
+    assert _imperative_request(message, _RUN_VERBS, _WORKFLOW_TARGET, _RUN_PARTICIPLES)
+
+
+@pytest.mark.parametrize("message", [
+    "When do workflows run?", "Should I run the workflow", "Did the workflow run?", "How do I run a workflow",
+])
+def test_a_question_about_running_a_workflow_is_not_a_request(message):
+    from app.services.approval_claims import _RUN_PARTICIPLES, _RUN_VERBS, _WORKFLOW_TARGET, _imperative_request
+
+    assert not _imperative_request(message, _RUN_VERBS, _WORKFLOW_TARGET, _RUN_PARTICIPLES)
+
+
+def test_a_save_request_after_a_do_clause_counts():
+    from app.services.approval_claims import _save_requested
+
+    assert _save_requested("Do a quick check, then save the summary to my folder.")

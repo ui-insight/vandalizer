@@ -693,6 +693,11 @@ class TestReviewRegressions:
         resolve_entity_sources(entities, quote, {})
         assert entities[0]["Human Subjects Present"] is True
 
+    def test_a_label_sharing_one_word_with_the_field_is_another_field(self):
+        quote = "Animal Subjects: Yes"
+        assert value_supported_by_quote("Yes", quote, field="Human Subjects Present") == (False, "no_match")
+        assert value_supported_by_quote("Yes", quote, field="Animal Subjects Present") == (True, "literal")
+
     def test_a_no_that_opens_a_longer_phrase_is_not_the_value(self):
         field = "Human Subjects Present"
         quote = "Human Subjects: No IRB determination has been made"

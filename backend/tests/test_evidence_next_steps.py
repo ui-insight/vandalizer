@@ -275,9 +275,21 @@ def test_prohibition_in_a_kb_snippet_or_tool_result_is_also_a_source():
     assert require_sponsor_guidance(ctx, output) == output
     ctx = _ctx()
     ctx.messages = [ModelResponse(parts=[ToolReturnPart(
-        tool_name="read_document", tool_call_id="r1", content={"text": "Requests for exception will be denied."},
+        tool_name="get_document_text", tool_call_id="r1", content={"text": "Requests for exception will be denied."},
     )])]
     assert require_sponsor_guidance(ctx, output) == output
+
+
+def test_a_workflow_summary_is_not_the_notices_rule():
+    # run_workflow / get_workflow_status return what a model wrote.
+    from pydantic_ai.messages import ModelResponse, ToolReturnPart
+
+    ctx = _ctx()
+    ctx.messages = [ModelResponse(parts=[ToolReturnPart(
+        tool_name="get_workflow_status", tool_call_id="s1",
+        content={"output": "Requests for exception will be denied."},
+    )])]
+    assert "no source states that" in _sent_back(ctx, "The notice forbids exceptions.")
 
 
 def test_silent_source_still_bounds_a_prohibition_claim():
@@ -347,4 +359,20 @@ def test_a_partial_stream_is_never_checked_or_edited():
     ctx = _ctx()
     ctx.partial_output = True
     output = "The notice prohibits exceptions."
+    assert require_sponsor_guidance(ctx, output) == output
+
+
+def test_a_prohibition_on_another_subject_does_not_back_the_claim():
+    # The deadline's "without exception" / "no exceptions" says nothing about the cap.
+    for source in (
+        "Proposals must be submitted by 5 p.m. without exception.",
+        "Late proposals: no exceptions will be granted to the submission deadline.",
+    ):
+        ctx = _ctx_with_source(source)
+        assert "no source states that" in _sent_back(ctx, "The sponsor notice prohibits any exceptions to the direct-cost cap.")
+
+
+def test_a_prohibition_on_the_claims_subject_backs_it():
+    ctx = _ctx_with_source("The direct-cost cap is $250,000. Requests for an exception to the cap will be denied.")
+    output = "The notice forbids exceptions to the direct-cost cap."
     assert require_sponsor_guidance(ctx, output) == output

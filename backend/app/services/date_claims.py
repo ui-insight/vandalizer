@@ -77,8 +77,8 @@ TRACKING_RETRY_INSTRUCTION = (
     "them that the sources show."
 )
 DAY_COUNT_RETRY_INSTRUCTION = (
-    "Your reply includes an exact day count that is not stated in any source, the user's "
-    "message, or a tool result: "
+    "Your reply includes an exact day count that no source document, knowledge-base passage or "
+    "document search states: "
     "{figures}. Remove every unsupported day count. Preserve the exact source dates and the "
     "sponsor, institutional, and draft-specific labels. Do not recalculate the interval or "
     "rename a deadline. You may say only that one date is earlier/later or passed/upcoming."
@@ -146,8 +146,8 @@ async def require_supported_day_counts(ctx: RunContext["AgenticChatDeps"], outpu
     uuids = document_uuids(deps)
     if not uuids and not any(kb_evidence_texts(deps)) and not getattr(deps, "attachment_texts", None):
         return output
-    # A count the user stated, a tool returned, or a KB snippet gives is as
-    # supported as one in an attached document.
+    # A count a KB snippet, a chat attachment or a document-reading tool gives
+    # is as supported as one in an attached document; one the user offers is not.
     documents = [*(await _document_texts(uuids) if uuids else []), *non_document_sources(ctx)]
     source = " ".join(" ".join(documents).lower().split())
     missing = [match.group(0) for match in matches if match.group(0).lower() not in source]
