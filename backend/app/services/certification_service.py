@@ -906,7 +906,7 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         if attempt:
             result['attempt_id'] = attempt['uuid']
             await journal.finish(attempt, result)
-        if legacy_request:
+        if legacy_request and legacy_progress is not None:
             result = legacy_completions.prepare(legacy_progress, module_id, legacy_request, result)
             await save_progress(legacy_progress)
             await legacy_completions.persist_pending(legacy_progress)
@@ -984,8 +984,10 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
             prog.pending_credential = CredentialRepository.prepare(prog, operation.package, name).model_dump(mode='json')
 
     program_summary = program.progress(prog) if program else None
-    newly_program_certified = bool(program and program_summary['certified'] and not program_was_certified)
-    if newly_program_certified:
+    newly_program_certified = bool(
+        program_summary is not None and program_summary['certified'] and not program_was_certified
+    )
+    if newly_program_certified and program is not None:
         from .certification_versions.credentials import CredentialRepository
         learner = await User.find_one(User.user_id == user_id)
         name = (learner.name or learner.email or user_id) if learner else user_id
@@ -1014,7 +1016,7 @@ async def complete_module(user_id: str, module_id: str, *, enrollment_id: str | 
         result.update({key: program_summary[key] for key in ('program_id', 'course_title', 'modules_completed', 'modules_total', 'certified', 'level', 'total_xp')})
         result['level_up'] = program_summary['level'] != _compute_level(program_summary['total_xp'] - xp_earned)
     completion_order = program.module_ids if program else course_module_order()
-    result['next_module_id'] = next((mid for mid in completion_order if not prog.modules.get(mid, {}).get('completed') is True), None)
+    result['next_module_id'] = next((mid for mid in completion_order if prog.modules.get(mid, {}).get('completed') is not True), None)
     if attempt:
         result['attempt_id'] = attempt['uuid']
         if transferred:
