@@ -160,4 +160,22 @@ describe('LibraryItemRow', () => {
       expect(screen.queryByText('Share…')).toBeNull()
     })
   })
+
+  it("offers Edit on a Skill the user may change, not on a teammate's", () => {
+    const skill = makeItem({ kind: 'search_set', set_type: 'prompt', name: 'Award review', item_uuid: 'ss-1' })
+    const open = (item: LibraryItem) => {
+      const view = render(<LibraryItemRow item={item} {...defaultProps} scope="team" />)
+      fireEvent.mouseEnter(view.container.firstChild as Element)
+      fireEvent.click(screen.getByLabelText('More actions'))
+      return view
+    }
+    const mine = open({ ...skill, can_edit_underlying: true })
+    expect(screen.getByText('Edit')).toBeTruthy()
+    mine.unmount()
+
+    open({ ...skill, can_edit_underlying: false })
+    expect(screen.queryByText('Edit')).toBeNull()
+    // Using it and taking a copy stay available.
+    expect(screen.getByText('Download JSON')).toBeTruthy()
+  })
 })

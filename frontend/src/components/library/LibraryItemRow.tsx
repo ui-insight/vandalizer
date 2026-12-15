@@ -357,7 +357,8 @@ export function LibraryItemRow({ item, scope, onPin, onFavorite, onClone, onShar
                       setMenuOpen(false)
                     }}
                   />
-                  {onEdit && (item.set_type === 'prompt' || item.set_type === 'formatter') && (
+                  {/* A teammate's Skill can be used and cloned, not changed. */}
+                  {onEdit && item.can_edit_underlying !== false && (item.set_type === 'prompt' || item.set_type === 'formatter') && (
                     <MenuItem
                       icon={<Pencil size={14} />}
                       label="Edit"
