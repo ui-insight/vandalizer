@@ -826,6 +826,15 @@ def reap_stale_workflow_runs_task(self) -> None:
         reap_stale_kb_queries(db, now)
     except Exception:
         logger.exception("Failed to reap stale knowledge-base queries")
+    # Management API runs and queries whose upload waiter was lost: failed
+    # soon after its deadline, not a day later.
+    try:
+        from app.config import Settings
+        from app.tasks.mgmt_upload_tasks import reap_overdue_upload_waits
+
+        reap_overdue_upload_waits(db, now, Settings().mgmt_upload_extraction_wait_minutes)
+    except Exception:
+        logger.exception("Failed to reap overdue upload waits")
 
 
 # Knowledge-base queries share the workflows queue with hour-long workflow

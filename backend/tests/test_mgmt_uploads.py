@@ -532,6 +532,13 @@ class TestVolumeLimits:
         assert err.status_code == 429
         record.insert.assert_not_called()
 
+    async def test_key_at_its_hourly_file_allowance_is_429_before_reading(self):
+        _, err, record, _ = await self._hold(1024, used_files=5)  # 5 files an hour
+        assert err.status_code == 429
+        assert "too many files" in err.detail
+        assert int(err.headers["Retry-After"]) >= 1
+        record.insert.assert_not_called()
+
     async def test_fitting_declared_size_is_held_before_the_body_is_read(self):
         held, err, record, _ = await self._hold(1024)
         assert err is None

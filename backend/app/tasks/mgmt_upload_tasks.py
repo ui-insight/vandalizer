@@ -115,6 +115,13 @@ def _titles(names: list[str]) -> str:
 # (claim_run_start) and the other stops.
 CLAIM_LEASE_SECONDS = 120
 
+# How far past its deadline a waiter may still start the run. Past it, the
+# waiter was lost (a killed worker's poll comes back only after the broker's
+# visibility timeout, hours later), and the run is failed instead: by the
+# late delivery itself, or by the periodic sweep (reap_overdue_upload_waits),
+# whichever comes first.
+LATE_MARGIN_SECONDS = 30 * 60
+
 
 def _record(db, kind: str, record_id: str) -> dict | None:
     if kind == "workflow":
@@ -160,16 +167,28 @@ def _claim_age_seconds(row: dict) -> float:
     return (_now() - claimed_at).total_seconds()
 
 
-def _fail(db, kind: str, record_id: str, activity_id: str | None, message: str, code: str, docs: list[str]) -> bool:
-    """Fail the run or query, only if it is still waiting: a user who
-    cancelled it meanwhile keeps "canceled", and gets no failure bell.
+def _fail(
+    db, kind: str, record_id: str, activity_id: str | None, message: str, code: str, docs: list[str],
+    *, token: str | None = None,
+) -> bool:
+    """Fail the run or query, only if it is still waiting (or, given
+    ``token``, claimed under that token and neither sent nor begun): a user
+    who cancelled it meanwhile keeps "canceled", and gets no failure bell.
     Returns whether it was failed here."""
+    def _held(waiting: dict) -> dict:
+        if not token:
+            return waiting
+        return {"$or": [waiting, {
+            "status": "queued", "upload_dispatch.token": token,
+            "upload_dispatch.sent_at": None, "upload_dispatch.started_token": None,
+        }]}
+
     if kind == "workflow":
         from bson import ObjectId
 
         payload = {"code": code, "documents": docs[:20]}
         hit = db.workflow_result.update_one(
-            {"_id": ObjectId(record_id), "status": "queued", "current_step_name": WAIT_STEP_NAME},
+            {"_id": ObjectId(record_id), **_held({"status": "queued", "current_step_name": WAIT_STEP_NAME})},
             {"$set": {
                 "status": "error", "error": message, "error_payload": payload,
                 "current_step_name": None, "current_step_detail": None,
@@ -183,7 +202,7 @@ def _fail(db, kind: str, record_id: str, activity_id: str | None, message: str, 
         _mark_workflow_failed(db, record_id, activity_id, message, error_payload=payload)
         return True
     hit = db.knowledge_query.update_one(
-        {"uuid": record_id, "status": WAITING_STATUS},
+        {"uuid": record_id, **_held({"status": WAITING_STATUS})},
         {"$set": {"status": "failed", "error": message, "completed_at": _now()}},
     )
     return bool(hit.matched_count)
@@ -342,6 +361,23 @@ def await_uploaded_documents(
 ):
     what = "run" if kind == "workflow" else "query"
     db = None
+    token = None  # the claim this delivery holds, once it holds one
+
+    def _too_late(held_token: str | None) -> dict | None:
+        # A delivery that comes back long after the deadline (a killed
+        # worker's poll is redelivered only after the broker's visibility
+        # timeout) must not start a run the user was already told failed.
+        if time.time() < deadline + LATE_MARGIN_SECONDS:
+            return None
+        _fail(
+            db, kind, record_id, activity_id,
+            f"The {what} did not start: checking its uploaded files was "
+            f"interrupted and did not resume within {wait_minutes} minutes. "
+            "The files are in this key's API uploads folder; send the request again.",
+            "uploaded_documents_check_stopped", [], token=held_token,
+        )
+        return {"status": "failed"}
+
     try:
         db = _get_db()
         row = _record(db, kind, record_id)
@@ -354,7 +390,11 @@ def await_uploaded_documents(
             age = _claim_age_seconds(row or {})
             if age < CLAIM_LEASE_SECONDS:
                 raise self.retry(countdown=int(CLAIM_LEASE_SECONDS - age) + 1)
-            token = _claim(db, kind, record_id, from_token=(row or {})["upload_dispatch"]["token"])
+            old_token = (row or {})["upload_dispatch"]["token"]
+            late = _too_late(old_token)
+            if late:
+                return late
+            token = _claim(db, kind, record_id, from_token=old_token)
             if not token:
                 return {"status": "skipped"}
             _dispatch(db, kind, record_id, token, dispatch)
@@ -387,6 +427,9 @@ def await_uploaded_documents(
             _heartbeat(db, kind, record_id, activity_id, reading, len(document_uuids))
             raise self.retry(countdown=_poll_delay(self.request.retries))
 
+        late = _too_late(None)
+        if late:
+            return late
         # Claim, then dispatch: the record is the guard against a second
         # start. A dispatch that fails puts the record back and checks again.
         token = _claim(db, kind, record_id)
@@ -400,23 +443,62 @@ def await_uploaded_documents(
         if time.time() < deadline:
             logger.warning("Waiting for uploads (%s %s) hit a transient error: %s", kind, record_id, e)
             raise self.retry(countdown=_poll_delay(self.request.retries))
-        return _fail_unexpected(db, kind, record_id, activity_id, what, e)
+        return _fail_unexpected(db, kind, record_id, activity_id, what, e, token)
     except Exception as e:
         # A waiter that dies leaves the run waiting for nothing: fail it.
+        # If a dispatch failed and putting the record back failed too, the
+        # record is still claimed under this delivery's token: fail that.
         logger.exception("Waiting for uploaded documents failed (%s %s)", kind, record_id)
-        return _fail_unexpected(db, kind, record_id, activity_id, what, e)
+        return _fail_unexpected(db, kind, record_id, activity_id, what, e, token)
 
     return {"status": "dispatched"}
 
 
-def _fail_unexpected(db, kind, record_id, activity_id, what, e) -> dict:
+def _fail_unexpected(db, kind, record_id, activity_id, what, e, token=None) -> dict:
     try:
         _fail(
             db if db is not None else _get_db(), kind, record_id, activity_id,
             f"The {what} did not start: checking the uploaded files failed ({e}). "
             "Send the request again.",
-            "uploaded_documents_check_failed", [],
+            "uploaded_documents_check_failed", [], token=token,
         )
     except Exception:
         logger.exception("Could not mark %s %s failed", kind, record_id)
     return {"status": "failed"}
+
+
+def reap_overdue_upload_waits(db, now: datetime.datetime, wait_minutes: int) -> int:
+    """Fail management API runs and queries still waiting for their uploaded
+    files well past the waiter's deadline: the waiter was lost, and its
+    redelivery may be hours away. Guarded on the waiting state (_fail), so a
+    run that started, finished or was cancelled meanwhile is left alone."""
+    cutoff = now - datetime.timedelta(minutes=wait_minutes) - datetime.timedelta(seconds=LATE_MARGIN_SECONDS)
+    message = (
+        "The {what} did not start: checking its uploaded files stopped and did "
+        f"not resume within {wait_minutes} minutes. The files are in this "
+        "key's API uploads folder; send the request again."
+    )
+    reaped = 0
+    for row in db.workflow_result.find(
+        {"status": "queued", "current_step_name": WAIT_STEP_NAME, "start_time": {"$lt": cutoff}},
+        {"_id": 1, "session_id": 1},
+    ):
+        activity = None
+        if row.get("session_id"):
+            activity = db.activity_event.find_one({"workflow_session_id": row["session_id"]}, {"_id": 1})
+        if _fail(
+            db, "workflow", str(row["_id"]), str(activity["_id"]) if activity else None,
+            message.format(what="run"), "uploaded_documents_check_stopped", [],
+        ):
+            reaped += 1
+    for row in db.knowledge_query.find(
+        {"status": WAITING_STATUS, "created_at": {"$lt": cutoff}}, {"uuid": 1},
+    ):
+        if _fail(
+            db, "kb_query", row["uuid"], None,
+            message.format(what="query"), "uploaded_documents_check_stopped", [],
+        ):
+            reaped += 1
+    if reaped:
+        logger.info("Failed %d management API run(s)/quer(ies) whose upload check was lost", reaped)
+    return reaped

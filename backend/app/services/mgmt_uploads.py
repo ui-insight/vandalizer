@@ -208,7 +208,9 @@ async def reserve_request(api_key: ApiKey, declared_bytes: int, settings: Settin
             f"{settings.mgmt_upload_max_files_per_request} files of "
             f"{settings.max_upload_size_mb} MB each.",
         )
-    record = await reserve_volume(api_key, 0, declared_bytes, settings)
+    # At least one file: a key already at its hourly file allowance is
+    # refused here, before its body is read, not after.
+    record = await reserve_volume(api_key, 1, declared_bytes, settings)
     return UploadReservation(api_key=api_key, record=record)
 
 

@@ -553,9 +553,11 @@ class TestThirdReviewFixes:
             # An ordinary JSON query in a busy workflows queue: left alone.
             "queued_4h": (dict(status="queued", created_at=ago(hours=4)), "queued"),
             "queued_25h": (dict(status="queued", created_at=ago(hours=25)), "failed"),
-            # Waiting on its files (the waiter's own deadline fails these first).
-            "waiting_6h": (dict(status="waiting_for_documents", created_at=ago(hours=6)),
+            # Waiting on its files: kept until the waiter's 75-minute deadline
+            # plus 30 minutes, then failed (its waiter was lost).
+            "waiting_1h": (dict(status="waiting_for_documents", created_at=ago(hours=1)),
                            "waiting_for_documents"),
+            "waiting_6h": (dict(status="waiting_for_documents", created_at=ago(hours=6)), "failed"),
             "waiting_25h": (dict(status="waiting_for_documents", created_at=ago(hours=25)), "failed"),
             # Picked up by a worker: judged from started_at.
             "running_3h": (dict(status="running", created_at=ago(hours=5), started_at=ago(hours=3)),
@@ -694,6 +696,125 @@ def _deliver_run(sync_mongo, kwargs):
             task.pop_request()
 
 
+class TestLostWaiter:
+    async def _ready_run(self, env, sync_mongo):
+        token, _, wf = await _seed()
+        out = (await env["client"].post(
+            f"/api/mgmt/v1/workflows/{wf.id}/run", headers={"X-API-Key": token}, files=_files("a.pdf"),
+        )).json()
+        waiter_kwargs = env["celery"].send_task.call_args.kwargs["kwargs"]
+        _finish_extraction(sync_mongo, out["uploaded_documents"][0]["uuid"])
+        return out, waiter_kwargs
+
+    def _row(self, sync_mongo, waiter_kwargs):
+        from bson import ObjectId
+
+        return sync_mongo.workflow_result.find_one({"_id": ObjectId(waiter_kwargs["record_id"])})
+
+    async def test_failed_dispatch_that_cannot_be_put_back_fails_the_run(self, env, sync_mongo):
+        from app.tasks import mgmt_upload_tasks as t
+
+        out, waiter_kwargs = await self._ready_run(env, sync_mongo)
+        task = t.await_uploaded_documents
+        with (
+            patch.object(t, "_get_db", return_value=sync_mongo),
+            patch.object(t, "celery_app") as celery,
+            patch.object(t, "_unclaim", side_effect=RuntimeError("db write failed")),
+            patch("app.services.failure_notifications.notify_workflow_failed"),
+        ):
+            celery.send_task.side_effect = ValueError("bad task routing")
+            task.push_request(retries=0)
+            try:
+                got = task.run(**waiter_kwargs)
+            finally:
+                task.pop_request()
+        assert got == {"status": "failed"}
+        row = self._row(sync_mongo, waiter_kwargs)
+        assert row["status"] == "error"  # not left claimed with nothing scheduled
+        assert "bad task routing" in row["error"]
+        activity = sync_mongo.activity_event.find_one({"workflow_session_id": out["session_id"]})
+        assert activity["status"] == "failed"
+
+    async def test_late_redelivery_fails_the_run_instead_of_starting_it(self, env, sync_mongo):
+        import time
+
+        out, waiter_kwargs = await self._ready_run(env, sync_mongo)
+        late = {**waiter_kwargs, "deadline": time.time() - 31 * 60}  # 12 h later, say
+        got, celery = _run_waiter(sync_mongo, late)
+        assert got == {"status": "failed"}
+        celery.send_task.assert_not_called()
+        row = self._row(sync_mongo, waiter_kwargs)
+        assert row["status"] == "error" and "did not resume" in row["error"]
+        assert row["error_payload"]["code"] == "uploaded_documents_check_stopped"
+
+    async def test_just_past_the_deadline_with_text_read_still_starts(self, env, sync_mongo):
+        import time
+
+        _, waiter_kwargs = await self._ready_run(env, sync_mongo)
+        got, celery = _run_waiter(sync_mongo, {**waiter_kwargs, "deadline": time.time() - 60})
+        assert got == {"status": "dispatched"}
+        celery.send_task.assert_called_once()
+
+    async def test_late_redelivery_fails_a_dead_claim_instead_of_taking_it_over(self, env, sync_mongo):
+        import datetime
+        import time
+
+        from bson import ObjectId
+
+        from app.tasks import mgmt_upload_tasks as t
+
+        _, waiter_kwargs = await self._ready_run(env, sync_mongo)
+        assert t._claim(sync_mongo, "workflow", waiter_kwargs["record_id"])
+        old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=12)
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(waiter_kwargs["record_id"])}, {"$set": {"upload_dispatch.claimed_at": old}},
+        )
+        got, celery = _run_waiter(sync_mongo, {**waiter_kwargs, "deadline": time.time() - 3600})
+        assert got == {"status": "failed"}
+        celery.send_task.assert_not_called()
+        assert self._row(sync_mongo, waiter_kwargs)["status"] == "error"
+
+    async def test_sweep_fails_runs_and_queries_waiting_past_the_deadline(self, env, sync_mongo):
+        import datetime
+
+        from bson import ObjectId
+
+        from app.models.knowledge_query import KnowledgeQuery
+        from app.tasks import activity_tasks
+
+        out, waiter_kwargs = await self._ready_run(env, sync_mongo)
+        fresh, fresh_kwargs = await self._ready_run(env, sync_mongo)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        # 75 min deadline + 30 min margin: 2 h is overdue, the fresh one isn't.
+        sync_mongo.workflow_result.update_one(
+            {"_id": ObjectId(waiter_kwargs["record_id"])},
+            {"$set": {"start_time": now - datetime.timedelta(hours=2)}},
+        )
+        # An ordinary queued run (not waiting on files) of the same age is left alone.
+        sync_mongo.workflow_result.insert_one({
+            "session_id": "plain", "status": "queued", "current_step_name": None,
+            "start_time": now - datetime.timedelta(hours=2),
+        })
+        overdue_q = KnowledgeQuery(kb_uuid="kb", user_id=ISSUER, question="Q?",
+                                   status="waiting_for_documents",
+                                   created_at=now - datetime.timedelta(hours=2))
+        await overdue_q.insert()
+        with (
+            patch.object(activity_tasks, "_get_db", return_value=sync_mongo),
+            patch("app.services.failure_notifications.notify_workflow_failed"),
+        ):
+            activity_tasks.reap_stale_workflow_runs_task.run()
+
+        row = self._row(sync_mongo, waiter_kwargs)
+        assert row["status"] == "error" and "did not resume within 75 minutes" in row["error"]
+        activity = sync_mongo.activity_event.find_one({"workflow_session_id": out["session_id"]})
+        assert activity["status"] == "failed"
+        assert self._row(sync_mongo, fresh_kwargs)["status"] == "queued"
+        assert sync_mongo.workflow_result.find_one({"session_id": "plain"})["status"] == "queued"
+        q = sync_mongo.knowledge_query.find_one({"uuid": overdue_q.uuid})
+        assert q["status"] == "failed" and "uploaded files" in q["error"]
+
+
 class TestFinalReviewFixes:
     async def _taken_over(self, env, sync_mongo):
         """A run whose waiter claimed and sent, then (sent_at unrecorded, its
@@ -815,6 +936,26 @@ class TestRequestSizeHeldBeforeReading:
         held = [r for r in results if not isinstance(r, int)]
         assert len(held) == 2 and results.count(429) == 4
         assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 2
+
+    async def test_key_at_its_file_allowance_is_429_before_reading(self, env, sync_mongo):
+        import datetime
+
+        from app.models.api_upload_usage import ApiUploadUsage
+
+        token, key, wf = await _seed()
+        await ApiUploadUsage(  # the hour's 3 files used
+            api_key_id=str(key.id), files=3, bytes=10,
+            created_at=datetime.datetime.now(datetime.timezone.utc),
+        ).insert()
+        with patch("starlette.requests.Request.form") as form:
+            resp = await env["client"].post(
+                f"/api/mgmt/v1/workflows/{wf.id}/run",
+                headers={"X-API-Key": token}, files=_files("a.pdf"),
+            )
+        assert resp.status_code == 429
+        assert int(resp.headers["retry-after"]) >= 1
+        form.assert_not_called()
+        assert await ApiUploadUsage.find(ApiUploadUsage.api_key_id == str(key.id)).count() == 1
 
     async def test_over_the_request_cap_is_413_before_reading(self, env, sync_mongo):
         from app.models.api_upload_usage import ApiUploadUsage
