@@ -62,7 +62,7 @@ _NUMBER_WORDS = {
 _NUMBER_WORD_RE = re.compile(r"\b(" + "|".join(_NUMBER_WORDS) + r")\s+(?=[a-z][a-z'-]*\b)", re.IGNORECASE)
 _QUOTE_RE = re.compile(r"[\"“”]([^\"“”]{12,200})[\"“”]")
 _WORD_RE = re.compile(r"[a-z][a-z'-]{3,}")
-_SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[\"'(\[*_A-Z0-9-])|\n+")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])([\"')\]]*)\s+(?=[\"'(\[*_A-Z0-9-])|\n+")
 _ABBREVIATION_RE = re.compile(
     r"\b(?:[ap]\.m|e\.g|i\.e|u\.s|no|nos|sec|secs|vs|etc|approx|dr|mr|ms|mrs|st|inc|corp|fig|vol)\.",
     re.IGNORECASE,
@@ -248,9 +248,10 @@ def _sentences(text: str, page_ref_re: re.Pattern | None = None) -> list[tuple[i
     masked = _mask_dots(text, page_ref_re)
     spans, start = [], 0
     for m in _SENTENCE_END_RE.finditer(masked):
-        # Include closing quotation/bracket characters in the preceding claim;
-        # dropping them makes a complete quoted phrase look unterminated.
-        spans.append((start, m.end()))
+        # Include closing quotation/bracket characters in the preceding claim,
+        # not the space after them: dropping them makes a complete quoted
+        # phrase look unterminated.
+        spans.append((start, m.start() + len(m.group(1) or "")))
         start = m.end()
     spans.append((start, len(text)))
     return [(s, e) for s, e in spans if text[s:e].strip()]

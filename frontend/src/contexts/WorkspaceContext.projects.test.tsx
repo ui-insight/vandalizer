@@ -152,7 +152,8 @@ it('reports one unavailable setup-link document without leaking metadata or clea
   rerender()
 
   await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(
-    'The item in this chat link isn’t available with your access. Ask the person who sent it to share it, or open Files to choose another document.',
+    // v5's wording (describeLinkFailure) is kept.
+    'The document in this link isn’t shared with you, so this chat won’t use it. Ask the person who sent the link to share it with you.',
     'error',
   ))
   expect(mocks.resolveTitles).toHaveBeenCalledWith(['private-document-uuid'], [])

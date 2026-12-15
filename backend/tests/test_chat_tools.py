@@ -1071,7 +1071,9 @@ class TestRunExtraction:
 
         for ss in (self._set("team", "other-user", team_id="team1"), self._set("lib", "other-user", verified=True)):
             ctx = _make_context(team_id="team1", user_id="user1")
+            # The title only finds it; the app's view rule (#1164) still decides.
             with patch("app.services.chat_tools.SearchSet") as MockSS, \
+                 patch("app.services.chat_tools._can_view_extraction_set", AsyncMock(return_value=True)), \
                  patch("app.services.chat_tools._execute_extraction", AsyncMock(return_value={"status": "ok"})) as execute:
                 MockSS.find_one = AsyncMock(return_value=None)
                 MockSS.find.side_effect = self._library(ss)

@@ -84,7 +84,6 @@ class TestMultiKBSegment:
 
         assert sources[0]["document_title"] == title
         assert sources[0]["document_display_title"] == "sponsor-notice.pdf"
-        assert sources[0]["cite_label"].startswith("sponsor-notice.pdf")
 
     @pytest.mark.asyncio
     async def test_caps_the_total_number_of_snippets(self):

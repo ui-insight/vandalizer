@@ -339,7 +339,9 @@ def calculation_formulas(figures: list[str], calculate_outputs: list[str]) -> di
         if parsed is None:
             continue
         value, unit = parsed
-        tolerance = unit / 2 + 1e-9
+        # A zero is matched exactly: within a unit's rounding, "$0" took the
+        # formula of a 0.25 ratio step.
+        tolerance = 0 if value == 0 else unit / 2 + 1e-9
         percent = bool(_PERCENT_RE.search(label)) and not _MONEY_RE.search(label)
         # Support ticket: "625000 / 1250000 = 0.5", stated as "50.0%". A
         # dividing step's result is a share, so a percentage matches it only

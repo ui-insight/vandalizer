@@ -142,12 +142,13 @@ export function menuAlignmentFor(
  *  sits ("Subpart E · § 200.423", "… · part 3") so two passages of one eCFR
  *  subpart or web page read differently. Answers saved before it was sent
  *  rebuild it from the title and page or sheet. */
-function sourceLine(c: Citation): string {
+function sourceLine(c: Citation, fullTitle = false): string {
   const label = c.label?.trim()
   if (label) return label
   const locator = formatPageLocator(c.page, c.page_approximate, c.page_end) ?? (c.sheet || null)
-  // The shortened name chat lists the file under; Preview and Open keep the full one.
-  const title = c.document_display_title || c.document_title
+  // A chip shows the shortened name chat lists the file under; Preview and
+  // Open (fullTitle) keep the full one, so two similar files stay apart.
+  const title = (!fullTitle && c.document_display_title) || c.document_title
   return locator ? `${title} · ${locator}` : title
 }
 
@@ -795,7 +796,7 @@ export function ChatMessage({
                     whiteSpace: 'pre-wrap' as const,
                   }}>
                     <div style={{ fontSize: 'var(--workspace-font-meta)', fontWeight: 600, color: '#6b7280', marginBottom: 'var(--workspace-space-4)' }}>
-                      {sourceLine(open)}
+                      {sourceLine(open, true)}
                     </div>
                     {open.attribution === 'content' && (
                       <p role="note" style={{ margin: '0 0 var(--workspace-space-6)', color: '#526071' }}>
