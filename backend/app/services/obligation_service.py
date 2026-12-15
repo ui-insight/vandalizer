@@ -971,6 +971,40 @@ def hand_editable(ob: Obligation) -> bool:
     return bool(getattr(ob, "entered_by_hand", False)) and ob.status != "superseded"
 
 
+#: An edit or delete found the item no longer hand-entered: a document
+#: confirmed it, or an amendment replaced it, after the route checked it.
+NO_LONGER_EDITABLE = (
+    "A document confirmed this deadline or an amendment replaced it just now, "
+    "so it can no longer be changed here. Reload the inbox to see it."
+)
+
+#: Still what ``hand_editable`` accepts, checked by the write itself.
+_STILL_HAND_ENTERED: dict[str, Any] = {"entered_by_hand": True, "status": {"$ne": "superseded"}}
+
+
+async def _write_hand_edit(uuid: str, changes: dict[str, Any]) -> Optional[tuple[dict, Obligation]]:
+    """Apply *changes* only if the item is still hand-entered; ``(before, after)`` or None.
+
+    One conditional write rather than saving the loaded item: a whole-document
+    save put back what the route had loaded, so a document's confirmation
+    made meanwhile went back to "added by hand" without its citation, and a
+    teammate's Done or Dismiss made meanwhile was undone.
+    """
+    before = await Obligation.get_motor_collection().find_one_and_update(
+        {"uuid": uuid, **_STILL_HAND_ENTERED}, {"$set": changes}, projection={"title": 1, "due_at": 1},
+    )
+    if before is None:
+        return None
+    after = await Obligation.find_one(Obligation.uuid == uuid)
+    return (before, after) if after is not None else None
+
+
+async def _delete_hand(uuid: str) -> bool:
+    """Delete the item only if it is still hand-entered."""
+    result = await Obligation.get_motor_collection().delete_one({"uuid": uuid, **_STILL_HAND_ENTERED})
+    return bool(result.deleted_count)
+
+
 async def edit_by_hand(
     ob: Obligation, user: User, *, title: str, due_date: str, source_note: Optional[str] = None,
 ) -> tuple[Optional[Obligation], Optional[str]]:
@@ -981,6 +1015,9 @@ async def edit_by_hand(
     date's unread bell items are cleared. A corrected title alone keeps them
     unread and respells them: that stage has been sent and won't be again, so
     clearing it would leave the people it reminded with nothing.
+
+    Returns ``(None, NO_LONGER_EDITABLE)`` if the item stopped being
+    hand-entered after *ob* was loaded.
     """
     fields, reason = _hand_fields(title, due_date, source_note)
     if fields is None:
@@ -988,26 +1025,31 @@ async def edit_by_hand(
     reason = await _hand_duplicate(ob.project_uuid, user, fields["title"], fields["due_at"], skip_uuid=ob.uuid)
     if reason:
         return None, reason
-    old_title, old_due = ob.title, ob.due_at
-    for key, value in fields.items():
-        setattr(ob, key, value)
-    ob.edited_by = user.user_id
-    ob.updated_at = _now()
-    await ob.save()
-    if old_due != ob.due_at:
+    written = await _write_hand_edit(ob.uuid, {**fields, "edited_by": user.user_id, "updated_at": _now()})
+    if written is None:
+        return None, NO_LONGER_EDITABLE
+    before, edited = written
+    old_title = before.get("title") or ""
+    if before.get("due_at") != edited.due_at:
         # A bell item saying "due in N days" for the old date is no longer true.
-        await _clear_notifications(ob.uuid)
-    elif old_title != ob.title:
-        await _retitle_notifications(ob.uuid, old_title, ob.title)
-    return ob, None
+        await _clear_notifications(edited.uuid)
+    elif old_title != edited.title:
+        await _retitle_notifications(edited.uuid, old_title, edited.title)
+    return edited, None
 
 
-async def delete_by_hand(ob: Obligation, user: User) -> None:
-    """Remove a hand-entered deadline for everyone: the inbox, reminders and calendar feeds."""
-    await ob.delete()
+async def delete_by_hand(ob: Obligation, user: User) -> bool:
+    """Remove a hand-entered deadline for everyone: the inbox, reminders and calendar feeds.
+
+    False, and nothing removed, if the item stopped being hand-entered after
+    *ob* was loaded.
+    """
+    if not await _delete_hand(ob.uuid):
+        return False
     await ObligationReminder.find({"obligation_uuid": ob.uuid}).delete()
     await _clear_notifications(ob.uuid)
     logger.info("Hand-entered deadline %s (project %s) deleted by %s", ob.uuid, ob.project_uuid, user.user_id)
+    return True
 
 
 async def _clear_notifications(obligation_uuid: str) -> None:

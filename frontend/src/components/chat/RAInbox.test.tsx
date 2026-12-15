@@ -491,6 +491,25 @@ describe('Edit or delete a deadline added by hand (#1165)', () => {
     expect(screen.getByText('Final finacial report')).toBeInTheDocument()
   })
 
+  it.each([
+    ['in the project', 'proj-1'],
+    ['on Home', undefined],
+  ])("doesn't offer either to someone who can only view the project, %s", async (_where, projectUuid) => {
+    // The server says per viewer whether the row is editable; a viewer's
+    // hand-added row still says where it came from.
+    const { editable: _editable, ...unknown } = HAND
+    api.getInbox.mockResolvedValue({
+      items: [{ ...HAND, editable: false }, { ...unknown, uuid: 'hand-2', title: 'Kickoff memo' }],
+      inbox_hidden: false, project_count: 1,
+    })
+    render(<RAInbox projectUuid={projectUuid} />)
+    await screen.findByText('Final finacial report')
+    expect(screen.getByText('Kickoff memo')).toBeInTheDocument()
+    expect(screen.getAllByText(/Added by hand · not checked against a document/)).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument()
+  })
+
   it('offers neither on an item that comes from a document', async () => {
     api.getInbox.mockResolvedValue({ items: [DEADLINE, { ...HAND, uuid: 'confirmed', title: 'Confirmed later', editable: false }], inbox_hidden: false, project_count: 1 })
     render(<RAInbox projectUuid="proj-1" />)
