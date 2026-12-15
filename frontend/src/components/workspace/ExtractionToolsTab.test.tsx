@@ -44,4 +44,13 @@ describe('ToolsTab template attachment', () => {
     expect(screen.getByText(/one with form fields in it/i)).toBeTruthy()
     expect(screen.getByText(/works with any document/i)).toBeTruthy()
   }, 30000)
+
+  it("offers only Export PDF and Clone on a teammate's extraction", () => {
+    render(<ToolsTab {...baseProps} canManage={false} />)
+    expect(screen.getByText('Clone')).toBeTruthy()
+    expect(screen.getByText('Export PDF')).toBeTruthy()
+    expect(screen.queryByText('Delete')).toBeNull()
+    expect(screen.queryByText('From Document')).toBeNull()
+    expect(screen.queryByText('Attach Template')).toBeNull()
+  }, 30000)
 })
