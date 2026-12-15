@@ -627,8 +627,10 @@ def resolve_entity_sources(
                 supported, method = None, "value_changed_in_refinement"
             else:
                 supported, method = None, "quote_not_located"
-            if field.casefold().endswith("present"):
-                value = entity.get(field)
+            value = entity.get(field)
+            # An empty value stays empty_value (unassessed): there is no
+            # presence claim to judge.
+            if field.casefold().endswith("present") and value not in (None, "", [], {}):
                 if not isinstance(value, bool) and str(value).strip().casefold() not in {"true", "yes", "false", "no"}:
                     # A requirement sentence is not an attachment value. Do not
                     # certify prose as evidence that the attachment is present.
@@ -654,7 +656,7 @@ def resolve_entity_sources(
                 # as unsupported as a "yes" with none.
                 or (entity.get(field) is True and method == "non_scalar_value")
             )
-            if field.casefold().endswith("present") and presence_unsupported:
+            if field.casefold().endswith("present") and presence_unsupported and value not in (None, "", [], {}):
                 sidecar[field]["value_supported"] = False
                 sidecar[field]["value_support_method"] = "unsupported_presence_value"
                 sidecar[field]["support"] = support_state(offset is not None, False)

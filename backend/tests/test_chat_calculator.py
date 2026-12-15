@@ -269,7 +269,7 @@ async def test_multi_document_money_claims_require_page_citations():
         with pytest.raises(ModelRetry, match="money, percentage, and document-date claim"):
             await require_calculated_figures(ctx, uncited)
         assert deps.citation_retry_used is True
-        assert await require_calculated_figures(ctx, uncited) == uncited + "\n"
+        assert await require_calculated_figures(ctx, uncited) == uncited
         deps.citation_retry_used = False
         assert await require_calculated_figures(ctx, cited) == cited
         wrong_source = "The draft requests $200,000 [sponsor-notice.pdf, p. 3]."
@@ -302,7 +302,9 @@ async def test_kb_proposal_date_requires_the_proposal_snippet():
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
         with pytest.raises(ModelRetry, match="document-date claim"):
             await require_calculated_figures(ctx, uncited)
-        assert await require_calculated_figures(ctx, uncited) == "The cited sources do not support that answer.\n"
+        # Sent back once; a cited line is never dropped (its citation is the
+        # citation checks' to judge), so it is kept as written.
+        assert await require_calculated_figures(ctx, uncited) == uncited
         assert await require_calculated_figures(ctx, cited) == cited
 
 
@@ -321,7 +323,41 @@ async def test_prefetched_kb_evidence_also_requires_the_proposal_snippet():
     with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
         with pytest.raises(ModelRetry, match="document-date claim"):
             await require_calculated_figures(ctx, uncited)
-        assert await require_calculated_figures(ctx, uncited) == "The cited sources do not support that answer.\n"
+        assert await require_calculated_figures(ctx, uncited) == uncited
+
+
+@pytest.mark.asyncio
+async def test_prefetched_kb_evidence_counts_as_the_proposal_snippet():
+    # [S4] resolves through kb_citations, so a pre-fetched proposal snippet
+    # cites the proposal's own date (review finding 3).
+    documents = ["Direct-cost total: $200,000"]
+    deps = _deps()
+    deps.context_document_uuids = []
+    deps.citation_annotations = {}
+    deps.kb_evidence_citations = [
+        {"ref": 4, "document_title": "proposal-draft.pdf", "evidence_text": "Internal tracking deadline: November 12, 2026"},
+    ]
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    cited = "The proposal draft lists November 12, 2026 [S4]."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=documents)):
+        assert await require_calculated_figures(ctx, cited) == cited
+    assert deps.citation_retry_used is False
+
+
+@pytest.mark.asyncio
+async def test_a_sponsor_deadline_in_a_line_about_the_proposal_is_not_a_proposal_date():
+    # "The proposal is due …" is the sponsor's deadline: any cited page backs
+    # it, and the line is never sent back or dropped (review finding 2).
+    deps = _deps()
+    deps.context_document_uuids = ["notice", "draft"]
+    deps.citation_annotations = {}
+    deps.citation_retry_used = False
+    ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+    reply = "The proposal is due March 5, 2027 (sponsor-notice.pdf, p. 2)."
+    with patch("app.services.calculation_claims._document_texts", AsyncMock(return_value=["Proposals are due March 5, 2027."])):
+        assert await require_calculated_figures(ctx, reply) == reply
+    assert deps.citation_retry_used is False
 
 
 @pytest.mark.asyncio

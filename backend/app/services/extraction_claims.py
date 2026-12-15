@@ -186,8 +186,14 @@ def require_reconciled_extraction_counts(ctx: RunContext["AgenticChatDeps"], out
     catalog_overclaim = bool(_PREVIOUSLY_VALIDATED.search(output) or _TEMPLATE_IS_VERIFIED.search(output))
     total, populated, empty = _counts(result)
     per_entity = _entity_counts(result)
-    missing_fields = _missing_fields(output, result, getattr(deps, "user_message", "") or "")
-    miscounted = _mismatches(output, result)
+    if len(results) > 1:
+        # Several extractions this turn: a count may describe any one of
+        # them, or all together, so counts and field lists are not judged
+        # against one result.
+        missing_fields, miscounted = [], False
+    else:
+        missing_fields = _missing_fields(output, result, getattr(deps, "user_message", "") or "")
+        miscounted = _mismatches(output, result)
     if not miscounted and not missing_fields and not catalog_overclaim:
         return output
     from app.services.answer_sources import retry_budget_spent

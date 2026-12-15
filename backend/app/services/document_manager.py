@@ -853,10 +853,10 @@ class DocumentManager:
         ``score``/``similarity`` left ``None`` (there is no distance for a
         lexical hit). Order is ChromaDB's storage order, not relevance.
         """
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None:
-            return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             results = collection.get(
                 where_document={"$contains": substring}, limit=limit,
             )
@@ -886,10 +886,12 @@ class DocumentManager:
         reads the chunks that follow one it retrieved — the rest of a section
         whose heading closed that chunk. Same shape as :meth:`query_kb`, with
         no score. A failed read returns ``[]``."""
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None or not ids:
+        if not ids:
             return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             results = collection.get(ids=list(ids), include=[IncludeEnum.documents, IncludeEnum.metadatas])
         except Exception as e:
             logger.debug("KB chunk read failed for kb=%s ids=%s: %s", kb_uuid, ids[:3], e)
@@ -913,10 +915,10 @@ class DocumentManager:
         Returns ``[]`` for a base that was never ingested, a failed read, or
         one larger than ``limit`` (an index over it would not be worth the
         memory)."""
-        collection = self.get_kb_collection_readonly(kb_uuid)
-        if collection is None:
-            return []
         try:
+            collection = self.get_kb_collection_readonly(kb_uuid)
+            if collection is None:
+                return []
             if collection.count() > limit:
                 return []
             results = collection.get(include=[IncludeEnum.documents, IncludeEnum.metadatas])

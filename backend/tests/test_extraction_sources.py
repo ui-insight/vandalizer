@@ -580,6 +580,22 @@ class TestSameValue:
         assert src["value_support_method"] == "unsupported_presence_value"
         assert src["support"] == "quote_unsupported"
 
+    @pytest.mark.parametrize("empty", [None, "", [], {}])
+    def test_an_empty_presence_value_stays_unassessed(self, empty):
+        quote = "Include a budget justification with the application."
+        entities = [{
+            "Budget Justification Present": empty,
+            SOURCE_KEY: {"Budget Justification Present": {"quote": quote}},
+        }]
+        resolve_entity_sources(entities, quote, {})
+        src = entities[0][SOURCE_KEY]["Budget Justification Present"]
+        # Not judged as a presence claim: the value-support check's own
+        # verdict for an empty value stands ([] and {} read as non-scalar).
+        assert src["value_support_method"] == ("empty_value" if empty in (None, "") else "non_scalar_value")
+        assert src["value_supported"] is None
+        assert src["support"] == "unassessed"
+        assert entities[0]["Budget Justification Present"] == empty
+
     def test_requirement_sentence_is_not_attachment_presence(self):
         quote = "Include a project narrative, an itemized budget, a budget justification and one signed community-partner letter."
         entities = [{

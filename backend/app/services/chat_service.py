@@ -344,6 +344,17 @@ def _title_variants(title: str) -> list[str]:
     ]
 
 
+def _ends_with_label(variant: str, label: str) -> bool:
+    """*variant* is *label*, or ends with it after a separator ("-", "…", a space).
+
+    "Budget Justification FY25.pdf": the filename pattern takes only
+    "fy25.pdf", which the full title ends with after a space.
+    """
+    if variant == label:
+        return True
+    return variant.endswith(label) and not variant[-len(label) - 1].isalnum()
+
+
 def _cited_document(
     text: str,
     ref: tuple[int, int],
@@ -418,7 +429,7 @@ def _cited_document(
             label = match.group(0)
             matches = [
                 doc for variants, doc in named
-                if any(v == label or v.endswith("-" + label) or v.endswith("…" + label) for v in variants)
+                if any(_ends_with_label(v, label) for v in variants)
             ]
             distance = match.start() if from_right else len(context) - match.end()
             if not matches:

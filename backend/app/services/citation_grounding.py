@@ -403,18 +403,22 @@ def _best_passage(claims: list[str], page: str) -> str:
 
 
 def evidence_preview(page: str, passage: str | None, *, include_context: bool = True, limit: int = 800) -> str:
-    """The supporting sentence and its following evidence, without mid-fact cuts."""
+    """The supporting passage and the evidence after it, starting at the passage.
+
+    The viewer anchors on the preview's opening words (citationAnchor), so the
+    preview starts where the passage does, never at the page top. Only when
+    no passage is found on the page is the page itself shown, from its top.
+    Without *include_context* (an interpolated page), only the passage is.
+    """
     normalized = " ".join(page.split())
     anchor = " ".join((passage or "").split())
-    if include_context and len(normalized) <= limit:
-        return normalized
-    if anchor:
-        return anchor
     start = normalized.find(anchor) if anchor else -1
     if start < 0:
-        return normalized[:limit]
-    preview = normalized[start:start + limit]
-    return preview + (" …" if start + limit < len(normalized) else "")
+        return normalized[:limit] + (" …" if len(normalized) > limit else "")
+    if not include_context:
+        return anchor
+    end = start + max(limit, len(anchor))
+    return normalized[start:end] + (" …" if end < len(normalized) else "")
 
 
 def sheet_claim_for_ref(answer: str, ref: tuple[int, int], page_ref_re: re.Pattern) -> str:

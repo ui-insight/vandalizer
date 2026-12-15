@@ -189,14 +189,11 @@ def require_supported_kb_citations(ctx: RunContext["AgenticChatDeps"], output: s
     if ctx.partial_output:
         return output
     deps = ctx.deps
-    citations = [
-        *(getattr(deps, "kb_evidence_citations", None) or []),
-        *[
-            citation
-            for annotations in (getattr(deps, "citation_annotations", None) or {}).values()
-            for citation in annotations
-        ],
-    ]
+    from app.services.answer_sources import kb_citations
+
+    # Pre-fetched, still pending, and already streamed agentic passages: the
+    # streaming loop pops citation_annotations as it emits them.
+    citations = kb_citations(deps)
     if not citations:
         return output
     from app.services.chat_service import expand_snippet_refs
@@ -267,15 +264,10 @@ def require_no_miscited_sources(ctx: RunContext["AgenticChatDeps"], output: str)
     deps = ctx.deps
     from app.services.chat_service import _miscited_sources, expand_snippet_refs
 
+    from app.services.answer_sources import kb_citations
+
     user_message = getattr(deps, "user_message", "") or ""
-    evidence = [
-        *(getattr(deps, "kb_evidence_citations", None) or []),
-        *[
-            citation
-            for annotations in (getattr(deps, "citation_annotations", None) or {}).values()
-            for citation in annotations
-        ],
-    ]
+    evidence = kb_citations(deps)
     if evidence:
         expanded = expand_snippet_refs(output, evidence)
         texts: dict[str, str] = {}

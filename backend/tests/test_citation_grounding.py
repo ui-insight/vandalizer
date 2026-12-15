@@ -61,7 +61,7 @@ class TestSupportedCitations:
         assert "25% of direct costs" in chip["content_preview"]
         assert "Equipment purchases are not permitted" in chip["content_preview"]
 
-    def test_small_page_preview_preserves_all_readiness_evidence(self):
+    def test_small_page_preview_starts_at_the_passage_and_keeps_what_follows(self):
         proposal = SimpleNamespace(
             uuid="proposal-1",
             title="proposal-draft.pdf",
@@ -74,9 +74,17 @@ class TestSupportedCitations:
         )
         chip = _chip("The budget justification is not yet attached (p. 3).", proposal)
         assert chip["grounding"] == "found"
-        assert "project narrative" in chip["content_preview"]
-        assert "budget justification" in chip["content_preview"]
+        # The viewer anchors on the preview's first words: they are the passage.
+        assert chip["content_preview"].startswith("The budget justification is not yet attached.")
         assert "signed letter has not been received" in chip["content_preview"]
+
+    def test_preview_shows_the_page_top_only_when_no_passage_is_found(self):
+        from app.services.citation_grounding import evidence_preview
+
+        page = "Readiness notes. " + "Filler sentence here. " * 60 + "The cap is $180,000."
+        assert evidence_preview(page, "The cap is $180,000.") == "The cap is $180,000."
+        assert evidence_preview(page, "Not on this page.").startswith("Readiness notes.")
+        assert evidence_preview(page, None).endswith(" …")
 
 
 class TestUnsupportedCitations:

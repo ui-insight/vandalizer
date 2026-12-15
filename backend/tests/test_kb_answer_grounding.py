@@ -503,3 +503,18 @@ def test_a_hybrid_ref_group_keeps_every_snippet():
     answer = "Cap [S1: a.pdf, p. 2; S3: c.pdf]."
     assert _normalize_hybrid_snippet_refs(answer) == "Cap [S1, S3]."
     assert used_snippet_refs(answer, _REF_SOURCES) == [1, 3]
+
+
+def test_a_direct_citation_of_an_attached_file_is_not_a_kb_miscitation():
+    texts = {"sponsor-notice.pdf, p. 3": "The maximum direct-cost request is $180,000."}
+    answer = (
+        "The maximum direct-cost request is $180,000 [sponsor-notice.pdf, p. 3]. "
+        "Your draft requests total direct costs of $200,000 for the project [proposal-draft.pdf, p. 3]."
+    )
+    assert unsupported_citations(answer, texts) == []
+
+
+def test_a_kb_source_cited_for_text_it_lacks_is_still_flagged():
+    texts = {"sponsor-notice.pdf, p. 3": "The maximum direct-cost request is $180,000."}
+    answer = "Letters of commitment from every partner are due October fifth [sponsor-notice.pdf, p. 3]."
+    assert unsupported_citations(answer, texts) == ["sponsor-notice.pdf, p. 3"]

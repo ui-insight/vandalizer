@@ -35,3 +35,26 @@ def test_query_failure_propagates_instead_of_returning_an_empty_answer():
     dm.client.get_collection.side_effect = RuntimeError("chroma unavailable")
     with pytest.raises(RuntimeError, match="chroma unavailable"):
         dm.query_kb("kb-1", "deadline")
+
+
+@pytest.mark.parametrize("read", [
+    lambda dm: dm.get_kb_chunks_containing("kb-1", "200.308"),
+    lambda dm: dm.get_kb_chunks_by_ids("kb-1", ["s_chunk_1"]),
+    lambda dm: dm.get_kb_all_chunks("kb-1"),
+])
+def test_helper_reads_return_empty_when_the_store_is_unavailable(read):
+    # Their documented contract: a failed read returns [] (the main query
+    # above is the one that propagates).
+    dm = DocumentManager()
+    dm.client = MagicMock()
+    dm.client.get_collection.side_effect = RuntimeError("chroma unavailable")
+    assert read(dm) == []
+
+
+def test_rechunk_skips_a_source_whose_index_cannot_be_read():
+    from app.services import kb_rechunk
+
+    dm = DocumentManager()
+    dm.client = MagicMock()
+    dm.client.get_collection.side_effect = RuntimeError("chroma unavailable")
+    assert kb_rechunk._indexed(dm, "kb-1", "source-1") == []

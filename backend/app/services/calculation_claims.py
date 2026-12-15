@@ -110,9 +110,22 @@ _PROPOSAL_PAGE = re.compile(
     r"\bproposal[\w.-]*\.(?:pdf|docx?|xlsx?|txt|csv|html?|md)\b[^\n]*\bp(?:p|age|g)?\.?\s*~?\s*\d{1,4}\b",
     re.IGNORECASE,
 )
+_MONTH_DAY = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}(?:,\s*\d{4})?\b"
+)
+# A date the proposal or draft itself gives ("The draft lists November 12",
+# "the draft's tracking date of …", "In the proposal, … November 12"). A
+# line that only mentions a proposal ("The proposal is due March 5, 2027")
+# states a sponsor deadline, which any cited page can back.
 _PROPOSAL_DATE = re.compile(
-    r"\b(?:draft|proposal)\b[^\n]*(?:january|february|march|april|may|june|july|august|september|october|november|december"
-    r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}(?:,\s*\d{4})?\b",
+    r"(?:\b(?:proposal|draft)(?:\s+(?:proposal|draft))?\s+(?:still\s+|instead\s+|incorrectly\s+)?"
+    r"(?:lists?|listed|shows?|showed|shown|states?|stated|says|said|gives?|gave|has|had|uses?|used|"
+    r"reflects?|reflected|records?|recorded|contains?|includes?|carries|carried|names?|named|cites?|cited|"
+    r"keeps?|kept|retains?|retained|puts?|sets?)\b"
+    r"|\b(?:proposal|draft)['’]s\b"
+    r"|\bin\s+the\s+(?:proposal|draft)\b)"
+    rf"[^\n]*{_MONTH_DAY}",
     re.IGNORECASE,
 )
 _SOURCE_DATE = re.compile(
@@ -130,9 +143,10 @@ def _cites_proposal(ctx: RunContext["AgenticChatDeps"], nearby: str) -> bool:
     refs = {int(number) for number in re.findall(r"\bS(\d+)\b", nearby, re.IGNORECASE)}
     if not refs:
         return False
-    from app.services.answer_sources import streamed_and_pending_citations
+    from app.services.answer_sources import kb_citations
 
-    for citation in streamed_and_pending_citations(ctx.deps):
+    # Pre-fetched snippets (kb_evidence_citations) as well as streamed ones.
+    for citation in kb_citations(ctx.deps):
         if citation.get("ref") in refs and "proposal" in (citation.get("document_title") or "").casefold():
             return True
     return False
@@ -166,9 +180,13 @@ def _drop_uncited_source_dates(ctx: RunContext["AgenticChatDeps"], output: str) 
         nearby = "\n".join(lines[index:index + 2])
         if _SOURCE_ROLE.search(line) and _SOURCE_DATE.search(line) and not _PAGE_REFERENCE.search(nearby):
             continue
-        if _PROPOSAL_DATE.search(line) and not _cites_proposal(ctx, nearby):
+        # A line with a page reference is cited; which page backs it is the
+        # citation checks' to judge, and a correct line must never be lost.
+        if _PROPOSAL_DATE.search(line) and not _cites_proposal(ctx, nearby) and not _PAGE_REFERENCE.search(nearby):
             continue
         kept.append(line)
+    if len(kept) == len(lines):
+        return output
     # Dropping is the whole correction: no conclusion about the dropped dates
     # is added, because none is established by the sources. When nothing is
     # left, say so rather than return an empty answer.

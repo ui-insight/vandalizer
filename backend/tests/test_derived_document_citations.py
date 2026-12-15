@@ -90,6 +90,14 @@ class TestRetrievalThisTurn:
     """A knowledge-base or web lookup this turn supplies passages of its own,
     so a bare "p. 2" may cite one of those, not the one attached PDF."""
 
+    def test_a_title_with_spaces_is_a_known_file(self):
+        spaced = _doc(uuid="spaced")
+        spaced.title = "Budget Justification FY25.pdf"
+        other = _doc(uuid="other")
+        answer = "Letters of commitment are due Oct 5, 2026 (Budget Justification FY25.pdf, p. 2)."
+        cites = derive_document_citations(answer, [spaced, other])
+        assert [(c["document_uuid"], c["page"]) for c in cites] == [("spaced", 2)]
+
     def test_named_only_drops_a_bare_page_but_keeps_a_named_one(self):
         bare = "Letters of commitment are due Oct 5, 2026 (p. 2)."
         named = "Letters of commitment are due Oct 5, 2026 (Proposal.pdf, p. 2)."

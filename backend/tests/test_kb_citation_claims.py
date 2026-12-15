@@ -159,6 +159,46 @@ def test_final_membership_validator_removes_proposal_claim_with_notice_only_sour
         "**Why the proposal shows another date:** The proposal draft reflects the original "
         "sponsor deadline of November 12, 2026 [S4: sponsor-notice.pdf, p. 2]."
     )
-    assert require_source_membership(ctx, output) == (
-        "The cited sources do not support that answer.\n"
+    # The line cites a page: after its retry it is kept, never dropped.
+    assert require_source_membership(ctx, output) == output
+
+
+def test_membership_keeps_a_cited_sponsor_deadline_that_mentions_the_proposal():
+    ctx = SimpleNamespace(
+        partial_output=False,
+        messages=[],
+        deps=SimpleNamespace(
+            context_document_uuids=["notice", "draft"],
+            citation_annotations={},
+            kb_evidence_citations=[],
+            citation_retry_used=True,
+        ),
     )
+    output = "The proposal is due March 5, 2027 (sponsor-notice.pdf, p. 2).\nThe cap is $180,000 (p. 3)."
+    assert require_source_membership(ctx, output) == output
+
+
+def _streamed_ctx(text):
+    # The streaming loop has already popped citation_annotations into
+    # streamed_kb_citations by the time the output validators run.
+    return SimpleNamespace(
+        partial_output=False,
+        messages=[],
+        deps=SimpleNamespace(
+            user_message="What does the rule require?",
+            citation_annotations={},
+            streamed_kb_citations=[{"ref": 1, "cite_label": STUB_332, "evidence_text": text}],
+            kb_citation_retry_used=False,
+        ),
+    )
+
+
+@pytest.mark.parametrize("validator", [require_supported_kb_citations, require_no_miscited_sources])
+def test_streamed_agentic_passages_are_checked_too(validator):
+    with pytest.raises(ModelRetry, match="does not support"):
+        validator(_streamed_ctx(STUB_TEXT), RECALLED)
+
+
+@pytest.mark.parametrize("validator", [require_supported_kb_citations, require_no_miscited_sources])
+def test_a_streamed_passage_that_supports_the_answer_passes(validator):
+    assert validator(_streamed_ctx(RULE_TEXT), GROUNDED) == GROUNDED

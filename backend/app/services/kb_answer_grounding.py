@@ -483,6 +483,9 @@ def _matching_sources(cited: str, names: list[str]) -> list[str]:
     return out
 
 
+_FILE_NAME_IN_CITATION = re.compile(r"[\w-]\.(?:pdf|docx?|xlsx?|xlsm|pptx?|txt|csv|html?|md)\b", re.IGNORECASE)
+
+
 def unsupported_citations(
     answer: str,
     source_texts: dict[str, str],
@@ -519,6 +522,13 @@ def unsupported_citations(
     for span, cited in groups:
         claim = _content_words(span) - given
         if len(claim) < _MIN_CLAIM_WORDS:
+            continue
+        # A file name no retrieved source carries ("[proposal-draft.pdf, p. 3]"
+        # for an attached file) isn't a KB citation: the page checks judge it.
+        # A recalled source name with no file ("2 CFR 200.332 — …") is still
+        # flagged, since no retrieved passage backs it.
+        cited = [c for c in cited if _matching_sources(c, names) or not _FILE_NAME_IN_CITATION.search(c)]
+        if not cited:
             continue
         support: set[str] = set()
         contributing: set[str] = set()

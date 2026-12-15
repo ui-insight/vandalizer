@@ -171,3 +171,15 @@ def test_a_full_count_for_each_document_in_one_sentence_is_not_a_mismatch():
     assert _mismatches("Proposal A: 8 of 10 fields populated; Proposal B: 4 of 10 fields populated.", result)
     # Partial counts split across entities must still fit together.
     assert _mismatches("8 fields were populated; 7 fields are not stated.", result)
+
+
+def test_a_count_for_an_earlier_extraction_of_the_turn_is_not_judged_against_the_last():
+    ctx = _ctx()
+    other_fields = [f"Other {index}" for index in range(10)]
+    other = {"fields": other_fields, "entities": [{field: "x" for field in other_fields}]}
+    ctx.messages.append(ModelResponse(parts=[ToolReturnPart(
+        tool_name="run_extraction", tool_call_id="extract-2", content=other,
+    )]))
+    output = "Proposal A: 9 of 58 fields were populated. Proposal B: 10 of 10 fields were populated."
+    assert require_reconciled_extraction_counts(ctx, output) == output
+    assert ctx.deps.extraction_count_retry_used is False
