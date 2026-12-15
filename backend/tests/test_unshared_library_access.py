@@ -251,7 +251,7 @@ async def test_team_clauses_are_legacy_items_plus_what_the_team_library_holds(mo
     with patch.object(team_visibility, "team_shared_object_ids", AsyncMock(return_value=shared)):
         clauses = await team_visibility.team_visible_clauses(TEAM, LibraryItemKind.SEARCH_SET)
     assert clauses == [
-        {"team_id": TEAM, "_id": {"$lt": ObjectId.from_datetime(CUTOFF)}},
+        {"team_id": TEAM, "_id": {"$lt": ObjectId.from_datetime(CUTOFF - team_visibility.SKEW_MARGIN)}},
         {"_id": {"$in": shared}},
     ]
     assert await team_visibility.team_visible_clauses(None, LibraryItemKind.WORKFLOW) == []
@@ -306,3 +306,17 @@ async def test_an_item_made_in_the_same_second_as_the_cutoff_is_new(monkeypatch)
     same_second = SimpleNamespace(id=ObjectId.from_datetime(cutoff), team_id=TEAM)
     assert not team_visibility.is_legacy(same_second, cutoff)
     monkeypatch.setattr(team_visibility, "_cutoff", None)
+
+
+def test_an_item_made_within_the_skew_margin_of_the_cutoff_is_new():
+    """A replica whose clock runs behind makes ids that read earlier than the
+    cutoff; within SKEW_MARGIN they count as new, the strict side."""
+    def at(delta):
+        return SimpleNamespace(id=ObjectId.from_datetime(CUTOFF + delta), team_id="t1")
+
+    assert not team_visibility.is_legacy(at(-datetime.timedelta(seconds=30)), CUTOFF)
+    assert not team_visibility.is_legacy(at(-team_visibility.SKEW_MARGIN + datetime.timedelta(seconds=1)), CUTOFF)
+    assert team_visibility.is_legacy(at(-team_visibility.SKEW_MARGIN - datetime.timedelta(seconds=1)), CUTOFF)
+    bound = team_visibility.legacy_id_bound(CUTOFF)
+    assert bound.generation_time == CUTOFF - team_visibility.SKEW_MARGIN
+    assert not ObjectId.from_datetime(CUTOFF - datetime.timedelta(seconds=30)) < bound

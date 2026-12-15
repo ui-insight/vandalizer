@@ -25,6 +25,14 @@ values alone, so none of them can turn a legacy item into a new one or the
 other way round. An item an older replica creates after the cutoff is new,
 which is the strict side.
 
+Clocks differ between replicas, and an ObjectId carries the time of the
+process that made it, not the one that recorded the cutoff. A replica whose
+clock runs behind could make an item after the cutoff whose id still reads
+earlier. So an item is legacy only when its id predates the cutoff by more
+than ``SKEW_MARGIN``; one made within that margin of the cutoff, on either
+side, counts as new. Those few minutes of items made just before the
+upgrade are then hidden from plain members until shared, the strict side.
+
 Who sees an item, then:
 
 * its creator, a site admin where the route allows it, and an owner or admin
@@ -65,6 +73,9 @@ _cutoff: datetime.datetime | None = None
 # How long ``init_db`` keeps trying before refusing to start.
 RECORD_ATTEMPTS = 5
 RECORD_RETRY_SECONDS = 1.0
+
+# Allowance for clock differences between replicas (see module docstring).
+SKEW_MARGIN = datetime.timedelta(minutes=10)
 
 
 def _utc(value: datetime.datetime) -> datetime.datetime:
@@ -163,12 +174,17 @@ def is_legacy(item: Any, cutoff: datetime.datetime | None) -> bool:
     if cutoff is None or not getattr(item, "team_id", None):
         return False
     made = _object_time(getattr(item, "id", None))
-    return made is not None and made < cutoff
+    return made is not None and made < _legacy_before(cutoff)
+
+
+def _legacy_before(cutoff: datetime.datetime) -> datetime.datetime:
+    """Ids made before this are legacy: the cutoff less ``SKEW_MARGIN``."""
+    return _utc(cutoff) - SKEW_MARGIN
 
 
 def legacy_id_bound(cutoff: datetime.datetime) -> ObjectId:
-    """Every ``_id`` below this was made before the cutoff."""
-    return ObjectId.from_datetime(cutoff)
+    """Every ``_id`` below this is legacy (see ``is_legacy``)."""
+    return ObjectId.from_datetime(_legacy_before(cutoff))
 
 
 async def _team_oid(team_id: str) -> PydanticObjectId | None:

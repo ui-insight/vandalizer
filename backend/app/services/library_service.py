@@ -1292,6 +1292,13 @@ async def clone_search_set(
         extraction_config=dict(original.extraction_config or {}),
         cross_field_rules=[dict(r) for r in (original.cross_field_rules or [])],
         tuning_result=dict(original.tuning_result) if include_private and original.tuning_result else None,
+        # What it runs with: the optimizer's applied config wins at run time
+        # (effective_extraction_config), so a copy without it would run
+        # differently from the original.
+        extraction_config_override=(
+            dict(original.extraction_config_override) if original.extraction_config_override else None
+        ),
+        extraction_config_override_set_at=original.extraction_config_override_set_at,
         domain=original.domain,
         item_order=list(original.item_order or []),
         created_by_user_id=user_id,
@@ -1397,9 +1404,13 @@ async def rehome_linked_items(
                 f"{linked.title} (Copy)",
                 lambda n: name_conflicts.search_set_title_taken(n, linked.set_type, copier.user_id, team_id),
             )
-            copies[uuid] = (await clone_search_set(
+            copy = await clone_search_set(
                 linked, copier.user_id, team_id, title=title, include_private=False,
-            )).uuid
+            )
+            # Listed in their Library like any copy, so it isn't an invisible
+            # item holding a name (discard_rehomed_copies undoes it).
+            await ensure_bookmark(_persisted_id(copy), LibraryItemKind.SEARCH_SET, copier.user_id)
+            copies[uuid] = copy.uuid
         else:
             copies[uuid] = None
         return copies[uuid]
@@ -1418,6 +1429,71 @@ async def rehome_linked_items(
                 )
             else:
                 data[key] = target
+
+
+async def _clone_workflow_steps(
+    original: Workflow, new_wf: Workflow, user_id: str, team_id: str | None,
+    copier: "User | None", linked_copies: dict[str, str | None], new_step_ids: list[PydanticObjectId],
+) -> None:
+    """The step and task copies for ``_clone_underlying_object``."""
+    for step_id in original.steps:
+        step = await WorkflowStep.get(step_id)
+        if not step:
+            continue
+        new_task_ids = []
+        for task_id in step.tasks:
+            task = await WorkflowStepTask.get(task_id)
+            if task:
+                task_data = dict(task.data or {})
+                if access_control.linked_search_set_uuids(task_data):
+                    if copier is None:
+                        from app.models.user import User as UserModel
+
+                        copier = await UserModel.find_one(UserModel.user_id == user_id)
+                    if copier is not None:
+                        await rehome_linked_items(
+                            [task_data], original, copier, team_id, copies=linked_copies,
+                        )
+                new_task = WorkflowStepTask(
+                    name=task.name,
+                    data=task_data,
+                )
+                await new_task.insert()
+                new_task_ids.append(_persisted_id(new_task))
+        new_step = WorkflowStep(
+            name=step.name,
+            tasks=new_task_ids,
+            data=dict(step.data or {}),
+            is_output=step.is_output,
+        )
+        await new_step.insert()
+        new_step_ids.append(_persisted_id(new_step))
+
+    new_wf.steps = new_step_ids
+    await new_wf.save()
+
+
+async def discard_rehomed_copies(copies: dict[str, str | None]) -> None:
+    """Delete the copies ``rehome_linked_items`` made (and their bookmarks),
+    for a copy of a workflow that failed part-way."""
+    from app.services import search_set_service
+
+    for original_uuid, copy_uuid in copies.items():
+        if not copy_uuid or copy_uuid == original_uuid:
+            continue
+        try:
+            copy = await SearchSet.find_one(SearchSet.uuid == copy_uuid)
+            if copy is None:
+                continue
+            entries = await LibraryItem.find(
+                LibraryItem.item_id == _persisted_id(copy), LibraryItem.kind == LibraryItemKind.SEARCH_SET,
+            ).to_list()
+            for entry in entries:
+                await Library.find({"items": entry.id}).update_many({"$pull": {"items": entry.id}})
+                await entry.delete()
+            await search_set_service.delete_search_set(copy_uuid)
+        except Exception:
+            logger.exception("Could not remove the copy %s made for a failed workflow copy", copy_uuid)
 
 
 async def _clone_underlying_object(
@@ -1468,42 +1544,12 @@ async def _clone_underlying_object(
         # Clone steps and tasks
         copier = user
         linked_copies: dict[str, str | None] = {}  # one copy per linked item
-        new_step_ids = []
-        for step_id in original.steps:
-            step = await WorkflowStep.get(step_id)
-            if not step:
-                continue
-            new_task_ids = []
-            for task_id in step.tasks:
-                task = await WorkflowStepTask.get(task_id)
-                if task:
-                    task_data = dict(task.data or {})
-                    if access_control.linked_search_set_uuids(task_data):
-                        if copier is None:
-                            from app.models.user import User as UserModel
-
-                            copier = await UserModel.find_one(UserModel.user_id == user_id)
-                        if copier is not None:
-                            await rehome_linked_items(
-                                [task_data], original, copier, team_id, copies=linked_copies,
-                            )
-                    new_task = WorkflowStepTask(
-                        name=task.name,
-                        data=task_data,
-                    )
-                    await new_task.insert()
-                    new_task_ids.append(_persisted_id(new_task))
-            new_step = WorkflowStep(
-                name=step.name,
-                tasks=new_task_ids,
-                data=dict(step.data or {}),
-                is_output=step.is_output,
-            )
-            await new_step.insert()
-            new_step_ids.append(_persisted_id(new_step))
-
-        new_wf.steps = new_step_ids
-        await new_wf.save()
+        new_step_ids: list[PydanticObjectId] = []
+        try:
+            await _clone_workflow_steps(original, new_wf, user_id, team_id, copier, linked_copies, new_step_ids)
+        except Exception:
+            await discard_rehomed_copies(linked_copies)
+            raise
         return _persisted_id(new_wf)
 
     elif item.kind == LibraryItemKind.SEARCH_SET:

@@ -1294,8 +1294,15 @@ async def test_step(request: Request, req: TestStepRequest, user: User = Depends
     # whose step links it, as a run does (#1164).
     # A link to an item that no longer exists is skipped, as a run skips it
     # and uses the step's inline text.
-    for linked_uuid in sorted(access_control.linked_search_set_uuids(req.task_data)):
-        if await access_control.linked_item_refused(linked_uuid, user, req.workflow_id):
+    # A Skill shared by link may be the step's prompt, as in chat.
+    task_links = req.task_data if isinstance(req.task_data, dict) else {}
+    for key in access_control.LINKED_SEARCH_SET_KEYS:
+        linked_uuid = task_links.get(key)
+        if not linked_uuid or not isinstance(linked_uuid, str):
+            continue
+        if await access_control.linked_item_refused(
+            linked_uuid, user, req.workflow_id, allow_shared=access_control.shared_link_allowed(key),
+        ):
             raise HTTPException(status_code=404, detail="Search set not found")
     # Authorize the workflow before reading anything off it, so this cannot
     # be used to learn another tenant's configured model.

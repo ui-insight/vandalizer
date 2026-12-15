@@ -573,13 +573,17 @@ async def drop_unreadable_import_references(
             # The import replaces this one with a copy made from the file.
             if key == "search_set_uuid" and data.get("_embedded_search_set"):
                 continue
-            if uuid not in link_readable:
+            cache_key = f"{key}:{uuid}"
+            if cache_key not in link_readable:
                 # One that doesn't exist here (a file from another deployment)
                 # is kept: it reads nothing, as for documents.
                 from app.services.workflow_service import _link_refused
 
-                link_readable[uuid] = not await _link_refused(uuid, user, links_also_for, link_owners)
-            if not link_readable[uuid]:
+                link_readable[cache_key] = not await _link_refused(
+                    uuid, user, links_also_for, link_owners,
+                    allow_shared=access_control.shared_link_allowed(key),
+                )
+            if not link_readable[cache_key]:
                 data[key] = ""
                 data["_import_note"] = _IMPORT_CLEARED_NOTE.format(what="Library item")
 

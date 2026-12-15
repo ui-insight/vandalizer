@@ -1118,8 +1118,19 @@ async def workflow_links_search_set(workflow: "Workflow", search_set_uuid: str) 
     return search_set_uuid in await workflow_linked_search_set_uuids(workflow)
 
 
+def shared_link_allowed(key: str) -> bool:
+    """Whether a step's *key* link may use a Skill's share link.
+
+    Only the saved prompt: a Skill shared by link is usable wherever chat
+    uses a Skill, and a step's prompt is that. ``get_authorized_search_set``
+    still admits only prompt-type items through it, never an extraction or
+    formatter.
+    """
+    return key == "saved_prompt_uuid"
+
+
 async def linked_item_refused(
-    search_set_uuid: str, user: User, workflow_id: str | None = None,
+    search_set_uuid: str, user: User, workflow_id: str | None = None, *, allow_shared: bool = False,
 ) -> bool:
     """Whether a step's link to *search_set_uuid* must be refused for *user*.
 
@@ -1131,7 +1142,9 @@ async def linked_item_refused(
     """
     from app.models.search_set import SearchSet
 
-    if await get_search_set_linked_by_workflow(search_set_uuid, user, workflow_id) is not None:
+    if await get_search_set_linked_by_workflow(
+        search_set_uuid, user, workflow_id, allow_shared=allow_shared,
+    ) is not None:
         return False
     return await SearchSet.find_one(SearchSet.uuid == search_set_uuid) is not None
 
@@ -1140,6 +1153,8 @@ async def get_search_set_linked_by_workflow(
     search_set_uuid: str,
     user: User,
     workflow_id: str | None,
+    *,
+    allow_shared: bool = False,
 ) -> "SearchSet | None":
     """View-only access to *search_set_uuid* for someone who can open a workflow linking it.
 
@@ -1155,8 +1170,12 @@ async def get_search_set_linked_by_workflow(
     workflow's creator can open. Otherwise a workflow would be a key to
     every other team's extractions. (``workflow_service.ensure_linked_items_readable``
     also refuses such links when a step is saved.)
+
+    ``allow_shared`` (pass it for a step's ``saved_prompt_uuid`` only, see
+    ``shared_link_allowed``) also admits a Skill's share-link recipient, as
+    chat's Skill tools do.
     """
-    ss = await get_authorized_search_set(search_set_uuid, user, allow_admin=True)
+    ss = await get_authorized_search_set(search_set_uuid, user, allow_admin=True, allow_shared=allow_shared)
     if ss is not None or not workflow_id:
         return ss
     wf = await get_authorized_workflow(workflow_id, user, allow_admin=True)
@@ -1167,4 +1186,4 @@ async def get_search_set_linked_by_workflow(
     owner = await User.find_one(User.user_id == wf.user_id)
     if owner is None:
         return None
-    return await get_authorized_search_set(search_set_uuid, owner)
+    return await get_authorized_search_set(search_set_uuid, owner, allow_shared=allow_shared)

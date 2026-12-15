@@ -352,7 +352,9 @@ async def ensure_step_document_readable(
 LINKED_ITEM_ACCESS_MESSAGE = "You don't have access to the Library item this step is set to use."
 
 
-async def _link_refused(uuid: str, user: User, workflow: "Workflow | None", owners: dict) -> bool:
+async def _link_refused(
+    uuid: str, user: User, workflow: "Workflow | None", owners: dict, *, allow_shared: bool = False,
+) -> bool:
     """A link must be one both the editor and the workflow's creator can open.
 
     Reads through a workflow follow its creator
@@ -363,7 +365,7 @@ async def _link_refused(uuid: str, user: User, workflow: "Workflow | None", owne
     """
     from app.services.access_control import linked_item_refused
 
-    if await linked_item_refused(uuid, user):
+    if await linked_item_refused(uuid, user, allow_shared=allow_shared):
         return True
     if workflow is None or not workflow.user_id or workflow.user_id == user.user_id:
         return False
@@ -376,7 +378,7 @@ async def _link_refused(uuid: str, user: User, workflow: "Workflow | None", owne
         from app.models.search_set import SearchSet
 
         return await SearchSet.find_one(SearchSet.uuid == uuid) is not None
-    return await linked_item_refused(uuid, owner)
+    return await linked_item_refused(uuid, owner, allow_shared=allow_shared)
 
 
 async def ensure_linked_items_readable(
@@ -392,7 +394,7 @@ async def ensure_linked_items_readable(
     with (#1164). A link the settings already had (*already*) is left alone,
     as for documents.
     """
-    from app.services.access_control import LINKED_SEARCH_SET_KEYS
+    from app.services.access_control import LINKED_SEARCH_SET_KEYS, shared_link_allowed
 
     data = task_data if isinstance(task_data, dict) else {}
     kept = already if isinstance(already, dict) else {}
@@ -401,7 +403,7 @@ async def ensure_linked_items_readable(
         uuid = data.get(key)
         if not uuid or not isinstance(uuid, str) or uuid == kept.get(key):
             continue
-        if await _link_refused(uuid, user, workflow, owners):
+        if await _link_refused(uuid, user, workflow, owners, allow_shared=shared_link_allowed(key)):
             raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
@@ -412,17 +414,20 @@ async def ensure_definition_linked_items_readable(
     """``ensure_linked_items_readable`` for a whole definition being written at
     once (a restored version): every task's extraction, prompt and formatter
     link, except those the workflow already has (*already*)."""
-    from app.services.access_control import linked_search_set_uuids
+    from app.services.access_control import LINKED_SEARCH_SET_KEYS, shared_link_allowed
 
     kept = already or set()
     owners: dict = {}
     definition = definition if isinstance(definition, dict) else {}
     for step in definition.get("steps") or []:
         for task in (step.get("tasks") or []) if isinstance(step, dict) else []:
-            for uuid in linked_search_set_uuids(task.get("data") if isinstance(task, dict) else None):
-                if uuid in kept:
+            raw = task.get("data") if isinstance(task, dict) else None
+            data: dict = raw if isinstance(raw, dict) else {}
+            for key in LINKED_SEARCH_SET_KEYS:
+                uuid = data.get(key)
+                if not uuid or not isinstance(uuid, str) or uuid in kept:
                     continue
-                if await _link_refused(uuid, user, workflow, owners):
+                if await _link_refused(uuid, user, workflow, owners, allow_shared=shared_link_allowed(key)):
                     raise FixedDocumentAccessError(LINKED_ITEM_ACCESS_MESSAGE)
 
 
@@ -638,48 +643,56 @@ async def duplicate_workflow(
     from app.services.library_service import rehome_linked_items
 
     linked_copies: dict[str, str | None] = {}  # one copy per linked item
-    new_step_ids = []
-    for step_data in original.get("steps", []):
-        new_task_ids = []
-        for task_data in step_data.get("tasks", []):
-            data = dict(task_data.get("data") or {})
-            await rehome_linked_items([data], wf_check, user, team_id, copies=linked_copies)
-            new_task = WorkflowStepTask(name=task_data["name"], data=data)
-            await new_task.insert()
-            new_task_ids.append(new_task.id)
+    # Copies made for linked items are removed again if the workflow copy
+    # fails before it is saved, so they don't hold names for nothing.
+    try:
+        new_step_ids = []
+        for step_data in original.get("steps", []):
+            new_task_ids = []
+            for task_data in step_data.get("tasks", []):
+                data = dict(task_data.get("data") or {})
+                await rehome_linked_items([data], wf_check, user, team_id, copies=linked_copies)
+                new_task = WorkflowStepTask(name=task_data["name"], data=data)
+                await new_task.insert()
+                new_task_ids.append(new_task.id)
 
-        new_step = WorkflowStep(
-            name=step_data["name"],
-            tasks=new_task_ids,
-            data=step_data.get("data", {}),
-            is_output=step_data.get("is_output", False),
+            new_step = WorkflowStep(
+                name=step_data["name"],
+                tasks=new_task_ids,
+                data=step_data.get("data", {}),
+                is_output=step_data.get("is_output", False),
+            )
+            await new_step.insert()
+            new_step_ids.append(new_step.id)
+
+        # Copy validation plan and inputs from original
+        original_wf = await Workflow.get(PydanticObjectId(workflow_id))
+        validation_plan = []
+        validation_inputs = []
+        if original_wf:
+            validation_plan = original_wf.validation_plan or []
+            validation_inputs = original_wf.validation_inputs or []
+
+        copy_name = await name_conflicts.next_available_name(
+            f"{original['name']} (Copy)",
+            lambda n: name_conflicts.workflow_name_taken(n, user_id, team_id),
         )
-        await new_step.insert()
-        new_step_ids.append(new_step.id)
+        new_wf = Workflow(
+            name=copy_name,
+            description=original.get("description"),
+            user_id=user_id,
+            team_id=team_id,
+            created_by_user_id=user_id,
+            steps=new_step_ids,
+            validation_plan=validation_plan,
+            validation_inputs=validation_inputs,
+        )
+        await new_wf.insert()
+    except Exception:
+        from app.services.library_service import discard_rehomed_copies
 
-    # Copy validation plan and inputs from original
-    original_wf = await Workflow.get(PydanticObjectId(workflow_id))
-    validation_plan = []
-    validation_inputs = []
-    if original_wf:
-        validation_plan = original_wf.validation_plan or []
-        validation_inputs = original_wf.validation_inputs or []
-
-    copy_name = await name_conflicts.next_available_name(
-        f"{original['name']} (Copy)",
-        lambda n: name_conflicts.workflow_name_taken(n, user_id, team_id),
-    )
-    new_wf = Workflow(
-        name=copy_name,
-        description=original.get("description"),
-        user_id=user_id,
-        team_id=team_id,
-        created_by_user_id=user_id,
-        steps=new_step_ids,
-        validation_plan=validation_plan,
-        validation_inputs=validation_inputs,
-    )
-    await new_wf.insert()
+        await discard_rehomed_copies(linked_copies)
+        raise
     if new_wf.id is None:
         raise RuntimeError("Inserted workflow has no identity")
     # Bookmark the copy here rather than leaving it to the caller: "Make a copy"

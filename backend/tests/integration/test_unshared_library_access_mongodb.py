@@ -1300,3 +1300,137 @@ async def test_an_export_embeds_only_extractions_the_exporter_can_open(mongo_cli
     task = exported["items"][0]["steps"][0]["tasks"][0]
     assert "_embedded_search_set" not in task["data"] and "_import_note" in task["data"]
     assert any("can't open" in w for w in exported["items"][0].get("portability_warnings", []) + exported.get("portability_warnings", []))
+
+
+# ---------------------------------------------------------------------------
+# Last round: tuned config, bookmarks and cleanup for copies, clock skew,
+# Skill share links as a step's prompt
+# ---------------------------------------------------------------------------
+
+
+async def test_a_rehomed_copy_runs_with_the_originals_applied_config(mongo_client, cutoff):
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    ss.extraction_config = {"mode": "one_pass"}
+    ss.extraction_config_override = {"mode": "two_pass", "model": "tuned"}
+    ss.extraction_config_override_set_at = datetime.datetime(2026, 11, 2, tzinfo=datetime.timezone.utc)
+    await _with_test_case_and_tuning(ss)
+    wf = await _shared_workflow_linking(u, team_id, {"Extraction": {"search_set_uuid": ss.uuid}})
+
+    dup = await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    copy = await SearchSet.find_one(SearchSet.uuid == (await _tasks_of(dup["id"]))["Extraction"]["search_set_uuid"])
+    original = await SearchSet.find_one(SearchSet.uuid == ss.uuid)
+    assert copy.user_id == "mate"
+    assert search_set_service.effective_extraction_config(copy) == search_set_service.effective_extraction_config(original)
+    assert search_set_service.effective_extraction_config(copy)["model"] == "tuned"
+    assert copy.extraction_config_override_set_at is not None
+    assert copy.tuning_result is None  # still left behind
+
+
+async def _personal_object_ids(user: User) -> set:
+    lib = await library_service.get_or_create_personal_library(user.user_id)
+    return {li.item_id for li in await LibraryItem.find({"_id": {"$in": lib.items}}).to_list()}
+
+
+async def test_rehomed_copies_are_listed_in_the_copiers_library(mongo_client, cutoff):
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    prompt = await _saved_prompt("author", team_id)
+    wf = await _shared_workflow_linking(u, team_id, {
+        "Extraction": {"search_set_uuid": ss.uuid}, "Prompt": {"saved_prompt_uuid": prompt.uuid},
+    })
+
+    await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    team_li = await LibraryItem.find_one({"_id": {"$in": (await _team_library(team_id)).items}, "item_id": wf.id})
+    assert await library_service.clone_to_personal(str(team_li.id), u["mate"]) is not None
+
+    copies = await SearchSet.find(SearchSet.user_id == "mate").to_list()
+    assert len(copies) == 4  # two per copy of the workflow
+    assert {c.id for c in copies} <= await _personal_object_ids(u["mate"])
+    assert {"Budget fields (Copy)", "Their prompt (Copy)"} <= await _titles(u["mate"])
+    # Not filed in the team library: the copies are the copier's own.
+    team_ids = {li.item_id for li in await LibraryItem.find({"_id": {"$in": (await _team_library(team_id)).items}}).to_list()}
+    assert not team_ids & {c.id for c in copies}
+
+
+async def test_a_failed_workflow_copy_removes_the_copies_made_for_it(mongo_client, cutoff):
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.search_set import SearchSetItem
+
+    team_id, u = await _setup()
+    ss = await search_set_service.create_search_set("Budget fields", "author", "extraction", team_id=team_id)
+    prompt = await _saved_prompt("author", team_id)
+    wf = await _shared_workflow_linking(u, team_id, {
+        "Extraction": {"search_set_uuid": ss.uuid}, "Prompt": {"saved_prompt_uuid": prompt.uuid},
+    })
+    team_li = await LibraryItem.find_one({"_id": {"$in": (await _team_library(team_id)).items}, "item_id": wf.id})
+    entries_before = await LibraryItem.find_all().count()
+
+    with patch.object(Workflow, "insert", new=AsyncMock(side_effect=RuntimeError("write failed"))):
+        with pytest.raises(RuntimeError):
+            await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    with patch.object(WorkflowStep, "insert", new=AsyncMock(side_effect=RuntimeError("write failed"))):
+        assert await library_service.clone_to_personal(str(team_li.id), u["mate"]) is None
+
+    assert await SearchSet.find(SearchSet.user_id == "mate").count() == 0
+    assert await SearchSetItem.find(SearchSetItem.user_id == "mate").count() == 0
+    assert not await _personal_object_ids(u["mate"]) - {wf.id}
+    assert await LibraryItem.find(
+        LibraryItem.kind == LibraryItemKind.SEARCH_SET, LibraryItem.added_by_user_id == "mate",
+    ).count() == 0
+    assert await LibraryItem.find_all().count() == entries_before
+    # The originals are untouched, and the names are free for a retry.
+    assert await SearchSet.find_one(SearchSet.uuid == ss.uuid) is not None
+    dup = await workflow_service.duplicate_workflow(str(wf.id), u["mate"], "mate", team_id=team_id)
+    titles = {c.title for c in await SearchSet.find(SearchSet.user_id == "mate").to_list()}
+    assert titles == {"Budget fields (Copy)", "Their prompt (Copy)"} and dup["id"]
+
+
+async def test_an_item_made_just_before_the_cutoff_by_a_slow_clock_is_not_legacy(mongo_client, cutoff):
+    team_id, u = await _setup()
+    skewed = ObjectId.from_datetime(cutoff - datetime.timedelta(seconds=30))
+    skewed = ObjectId(skewed.binary[:4] + ObjectId().binary[4:])
+    await SearchSet.get_motor_collection().insert_one({
+        "_id": skewed, "title": "Skewed fields", "uuid": "skewed-ss", "status": "active",
+        "set_type": "extraction", "user_id": "author", "team_id": team_id,
+    })
+    assert "Skewed fields" not in await _titles(u["mate"])
+    assert await access_control.get_authorized_search_set("skewed-ss", u["mate"]) is None
+    assert await access_control.get_authorized_search_set("skewed-ss", u["author"]) is not None
+
+
+async def test_a_skill_share_link_recipient_can_use_it_as_a_steps_prompt(mongo_client, cutoff, http):
+    """As in chat: someone who opened a Skill's share link may link it as a
+    step's saved prompt and test that step; nobody else may."""
+    from unittest.mock import AsyncMock, patch
+
+    from app.services import skill_share_service
+
+    team_id, u = await _setup()
+    other_team, _ = await _team_with({"stranger": "member"})
+    skill = await _saved_prompt("stranger", str(other_team.id), body="Shared instructions")
+    token = await skill_share_service.create_link(skill.uuid, "stranger")
+    assert await skill_share_service.open_link(skill.uuid, token, "mate")
+
+    for who in ("mate", "author"):
+        wf = await workflow_service.create_workflow(f"Harvest {who}", who, team_id=team_id)
+        step = await workflow_service.add_step(str(wf.id), "Ask", u[who])
+        resp = await http(u[who]).post(
+            f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Prompt", "data": {"saved_prompt_uuid": skill.uuid}},
+        )
+        assert resp.status_code == (200 if who == "mate" else 403), (who, resp.text)
+        with patch("app.routers.workflows.svc.test_step", new=AsyncMock(return_value="t")):
+            resp = await http(u[who]).post("/api/workflows/steps/test", json={
+                "task_name": "Prompt", "task_data": {"saved_prompt_uuid": skill.uuid},
+                "document_uuids": [], "workflow_id": str(wf.id),
+            })
+        assert resp.status_code == (200 if who == "mate" else 404), (who, resp.text)
+
+    # Only as the prompt: the share link opens no extraction or formatter slot.
+    wf = await Workflow.find_one(Workflow.user_id == "mate")
+    step = await workflow_service.add_step(str(wf.id), "Format", u["mate"])
+    resp = await http(u["mate"]).post(
+        f"/api/workflows/steps/{step['id']}/tasks", json={"name": "Formatter", "data": {"saved_formatter_uuid": skill.uuid}},
+    )
+    assert resp.status_code == 403, resp.text
