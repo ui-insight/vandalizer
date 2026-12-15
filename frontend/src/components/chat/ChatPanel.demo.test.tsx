@@ -48,6 +48,8 @@ const mocks = vi.hoisted(() => ({
   activeToolCalls: [] as { tool_name: string; tool_call_id: string; args: Record<string, unknown> }[],
   loadHistory: vi.fn(),
   blocked: false,
+  contextNotices: [] as { action: string; detail: string; tokens_dropped: number }[],
+  firstSession: true,
   workspace: {
     workspaceMode: 'chat',
     bumpActivitySignal: vi.fn(),
@@ -60,6 +62,7 @@ const mocks = vi.hoisted(() => ({
     selectedDocsProcessing: [],
     activeKBs: [] as { uuid: string; title: string }[],
     activeKBUuid: null as string | null,
+    documentReadiness: {} as Record<string, { state: string }>,
     setSelectedDocUuids: vi.fn(),
     setSelectedDocNames: vi.fn(),
     setCurrentConversationUuid: vi.fn(),
@@ -72,10 +75,10 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ toast: vi.fn(
 vi.mock('../../lib/shareLink', async importOriginal => ({ ...await importOriginal<typeof import('../../lib/shareLink')>(), useShareLink: () => vi.fn() }))
 vi.mock('../../api/extractions', () => ({ listSearchSets: mocks.listSearchSets }))
 vi.mock('../../hooks/useProjects', () => ({ useProject: () => ({ project: null }) }))
-vi.mock('../../hooks/useOnboarding', () => ({ useOnboarding: () => ({ pills: [], isFirstSession: true, loading: false, status: null }) }))
+vi.mock('../../hooks/useOnboarding', () => ({ useOnboarding: () => ({ pills: [], isFirstSession: mocks.firstSession, loading: false, status: null }) }))
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({
   activity: mocks.activity, streamingContent: mocks.streamingContent, toolResults: mocks.toolResults,
-  messages: mocks.messages, activityId: mocks.activityId, segments: mocks.segments, thinkingContent: mocks.thinkingContent, activeToolCalls: mocks.activeToolCalls, queuedMessages: mocks.queuedMessages, awaitingPageApproval: mocks.awaitingPageApproval, error: mocks.error, planTasks: [], pendingApprovals: [], contextNotices: [],
+  messages: mocks.messages, activityId: mocks.activityId, segments: mocks.segments, thinkingContent: mocks.thinkingContent, activeToolCalls: mocks.activeToolCalls, queuedMessages: mocks.queuedMessages, awaitingPageApproval: mocks.awaitingPageApproval, error: mocks.error, planTasks: [], pendingApprovals: [], contextNotices: mocks.contextNotices,
   activeSkill: mocks.activeSkill, isSelectingSkill: mocks.isSelectingSkill,
   projectSkillBlocked: mocks.blocked, conversationUuid: mocks.conversationUuid, isStreaming: mocks.isStreaming, loadHistory: mocks.loadHistory, contextTokens: 0, initializeProjectSkill: vi.fn(), send: mocks.send, selectSkill: mocks.selectSkill, resumeQueuedMessages: mocks.resumeQueuedMessages,
 }) }))
@@ -94,6 +97,10 @@ vi.mock('./HomeExperience', () => ({
   }) => <>
     <button onClick={() => onAttachFiles([new File(['proposal'], 'Proposal.pdf')])}>Upload document</button>
     <button disabled={disabled} onClick={onRunDemo}>Try sample demo</button>
+  </>,
+  ReturningHome: ({ onAttachFiles }: { onAttachFiles: (files: File[]) => void }) => <>
+    <div>Returning home</div>
+    <button onClick={() => onAttachFiles([new File(['proposal'], 'Proposal.pdf')])}>Upload document</button>
   </>,
 }))
 
@@ -123,6 +130,9 @@ beforeEach(() => {
   mocks.loadHistory.mockResolvedValue(null)
   mocks.uploading = false
   mocks.blocked = false
+  mocks.contextNotices = []
+  mocks.firstSession = true
+  mocks.workspace.documentReadiness = {}
   mocks.workspace.workspaceMode = 'chat'
   mocks.workspace.selectedDocUuids = []
   mocks.workspace.selectedDocNames = {}
@@ -562,4 +572,53 @@ it('returns a pinned chat to its newest message when a pane closes over it', asy
     })
     delete (mocks.workspace as Record<string, unknown>).activeRightTab
   }
+})
+
+
+describe('review of #1285: failed files and dropped uploads', () => {
+  const failure = {
+    action: 'documents_extraction_failed', tokens_dropped: 0,
+    detail: "1 selected document(s) failed text extraction and can't be used here: Scanned.pdf. Open the document to see why and what to do about it.",
+  }
+
+  it('says it could not read a file that has no chip to show the failure, such as one in a folder', () => {
+    mocks.contextNotices = [failure]
+    mocks.workspace.selectedFolderUuids = ['folder-1']
+    renderPanel()
+    expect(screen.getByText("Couldn't read these files")).toBeTruthy()
+  })
+
+  it('leaves the failure to the chip when the attached file already shows it', () => {
+    mocks.contextNotices = [failure]
+    mocks.workspace.selectedDocUuids = ['scan']
+    mocks.workspace.selectedDocNames = { scan: 'Scanned.pdf' }
+    mocks.workspace.documentReadiness = { scan: { state: 'failed' } }
+    renderPanel()
+    expect(screen.queryByText("Couldn't read these files")).toBeNull()
+  })
+
+  it('returns home once a dropped file still processing is removed from the chat', async () => {
+    mocks.firstSession = false
+    vi.mocked(pollStatus).mockResolvedValue({ complete: false, status: 'processing' } as Awaited<ReturnType<typeof pollStatus>>)
+    const view = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload document' }))
+    view.rerender(<QueryClientProvider client={new QueryClient()}><ChatPanel /></QueryClientProvider>)
+    await waitFor(() => expect(screen.queryByText('Returning home')).toBeNull())
+
+    act(() => { mocks.workspace.selectedDocUuids = [] })
+    view.rerender(<QueryClientProvider client={new QueryClient()}><ChatPanel /></QueryClientProvider>)
+    await waitFor(() => expect(screen.getByText('Returning home')).toBeTruthy())
+  })
+
+  it('stops waiting for a dropped file that was deleted', async () => {
+    const { ApiError } = await import('../../api/client')
+    mocks.firstSession = false
+    vi.mocked(pollStatus).mockRejectedValue(new ApiError(404, 'Document not found'))
+    const view = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload document' }))
+    view.rerender(<QueryClientProvider client={new QueryClient()}><ChatPanel /></QueryClientProvider>)
+    // Still attached, but the poll says it is gone: no "processing" banner,
+    // so the chip list (not a stuck banner) is what the user sees.
+    await waitFor(() => expect(screen.queryByText(/Preparing|Processing|Reading/)).toBeNull())
+  })
 })

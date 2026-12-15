@@ -139,6 +139,22 @@ describe('SpreadsheetViewer citation highlights', () => {
     expect(screen.queryByText('180000')).toBeNull()
   })
 
+  it('lands a short value on the row that has its label, not on any cell containing it', async () => {
+    vi.mocked(fetchSheetJson).mockResolvedValue({
+      sheets: [{
+        name: 'Draft Budget',
+        headers: ['Cost category', 'Amount USD'],
+        rows: [['Direct-cost total', '200000'], ['Equipment', '0'], ['Travel', '10000']],
+      }],
+    } as never)
+    render(<SpreadsheetViewer docUuid="doc-1" highlightSheet="Draft Budget" highlightTerms={['| Equipment | $0 |']} />)
+
+    const zero = await screen.findByText('0')
+    await waitFor(() => expect(zero).toHaveStyle({ backgroundColor: '#fbbf24' }))
+    expect(screen.getByText('10000')).not.toHaveStyle({ backgroundColor: '#fbbf24' })
+    expect(screen.getByText('200000')).not.toHaveStyle({ backgroundColor: '#fde68a' })
+  })
+
   it('discloses a missing worksheet instead of searching another tab', async () => {
     render(<SpreadsheetViewer docUuid="doc-1" highlightSheet="Missing Sheet" highlightTerms={['180000']} />)
 

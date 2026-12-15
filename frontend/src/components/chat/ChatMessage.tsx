@@ -38,6 +38,9 @@ function collapseCitationChips(items: IndexedCitation[]): IndexedCitation[] {
       c.page_approximate ? 'approx' : 'exact',
       c.sheet ?? '',
       c.grounding ?? '',
+      // Two passages of one page are two sources; the same passage indexed
+      // in several KBs is one chip (it lists the KBs).
+      (c.content_preview ?? '').replace(/\s+/g, ' ').trim(),
     ].join('|')
     const existing = groups.get(key)
     if (existing) {

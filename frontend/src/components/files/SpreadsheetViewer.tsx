@@ -27,6 +27,12 @@ function normalizedCellText(text: string): string {
   return text.toLowerCase().replace(/[$,\s]/g, '')
 }
 
+// A citation's short or numeric term ("$0", "25%", "Y1") is a whole cell:
+// as a substring "0" is in every amount with a zero in it.
+function wholeCellTerm(term: string): boolean {
+  return term.length <= 3 || /^[-+]?[\d.]+%?$/.test(term)
+}
+
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
 export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus, highlightSheet = null, highlightTerms = [] }: SpreadsheetViewerProps) {
@@ -68,26 +74,55 @@ export function SpreadsheetViewer({ docUuid, processing, taskStatus: _taskStatus
   // Find uses its query; a citation instead uses cell-level preview terms.
   const matches = useMemo(() => {
     const terms = searchOpen ? [searchQuery.trim()] : citationSearchTerms(highlightTerms)
-    const queries = [...new Set(terms.filter(Boolean).map(normalizedCellText))]
-    if (!queries.length || queries.every(query => !query)) return [] as Array<{ r: number; c: number }>
-    const out: Array<{ r: number; c: number }> = []
+    const queries = [...new Set(terms.filter(Boolean).map(normalizedCellText))].filter(Boolean)
+    if (!queries.length) return [] as Array<{ r: number; c: number; terms: number[] }>
+    const hits = (cell: string): number[] => {
+      const normalized = normalizedCellText(cell)
+      return queries.flatMap((query, t) => {
+        const hit = !searchOpen && wholeCellTerm(query) ? normalized === query : normalized.includes(query)
+        return hit ? [t] : []
+      })
+    }
+    const out: Array<{ r: number; c: number; terms: number[] }> = []
     headers.forEach((h, c) => {
-      const cell = normalizedCellText(h)
-      if (queries.some(query => query && cell.includes(query))) out.push({ r: -1, c })
+      const t = hits(h)
+      if (t.length) out.push({ r: -1, c, terms: t })
     })
     rows.forEach((row, r) => {
       row.forEach((cell, c) => {
-        const normalized = normalizedCellText(cell)
-        if (queries.some(query => query && normalized.includes(query))) out.push({ r, c })
+        const t = hits(cell)
+        if (t.length) out.push({ r, c, terms: t })
       })
     })
     return out
   }, [searchOpen, searchQuery, highlightTerms, headers, rows])
 
-  // Citation matches favor the supporting value over its row label.
+  // A citation lands on the row that matches the most of its terms (label
+  // and value: "| Equipment | $0 |" is the Equipment row), on that row's last
+  // match, which favors the supporting value over its label.
+  const citationMatchIdx = useMemo(() => {
+    if (!matches.length) return 0
+    const byRow = new Map<number, Set<number>>()
+    for (const m of matches) {
+      const seen = byRow.get(m.r) ?? new Set<number>()
+      m.terms.forEach(t => seen.add(t))
+      byRow.set(m.r, seen)
+    }
+    let best = 0
+    let bestCount = 0
+    matches.forEach((m, i) => {
+      const count = byRow.get(m.r)!.size
+      if (count >= bestCount) {
+        best = i
+        bestCount = count
+      }
+    })
+    return best
+  }, [matches])
+
   useEffect(() => {
-    setCurrentMatchIdx(searchOpen ? 0 : Math.max(0, matches.length - 1))
-  }, [matches, searchOpen])
+    setCurrentMatchIdx(searchOpen ? 0 : citationMatchIdx)
+  }, [matches, searchOpen, citationMatchIdx])
 
   // Map (r,c) → match index for fast cell lookup during render.
   const matchIndexByKey = useMemo(() => {

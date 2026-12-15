@@ -62,6 +62,7 @@ import { partitionNewFiles } from './attachmentDedup'
 import { missingFilesMessage } from './missingFiles'
 import { shouldAutoContinueAfterAttach } from './autoContinue'
 import { chatQaTrace } from '../../lib/chatQaTrace'
+import { ApiError } from '../../api/client'
 
 interface ChatPanelProps {
   workspaceLabel?: string
@@ -537,13 +538,16 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   // For the banner / pills: prefer the doc the user is actively viewing, but
   // fall back to any selected-but-still-processing doc so the chat doesn't
   // claim "ready for analysis" while OCR/indexing is still in flight.
-  const firstDroppedUuid = justDroppedUuids.values().next().value as string | undefined
+  // Only a dropped file still attached counts: a deselected or deleted one
+  // must not hold the banner (and with it the returning home) on "processing".
+  const attachedDroppedUuids = [...justDroppedUuids].filter(u => selectedDocUuids.includes(u))
+  const firstDroppedUuid = attachedDroppedUuids[0]
   const bannerProcessingDoc = processingDoc ?? (selectedDocsProcessing.length > 0
     ? { title: selectedDocsProcessing[0].title, status: selectedDocsProcessing[0].status }
     : firstDroppedUuid
       ? { title: selectedDocNames[firstDroppedUuid] || 'Document', status: 'processing' }
       : null)
-  const processingCount = processingDoc ? 1 : Math.max(selectedDocsProcessing.length, justDroppedUuids.size)
+  const processingCount = processingDoc ? 1 : Math.max(selectedDocsProcessing.length, attachedDroppedUuids.length)
 
   // Per-document readiness: a selected doc is "processing" if FileBrowser
   // reports it not-ready, or it was just dropped and hasn't been reported yet.
@@ -585,6 +589,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   // Poll just-dropped docs to authoritative readiness. FileBrowser only reports
   // status for docs selected *in the browser*, so a chat-dropped doc may never
   // appear in selectedDocsProcessing — poll_status is the source of truth here.
+  // A file removed from the chat is no longer waited on.
+  useEffect(() => {
+    setJustDroppedUuids(prev => {
+      const kept = [...prev].filter(u => selectedDocUuids.includes(u))
+      return kept.length === prev.size ? prev : new Set(kept)
+    })
+  }, [selectedDocUuids])
+
   // Clears each uuid once text extraction completes (or fails), which both
   // stops its chip spinning and releases any held message.
   useEffect(() => {
@@ -592,10 +604,22 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     let cancelled = false
     const tick = async () => {
       const uuids = [...justDroppedUuids]
+      const gone: string[] = []
       const results = await Promise.all(
-        uuids.map(u => pollStatus(u).then(r => ({ u, r })).catch(() => null)),
+        uuids.map(u => pollStatus(u).then(r => ({ u, r })).catch((err: unknown) => {
+          // A deleted document never finishes: stop waiting for it.
+          if (err instanceof ApiError && err.status === 404) gone.push(u)
+          return null
+        })),
       )
       if (cancelled) return
+      if (gone.length) {
+        setJustDroppedUuids(prev => {
+          const next = new Set(prev)
+          gone.forEach(u => next.delete(u))
+          return next
+        })
+      }
       const ok = results.filter(
         (x): x is { u: string; r: Awaited<ReturnType<typeof pollStatus>> } => x !== null,
       )
@@ -1628,6 +1652,18 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             bucket rather than borrowing the compaction heading. */}
         {(() => {
           const notReady = contextNotices.filter(n => n.action === 'documents_not_ready')
+          // A failed file whose chip already says so needs no second alert;
+          // one reached through a folder has no chip, so the notice is its
+          // only report. The notice names a count, not uuids: show it when it
+          // reports more failures than the chips do.
+          const chipFailures = selectedDocUuids.filter(u => (
+            documentErrors[u] || documentStates[u] === 'failed' || documentStates[u] === 'stopped'
+          )).length
+          const failed = contextNotices.filter(n => {
+            if (n.action !== 'documents_extraction_failed') return false
+            const reported = Number(/^\s*(\d+)\s/.exec(n.detail)?.[1] ?? NaN)
+            return !Number.isFinite(reported) || reported > chipFailures
+          })
           const lowQuality = contextNotices.filter(n => n.action === 'documents_low_quality')
           const kbFailed = contextNotices.filter(n => n.action === 'kb_retrieval_failed')
           const builtin = contextNotices.filter(n => n.action === 'builtin_kbs_consulted')
@@ -1673,6 +1709,20 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     >
                       Resend now
                     </button>
+                  </div>
+                </div>
+              )}
+              {failed.length > 0 && (
+                <div className="mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 border border-red-200">
+                  <div className="font-medium mb-1">Couldn't read these files</div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {failed.map((n, i) => <li key={i}>{n.detail}</li>)}
+                  </ul>
+                  <div className="mt-2 text-red-600/80">
+                    This usually means the file is scanned/image-only, password-protected,
+                    or in an unsupported format. Try re-saving it as a text-based PDF or
+                    DOCX and re-uploading from the Files tab — or paste the relevant text
+                    here directly.
                   </div>
                 </div>
               )}

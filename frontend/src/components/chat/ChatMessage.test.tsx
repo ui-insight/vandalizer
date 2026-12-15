@@ -185,6 +185,17 @@ describe('ChatMessage source citations', () => {
     expect(screen.getByRole('menuitem', { name: 'Preview' })).toBeTruthy()
   })
 
+  it('keeps two different passages of one page as two chips', () => {
+    const message = messageWith({ document_uuid: 'notice-1', document_title: 'sponsor-notice.pdf', page: 1, used: true })
+    message.citations = [
+      { ...message.citations![0], chunk_id: 'chunk-a', content_preview: 'The direct-cost cap is $180,000.' },
+      { ...message.citations![0], chunk_id: 'chunk-b', content_preview: 'Letters of commitment are due October 5.' },
+    ]
+    render(<ChatMessage message={message} />)
+
+    expect(screen.getAllByRole('button', { name: /sponsor-notice.pdf · p. 1/ })).toHaveLength(2)
+  })
+
   it('places the answer before completed receipts and shows workflow output once', async () => {
     const message: ChatMessageType = {
       role: 'assistant',
