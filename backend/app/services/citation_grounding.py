@@ -28,6 +28,7 @@ page's own words says the opposite of it.
 """
 
 import re
+from collections.abc import Callable
 
 from app.services.figure_derivation import derive_figures
 from app.services.kb_answer_grounding import _money_values, _percent_values
@@ -171,13 +172,18 @@ _INFERENTIAL_CLAIM = re.compile(
 )
 
 
-def _judge(claim: str, page: str, title: str = "") -> str:
+def _judge(claim: str, page: str, title: str = "", elsewhere: str = "") -> str:
     anchors, missing = _missing_anchors(claim, page)
     if missing:
-        # A comparison whose other operand is established on another page is
-        # not verifiable from this page alone, but it is not proof the passage
-        # is absent. Keep that distinction honest instead of false not_found.
-        if anchors and _INFERENTIAL_CLAIM.search(claim):
+        # A comparison whose other operand is established on another page the
+        # answer cites (*elsewhere*) is not verifiable from this page alone,
+        # but it is not proof the passage is absent either. An operand stated
+        # on no cited page is: "$30,000 exceeds the cap" against a page saying
+        # $20,000 stays not_found, whatever comparison word it uses.
+        if (
+            anchors and elsewhere and _INFERENTIAL_CLAIM.search(claim)
+            and not _missing_anchors(claim, page + "\n" + elsewhere)[1]
+        ):
             return UNCHECKED
         return NOT_FOUND
     if anchors:
@@ -420,7 +426,8 @@ def ground_citation(
     page_ref_re: re.Pattern,
     joint_text: str = "",
     title: str = "",
-    claim_resolver=_claim_for_ref,
+    claim_resolver: Callable[[str, tuple[int, int], re.Pattern], str] = _claim_for_ref,
+    cited_text: str = "",
 ) -> tuple[str, str | None]:
     """Whether the page references at *refs* (start, end) are supported by *page_text*.
 
@@ -431,6 +438,10 @@ def ground_citation(
     *joint_text* is the text of pages cited right alongside this one ("$50,000
     on $200,000 = 25% (proposal, p. 2) (notice, p. 3)"): the claim is judged
     against them together, as long as this page itself supplies part of it.
+
+    *cited_text* is the text of every other page the answer cites. A
+    comparison whose missing figures are all stated there is ``unchecked``
+    rather than ``not_found``; it never makes a claim ``found``.
     """
     claims = [c for c in (claim_resolver(answer, r, page_ref_re) for r in refs) if c]
     # A figure the answer calculated from this page's figures, anywhere in the
@@ -438,11 +449,12 @@ def ground_citation(
     # as good as stated on the page for judging. The preview stays page text.
     calculated = derive_figures(answer, set(_money_values(page_text)), set(_percent_values(page_text)))
     judged_text = page_text + "".join(f"\n{d.formula}" for d in calculated)
+    elsewhere = "\n".join(t for t in (joint_text, cited_text) if t)
     verdicts = []
     for claim in claims:
-        verdict = _judge(claim, judged_text, title)
+        verdict = _judge(claim, judged_text, title, elsewhere)
         if verdict != FOUND and joint_text and _contributes(claim, page_text):
-            verdict = _judge(claim, judged_text + "\n" + joint_text, title)
+            verdict = _judge(claim, judged_text + "\n" + joint_text, title, elsewhere)
         verdicts.append(verdict)
     if FOUND in verdicts:
         supported = [c for c, v in zip(claims, verdicts) if v == FOUND]

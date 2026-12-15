@@ -71,7 +71,7 @@ class WorkflowProjectOptions(TypedDict, total=False):
 
 class CompletionService(Protocol):
     def course_module_titles(self) -> dict[str, str]: ...
-    def course_identity(self, module_id: str | None = None) -> dict: ...
+    def course_identity(self) -> dict: ...
     def validate_module(self, user_id: str, module_id: str) -> Awaitable[dict]: ...
 
 
@@ -398,6 +398,19 @@ def _armed_stash(
             stash = entry.get("stash")
             return stash if isinstance(stash, dict) else None
     return None
+
+
+def _armed_on_earlier_turn(
+    context: "RunContext[AgenticChatDeps]", tool_name: str, key: dict
+) -> bool:
+    """Whether a preview of this exact action was armed on an earlier user turn."""
+    conv = getattr(context.deps, "conversation", None)
+    marker = int(getattr(context.deps, "turn_marker", 0) or 0)
+    fp = _confirm_fingerprint(tool_name, key)
+    for entry in list(getattr(conv, "pending_confirmations", None) or []) if conv else []:
+        if isinstance(entry, dict) and entry.get("fp") == fp and int(entry.get("turn", marker)) < marker:
+            return True
+    return False
 
 
 def _confirm_fingerprint(tool_name: str, key: dict) -> str:
@@ -2071,12 +2084,21 @@ async def run_extraction(
 
     # Load by UUID, or resolve one exact title without a failed title-as-UUID
     # round trip. Duplicates still require the UUID so a same-named template
-    # from another context can never be selected by accident.
+    # from another context can never be selected by accident. The title is
+    # matched only among templates this user can open (as run_workflow does):
+    # someone else's private template of the same name neither blocks theirs
+    # nor is confirmed to exist.
+    team_id = context.deps.team_id
+    user_id = context.deps.user_id
     ss = await SearchSet.find_one(SearchSet.uuid == extraction_set_uuid)
     if not ss:
-        title_matches = await SearchSet.find(
-            SearchSet.title == extraction_set_uuid,
-        ).limit(2).to_list()
+        title_filter: dict = {
+            "title": extraction_set_uuid,
+            "$or": [{"user_id": user_id}, {"verified": True}],
+        }
+        if team_id:
+            title_filter["$or"].append({"team_id": team_id})
+        title_matches = await SearchSet.find(title_filter).limit(2).to_list()
         if len(title_matches) == 1:
             ss = title_matches[0]
     if not ss:
@@ -2089,8 +2111,6 @@ async def run_extraction(
         )
 
     # Authorization: must be accessible to user
-    team_id = context.deps.team_id
-    user_id = context.deps.user_id
     if not ss.verified and ss.user_id != user_id:
         if not (team_id and ss.team_id == team_id):
             return {"error": "You do not have access to this extraction set."}
@@ -3118,18 +3138,23 @@ async def _workflow_quality_sidecar(workflow_id: str, user: User) -> Optional[di
     ).sort("-created_at").first_or_none()
     # A label is not a measurement. Zero test cases or null accuracy cannot
     # support a 100/A badge, regardless of what a legacy score row contains.
-    unscored = (
-        not latest
-        or latest.score is None
-        or not latest.num_test_cases
-        or latest.accuracy is None
-    )
+    # A workflow validation has checks and a grade instead: it never records
+    # test cases or accuracy, so those would leave every workflow unscored.
+    if latest is not None and getattr(latest, "run_type", None) == "workflow":
+        unscored = latest.score is None or not latest.grade or not latest.num_checks
+    else:
+        unscored = (
+            not latest
+            or latest.score is None
+            or not latest.num_test_cases
+            or latest.accuracy is None
+        )
     alerts = [] if unscored else await QualityAlert.find(
         QualityAlert.item_kind == "workflow",
         QualityAlert.item_id == workflow_id,
         QualityAlert.acknowledged != True,  # noqa: E712
     ).sort("-created_at").limit(3).to_list()
-    sidecar: dict = _unscored_quality() if unscored else {
+    sidecar: dict = _unscored_quality() if unscored or latest is None else {
         "score": latest.score,
         "tier": _score_to_tier(latest.score),
         "grade": latest.grade,
@@ -5124,10 +5149,16 @@ async def run_pin_on_project(
     # Verify subset identity before any preview or permission-specific branch.
     # Otherwise the model can guess a UUID and create a competing card before
     # the real project listing arrives.
+    # The approval arrives on a later user turn, where nothing has been listed
+    # yet: a confirmed call is instead checked against the subset its preview
+    # armed, just before the gate below.
+    subset_listing_error = {"error": "Call list_project_documents first to verify the project document UUIDs for this subset."}
+    subset_listed = True
     if document_uuids is not None:
         from app.services.approval_claims import _tools_called_this_turn
-        if "list_project_documents" not in _tools_called_this_turn(context.messages):
-            return {"error": "Call list_project_documents first to verify the project document UUIDs for this subset."}
+        subset_listed = "list_project_documents" in _tools_called_this_turn(context.messages)
+        if not subset_listed and not confirmed:
+            return subset_listing_error
 
     # Checked before the approval card, so nobody approves a run that is off.
     from app.services import assistant_capabilities
@@ -5175,16 +5206,21 @@ async def run_pin_on_project(
             project_context = await snapshot_project_context(project.uuid, context.deps.user)
         except HTTPException as exc:
             return {"error": str(exc.detail)}
+    gate_key = {
+        "project": project.uuid,
+        "pin_type": pin_type,
+        "target_id": target_id,
+        "document_uuids": doc_uuids,
+        **({"project_context": project_context} if project_context else {}),
+    }
+    # An approval of a subset previewed (after listing) on an earlier turn
+    # passes; an unlisted subset that nothing armed still gets no card.
+    if not subset_listed and not _armed_on_earlier_turn(context, "run_pin_on_project", gate_key):
+        return subset_listing_error
     gate = await _confirm_gate(
         context,
         tool_name="run_pin_on_project",
-        key={
-            "project": project.uuid,
-            "pin_type": pin_type,
-            "target_id": target_id,
-            "document_uuids": doc_uuids,
-            **({"project_context": project_context} if project_context else {}),
-        },
+        key=gate_key,
         preview={
             "action": "run_pin_on_project",
             "preview": (
@@ -6877,7 +6913,7 @@ async def get_certification_module(
                 saved_assessment = await _saved_scenario_summary(context.deps.user_id, operation.progress.enrollment_id,
                                                                  module_id, data["scenario_attempt_id"])
     return {
-        **cert_svc.course_identity(module_id),
+        **cert_svc.course_identity(),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "xp": cert_svc.course_module_xp()[module_id],
@@ -7008,7 +7044,7 @@ async def get_certification_lesson(
     lesson = lessons[lesson_number - 1]
     read_ids = await cert_svc.record_lessons_opened(context.deps.user_id, module_id, [lesson.get("id")])
     return {
-        **cert_svc.course_identity(module_id),
+        **cert_svc.course_identity(),
         **cert_svc.lesson_reading(module_id, read_ids),
         "module_id": module_id,
         "module_title": cert_svc.course_module_titles().get(module_id, module_id),
@@ -7157,7 +7193,7 @@ async def provision_certification_lab(
     exercise = cert_svc.get_exercise(module_id) or {}
     folder_name = result.get('folder_name', cert_svc.CERT_FOLDER_TITLE)
     return {
-        **cert_svc.course_identity(module_id),
+        **cert_svc.course_identity(),
         "module_id": module_id,
         "provisioned_docs": provisioned,
         "document_names": exercise.get("documents", []),
@@ -7209,7 +7245,7 @@ async def check_certification_module(
     result = await cert_svc.validate_module(context.deps.user_id, module_id)
     progress = await cert_svc.get_progress_dict(context.deps.user_id)
     return {
-        **cert_svc.course_identity(module_id),
+        **cert_svc.course_identity(),
         "module_id": module_id,
         "title": cert_svc.course_module_titles().get(module_id, module_id),
         "passed": result["passed"],
@@ -7234,7 +7270,7 @@ async def _completion_approval(context: RunContext[AgenticChatDeps], cert_svc: C
     check = await cert_svc.validate_module(context.deps.user_id, module_id)
     if not check.get("passed"):
         return {
-            **cert_svc.course_identity(module_id),
+            **cert_svc.course_identity(),
             "error": f"\"{title}\" isn't ready to complete: its check doesn't pass yet.",
             "module_id": module_id,
             "validation": check,
@@ -7360,7 +7396,7 @@ async def complete_certification_module(
         }
     if "error" in result:
         return {
-            **cert_svc.course_identity(module_id),
+            **cert_svc.course_identity(),
             "error": result["error"],
             "module_id": module_id,
             "validation": result.get("validation"),
@@ -7423,7 +7459,7 @@ async def submit_certification_assessment(
         context.deps.user_id, module_id, {k: cleaned[k] for k in required},
     )
     return {
-        **cert_svc.course_identity(module_id),
+        **cert_svc.course_identity(),
         "stored": True,
         "module_id": module_id,
         "message": "Answers saved.",

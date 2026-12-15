@@ -34,6 +34,17 @@ def test_explicit_source_zero_supports_money_and_percent_but_absence_does_not():
     assert unsupported_figures("Equipment: $0.", "No equipment amount is stated") == ["$0"]
 
 
+def test_a_zero_on_another_line_does_not_support_this_lines_zero():
+    assert unsupported_figures("Equipment: $0.", "Subawards 0\nTravel 5000") == ["$0"]
+    assert unsupported_figures("Equipment: $0.", "| Subawards | 0 |\n| Equipment | 12000 |") == ["$0"]
+    # No label at all: a stray zero anywhere is not support.
+    assert unsupported_figures("The remaining balance is $0.", "Page 0 of the appendix") == ["$0"]
+    # The same line stated as zero still is, in a table or prose.
+    assert unsupported_figures("Equipment: $0.", "| Equipment | 0 |") == []
+    assert unsupported_figures("Subawards are $0.", "Travel 5000; Subawards 0") == []
+    assert unsupported_figures("The indirect rate is 0%.", "Indirect rate 0") == []
+
+
 def test_zero_money_does_not_borrow_a_small_ratio_formula():
     ratio = json.dumps({"steps": [{
         "label": "Indirect rate", "expression": "50000 / 200000", "result": "0.25",

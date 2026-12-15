@@ -53,9 +53,55 @@ _PERCENT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# An explicit zero supports $0 or 0%: its value is zero in any of these units.
+# An explicit zero supports $0 or 0% only for the line it is written on:
+# "| Equipment | 0 |" supports "Equipment: $0", while "Subawards 0" does not.
 # This never matches 0.25 or a longer number, and absence still does not become zero.
 _ZERO_RE = re.compile(r"(?<![\d.,])0(?:\.0+)?(?![\d.,])")
+_LABEL_WORD_RE = re.compile(r"[a-z][a-z&/-]{2,}")
+# Words around a figure that say nothing about which line it belongs to.
+_GENERIC_LABEL_WORDS = frozenset({
+    "the", "and", "for", "are", "was", "were", "has", "have", "with", "from", "this", "that",
+    "total", "totals", "amount", "amounts", "cost", "costs", "line", "item", "items", "value",
+    "budget", "budgeted", "request", "requested", "lists", "listed", "shows", "shown", "set",
+    "sheet", "per", "cent", "percent", "usd", "dollars", "zero", "there", "its",
+})
+
+
+def _label_words(text: str) -> set[str]:
+    return {
+        w[:6] for w in _LABEL_WORD_RE.findall(text.lower()) if w not in _GENERIC_LABEL_WORDS
+    }
+
+
+def _zero_labels(snippets: str) -> list[set[str]]:
+    """For each bare zero in *snippets*, the label words written before it on its line."""
+    labels = []
+    for m in _ZERO_RE.finditer(snippets):
+        line_start = snippets.rfind("\n", 0, m.start()) + 1
+        before = snippets[max(line_start, m.start() - 48):m.start()]
+        # Stop at the previous figure: in "Travel 5000 Equipment 0" the zero
+        # is Equipment's.
+        before = re.split(r"\d", before)[-1]
+        labels.append(_label_words(before))
+    return labels
+
+
+def _zero_supported(answer: str, pattern: re.Pattern, snippet_zero_labels: list[set[str]]) -> bool:
+    """Whether every zero figure *pattern* finds in *answer* is a line the
+    snippets also give as zero ("Equipment: $0" against "| Equipment | 0 |")."""
+    if not snippet_zero_labels:
+        return False
+    for m in pattern.finditer(answer):
+        fraction = (m.group(2) or "") if pattern.groups >= 2 else ""
+        if float(m.group(1).replace(",", "") + fraction) != 0:
+            continue
+        before = re.split(r"\d", answer[max(0, m.start() - 48):m.start()])[-1]
+        after = re.split(r"[\d.;\n]", answer[m.end():m.end() + 32])[0]
+        words = _label_words(before) or _label_words(after)
+        # A zero with nothing naming its line can't be matched to one.
+        if not words or not any(words & label for label in snippet_zero_labels):
+            return False
+    return True
 
 
 def _money_values(text: str) -> dict[float, str]:
@@ -186,16 +232,18 @@ def check_figures(answer: str, snippets: str) -> tuple[list[str], list["Derivati
         return [], []
     snippet_money = set(_money_values(snippets or ""))
     snippet_pct = set(_percent_values(snippets or ""))
-    snippet_has_zero = bool(_ZERO_RE.search(snippets or ""))
+    zero_labels = _zero_labels(snippets or "")
     calculated = derive_figures(answer, snippet_money, snippet_pct)
     derived = {d.label for d in calculated}
     missing = [
         label for value, label in _money_values(answer).items()
-        if value not in snippet_money and not (value == 0 and snippet_has_zero) and label not in derived
+        if value not in snippet_money and label not in derived
+        and not (value == 0 and _zero_supported(answer, _MONEY_RE, zero_labels))
     ]
     missing += [
         label for value, label in _percent_values(answer).items()
-        if value not in snippet_pct and not (value == 0 and snippet_has_zero) and label not in derived
+        if value not in snippet_pct and label not in derived
+        and not (value == 0 and _zero_supported(answer, _PERCENT_RE, zero_labels))
     ]
     order = {label: answer.find(label) for label in missing}
     return sorted(missing, key=lambda label: order[label]), calculated

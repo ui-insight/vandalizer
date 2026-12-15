@@ -11,8 +11,10 @@ tests pin down: a chip pointing at the wrong document is worse than no chip.
 """
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from app.services.chat_service import derive_document_citations
+from tests.test_chat_output import chat_harness as chat_harness  # noqa: F401
 
 _PAGE_ONE = "Budget narrative for the proposal. "
 _PAGE_TWO = "Letters of commitment are due Oct 5, 2026."
@@ -82,3 +84,65 @@ class TestDerivedCitations:
 
     def test_no_documents_produce_nothing(self):
         assert derive_document_citations("see p. 2", []) == []
+
+
+class TestRetrievalThisTurn:
+    """A knowledge-base or web lookup this turn supplies passages of its own,
+    so a bare "p. 2" may cite one of those, not the one attached PDF."""
+
+    def test_named_only_drops_a_bare_page_but_keeps_a_named_one(self):
+        bare = "Letters of commitment are due Oct 5, 2026 (p. 2)."
+        named = "Letters of commitment are due Oct 5, 2026 (Proposal.pdf, p. 2)."
+        assert derive_document_citations(bare, [_doc()], named_only=True) == []
+        assert [c["page"] for c in derive_document_citations(named, [_doc()], named_only=True)] == [2]
+
+    async def test_a_kb_search_this_turn_stops_a_bare_page_becoming_an_attachment_chip(
+        self, chat_harness, monkeypatch,
+    ):
+        from pydantic_ai import Agent, RunContext, Tool
+        from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+        from app.services import chat_service as chat
+
+        doc = _doc()
+        doc.extension, doc.task_status, doc.extraction_nonletter_ratio = ".pdf", "complete", 0.0
+        doc.classification, doc.num_pages = "unrestricted", 2
+        monkeypatch.setattr(chat, "SmartDocument", SimpleNamespace(
+            uuid="uuid", find_one=AsyncMock(return_value=doc),
+        ))
+
+        async def search_knowledge_base(ctx: RunContext) -> dict:
+            ctx.deps.citation_annotations[ctx.tool_call_id] = [{
+                "ref": 1, "document_title": "Award Terms.pdf", "page": 2,
+                "content_preview": "Letters of commitment are due Oct 5, 2026.",
+            }]
+            return {"results": [{"text": "Letters of commitment are due Oct 5, 2026.", "page": 2}]}
+
+        async def respond(messages, info):
+            searched = any(
+                getattr(part, "tool_name", None) == "search_knowledge_base"
+                for message in messages for part in getattr(message, "parts", ())
+            )
+            if not searched:
+                yield {0: DeltaToolCall(name="search_knowledge_base", json_args="{}")}
+            else:
+                for character in "Letters of commitment are due Oct 5, 2026 (p. 2).":
+                    yield character
+
+        agent = Agent(
+            FunctionModel(stream_function=respond),
+            deps_type=object,
+            tools=[Tool(search_knowledge_base, takes_ctx=True)],
+        )
+        import json
+        from types import SimpleNamespace as NS
+
+        # chat_harness.run fixes document_uuids to []; call the stream itself.
+        monkeypatch.setattr(chat, "create_agentic_chat_agent", lambda *a, **k: agent)
+        chunks = [json.loads(chunk) async for chunk in chat.chat_stream(
+            "When are letters of commitment due?", [doc.uuid], "conversation", "user",
+            user=NS(current_team=None, organization_id=None), team_access=NS(),
+        )]
+        assert not [c for c in chunks if c["kind"] == "error"]
+        sources = [s for c in chunks if c["kind"] == "sources" for s in c["sources"]]
+        assert sources and all(s.get("document_uuid") != doc.uuid for s in sources)
