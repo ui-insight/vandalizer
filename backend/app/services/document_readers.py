@@ -2183,9 +2183,11 @@ def _looks_like_binary(text: str) -> bool:
     Three "is this text?" definitions coexist, each for a different moment:
 
     * ``app.utils.file_validation.is_valid_file_content`` — the intake
-      allow-list. Cheap (first 8 KB, strict UTF-8 for text extensions, magic
-      bytes for the rest), runs on the upload/attachment bytes before anything
-      is stored, and exists to reject the obviously wrong file early.
+      allow-list. Runs on the upload/attachment bytes before anything is
+      stored: magic bytes for the binary formats, and for text extensions
+      ``decode_text_bytes`` below, so intake accepts exactly the text files
+      the reader can read (it used to be strict UTF-8 on the first 8 KB,
+      which refused UTF-16 and cp1252 files; #1288).
     * ``_looks_like_binary`` (this function) — the post-decode gate. Runs on
       the *decoded* string after a codec has accepted the bytes and decides
       whether the result is document text or a binary in a text coat.
@@ -2193,9 +2195,8 @@ def _looks_like_binary(text: str) -> bool:
       signal on text that *was* accepted (a garbled PDF text layer), shown as
       a warning rather than used to refuse.
 
-    Rule: new code gates on ``_looks_like_binary`` after decode;
-    ``is_valid_file_content`` stays the cheap pre-storage check. Converging
-    the three is left for a future issue (#834 follow-up).
+    Rule: new code gates on ``_looks_like_binary`` after decode (through
+    ``decode_text_bytes`` when it starts from bytes).
     """
     sample = text[:_BINARY_SNIFF_BYTES]
     if not sample:
@@ -2241,18 +2242,56 @@ def read_text_file(file_path: str, file_extension: str) -> str:
     """
     with open(file_path, "rb") as f:
         head = f.read(_BINARY_SNIFF_BYTES)
-        if _byte_junk_fraction(head) > _BINARY_JUNK_THRESHOLD:
+        # Refused before the rest is read, so a huge binary never becomes a
+        # Python str. A UTF-16 BOM skips this byte-level test (see
+        # ``decode_text_bytes``).
+        if not head.startswith(_UTF16_BOMS) and (
+            _byte_junk_fraction(head) > _BINARY_JUNK_THRESHOLD
+        ):
             _refuse_binary(file_path, file_extension)
         raw = head + f.read()
 
-    if len(raw) > 2 * _BINARY_SNIFF_BYTES and (
-        _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
-    ):
+    text = decode_text_bytes(raw)
+    if text is None:
         _refuse_binary(file_path, file_extension)
+    return text
+
+
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def decode_text_bytes(raw: bytes) -> str | None:
+    """Decode the bytes of a plain-text file, or ``None`` when they aren't text.
+
+    The one definition of "this is a text file we can read", shared by the
+    reader (``read_text_file``) and the upload/attachment intake check
+    (``app.utils.file_validation``). They used to differ: intake accepted only
+    strict UTF-8, so a UTF-16 export (Tableau) or a cp1252 CSV (Excel on
+    Windows) that this reader handles was refused at upload (#1288).
+
+    A UTF-16 byte-order mark is taken at its word: without it, utf-16 is only
+    attempted when the NUL fraction looks like interleaved ASCII, which a
+    UTF-16 file of mostly non-Latin text does not have. The decoded result
+    still has to pass ``_looks_like_binary``.
+    """
+    has_utf16_bom = raw.startswith(_UTF16_BOMS)
+    # The byte-level density test assumes one byte per character. Half the
+    # bytes of UTF-16 non-Latin text fall in the "never printed" set, so with
+    # a BOM the judgement is left to the decoded text below.
+    if not has_utf16_bom:
+        if _byte_junk_fraction(raw[:_BINARY_SNIFF_BYTES]) > _BINARY_JUNK_THRESHOLD:
+            return None
+        if len(raw) > 2 * _BINARY_SNIFF_BYTES and (
+            _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
+        ):
+            return None
 
     nul_fraction = (raw.count(0) / len(raw)) if raw else 0.0
-    for encoding in ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1"):
-        if encoding == "utf-16" and not (0.25 <= nul_fraction <= 0.60):
+    encodings = ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1")
+    for encoding in encodings:
+        if encoding == "utf-16" and not (
+            has_utf16_bom or 0.25 <= nul_fraction <= 0.60
+        ):
             continue
         try:
             text = raw.decode(encoding)
@@ -2261,7 +2300,7 @@ def read_text_file(file_path: str, file_extension: str) -> str:
         if _looks_like_binary(text):
             continue
         return text
-    _refuse_binary(file_path, file_extension)
+    return None
 
 
 def extract_text_from_file(file_path: str, file_extension: str) -> str:
