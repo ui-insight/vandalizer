@@ -1,0 +1,221 @@
+"""One-shot cleanup: delete ChromaDB text chunks whose document is gone.
+
+Deleting a file used to remove the stored file and its ``SmartDocument``
+record but leave the document's text chunks in the uploader's ChromaDB
+collection (#1292). The same happened when a folder was deleted, when the
+retention sweep hard-deleted a document, and when an account was deleted.
+Those paths now delete the chunks themselves; this removes the chunks already
+left behind.
+
+An orphan is a chunk in a per-user document collection (``user_…``) whose
+``document_id`` matches no ``SmartDocument`` record at all. A soft-deleted
+document still has its record and is inside its grace period, so its chunks
+are kept. Knowledge-base collections (``kb_…``) are never touched, and neither
+is a chunk that carries no ``document_id``.
+
+The default is a dry run: it prints, per collection, how many documents and
+chunks are orphaned and deletes nothing. Review that before running with
+``--apply``. Deleting is not reversible short of restoring a ChromaDB backup.
+
+It refuses to delete when the database holds no documents at all, because
+that means it is pointed at the wrong database and every chunk would look
+orphaned.
+
+Idempotent: a second run finds nothing left to delete.
+
+Usage:
+    uv run python -m scripts.reap_orphaned_chunks                 # dry run
+    uv run python -m scripts.reap_orphaned_chunks --user <id>     # one user's collection
+    uv run python -m scripts.reap_orphaned_chunks --apply         # delete
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any
+
+USER_COLLECTION_PREFIX = "user_"
+PAGE_SIZE = 5000
+MONGO_BATCH = 1000
+
+
+@dataclass
+class CollectionReport:
+    name: str
+    documents: int = 0
+    chunks: int = 0
+    unattributed_chunks: int = 0
+    orphans: dict[str, int] = field(default_factory=dict)
+    deleted_chunks: int = 0
+
+    @property
+    def orphan_chunks(self) -> int:
+        return sum(self.orphans.values())
+
+
+def is_user_collection(name: str) -> bool:
+    """Per-user document collections only; never a knowledge base's."""
+    return name.startswith(USER_COLLECTION_PREFIX)
+
+
+def count_chunks_by_document(
+    collection: Any, page_size: int = PAGE_SIZE
+) -> tuple[Counter[str], int]:
+    """Chunks per ``document_id`` in a collection, and chunks that have none.
+
+    Paged, so a large collection's metadata is never held all at once.
+    """
+    per_document: Counter[str] = Counter()
+    unattributed = 0
+    offset = 0
+    while True:
+        page = collection.get(include=["metadatas"], limit=page_size, offset=offset)
+        ids = page.get("ids") or []
+        if not ids:
+            break
+        metadatas = page.get("metadatas") or [None] * len(ids)
+        for meta in metadatas:
+            document_id = (meta or {}).get("document_id")
+            if isinstance(document_id, str) and document_id:
+                per_document[document_id] += 1
+            else:
+                unattributed += 1
+        offset += len(ids)
+    return per_document, unattributed
+
+
+def orphaned(chunk_counts: Counter[str], live_uuids: set[str]) -> dict[str, int]:
+    """The documents (with their chunk counts) that have no record left."""
+    return {
+        document_id: count
+        for document_id, count in sorted(chunk_counts.items())
+        if document_id not in live_uuids
+    }
+
+
+async def existing_document_uuids(documents: Any, uuids: list[str]) -> set[str]:
+    """Which of ``uuids`` still have a ``SmartDocument`` record, in any state."""
+    found: set[str] = set()
+    for start in range(0, len(uuids), MONGO_BATCH):
+        batch = uuids[start:start + MONGO_BATCH]
+        cursor = documents.find({"uuid": {"$in": batch}}, {"uuid": 1, "_id": 0})
+        async for row in cursor:
+            found.add(row["uuid"])
+    return found
+
+
+def _collection_names(client: Any) -> list[str]:
+    # Chroma returns Collection objects up to 0.5 and bare names from 0.6.
+    return sorted(
+        item if isinstance(item, str) else item.name
+        for item in client.list_collections()
+    )
+
+
+async def reap(
+    client: Any, documents: Any, *, apply: bool = False, only_user: str | None = None,
+) -> list[CollectionReport]:
+    """Find orphaned chunks in every per-user collection; delete with ``apply``."""
+    names = [n for n in _collection_names(client) if is_user_collection(n)]
+    if only_user:
+        from app.services.document_manager import _user_collection_name
+
+        wanted = _user_collection_name(only_user)
+        names = [n for n in names if n == wanted]
+
+    if apply and await documents.estimated_document_count() == 0:
+        raise SystemExit(
+            "Refusing to delete: this database has no documents at all, so every "
+            "chunk would count as orphaned. Check MONGO_HOST / MONGO_DB."
+        )
+
+    reports: list[CollectionReport] = []
+    for name in names:
+        collection = await asyncio.to_thread(client.get_collection, name)
+        counts, unattributed = await asyncio.to_thread(count_chunks_by_document, collection)
+        live = await existing_document_uuids(documents, list(counts))
+        report = CollectionReport(
+            name=name,
+            documents=len(counts),
+            chunks=sum(counts.values()) + unattributed,
+            unattributed_chunks=unattributed,
+            orphans=orphaned(counts, live),
+        )
+        if apply:
+            for document_id, count in report.orphans.items():
+                # Checked again right before deleting: nothing is removed for
+                # a document that has a record now.
+                if await existing_document_uuids(documents, [document_id]):
+                    continue
+                await asyncio.to_thread(
+                    collection.delete, where={"document_id": document_id}
+                )
+                report.deleted_chunks += count
+        reports.append(report)
+    return reports
+
+
+def render(reports: list[CollectionReport], *, apply: bool) -> str:
+    lines = []
+    for r in reports:
+        if not r.orphans:
+            continue
+        action = f"deleted {r.deleted_chunks}" if apply else "would delete"
+        lines.append(
+            f"{r.name}: {len(r.orphans)} of {r.documents} documents orphaned, "
+            f"{r.orphan_chunks} of {r.chunks} chunks ({action})"
+        )
+    total_docs = sum(len(r.orphans) for r in reports)
+    total_chunks = sum(r.orphan_chunks for r in reports)
+    affected = sum(1 for r in reports if r.orphans)
+    verb = "Deleted" if apply else "Dry run: would delete"
+    done = sum(r.deleted_chunks for r in reports) if apply else total_chunks
+    lines.append(
+        f"\n{verb} {done} chunk(s) of {total_docs} deleted document(s) in "
+        f"{affected} of {len(reports)} user collection(s)."
+    )
+    unattributed = sum(r.unattributed_chunks for r in reports)
+    if unattributed:
+        lines.append(
+            f"{unattributed} chunk(s) carry no document_id and were left alone."
+        )
+    if not apply and total_chunks:
+        lines.append("Nothing was deleted. Re-run with --apply to delete.")
+    return "\n".join(lines)
+
+
+async def _main(apply: bool, only_user: str | None) -> list[CollectionReport]:
+    from motor.motor_asyncio import AsyncIOMotorClient
+
+    from app.config import Settings
+    from app.services.document_manager import get_chroma_client
+
+    settings = Settings()
+    mongo: AsyncIOMotorClient = AsyncIOMotorClient(settings.mongo_host)
+    documents = mongo[settings.mongo_db]["smart_document"]
+    client = get_chroma_client(settings.chromadb_persist_dir)
+    return await reap(client, documents, apply=apply, only_user=only_user)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Delete ChromaDB chunks whose document no longer exists.",
+    )
+    parser.add_argument(
+        "--apply", action="store_true",
+        help="delete the orphaned chunks (default: report only)",
+    )
+    parser.add_argument("--user", help="limit to one user's collection (their user id)")
+    args = parser.parse_args()
+
+    reports = asyncio.run(_main(args.apply, args.user))
+    print(render(reports, apply=args.apply))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

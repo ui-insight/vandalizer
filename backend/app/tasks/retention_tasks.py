@@ -162,18 +162,17 @@ async def _execute_hard_deletes() -> None:
             except OSError:
                 logger.warning("Failed to delete file %s", doc.path)
 
-        # Delete from ChromaDB
-        try:
-            from app.services.document_manager import get_document_manager
-            chroma = get_document_manager().client
-            collection = chroma.get_or_create_collection("documents")
-            collection.delete(where={"document_uuid": doc.uuid})
-        except Exception:
-            logger.warning("Failed to delete ChromaDB entries for %s", doc.uuid)
-
         # Delete from MongoDB
         await doc.delete()
         deleted_count += 1
+
+        # Delete its chunks from ChromaDB. They live in the uploader's own
+        # collection under ``document_id``; this used to target a "documents"
+        # collection and a ``document_uuid`` key, neither of which exists, so
+        # nothing was ever removed (#1292).
+        from app.services.document_manager import purge_chunks_for_documents
+
+        await purge_chunks_for_documents([(doc.uuid, (doc.user_id,))])
 
     if deleted_count:
         logger.info("Hard-deleted %d documents", deleted_count)

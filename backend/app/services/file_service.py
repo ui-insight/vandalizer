@@ -396,6 +396,12 @@ async def delete_document(
     from app.services import extraction_snapshots
 
     await extraction_snapshots.discard(doc.uuid)
+    # So do its chunks in the vector store: the uploader's collection (a team
+    # document may be deleted by someone else), and the deleter's, where chat
+    # may have indexed it.
+    from app.services.document_manager import purge_chunks_for_documents
+
+    await purge_chunks_for_documents([(doc.uuid, (doc.user_id, user.user_id))])
     await _unlink_version(doc)
     await audit_service.log_event(
         action="document.delete",

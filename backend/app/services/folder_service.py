@@ -137,8 +137,19 @@ async def delete_folder(folder_uuid: str, user: User) -> bool:
         folder_uuids.extend(frontier)
 
     doc_count = await SmartDocument.find({"folder": {"$in": folder_uuids}}).count()
+    # Who uploaded each document, read before the records go: the documents'
+    # text chunks are deleted with them (#1292). Two fields only; a document
+    # record carries its whole text.
+    doomed = await SmartDocument.get_motor_collection().find(
+        {"folder": {"$in": folder_uuids}}, {"uuid": 1, "user_id": 1, "_id": 0},
+    ).to_list(None)
     await SmartFolder.find({"uuid": {"$in": folder_uuids}}).delete()
     await SmartDocument.find({"folder": {"$in": folder_uuids}}).delete()
+    from app.services.document_manager import purge_chunks_for_documents
+
+    await purge_chunks_for_documents(
+        (row.get("uuid", ""), (row.get("user_id"), user.user_id)) for row in doomed
+    )
     await audit_service.log_event(
         action="folder.delete",
         actor_user_id=user.user_id,
