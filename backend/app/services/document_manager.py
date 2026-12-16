@@ -1,5 +1,6 @@
 """Document Manager  - ChromaDB-backed document ingestion and semantic search for RAG."""
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -8,6 +9,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any, Optional
 
 import chromadb
@@ -118,6 +120,12 @@ def _is_already_exists(exc: BaseException) -> bool:
         pass
     text = f"{type(exc).__name__}: {exc}"
     return "UniqueConstraintError" in text or "already exists" in text
+
+
+def _is_missing_collection_error(exc: BaseException) -> bool:
+    """Only Chroma's collection-absence outcome, never an outage or bad route."""
+    text = str(exc).lower()
+    return "does not exist" in text or "unknown collection" in text
 
 
 def get_chroma_client(persist_directory: str | None = None) -> chromadb.ClientAPI:
@@ -403,6 +411,84 @@ def _location_for_offset(offset: int, markers: list[dict]) -> dict:
     return location
 
 
+# Chroma refuses a delete (like an add) that touches more rows than its max
+# batch size, 5,461 on the default build: a ``where`` delete of a document
+# with more chunks than that raises and removes nothing. Deleting by id in
+# pages stays under any such limit.
+DELETE_PAGE = 2000
+
+
+def delete_chunks_where(collection: Any, where: dict[str, Any], page: int = DELETE_PAGE) -> int:
+    """Delete every chunk matching ``where``, a page of ids at a time.
+
+    Returns how many were deleted.
+    """
+    deleted = 0
+    while True:
+        ids = collection.get(where=where, include=[], limit=page).get("ids") or []
+        if not ids:
+            return deleted
+        collection.delete(ids=ids)
+        deleted += len(ids)
+
+
+# How long a delete request waits for the vector store before moving on. The
+# Chroma HTTP client has no timeout of its own, so a server that accepts a
+# connection and never answers would otherwise hold the request open.
+PURGE_TIMEOUT_SECONDS = 20.0
+
+
+async def purge_chunks_for_documents(
+    documents: Iterable[tuple[str, Iterable[str | None]]],
+) -> None:
+    """Remove deleted documents' text chunks from ChromaDB. Never raises.
+
+    ``documents`` is ``(document uuid, user ids whose collections may hold its
+    chunks)`` pairs. Every path that hard-deletes a ``SmartDocument`` calls
+    this once the record is gone: a deleted file's full text must not stay
+    searchable or sit in the vector store (#1292).
+
+    Best-effort, like the stored-file delete beside it: a Chroma outage must
+    not undo or block a delete the user asked for, and a store that stops
+    answering is given ``PURGE_TIMEOUT_SECONDS``. Whatever a failure leaves
+    behind is an orphan ``scripts/reap_orphaned_chunks.py`` removes. So are
+    chunks this cannot know about: a retry of the extraction by someone other
+    than the uploader indexes the document under the retrier, and an ingestion
+    still running when the document is deleted writes its chunks afterwards.
+    Runs off the event loop; the Chroma client is synchronous.
+    """
+    pairs = [(uuid_, [u for u in users if u]) for uuid_, users in documents if uuid_]
+    if not pairs:
+        return
+
+    def _run() -> None:
+        try:
+            dm = get_document_manager()
+        except Exception:
+            logger.warning(
+                "ChromaDB unavailable; chunks of %d deleted document(s) were left behind",
+                len(pairs), exc_info=True,
+            )
+            return
+        for document_id, users in pairs:
+            try:
+                dm.purge_document_chunks(document_id, users)
+            except Exception:
+                logger.warning(
+                    "Could not delete ChromaDB chunks of deleted document %s",
+                    document_id, exc_info=True,
+                )
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_run), timeout=PURGE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "ChromaDB did not answer in %.0fs; chunks of up to %d deleted "
+            "document(s) may be left behind",
+            PURGE_TIMEOUT_SECONDS, len(pairs),
+        )
+
+
 def _user_collection_name(user_id: str) -> str:
     """Build a ChromaDB-legal collection name for a user's document corpus.
 
@@ -607,10 +693,40 @@ class DocumentManager:
         return bool(results and results.get("ids"))
 
     def delete_document(self, user_id: str, document_id: str) -> None:
-        if not self.document_exists(user_id, document_id):
-            return
         collection = self.get_user_collection(user_id)
-        collection.delete(where={"document_id": document_id})
+        delete_chunks_where(collection, {"document_id": document_id})
+
+    def _existing_user_collection(self, user_id: str) -> chromadb.Collection | None:
+        """A user's collection if it exists; never creates one."""
+        try:
+            return self.client.get_collection(
+                name=_user_collection_name(user_id),
+                embedding_function=self.embedding_function,
+            )
+        except Exception as exc:
+            if _is_missing_collection_error(exc):
+                return None
+            raise
+
+    def purge_document_chunks(self, document_id: str, user_ids: Iterable[str]) -> None:
+        """Delete a document's chunks from each named user's collection.
+
+        Used when the document itself is deleted. Chunks are normally in the
+        uploader's collection, but chat can also index a document into the
+        collection of whoever asked about it, so callers pass every user they
+        know of. A user with no collection is skipped, not given an empty one.
+        """
+        for user_id in dict.fromkeys(u for u in user_ids if u):
+            collection = self._existing_user_collection(user_id)
+            if collection is not None:
+                delete_chunks_where(collection, {"document_id": document_id})
+
+    def delete_user_collection(self, user_id: str) -> bool:
+        """Drop a user's whole document collection. False if there was none."""
+        if self._existing_user_collection(user_id) is None:
+            return False
+        self.client.delete_collection(name=_user_collection_name(user_id))
+        return True
 
     # --- Knowledge Base methods ---
 

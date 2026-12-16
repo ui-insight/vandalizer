@@ -36,6 +36,7 @@ class TestDocumentDeleteAudit:
         doc.delete = AsyncMock()
 
         with patch.object(file_service.access_control, "get_authorized_document", AsyncMock(return_value=doc)), \
+             patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock), \
              patch.object(file_service.audit_service, "log_event", new_callable=AsyncMock) as log:
             ok = await file_service.delete_document("doc-1", MagicMock(), user=user)
 
@@ -83,14 +84,30 @@ class TestFolderDeleteAudit:
         doc_find = MagicMock()
         doc_find.count = AsyncMock(return_value=7)
         doc_find.delete = AsyncMock()
+        # The uuid/uploader rows read for chunk cleanup, before the delete.
+        rows = MagicMock()
+        rows.to_list = AsyncMock(return_value=[
+            {"uuid": "doc-a", "user_id": "uploader"}, {"uuid": "doc-b", "user_id": "u1"},
+        ])
+        smart_document = MagicMock(find=MagicMock(return_value=doc_find))
+        smart_document.get_motor_collection.return_value.find.return_value = rows
 
         with patch.object(folder_service.access_control, "get_authorized_folder", AsyncMock(return_value=folder)), \
              patch.object(folder_service, "SmartFolder", MagicMock(find=folder_find)), \
-             patch.object(folder_service, "SmartDocument", MagicMock(find=MagicMock(return_value=doc_find))), \
+             patch.object(folder_service, "SmartDocument", smart_document), \
+             patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock) as purge, \
              patch.object(folder_service.audit_service, "log_event", new_callable=AsyncMock) as log:
             ok = await folder_service.delete_folder("folder-1", user)
 
         assert ok is True
+        # Every document in the folder tree has its chunks removed, from the
+        # uploader's collection and the deleter's.
+        assert [(u, tuple(users)) for u, users in purge.call_args.args[0]] == [
+            ("doc-a", ("uploader", "u1")), ("doc-b", ("u1", "u1")),
+        ]
+        query, projection = smart_document.get_motor_collection.return_value.find.call_args.args
+        assert query == {"folder": {"$in": ["folder-1", "child-1"]}}
+        assert projection == {"uuid": 1, "user_id": 1, "_id": 0}
         log.assert_awaited_once()
         kwargs = log.call_args.kwargs
         assert kwargs["action"] == "folder.delete"
