@@ -5,18 +5,21 @@ ALLOWED_EXTS = {"pdf", "doc", "docx", "xlsx", "xls", "csv", "txt", "md"}
 # Plain-text formats: there are no magic bytes to check, only whether the
 # bytes decode to text.
 TEXT_EXTS = frozenset({"csv", "txt", "md"})
+# How much of a text upload the intake check decodes. Even, so a UTF-16
+# sample ends on a code-unit boundary.
+TEXT_SAMPLE_BYTES = 8 * 1024 * 1024
 
 
 def unreadable_text_message(extension: str) -> str:
-    """What to tell someone whose text file is in an encoding we can't read."""
+    """What to tell someone whose text file we can't read as text."""
     ext = extension.lower().lstrip(".")
     if ext == "csv":
         return (
-            "This CSV isn't in a text encoding Vandalizer can read. "
+            "This CSV doesn't contain text Vandalizer can read. "
             "Save it as CSV UTF-8 and upload again."
         )
     return (
-        f"This .{ext} file isn't in a text encoding Vandalizer can read. "
+        f"This .{ext} file doesn't contain text Vandalizer can read. "
         "Save it as UTF-8 text and upload again."
     )
 
@@ -52,12 +55,16 @@ def is_valid_file_content(data: bytes, extension: str) -> bool:
         return True
 
     if ext in TEXT_EXTS:
-        # The reader's own rule, on the whole file: UTF-8, UTF-16 (Tableau
-        # exports) and cp1252 (Excel on Windows) are all read downstream, and
-        # a strict UTF-8 decode of a fixed-size slice also refused valid UTF-8
+        # The reader's own rule: UTF-8, UTF-16 (Tableau exports) and cp1252
+        # (Excel on Windows) are all read downstream. This used to be a strict
+        # UTF-8 decode of the first 8 KB, which also refused valid UTF-8
         # whenever a multi-byte character straddled the slice end (#1288).
+        # A large upload is judged on its first part: decoding hundreds of
+        # megabytes here would multiply the API process's memory.
         from app.services.document_readers import decode_text_bytes
 
-        return decode_text_bytes(data) is not None
+        sample = data[:TEXT_SAMPLE_BYTES]
+        complete = len(data) <= TEXT_SAMPLE_BYTES
+        return decode_text_bytes(sample, complete=complete) is not None
 
     return False
