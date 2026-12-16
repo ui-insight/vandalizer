@@ -121,6 +121,7 @@ class TestExecuteHardDeletes:
         doc.classification = "unrestricted"
         doc.path = "/tmp/test-file.pdf"
         doc.uuid = "doc-uuid-1"
+        doc.user_id = "uploader-1"
         doc.retention_hold = False
         doc.delete = AsyncMock()
 
@@ -135,19 +136,14 @@ class TestExecuteHardDeletes:
         mock_find_query = MagicMock()
         mock_find_query.to_list = AsyncMock(return_value=[doc])
 
-        mock_collection = MagicMock()
-        mock_chroma = MagicMock()
-        mock_chroma.get_or_create_collection.return_value = mock_collection
-
         with patch("app.database.init_db", new_callable=AsyncMock), \
              patch("app.config.Settings") as MockSettings, \
              patch("app.models.system_config.SystemConfig") as MockConfig, \
              patch("app.models.document.SmartDocument") as MockDoc, \
              patch("os.path.exists", return_value=True), \
              patch("os.remove") as mock_remove, \
-             patch("app.services.document_manager.get_chroma_client", return_value=mock_chroma), \
-             patch("app.services.document_manager.get_document_manager",
-                   return_value=MagicMock(client=mock_chroma)):
+             patch("app.services.document_manager.purge_chunks_for_documents",
+                   new_callable=AsyncMock) as purge:
             MockSettings.return_value.chromadb_persist_dir = "/tmp/chroma"
             MockConfig.get_config = AsyncMock(return_value=mock_config)
             MockDoc.find = MagicMock(return_value=mock_find_query)
@@ -158,8 +154,10 @@ class TestExecuteHardDeletes:
             await _execute_hard_deletes()
 
         mock_remove.assert_called_once_with("/tmp/test-file.pdf")
-        mock_collection.delete.assert_called_once_with(where={"document_uuid": "doc-uuid-1"})
         doc.delete.assert_awaited_once()
+        # Chunks are removed from the uploader's collection, by document_id
+        # (the old "documents" collection / document_uuid key matched nothing).
+        purge.assert_awaited_once_with([("doc-uuid-1", ("uploader-1",))])
 
     @pytest.mark.asyncio
     async def test_disabled_config_returns_early(self):

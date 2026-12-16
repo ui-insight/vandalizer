@@ -1006,6 +1006,28 @@ def describe_damaged_workbook(source: str | os.PathLike[str] | IO[bytes]) -> str
     return None
 
 
+def _xlsx_has_uncached_formulas(wb_values: Any, wb_formulas: Any) -> bool:
+    """True when any formula cell has no cached value, so the engine must run.
+
+    The sheet's dimensions are read once, before the loops. openpyxl does not
+    cache ``max_row`` / ``max_column``: each read scans every cell in the
+    sheet, so reading ``max_column`` once per row made this scan quadratic in
+    sheet size (a 4,000 x 30 sheet took a minute, 20,000 rows never finished).
+    """
+    for sheet_name in wb_values.sheetnames:
+        ws_v = wb_values[sheet_name]
+        ws_f = wb_formulas[sheet_name]
+        max_row = ws_v.max_row or 0
+        max_col = ws_v.max_column or 0
+        for r in range(1, max_row + 1):
+            for c in range(1, max_col + 1):
+                if ws_v.cell(row=r, column=c).value is None:
+                    fv = ws_f.cell(row=r, column=c).value
+                    if isinstance(fv, str) and fv.startswith("="):
+                        return True
+    return False
+
+
 def extract_text_from_xlsx(xlsx_path: str) -> str:
     """Extract every visible and hidden sheet from an .xlsx workbook.
 
@@ -1053,21 +1075,7 @@ def extract_text_from_xlsx(xlsx_path: str) -> str:
         return convert_to_markdown(xlsx_path, keep_data_uris=False)
 
     # Only run the formula engine if we actually need it (any uncached formulas).
-    needs_eval = False
-    for sheet_name in wb_values.sheetnames:
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
-        for r in range(1, (ws_v.max_row or 0) + 1):
-            for c in range(1, (ws_v.max_column or 0) + 1):
-                if ws_v.cell(row=r, column=c).value is None:
-                    fv = ws_f.cell(row=r, column=c).value
-                    if isinstance(fv, str) and fv.startswith("="):
-                        needs_eval = True
-                        break
-            if needs_eval:
-                break
-        if needs_eval:
-            break
+    needs_eval = _xlsx_has_uncached_formulas(wb_values, wb_formulas)
 
     computed = _evaluate_xlsx_formulas(xlsx_path) if needs_eval else {}
 
@@ -1208,21 +1216,7 @@ def extract_sheet_json_from_xlsx(xlsx_path: str) -> dict:
             raise UnreadableFileError(damaged) from e
         raise
 
-    needs_eval = False
-    for sheet_name in wb_values.sheetnames:
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
-        for r in range(1, (ws_v.max_row or 0) + 1):
-            for c in range(1, (ws_v.max_column or 0) + 1):
-                if ws_v.cell(row=r, column=c).value is None:
-                    fv = ws_f.cell(row=r, column=c).value
-                    if isinstance(fv, str) and fv.startswith("="):
-                        needs_eval = True
-                        break
-            if needs_eval:
-                break
-        if needs_eval:
-            break
+    needs_eval = _xlsx_has_uncached_formulas(wb_values, wb_formulas)
 
     computed = _evaluate_xlsx_formulas(xlsx_path) if needs_eval else {}
 

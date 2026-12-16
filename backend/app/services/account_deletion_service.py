@@ -1,5 +1,6 @@
 """Account deletion service — removes all user-owned data."""
 
+import asyncio
 import logging
 
 from app.config import Settings
@@ -115,9 +116,12 @@ async def delete_user_account(user_id: str) -> None:
     try:
         from app.services.document_manager import DocumentManager
         dm = DocumentManager(persist_directory=settings.chromadb_persist_dir)
-        collection_name = f"user_{user_id}_docs"
-        dm.client.delete_collection(name=collection_name)
-        logger.info("Deleted ChromaDB collection %s", collection_name)
+        # The name comes from DocumentManager: it is sanitized and hashed.
+        # The "user_<id>_docs" this used to build stopped matching when the
+        # naming changed, so a deleted account's chunks were left behind
+        # (#1292).
+        if await asyncio.to_thread(dm.delete_user_collection, user_id):
+            logger.info("Deleted ChromaDB user collection")
     except Exception as e:
         logger.warning("Failed to delete ChromaDB user collection: %s", e)
 
