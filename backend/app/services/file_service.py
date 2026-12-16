@@ -17,7 +17,12 @@ from app.models.folder import SmartFolder
 from app.models.user import User
 from app.services.extraction_dispatch import record_extraction_dispatch
 from app.services import access_control, audit_service
-from app.utils.file_validation import is_allowed_file, is_valid_file_content
+from app.utils.file_validation import (
+    TEXT_EXTS,
+    is_allowed_file,
+    is_valid_file_content,
+    unreadable_text_message,
+)
 from werkzeug.utils import secure_filename
 
 logger = logging.getLogger(__name__)
@@ -181,6 +186,8 @@ async def upload_document(
         )
 
     if not is_valid_file_content(file_data, extension):
+        if extension.lower().lstrip(".") in TEXT_EXTS:
+            raise ValueError(unreadable_text_message(extension))
         raise ValueError("File content does not match its extension.")
     if extension.lower() == "xlsx":
         # The container check above only looks for an xl/ folder; a truncated

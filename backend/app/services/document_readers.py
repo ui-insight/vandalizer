@@ -6,6 +6,7 @@ All functions are synchronous — safe for Celery workers.
 
 from __future__ import annotations
 
+import codecs
 import io
 import logging
 import os
@@ -2683,9 +2684,11 @@ def _looks_like_binary(text: str) -> bool:
     Three "is this text?" definitions coexist, each for a different moment:
 
     * ``app.utils.file_validation.is_valid_file_content`` — the intake
-      allow-list. Cheap (first 8 KB, strict UTF-8 for text extensions, magic
-      bytes for the rest), runs on the upload/attachment bytes before anything
-      is stored, and exists to reject the obviously wrong file early.
+      allow-list. Runs on the upload/attachment bytes before anything is
+      stored: magic bytes for the binary formats, and for text extensions
+      ``decode_text_bytes`` below on the first 8 MB, so intake and the
+      reader apply one rule (it used to be strict UTF-8 on the first 8 KB,
+      which refused UTF-16 and cp1252 files; #1288).
     * ``_looks_like_binary`` (this function) — the post-decode gate. Runs on
       the *decoded* string after a codec has accepted the bytes and decides
       whether the result is document text or a binary in a text coat.
@@ -2693,9 +2696,8 @@ def _looks_like_binary(text: str) -> bool:
       signal on text that *was* accepted (a garbled PDF text layer), shown as
       a warning rather than used to refuse.
 
-    Rule: new code gates on ``_looks_like_binary`` after decode;
-    ``is_valid_file_content`` stays the cheap pre-storage check. Converging
-    the three is left for a future issue (#834 follow-up).
+    Rule: new code gates on ``_looks_like_binary`` after decode (through
+    ``decode_text_bytes`` when it starts from bytes).
     """
     sample = text[:_BINARY_SNIFF_BYTES]
     if not sample:
@@ -2729,39 +2731,290 @@ def read_text_file(file_path: str, file_extension: str) -> str:
     refusal whatever it is named, instead of a raw codec error on one path
     and a latin-1 mojibake ingest on the other.
 
-    Encodings are tried best-first, and a decode only counts when the result
-    looks like text: BOM-less UTF-16LE ASCII is *valid UTF-8* (as
-    NUL-interleaved junk), so "utf-8 decoded it" alone proves nothing — the
-    NUL check sends it on to the utf-16 codec instead. utf-16 itself is only
-    attempted when the byte-level NUL fraction carries the interleaved-text
-    signature (~50% for ASCII), because the codec happily "decodes" arbitrary
-    even-length binaries into CJK soup that would pass the density gate.
-    cp1252 is tried before latin-1 so legacy memos keep their curly quotes
-    and € instead of surviving as C1 mojibake.
+    The decode ladder and its rules are in ``decode_text_bytes``, and the
+    whole file is what it judges: the result is exactly
+    ``decode_text_bytes(<the file's bytes>)``, which is also what upload
+    intake asks, so a file intake accepted is a file this reads.
     """
     with open(file_path, "rb") as f:
         head = f.read(_BINARY_SNIFF_BYTES)
-        if _byte_junk_fraction(head) > _BINARY_JUNK_THRESHOLD:
+        # Refused on the first sample, before the rest is read, so a huge
+        # binary never becomes a Python str in the worker. Only when the
+        # sample alone settles it: the UTF-16 signature and the character
+        # density are properties of the whole file, and judging them on the
+        # head refused files that decode_text_bytes reads.
+        if len(head) == _BINARY_SNIFF_BYTES and _head_rules_out_text(head):
             _refuse_binary(file_path, file_extension)
         raw = head + f.read()
 
-    if len(raw) > 2 * _BINARY_SNIFF_BYTES and (
-        _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
-    ):
+    text = decode_text_bytes(raw)
+    if text is None:
         _refuse_binary(file_path, file_extension)
+    return text
+
+
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+# How much of a UTF-16 decode the plausibility test reads, and the share of
+# characters no writing uses above which it is not believed to be UTF-16.
+_UTF16_PLAUSIBILITY_CHARS = 65_536
+_UTF16_IMPLAUSIBLE_SHARE = 0.02
+
+
+def _bytes_look_binary(raw: bytes) -> bool:
+    """Byte-level density test on the head and, for a large file, the tail.
+
+    Only meaningful for one-byte-per-character encodings: the "never printed"
+    byte values are ordinary continuation bytes in UTF-8 (every hiragana
+    character is ``E3 81 xx``) and ordinary halves of UTF-16 code units.
+    """
+    if _byte_junk_fraction(raw[:_BINARY_SNIFF_BYTES]) > _BINARY_JUNK_THRESHOLD:
+        return True
+    return len(raw) > 2 * _BINARY_SNIFF_BYTES and (
+        _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
+    )
+
+
+def _decoded_looks_binary(text: str, *, bytes_vouch_for_tail: bool) -> bool:
+    """``_looks_like_binary`` on the head and, for a large text, the tail.
+
+    ``bytes_vouch_for_tail`` says the byte-level test already passed the
+    file's tail and is meaningful for this decode. The reader has always read
+    such a file on its decoded head alone, so the tail's characters must not
+    start refusing it or send it down to cp1252. They are judged where the
+    byte-level test says nothing (UTF-8 in a non-Latin script, UTF-16 known
+    only by its byte-order mark).
+    """
+    if _looks_like_binary(text):
+        return True
+    return (
+        not bytes_vouch_for_tail
+        and len(text) > 2 * _BINARY_SNIFF_BYTES
+        and _looks_like_binary(text[-_BINARY_SNIFF_BYTES:])
+    )
+
+
+def _prefix_rules_out_text(prefix: str) -> bool:
+    """Whether every text that starts with ``prefix`` fails ``_looks_like_binary``.
+
+    ``prefix`` is at most the sniff sample. A NUL in it is a NUL in the
+    sample; and junk characters that already exceed the threshold share of a
+    full-size sample exceed it for any sample that contains them.
+    """
+    sample = prefix[:_BINARY_SNIFF_BYTES]
+    if "\x00" in sample:
+        return True
+    junk = len(sample) - len(sample.translate(_JUNK_STR_TABLE))
+    return junk > _BINARY_JUNK_THRESHOLD * _BINARY_SNIFF_BYTES and junk >= _BINARY_SNIFF_MIN_LENGTH
+
+
+def _head_rules_out_text(head: bytes) -> bool:
+    """Whether no file that starts with ``head`` can pass ``decode_text_bytes``.
+
+    ``head`` is the first ``_BINARY_SNIFF_BYTES`` of a file. This must never
+    say yes for a file the full decode would accept, so each rung of the
+    ladder has to be dead on these bytes alone:
+
+    * cp1252, latin-1 and BOM-less UTF-16 all require the byte-level test,
+      which reads these same bytes first;
+    * UTF-8 needs them to be a valid UTF-8 prefix whose characters can still
+      pass ``_looks_like_binary``;
+    * UTF-16 behind a byte-order mark needs the same of its code units.
+    """
+    if _byte_junk_fraction(head) <= _BINARY_JUNK_THRESHOLD:
+        return False
+    text = _try_decode(head, "utf-8-sig", complete=False)
+    if text is not None and not _prefix_rules_out_text(text):
+        return False
+    if head.startswith(_UTF16_BOMS):
+        text = _try_decode(head, "utf-16", complete=False)
+        if text is not None and not _prefix_rules_out_text(text):
+            return False
+    return True
+
+
+def _try_decode(raw: bytes, encoding: str, complete: bool) -> str | None:
+    try:
+        if complete:
+            return raw.decode(encoding)
+        # A sample cut from a longer file may end inside a character.
+        if encoding.startswith("utf-16"):
+            # The incremental utf-16 decoder insists on a byte-order mark, so
+            # trim by hand: to a whole code unit, then past a split pair.
+            even = raw[: len(raw) - len(raw) % 2]
+            try:
+                return even.decode(encoding)
+            except UnicodeDecodeError:
+                return even[:-2].decode(encoding)
+        return codecs.getincrementaldecoder(encoding)().decode(raw, final=False)
+    except (UnicodeDecodeError, UnicodeError):
+        return None
+
+
+def _utf16_reading_is_implausible(text: str) -> bool:
+    """Whether a UTF-16 decode holds too many characters that text doesn't.
+
+    One-byte text decoded two bytes at a time lands on code points that
+    writing does not use: unassigned and private-use ones, control characters,
+    the invisible bidi and math format characters at U+202A-202E and
+    U+2060-206F (a letter next to a space, ",", "." or "-"), and CJK
+    Extension A with the hexagrams at U+3400-4DFF (anything next to a capital
+    A-M, a digit 4-9 or ":;<=>?@"). Text in any script, emoji, mathematics and
+    box drawing included, has next to none of them; the allowance is for a
+    rare ideograph or a private-use bullet.
+
+    Measured on English, French, German and Spanish prose, CSV, TSV, JSON,
+    Markdown, code, addresses and dates behind "ÿþ" / "þÿ", in both byte
+    orders and alignments, 4 to 184,000 bytes: every sample with a space,
+    capital, digit or line break in it is implausible by this test except a
+    few under 100 bytes. Lower-case letters with nothing between them are
+    not: every pair of them is a common ideograph.
+    """
+    import unicodedata
+
+    sample = text[:_UTF16_PLAUSIBILITY_CHARS]
+    odd = 0
+    for ch in set(sample):
+        category = unicodedata.category(ch)
+        if category in ("Cn", "Co", "Cs"):
+            pass
+        elif category == "Cc":
+            if ch in "\t\n\r":
+                continue
+        elif category == "Cf":
+            if not ("\u202a" <= ch <= "\u202e" or "\u2060" <= ch <= "\u206f"):
+                continue
+        elif not "\u3400" <= ch <= "\u4dff":
+            continue
+        odd += sample.count(ch)
+    return odd > _UTF16_IMPLAUSIBLE_SHARE * len(sample)
+
+
+def _utf16_bom_is_borne_out(raw: bytes, text: str) -> bool:
+    """Whether bytes that start with ``FF FE`` / ``FE FF`` are UTF-16.
+
+    ``text`` is their UTF-16 decode. The two bytes alone prove nothing: they
+    are "ÿþ" / "þÿ" in cp1252, and one-byte text behind them decodes
+    "successfully", mostly as CJK characters. Two things bear the mark out:
+
+    * a code unit below U+0100 (a line break, separator, digit or Latin
+      letter): its high byte is zero, and one-byte text contains no NULs;
+    * failing that (a line of Cyrillic, Devanagari or ideographs with no
+      ASCII in it), a decode that reads as text. A file saved as "Unicode" is
+      far likelier than cp1252 that begins with "ÿþ", so the mark wins unless
+      the decode is implausible (``_utf16_reading_is_implausible``).
+    """
+    body = raw[2:]
+    high_bytes = body[1::2] if raw.startswith(b"\xff\xfe") else body[0::2]
+    if 0 in high_bytes:
+        return True
+    return not _utf16_reading_is_implausible(text)
+
+
+# 0/1 maps for counting ASCII-range UTF-16 code units: a NUL, and its partner
+# byte, which is printable or whitespace.
+_IS_NUL_TABLE = bytes([1]) + bytes(255)
+_IS_ASCII_TEXT_TABLE = bytes(
+    1 if 0x20 <= b <= 0x7E or b in b"\t\n\r" else 0 for b in range(256)
+)
+
+
+def _bomless_utf16_encodings(raw: bytes) -> tuple[str, ...]:
+    """Byte orders to try for UTF-16 without a byte-order mark.
+
+    Python's ``utf-16`` codec assumes the machine's order when there is no
+    mark, which read big-endian text as mojibake. The ASCII-range characters
+    say which it is: each is a printable byte and a NUL, the NUL second in a
+    little-endian code unit and first in a big-endian one. Other NULs say
+    nothing about the order (U+0100 and the low half of an emoji's surrogate
+    pair end in one), so they are not counted. Without a majority for
+    big-endian it is little-endian, which is what was always tried, and
+    little-endian stays the fallback for big-endian-looking bytes; the
+    reverse fallback would only add mojibake.
+    """
+    first, second = raw[0::2], raw[1::2]
+    first = first[: len(second)]
+
+    def ascii_units(nuls: bytes, partners: bytes) -> int:
+        # Positions where ``nuls`` is 0 and ``partners`` is ASCII text: map
+        # each byte to 0/1 and AND the two columns as one big integer.
+        is_nul = nuls.translate(_IS_NUL_TABLE)
+        is_text = partners.translate(_IS_ASCII_TEXT_TABLE)
+        return (int.from_bytes(is_nul, "big") & int.from_bytes(is_text, "big")).bit_count()
+
+    if ascii_units(first, second) > ascii_units(second, first):
+        return ("utf-16-be", "utf-16-le")
+    return ("utf-16-le",)
+
+
+def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
+    """Decode the bytes of a plain-text file, or ``None`` when they aren't text.
+
+    The one definition of "this is a text file we can read", shared by the
+    reader (``read_text_file``) and the upload/attachment intake check
+    (``app.utils.file_validation``). They used to differ: intake accepted only
+    strict UTF-8, so a UTF-16 export (Tableau) or a cp1252 CSV (Excel on
+    Windows) that this reader handles was refused at upload (#1288).
+
+    ``complete=False`` says ``raw`` is the start of a longer file, so an
+    unfinished character at its end is not an error.
+
+    Encodings are tried best-first, and a decode only counts when the result
+    looks like text:
+
+    * UTF-8 is judged on its decoded characters. The byte-level density test
+      does not apply to it (see ``_bytes_look_binary``); applying it first
+      used to refuse valid UTF-8 Japanese text outright.
+    * BOM-less UTF-16 ASCII is *valid UTF-8* (as NUL-interleaved junk), so
+      "utf-8 decoded it" alone proves nothing: the NUL check sends it on to
+      utf-16. Without a byte-order mark utf-16 is only attempted when the NUL
+      fraction of the whole input carries the interleaved-ASCII signature,
+      because the codec happily "decodes" arbitrary even-length binaries into
+      CJK soup; which bytes hold the NULs gives the byte order. With a
+      byte-order mark that signature is not required, which is what lets
+      UTF-16 text that is mostly non-Latin (few NULs) through, but the mark
+      has to be borne out (``_utf16_bom_is_borne_out``): cp1252 text can
+      begin with "ÿþ". Known limits: a binary that begins with a UTF-16 BOM,
+      has a code unit below U+0100 (or decodes to plausible characters) and
+      contains no NUL code unit and no unpaired surrogate decodes as CJK
+      characters and is accepted; so does one-byte text behind "ÿþ" that is
+      lower-case letters with nothing between them, or contains a NUL.
+    * cp1252 and latin-1 are one byte per character, so the byte-level test
+      gates them. cp1252 goes first so legacy memos keep their curly quotes
+      and €. latin-1 cannot fail, which also means text in another legacy
+      encoding (cp1251, GBK…) is read as mojibake rather than refused.
+    """
+    bytes_look_binary = _bytes_look_binary(raw)
+
+    for encoding in ("utf-8-sig", "utf-8"):
+        text = _try_decode(raw, encoding, complete)
+        if text is None:
+            break  # not UTF-8 under either name
+        if not _decoded_looks_binary(text, bytes_vouch_for_tail=not bytes_look_binary):
+            return text
 
     nul_fraction = (raw.count(0) / len(raw)) if raw else 0.0
-    for encoding in ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1"):
-        if encoding == "utf-16" and not (0.25 <= nul_fraction <= 0.60):
+    # The signature the reader has always required before trying utf-16.
+    interleaved_ascii = 0.25 <= nul_fraction <= 0.60 and not bytes_look_binary
+    utf16_encodings: tuple[str, ...] = ()
+    if raw.startswith(_UTF16_BOMS):
+        utf16_encodings = ("utf-16",)
+    elif interleaved_ascii:
+        utf16_encodings = _bomless_utf16_encodings(raw)
+    for encoding in utf16_encodings:
+        text = _try_decode(raw, encoding, complete)
+        if text is None or _decoded_looks_binary(text, bytes_vouch_for_tail=interleaved_ascii):
             continue
-        try:
-            text = raw.decode(encoding)
-        except (UnicodeDecodeError, UnicodeError):
-            continue
-        if _looks_like_binary(text):
+        if encoding == "utf-16" and not (interleaved_ascii or _utf16_bom_is_borne_out(raw, text)):
             continue
         return text
-    _refuse_binary(file_path, file_extension)
+
+    if bytes_look_binary:
+        return None
+    for encoding in ("cp1252", "latin-1"):
+        text = _try_decode(raw, encoding, complete)
+        if text is not None and not _looks_like_binary(text):
+            return text
+    return None
 
 
 def extract_text_from_file(file_path: str, file_extension: str) -> str:
