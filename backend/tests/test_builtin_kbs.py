@@ -6,6 +6,7 @@ Support ticket: with nothing attached, "What is the effective date of PAPPG
 KBs attached, both were right and cited.
 """
 import json
+from time import perf_counter as time_now
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -59,6 +60,37 @@ def test_policy_questions_route_to_the_matching_built_in_kb(question, seeds):
     ("PAPPG 24-1 effective date", ["kb-nsf-pappg"]),
     ("NSF no-cost extension rules", ["kb-nsf-pappg"]),
     ("NSF versus NIH budget rules", ["kb-nsf-pappg", "kb-nih-gps"]),
+    # The determination, asked every way it is typed.
+    ("subaward vs vendor", ["kb-2cfr200"]),
+    ("Subaward or vendor?", ["kb-2cfr200"]),
+    ("Subaward or vendor", ["kb-2cfr200"]),
+    ("Subaward v. vendor", ["kb-2cfr200"]),
+    ("subawardee vs vendor", ["kb-2cfr200"]),
+    ("Is this a subaward or a vendor relationship?", ["kb-2cfr200"]),
+    ("What is a subaward?", ["kb-2cfr200"]),
+    ("What is a sub-award?", ["kb-2cfr200"]),
+    ("What is a subawardee?", ["kb-2cfr200"]),
+    ("What's subaward monitoring?", ["kb-2cfr200"]),
+    ("Tell me about subawards", ["kb-2cfr200"]),
+    ("What are the subaward monitoring requirements?", ["kb-2cfr200"]),
+    ("What Is The Difference Between A Subaward And A Vendor?", ["kb-2cfr200"]),
+    ("WHAT IS THE DIFFERENCE BETWEEN A SUBAWARD AND A VENDOR?", ["kb-2cfr200"]),
+    ("What is a subcontractor under a grant?", ["kb-2cfr200"]),
+    ("What does the PAPPG say about subawards?", ["kb-nsf-pappg", "kb-2cfr200"]),
+    ("Do FAR clauses apply to subawards?", ["kb-far", "kb-2cfr200"]),
+    ("What is the FAR?", ["kb-far"]),
+    ("What does the FAR say about subcontractors?", ["kb-far"]),
+    # A rule word that is the head of the phrase, whatever it is the rule for.
+    ("NSF rules", ["kb-nsf-pappg"]),
+    ("NIH limits", ["kb-nih-gps"]),
+    ("IRB rules", ["kb-common-rule"]),
+    ("salary cap", ["kb-nih-gps"]),
+    ("de minimis", ["kb-2cfr200"]),
+    ("allowable costs", ["kb-2cfr200"]),
+    ("NSF annual report requirements", ["kb-nsf-pappg"]),
+    ("requirements for NSF annual reports", ["kb-nsf-pappg"]),
+    ("data management plan requirements", ["kb-rcr"]),
+    ("2 CFR 200 vs FAR", ["kb-2cfr200", "kb-far"]),
 ])
 def test_subaward_vocabulary_and_terse_prompts_route(question, seeds):
     assert builtin_kbs.matching_seed_ids(question) == seeds
@@ -131,6 +163,68 @@ def test_short_messages_that_are_not_policy_questions_do_not_route(message):
     assert builtin_kbs.matching_seed_ids(message) == []
 
 
+# An independent review of the first version of #1293 found the new words
+# routed any question that mentioned a subaward, guarded only by a short list
+# of "my own paperwork" words. They now route only when the message asks about
+# the rule and no word points at a particular record. None of these routed
+# before the new words were added.
+@pytest.mark.parametrize("message", [
+    "When does the subaward end?", "Is the subaward fully executed?", "What is the subaward number?",
+    "Which subawards are overdue?", "How much is left on the Boise State subaward?",
+    "Where are the subaward files?", "who is the PI on the subaward?",
+    "What is the period of performance of the subaward?", "Can you review the subaward?",
+    "Can you check the subaward budget?", "Could you proofread the subaward?", "Summarize the subaward",
+    "summarize this subaward agreement", "Can you summarize this subaward agreement?",
+    "What does this subaward agreement say?", "Tell me about the subaward",
+    "Describe the subaward to Boise State", "How do I upload a subaward?", "Can you help with a subaward?",
+    "Does the budget include a subaward?", "Is there a subaward in the proposal?",
+    "What changed in the subaward?", "Why was the subaward delayed?",
+    "what's the difference between these two subawards?",
+    "what is the consultant rate in this budget?", "How much are the consultant fees?",
+    "Is there a consultant fee line?", "Which vendor won the procurement?",
+    "Did the vendor finish procurement?", "Does the subcontract mention the grant number?",
+    # More of the same kind.
+    "Who is the subawardee?", "Is the subaward ready?", "Explain the subaward budget",
+    "What are the consultant costs in the budget?", "Has the subcontractor got the grant paperwork?",
+    "What is the subaward monitoring plan?", "Is there a subaward policy memo?",
+    "What are WSU subaward requirements?", "Boise State's subaward requirements",
+    "Is there budget for subawards?", "how far is the vendor procurement",
+    # Everyday messages that use the words.
+    "add a vendor column to this spreadsheet", "email the vendor", "who is the vendor on this invoice?",
+    "list the contractors in this file",
+])
+def test_questions_about_a_persons_own_subaward_do_not_route(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
+# The same review: the short-phrase rule routed file names, labels and version
+# strings. A lone "v" is not a comparison, the head noun of a label is not a
+# rule ("subaward monitoring plan"), and two records compared are not two rules.
+@pytest.mark.parametrize("message", [
+    "NSF v 2", "NSF budget v final", "NIH budget v. 3", "NSF 24-1 vs 23-1",
+    "subaward cap table", "subaward policy memo", "subaward requirements checklist",
+    "subaward determination form", "subrecipient monitoring form", "subaward monitoring plan",
+    "subaward monitoring report Q3", "subaward budget vs actuals", "subaward FY24 vs FY25",
+    "subaward amendment 2 vs amendment 3", "Boise State subaward vs WSU subaward",
+    "subrecipient budget differences", "IRB exempt determination letter", "IRB monitoring visit",
+    "NIH Policy Office", "NSF Policy Office contact", "NSF requirements doc", "nih budget cap issue",
+    "NIH budget rules reminder",
+    "year 1 vs year 2 subaward", "NIH policy memo v1 vs v2", "NSF budget differences",
+    # One word, with or without a question mark.
+    "subaward", "subaward?", "vendor", "vendor?", "FAR", "hi", "thanks",
+])
+def test_file_names_labels_and_versions_do_not_route(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
+# "FAR" in capitals names the regulation only where capitals mean something.
+@pytest.mark.parametrize("message", [
+    "HOW FAR ALONG ARE WE?", "SO FAR SO GOOD?", "IS THE SUBAWARD FAR ALONG?", "AS FAR AS I KNOW, IS IT DONE?",
+])
+def test_far_in_an_all_capitals_message_is_the_ordinary_word(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
 # With a document attached nothing changes: these words are about the document.
 @pytest.mark.parametrize("message", [
     "subaward versus vendor differences",
@@ -147,13 +241,29 @@ def test_terse_prompts_and_comparisons_do_not_route_with_a_document_attached(mes
 
 
 def test_routing_stays_fast_on_a_very_long_message():
-    import time
-
-    for word in ("vendor ", "procurement ", "consultant ", "subcontract ", "vs "):
-        message = "? " + word * 15_000
-        started = time.perf_counter()
+    # Every pattern is one bounded pass: about a second for 500 KB. These are
+    # the units that make an open-ended repeat, or a lookahead to the end of
+    # the text, quadratic (minutes at this size).
+    cases = [("? ", word, 100_000) for word in ("vendor ", "procurement ", "consultant ", "subcontract ", "vs ")]
+    cases += [(prefix, unit, 500_000) for prefix, unit in (
+        ("? ", "the Boise "), ("vs ", "A-"), ("? ", "x's "), ("", "is an x a "), ("? ", "a subaward "),
+        ("subaward vs vendor ", "requirements plan "), ("? ", "1 vs "),
+    )]
+    for prefix, unit, size in cases:
+        message = prefix + unit * (size // len(unit)) + " subaward"
+        started = time_now()
         builtin_kbs.matching_seed_ids(message)
-        assert time.perf_counter() - started < 2.0, word
+        assert time_now() - started < 10.0, (prefix, unit)
+
+
+def test_a_long_message_about_a_notice_of_award_is_not_quadratic():
+    # "notice of award.*nih" took about 40 s on this message, on the event loop.
+    message = "? " + "notice of award " * 30_000
+    started = time_now()
+    assert builtin_kbs.matching_seed_ids(message) == []
+    assert time_now() - started < 10.0
+    assert builtin_kbs.matching_seed_ids("What does an NIH notice of award include?") == ["kb-nih-gps"]
+    assert builtin_kbs.matching_seed_ids("What does a notice of award from NIH include?") == ["kb-nih-gps"]
 
 
 @pytest.mark.parametrize("message", [
