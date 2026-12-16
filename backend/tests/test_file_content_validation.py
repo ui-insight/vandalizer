@@ -453,12 +453,103 @@ class TestUtf16ByteOrderMarkMustBeBorneOut:
 
     @pytest.mark.parametrize("order", ["utf-16-le", "utf-16-be"])
     def test_ideographs_alone_behind_a_mark_are_utf16(self, tmp_path, order):
-        # No line break, no ASCII, no NUL byte at all: nothing argues for
-        # one-byte text either, so the mark is believed.
+        # No line break, no ASCII, no NUL byte at all: the decode reads as
+        # text, so the mark is believed.
         mark = b"\xff\xfe" if order == "utf-16-le" else b"\xfe\xff"
         data = mark + "東京".encode(order)
         assert 0 not in data
         assert _read(tmp_path, data, "txt") == "東京"
+
+    # A line of non-Latin text saved as "Unicode": no character below U+0100,
+    # so no zero high byte, and a 20/09/0A/0D byte inside most characters
+    # (“ is U+201C, Р is U+0420, 名 is U+540D, all of Devanagari is U+09xx).
+    NO_ASCII_AT_ALL = {
+        "chinese-with-curly-quotes": "他说“你好”，然后离开了。" * 25,
+        "russian-600-bytes": "Россия" * 50,
+        "russian-one-word": "Россия",
+        "japanese-names": "名前都市田中太郎東京",
+        "hindi": "नमस्ते" * 60,
+        "chinese-one-line-over-256-bytes": "研究管理部门负责审查每一份提案，然后提交给资助机构。预算必须经过系主任批准。" * 4,
+        "chinese-one-line-under-256-bytes": "研究管理部门负责审查每一份提案，然后提交给资助机构。",
+        "persian-with-zero-width-non-joiners": "دفترپژوهش‌هاهرپیشنهادراپیشازارسالبررسیمی‌کند",
+        "emoji": "😀🎉🚀🚀🚀👍🏽🇺🇸🧑‍🚀",
+        "box-drawing": "┌──┬──┐│東│京│└──┴──┘",
+    }
+
+    @pytest.mark.parametrize("name", sorted(NO_ASCII_AT_ALL))
+    @pytest.mark.parametrize("order", ["utf-16-le", "utf-16-be"])
+    def test_text_with_no_ascii_behind_a_mark_is_utf16(self, tmp_path, name, order):
+        text = self.NO_ASCII_AT_ALL[name]
+        mark = b"\xff\xfe" if order == "utf-16-le" else b"\xfe\xff"
+        data = mark + text.encode(order)
+        if "over-256" in name:
+            assert len(data) >= 256
+        if "under-256" in name:
+            assert len(data) < 256
+        assert is_valid_file_content(data, "txt") is True
+        assert _read(tmp_path, data, "txt") == text
+
+    # cp1252 that happens to begin "ÿþ" / "þÿ": its UTF-16 reading is full of
+    # format characters, unassigned code points and CJK Extension A.
+    ONE_BYTE_BEHIND_THE_MARK = {
+        "one-line": "ÿþ is thorn, café\n",
+        "two-lines": "ÿþ is thorn\nline two\n",
+        "be-mark": "þÿ hi there\n",
+        "640-kb": "ÿþ smart “quotes” – naïve café\r\n" * 20000,
+        "english-prose": "ÿþ" + "The budget must be approved by the department chair before it is sent. " * 3,
+        "french-prose": "þÿ" + "L'été dernier, le budget a été approuvé par le directeur du département. " * 3,
+        "german-prose": "ÿþ" + "Für die Größe des Budgets ist der Lehrstuhl zuständig; Änderungen sind möglich. " * 3,
+        "spanish-prose": "þÿ" + "El año pasado, el presupuesto fue aprobado por la directora. ¿Dónde está? " * 3,
+        "csv-rows": "ÿþName,City,Amount\r\nJosé,Zürich,1200\r\nRenée,Málaga,300\r\n",
+        "csv-rows-odd-length": "ÿþName,City,Amount\r\nJosé,Zürich,1200\r\nRenée,Málaga,30\r\n",
+        "capitals": "ÿþNOTICE OF AWARD\nPRINCIPAL INVESTIGATOR: DR. SMITH\nTOTAL: $1,250,000\n",
+        "json": 'ÿþ{"name":"José","amount":1200,"tags":["a","b"],"ok":true}',
+        "dates": "þÿ2024-01-15\n2024-02-01\n2024-03-31\n2025-12-01\n",
+    }
+
+    @pytest.mark.parametrize("name", sorted(ONE_BYTE_BEHIND_THE_MARK))
+    def test_cp1252_behind_the_mark_still_reads_as_cp1252(self, tmp_path, name):
+        text = self.ONE_BYTE_BEHIND_THE_MARK[name]
+        data = text.encode("cp1252")
+        assert data[:2] in (b"\xff\xfe", b"\xfe\xff")
+        assert is_valid_file_content(data, "txt") is True
+        # bool(): no character diff of the 640 KB case if this fails.
+        assert bool(_read(tmp_path, data, "txt") == text)
+
+    def test_the_plausibility_test_on_its_own(self):
+        from app.services.document_readers import _utf16_reading_is_implausible
+
+        for text in self.NO_ASCII_AT_ALL.values():
+            assert _utf16_reading_is_implausible(text) is False
+        assert _utf16_reading_is_implausible("") is False
+        # One private-use bullet or rare ideograph in a paragraph is allowed.
+        assert _utf16_reading_is_implausible("研究管理部门负责审查" * 10 + "\uf0b7㐀") is False
+        for text in self.ONE_BYTE_BEHIND_THE_MARK.values():
+            body = text.encode("cp1252")[2:]
+            body = body[: len(body) - len(body) % 2]
+            for order in ("utf-16-le", "utf-16-be"):
+                try:
+                    misread = body.decode(order)
+                except UnicodeDecodeError:
+                    continue  # an unpaired surrogate: not UTF-16 at all
+                assert _utf16_reading_is_implausible(misread) is True, (text[:20], order)
+
+    @pytest.mark.parametrize("mark", [b"\xff\xfe", b"\xfe\xff"])
+    def test_random_bytes_behind_a_mark_are_not_admitted_by_the_tie_break(self, mark):
+        """Random 16-bit units are mostly assigned CJK and Hangul, so the
+        plausibility test is not a binary filter; the surrogate, NUL and
+        density gates in front of it are."""
+        import random
+
+        from app.services.document_readers import decode_text_bytes
+
+        rng = random.Random(1288)
+        for size in (256, 512, 1024, 9000):
+            accepted = sum(
+                decode_text_bytes(mark + bytes(rng.randrange(256) for _ in range(size))) is not None
+                for _ in range(300)
+            )
+            assert accepted <= (6 if size == 256 else 0), size
 
     @pytest.mark.parametrize("order", ["utf-16-le", "utf-16-be"])
     def test_latin_text_behind_a_mark(self, tmp_path, order):
@@ -485,6 +576,18 @@ class TestBigEndianUtf16WithoutByteOrderMark:
 
     def test_little_endian_is_unchanged(self, tmp_path):
         assert _read(tmp_path, self.TEXT.encode("utf-16-le")) == self.TEXT
+
+    @pytest.mark.parametrize("text", ["😀", "😀😀😀a", "ĀĀa"])
+    def test_nuls_that_are_not_ascii_high_bytes_do_not_pick_the_order(self, tmp_path, text):
+        # The low half of 😀's surrogate pair is 00 DE and Ā is 00 01: NULs in
+        # the first byte of a little-endian unit, as in big-endian ASCII.
+        data = text.encode("utf-16-le")
+        assert is_valid_file_content(data, "txt") is True
+        assert _read(tmp_path, data, "txt") == text
+
+    def test_big_endian_with_a_cjk_heavy_start_is_read(self, tmp_path, small_sniff):
+        text = "東東東東,a\n" * 200 + "Category,Amount,1200\n" * 240
+        assert _read(tmp_path, text.encode("utf-16-be")) == text
 
     def test_a_sample_of_a_longer_big_endian_file_is_accepted(self, monkeypatch):
         from app.utils import file_validation
@@ -534,7 +637,7 @@ _NOT_TEXT = {
     "utf-8-ending-in-nul": b"a,b\n1,2\n\x00",
     "six-percent-control-characters": b"abcdefghijklmnop\x01" * 100,
     "random-behind-a-utf16-mark": b"\xff\xfe" + _pseudo_random(7, 20_000, low=1),
-    "control-soup-behind-a-utf16-mark": b"\xfe\xff" + b"\x01\x02\x03\x04 text " * 200,
+    "control-characters-behind-a-utf16-mark": b"\xff\xfe" + b"\x01\x00\x02\x00\x03\x00\x04\x00te" * 200,
 }
 
 # Text, or at least bytes the reader has always read: whatever intake says,
@@ -554,6 +657,13 @@ _AGREEMENT_CASES = {
     "utf-16-bom": _LATIN.encode("utf-16"),
     "utf-16-be-bom": b"\xfe\xff" + _LATIN.encode("utf-16-be"),
     "utf-16-bom-cjk": _CJK.encode("utf-16"),
+    "utf-16-bom-russian-no-ascii": ("Россия" * 50).encode("utf-16"),
+    "utf-16-bom-chinese-no-ascii": ("他说“你好”，然后离开了。" * 25).encode("utf-16"),
+    "utf-16-be-bom-hindi-no-ascii": b"\xfe\xff" + ("नमस्ते" * 60).encode("utf-16-be"),
+    "utf-16-bom-japanese-short": "名前都市田中太郎東京".encode("utf-16"),
+    "utf-16-le-no-bom-emoji": "😀😀😀a".encode("utf-16-le"),
+    "letters-behind-a-utf16-mark": b"\xff\xfeabcd",
+    "control-pattern-behind-a-utf16-mark": b"\xfe\xff" + b"\x01\x02\x03\x04 text " * 200,
     "utf-16-bom-only-le": b"\xff\xfe",
     "utf-16-bom-only-be": b"\xfe\xff",
     "utf-16-bom-odd-length": _LATIN.encode("utf-16") + b"\n",
