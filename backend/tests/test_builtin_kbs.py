@@ -43,15 +43,22 @@ def test_policy_questions_route_to_the_matching_built_in_kb(question, seeds):
     ("What is the difference between a subrecipient and a contractor?", ["kb-2cfr200"]),
     ("consultant vs subrecipient", ["kb-2cfr200"]),
     ("Subrecipients vs. contractors", ["kb-2cfr200"]),
+    ("SUBAWARD VS VENDOR", ["kb-2cfr200"]),
+    ("Sub-award vs vendor", ["kb-2cfr200"]),
+    ("sub-recipient vs contractor", ["kb-2cfr200"]),
     ("How do I tell a subcontract from a vendor agreement?", ["kb-2cfr200"]),
     ("Are consultant fees an allowed cost?", ["kb-2cfr200"]),
     ("Is a vendor chosen through procurement a contractor?", ["kb-2cfr200"]),
+    ("Explain subrecipients", ["kb-2cfr200"]),
+    # Short phrases that ask for the rule, typed like a search.
     ("subawardee monitoring requirements", ["kb-2cfr200"]),
-    # Short topic phrases, typed like a search.
     ("allowable costs for travel", ["kb-2cfr200"]),
     ("single audit threshold", ["kb-2cfr200"]),
+    ("MTDC exclusions", ["kb-2cfr200"]),
     ("NIH salary cap", ["kb-nih-gps"]),
     ("PAPPG 24-1 effective date", ["kb-nsf-pappg"]),
+    ("NSF no-cost extension rules", ["kb-nsf-pappg"]),
+    ("NSF versus NIH budget rules", ["kb-nsf-pappg", "kb-nih-gps"]),
 ])
 def test_subaward_vocabulary_and_terse_prompts_route(question, seeds):
     assert builtin_kbs.matching_seed_ids(question) == seeds
@@ -60,39 +67,93 @@ def test_subaward_vocabulary_and_terse_prompts_route(question, seeds):
 @pytest.mark.parametrize("question, seeds", [
     # Contracting words belong to the FAR when the FAR is named.
     ("Which FAR clause covers subcontract consent?", ["kb-far"]),
-    ("FAR part 44 subcontracting vs DFARS", ["kb-far", "kb-dod-research"]),
     ("Does the Federal Acquisition Regulation limit consultant rates?", ["kb-far"]),
     ("What does 48 CFR say about contractor procurement systems?", ["kb-far"]),
-    # Both named: both consulted.
-    ("Is a subaward under 2 CFR 200 treated like a subcontract under a FAR clause?", ["kb-2cfr200", "kb-far"]),
+    ("What does DFARS say about consultant costs?", ["kb-dod-research"]),
+    # "FAR" in capitals names it even without "part" or "clause".
+    ("FAR vs Uniform Guidance", ["kb-2cfr200", "kb-far"]),
+    ("FAR subcontract consent rules", ["kb-far"]),
+    # The ordinary word "far" does not.
+    ("How far back can consultant fees be charged?", ["kb-2cfr200"]),
+    # A question that already names two rulebooks keeps both: the new words
+    # add the Uniform Guidance only where there is room.
+    ("What do NSF and NIH require for subawards?", ["kb-nsf-pappg", "kb-nih-gps"]),
+    ("Which FAR clauses flow down to NSF subawards?", ["kb-nsf-pappg", "kb-far"]),
+    ("Is FCOI disclosure required when NIH consultant fees are paid?", ["kb-nih-gps", "kb-fcoi"]),
+    ("Does ITAR apply to DARPA subawards?", ["kb-export-control", "kb-dod-research"]),
+    ("Do FAR clauses flow down to subrecipients?", ["kb-far", "kb-2cfr200"]),
 ])
-def test_far_questions_still_route_to_the_far(question, seeds):
+def test_other_rulebooks_keep_their_place(question, seeds):
     assert builtin_kbs.matching_seed_ids(question) == seeds
 
 
+# What must not route: a short message that names a sponsor or a topic is far
+# more often a reply, a statement, a file name or a task than a policy search.
 @pytest.mark.parametrize("message", [
     "vendor vs contractor",                   # no regulation topic named
-    "Thanks, NSF it is",                      # conversation, not a question
-    "ok NIH",
-    "that subaward",
-    "NSF",                                    # one word says nothing about what is asked
-    "my subaward budget",                     # about the user's own thing
-    "Draft a subaward agreement",             # a task
+    # Replies to something chat asked.
+    "the NSF one", "NSF budget", "Department of Energy", "both NSF and NIH", "NSF, not NIH",
+    "sure, DOE", "correct, NSF", "yep NIH", "Perfect. NSF.", "k NSF", "thx NSF", "NSF pls",
+    "right, the subaward", "cool, consultant then", "Thanks, NSF it is", "ok NIH", "NSF",
+    # Tasks, whether or not the verb comes first or is a listed one.
+    "now run the NSF budget review", "go ahead and create the subaward checklist",
+    "and then draft the consultant agreement", "next, write the NSF cover letter",
+    "let's draft the subrecipient commitment form", "Review the subaward budget",
+    "Email the subrecipient", "Translate the NIH letter", "Convert NIH budget to Excel",
+    "Update the subaward tracker", "Compare the two subaward invoices",
+    "calculate indirect cost rate on $100,000", "hire a consultant",
+    "Compare the subaward budget vs the prime budget", "compare NSF budget vs NIH budget",
+    "Find the differences between these two subaward agreements",
+    "Draft a subaward agreement", "can you draft a subaward agreement?",
     "Save the subrecipient vs contractor answer",
-    "The subaward to Boise State was signed last week and the vendor quote came in",  # a statement
-    "subaward workflow vs vendor workflow",   # about the app
+    # Statements.
+    "The consultant sent her invoice", "The subcontractor signed", "NSF rejected the proposal",
+    "NSF award came through", "NIH just released the notice", "Single audit is next month",
+    "IRB meeting Tuesday", "there's a subaward", "We play NSF vs NIH softball Friday",
+    "NIH funding went down compared with FY24.",
+    "The subaward to Boise State was signed last week and the vendor quote came in",
+    # The person's own things.
+    "Their subaward budget", "his NIH grant", "the attached subaward", "uploaded NIH notice",
+    "my subaward budget", "Boise State subaward", "NSF award 2145678", "that subaward",
+    "What is the subaward amount?", "What's the status of the subaward?",
+    "How many subawards do we have?", "List subawards", "show me the subawards",
+    "Is the consultant agreement signed?", "Which consultant did we use last year?",
+    "Where is the subcontract?",
+    # File and workflow names typed alone.
+    "Subaward Agreement - Boise State.docx", "NSF Budget Review", "DOE award letter",
+    "IRB approval letter", "IRB protocol 24-113", "subaward workflow vs vendor workflow",
+    # Greetings.
+    "Morning. NSF panel today", "happy NSF deadline day",
+    # Federal-contract topics that don't name the FAR are not Uniform Guidance questions.
+    "small business subcontracting plan", "Do I need contracting officer consent to subcontract?",
 ])
-def test_terse_messages_that_are_not_policy_questions_do_not_route(message):
+def test_short_messages_that_are_not_policy_questions_do_not_route(message):
     assert builtin_kbs.matching_seed_ids(message) == []
 
 
+# With a document attached nothing changes: these words are about the document.
 @pytest.mark.parametrize("message", [
-    "subaward versus vendor differences",     # with a document, it is about the document
+    "subaward versus vendor differences",
     "subrecipient vs contractor",
     "allowable costs for travel",
+    "NIH policy memo v1 vs v2",
+    "differences between the two NIH policy memos",
+    "Page 2 vs page 5 of the NSF policy letter",
+    "The NSF policy changed compared to last year",
+    "FAR vs Uniform Guidance",
 ])
-def test_terse_prompts_do_not_route_with_a_document_attached(message):
+def test_terse_prompts_and_comparisons_do_not_route_with_a_document_attached(message):
     assert builtin_kbs.matching_seed_ids(message, with_documents=True) == []
+
+
+def test_routing_stays_fast_on_a_very_long_message():
+    import time
+
+    for word in ("vendor ", "procurement ", "consultant ", "subcontract ", "vs "):
+        message = "? " + word * 15_000
+        started = time.perf_counter()
+        builtin_kbs.matching_seed_ids(message)
+        assert time.perf_counter() - started < 2.0, word
 
 
 @pytest.mark.parametrize("message", [

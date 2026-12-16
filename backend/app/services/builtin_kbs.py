@@ -29,8 +29,7 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
     ("kb-2cfr200", re.compile(
         r"\b2\s*c\.?\s*f\.?\s*r\.?\b|\buniform guidance\b|\bomb (?:circular|guidance)\b|\bsingle audits?\b"
         r"|\b(?:§\s*)?200\.\d{3}\b|\bindirect cost rate\b|\bde minimis\b|\bmtdc\b|\bmodified total direct costs?\b"
-        r"|\bcost principles\b|\ballowab(?:le|ility)\b|\bsubrecipients?\b|\bsubawards?\b|\bsubawardees?\b"
-        r"|\bpass-through entit|\bprocurement standards\b"
+        r"|\bcost principles\b|\ballowab(?:le|ility)\b|\bsubrecipient\b|\bpass-through entit|\bprocurement standards\b"
         r"|\bprogram income\b|\bcost[- ]shar(?:e|ing)\b|\bequipment threshold\b|\bprior approval\b",
         re.IGNORECASE)),
     ("kb-nsf-pappg", re.compile(
@@ -60,19 +59,61 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
 
 MAX_ROUTED = 2
 
-# Words research offices use for the subrecipient/contractor question (2 CFR
-# 200.331, and consultants under 200.459) that federal contracting uses too.
-# They mean the Uniform Guidance unless the message names a contracting
-# rulebook: "FAR clause on subcontract consent" is a FAR question.
-_UG_CONTRACT_WORDS = re.compile(
-    r"\bsubcontract(?:s|ors?|ing)?\b|\bconsultants?\b"
-    r"|\b(?:vendors?|contractors?)\b(?=[\s\S]*\bprocurements?\b)"
-    r"|\bprocurements?\b(?=[\s\S]*\b(?:vendors?|contractors?)\b)",
+# The subrecipient-or-contractor question (2 CFR 200.331; consultants under
+# 200.459), in the words research offices use. Support ticket #1293:
+# "subaward versus vendor differences" was not sent to the Uniform Guidance.
+#
+# These add kb-2cfr200 only when there is room for it (see
+# ``matching_seed_ids``): a question that already names two rulebooks ("What
+# do NSF and NIH require for subawards?") keeps both.
+_UG_SUBAWARD = re.compile(r"\bsub[- ]?(?:awards?|awardees?|recipients?)\b", re.IGNORECASE)
+# Words federal contracting uses too. Each counts only alongside a word that
+# places it under an assistance award, and never when a contracting rulebook
+# is named ("FAR clause on subcontract consent" is a FAR question). Separate
+# searches, not lookaheads: a lookahead to the end of the text from every
+# "vendor" is quadratic on a long message.
+_VENDOR = re.compile(r"\b(?:vendors?|contractors?)\b", re.IGNORECASE)
+_PROCUREMENT = re.compile(r"\bprocurements?\b", re.IGNORECASE)
+_CONSULTANT = re.compile(r"\bconsultants?\b", re.IGNORECASE)
+_COST_WORD = re.compile(
+    r"\b(?:fees?|rates?|costs?|allowab\w*|unallowab\w*|allowed|professional services?)\b",
     re.IGNORECASE,
 )
+_SUBCONTRACT = re.compile(r"\bsubcontract(?:s|ors?|ing)?\b", re.IGNORECASE)
+_ASSISTANCE_WORD = re.compile(r"\b(?:vendors?|grants?|cooperative agreements?)\b", re.IGNORECASE)
+# "FAR" in capitals, or in a form the kb-far topic pattern accepts; a
+# lower-case "far" alone is the ordinary word ("how far back").
 _CONTRACT_RULEBOOK = re.compile(
-    r"\bfar\b|\bdfars\b|\bfederal acquisition\b|\b48\s*c\.?f\.?r\.?\b", re.IGNORECASE,
+    r"\bFAR\b|(?i:\bfar\s+(?:part|clause|subpart|\d)|\bdfars\b|\bfederal acquisition\b"
+    r"|\b48\s*c\.?f\.?r\.?\b)",
 )
+
+
+# The new words are also what people call their own paperwork ("draft a
+# subaward agreement", "what's the status of the subaward?"). Those are for
+# tools and the person's files, not the regulation.
+_OWN_RECORD = re.compile(
+    r"\b(?:our|my|status|amounts?|invoices?|signed|tracker|do we have|did we"
+    r"|draft|write|create|generate|show(?: me)?|list|find|send|email|update)\b",
+    re.IGNORECASE,
+)
+# "FAR" in capitals names the regulation even where the kb-far topic pattern,
+# written for "FAR part/clause…", does not match ("FAR vs Uniform Guidance").
+_FAR_NAMED = re.compile(r"\bFAR\b")
+
+
+def _asks_about_subawards(text: str) -> bool:
+    if _OWN_RECORD.search(text):
+        return False
+    if _UG_SUBAWARD.search(text):
+        return True
+    if _CONTRACT_RULEBOOK.search(text):
+        return False
+    return bool(
+        (_VENDOR.search(text) and _PROCUREMENT.search(text))
+        or (_CONSULTANT.search(text) and _COST_WORD.search(text))
+        or (_SUBCONTRACT.search(text) and _ASSISTANCE_WORD.search(text))
+    )
 
 # With a document attached, the topic words above are usually about the
 # document ("is this cost allowable?", "who is the subrecipient?"), so they
@@ -104,20 +145,7 @@ _ACTION = re.compile(
 )
 _QUESTION = re.compile(
     r"\?|^\s*(?:what|when|which|who|whom|where|why|how|is|are|was|were|does|do|did|can|could|may|must|should"
-    r"|shall|will|would|has|have|explain|describe|define|list|cite|summari[sz]e|tell me|what's|show|give me)\b"
-    # A comparison asks for one, with or without a question mark ("subaward
-    # versus vendor differences", a saved Library prompt).
-    r"|\b(?:vs\.?|versus)(?=\s|$)|\bdifferences?\b|\bcompared? (?:to|with)\b",
-    re.IGNORECASE,
-)
-
-# A short phrase that names a regulation topic and nothing else ("allowable
-# costs for travel", "single audit threshold") is a question typed as a search.
-# Not when it reads as conversation or is about something in hand.
-MAX_TOPIC_PHRASE_WORDS = 8
-_CONVERSATIONAL = re.compile(
-    r"\b(?:thanks?|thank you|ok(?:ay)?|yes|yeah|no|nope|hi|hello|hey|please|sorry|great|good|got it"
-    r"|i|i'm|i've|i'll|we|we're|me|us|my|our|you|your|it|its|it's|this|that|these|those)\b",
+    r"|shall|will|would|has|have|explain|describe|define|list|cite|summari[sz]e|tell me|what's|show|give me)\b",
     re.IGNORECASE,
 )
 
@@ -137,15 +165,52 @@ def is_policy_question(message: str) -> bool:
     return bool(_QUESTION.search(text)) and not _ACTION.search(text) and not _APP_OBJECT.search(text)
 
 
+# A saved Library prompt or a phrase typed like a search has no "?" and no
+# question word ("subaward versus vendor differences", "single audit
+# threshold"). Such a phrase is a policy question only when it positively
+# reads as one: short, and either a comparison or a word that asks for the
+# rule. Everything else that is short and names a sponsor is a reply, a
+# statement, a file name or a task ("the NSF one", "NSF award came through",
+# "now run the NSF budget review") and must not route.
+MAX_TOPIC_PHRASE_WORDS = 8
+_COMPARISON = re.compile(
+    r"\b(?:vs?\.?|versus)(?=\W|$)|\bdifferences?\b|\bcompared? (?:to|with)\b", re.IGNORECASE,
+)
+_ASKS_THE_RULE = re.compile(
+    r"\b(?:requirements?|rules?|polic(?:y|ies)|thresholds?|limits?|caps?|definitions?|exclusions?"
+    r"|determinations?|criteria|effective dates?|allowab(?:le|ility)|unallowable|de minimis"
+    r"|monitoring|exempt categor(?:y|ies))\b",
+    re.IGNORECASE,
+)
+# A task verb anywhere ("go ahead and create…", "Review the subaward budget").
+_TASK_ANYWHERE = re.compile(
+    r"\b(?:run|re-?run|create|make|build|save|upload|extract|add|delete|remove|move|open|attach|start"
+    r"|draft|write|generate|fill|rename|share|publish|schedule|set up|import|export|send|review|check"
+    r"|email|translate|proofread|convert|update|compare|find|edit|reword|rewrite|look up|get|pull"
+    r"|calculate|compute|hire|continue|retry|redo|summari[sz]e|help|need|needs|want|wants|show|list)\b",
+    re.IGNORECASE,
+)
+# Conversation, the person's own things, or a statement about what happened.
+_NOT_A_SEARCH = re.compile(
+    r"\b(?:thanks?|thank you|thx|ty|ok(?:ay)?|k|kk|yes|yeah|yep|yup|nope|no(?!-)|hi|hello|hey|please|pls|plz"
+    r"|sorry|great|good|nice|cool|perfect|sure|correct|right|maybe|probably|definitely|hmm|um|lol|nvm"
+    r"|i|we|me|us|my|our|you|your|it|its|this|that|these|those|their|his|her|here|there|above"
+    r"|attached|uploaded|is|are|was|were|has|have|had|came|went|got|sent|signed|due|today|tomorrow|yesterday"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\.[a-z]{2,4}\b|\d{4,}",
+    re.IGNORECASE,
+)
+
+
 def _is_topic_phrase(text: str) -> bool:
-    """A few words, no task verb, nothing conversational. Only meaningful
-    together with a topic match, which the caller checks."""
+    """A short phrase that asks for a rule. Only meaningful together with a
+    topic match, which the caller checks."""
     words = len(text.split())
     return (
         2 <= words <= MAX_TOPIC_PHRASE_WORDS
-        and not _ACTION.search(text)
+        and bool(_COMPARISON.search(text) or _ASKS_THE_RULE.search(text))
+        and not _TASK_ANYWHERE.search(text)
         and not _APP_OBJECT.search(text)
-        and not _CONVERSATIONAL.search(text)
+        and not _NOT_A_SEARCH.search(text)
     )
 
 
@@ -162,14 +227,12 @@ def matching_seed_ids(message: str, *, with_documents: bool = False) -> list[str
         return [seed for seed, pattern in _NAMES if pattern.search(text)][:MAX_ROUTED]
     if not (is_policy_question(text) or _is_topic_phrase(text)):
         return []
-    seeds = [seed for seed, pattern in _TOPICS if pattern.search(text)]
-    if (
-        "kb-2cfr200" not in seeds
-        and _UG_CONTRACT_WORDS.search(text)
-        and not _CONTRACT_RULEBOOK.search(text)
-    ):
-        seeds.insert(0, "kb-2cfr200")
-    return seeds[:MAX_ROUTED]
+    seeds = [seed for seed, pattern in _TOPICS if pattern.search(text)][:MAX_ROUTED]
+    if "kb-far" not in seeds and len(seeds) < MAX_ROUTED and _FAR_NAMED.search(text):
+        seeds.append("kb-far")
+    if "kb-2cfr200" not in seeds and len(seeds) < MAX_ROUTED and _asks_about_subawards(text):
+        seeds.append("kb-2cfr200")
+    return seeds
 
 
 def _searchable(kb: Any) -> bool:
