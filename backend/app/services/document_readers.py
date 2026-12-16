@@ -2754,7 +2754,10 @@ def read_text_file(file_path: str, file_extension: str) -> str:
 
 
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
-_ASCII_WHITESPACE_BYTES = b" \t\r\n"
+# How much of a UTF-16 decode the plausibility test reads, and the share of
+# characters no writing uses above which it is not believed to be UTF-16.
+_UTF16_PLAUSIBILITY_CHARS = 65_536
+_UTF16_IMPLAUSIBLE_SHARE = 0.02
 
 
 def _bytes_look_binary(raw: bytes) -> bool:
@@ -2847,37 +2850,98 @@ def _try_decode(raw: bytes, encoding: str, complete: bool) -> str | None:
         return None
 
 
-def _utf16_bom_is_borne_out(raw: bytes) -> bool:
-    """Whether bytes that start with ``FF FE`` / ``FE FF`` read as UTF-16.
+def _utf16_reading_is_implausible(text: str) -> bool:
+    """Whether a UTF-16 decode holds too many characters that text doesn't.
 
-    The two bytes alone prove nothing: they are "ÿþ" / "þÿ" in cp1252, and a
-    one-byte text behind them decodes "successfully" as CJK characters.
-    UTF-16 text has code units below U+0100 (line breaks, separators, digits),
-    each with a zero high byte, which one-byte text never contains. Failing
-    that, the mark is believed only when nothing argues for one-byte text
-    either: no space, tab or line-break byte anywhere (a bare BOM, or a few
-    ideographs on a single unterminated line).
+    One-byte text decoded two bytes at a time lands on code points that
+    writing does not use: unassigned and private-use ones, control characters,
+    the invisible bidi and math format characters at U+202A-202E and
+    U+2060-206F (a letter next to a space, ",", "." or "-"), and CJK
+    Extension A with the hexagrams at U+3400-4DFF (anything next to a capital
+    A-M, a digit 4-9 or ":;<=>?@"). Text in any script, emoji, mathematics and
+    box drawing included, has next to none of them; the allowance is for a
+    rare ideograph or a private-use bullet.
+
+    Measured on English, French, German and Spanish prose, CSV, TSV, JSON,
+    Markdown, code, addresses and dates behind "ÿþ" / "þÿ", in both byte
+    orders and alignments, 4 to 184,000 bytes: every sample with a space,
+    capital, digit or line break in it is implausible by this test except a
+    few under 100 bytes. Lower-case letters with nothing between them are
+    not: every pair of them is a common ideograph.
+    """
+    import unicodedata
+
+    sample = text[:_UTF16_PLAUSIBILITY_CHARS]
+    odd = 0
+    for ch in set(sample):
+        category = unicodedata.category(ch)
+        if category in ("Cn", "Co", "Cs"):
+            pass
+        elif category == "Cc":
+            if ch in "\t\n\r":
+                continue
+        elif category == "Cf":
+            if not ("\u202a" <= ch <= "\u202e" or "\u2060" <= ch <= "\u206f"):
+                continue
+        elif not "\u3400" <= ch <= "\u4dff":
+            continue
+        odd += sample.count(ch)
+    return odd > _UTF16_IMPLAUSIBLE_SHARE * len(sample)
+
+
+def _utf16_bom_is_borne_out(raw: bytes, text: str) -> bool:
+    """Whether bytes that start with ``FF FE`` / ``FE FF`` are UTF-16.
+
+    ``text`` is their UTF-16 decode. The two bytes alone prove nothing: they
+    are "ÿþ" / "þÿ" in cp1252, and one-byte text behind them decodes
+    "successfully", mostly as CJK characters. Two things bear the mark out:
+
+    * a code unit below U+0100 (a line break, separator, digit or Latin
+      letter): its high byte is zero, and one-byte text contains no NULs;
+    * failing that (a line of Cyrillic, Devanagari or ideographs with no
+      ASCII in it), a decode that reads as text. A file saved as "Unicode" is
+      far likelier than cp1252 that begins with "ÿþ", so the mark wins unless
+      the decode is implausible (``_utf16_reading_is_implausible``).
     """
     body = raw[2:]
     high_bytes = body[1::2] if raw.startswith(b"\xff\xfe") else body[0::2]
     if 0 in high_bytes:
         return True
-    return not any(byte in body for byte in _ASCII_WHITESPACE_BYTES)
+    return not _utf16_reading_is_implausible(text)
+
+
+# 0/1 maps for counting ASCII-range UTF-16 code units: a NUL, and its partner
+# byte, which is printable or whitespace.
+_IS_NUL_TABLE = bytes([1]) + bytes(255)
+_IS_ASCII_TEXT_TABLE = bytes(
+    1 if 0x20 <= b <= 0x7E or b in b"\t\n\r" else 0 for b in range(256)
+)
 
 
 def _bomless_utf16_encodings(raw: bytes) -> tuple[str, ...]:
     """Byte orders to try for UTF-16 without a byte-order mark.
 
     Python's ``utf-16`` codec assumes the machine's order when there is no
-    mark, which read big-endian text as mojibake. The NULs say which it is:
-    they are the high bytes of the ASCII-range characters, second in each
-    little-endian code unit and first in each big-endian one. Little-endian
-    stays the fallback for big-endian-looking bytes because it is what was
-    always tried; the reverse fallback would only add mojibake.
+    mark, which read big-endian text as mojibake. The ASCII-range characters
+    say which it is: each is a printable byte and a NUL, the NUL second in a
+    little-endian code unit and first in a big-endian one. Other NULs say
+    nothing about the order (U+0100 and the low half of an emoji's surrogate
+    pair end in one), so they are not counted. Without a majority for
+    big-endian it is little-endian, which is what was always tried, and
+    little-endian stays the fallback for big-endian-looking bytes; the
+    reverse fallback would only add mojibake.
     """
-    nuls_first = raw[0::2].count(0)
-    nuls_second = raw[1::2].count(0)
-    if nuls_first > nuls_second:
+    first, second = raw[0::2], raw[1::2]
+    first = first[: len(second)]
+
+    def ascii_units(nuls: bytes, partners: bytes) -> int:
+        # Positions where ``nuls`` is 0 and ``partners`` is ASCII text: map
+        # each byte to 0/1 and AND the two columns as one big integer.
+        is_nul = nuls.translate(_IS_NUL_TABLE)
+        is_text = partners.translate(_IS_ASCII_TEXT_TABLE)
+        return (int.from_bytes(is_nul, "big") & int.from_bytes(is_text, "big")).bit_count()
+
+    if ascii_units(first, second) > ascii_units(second, first):
         return ("utf-16-be", "utf-16-le")
     return ("utf-16-le",)
 
@@ -2909,10 +2973,11 @@ def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
       byte-order mark that signature is not required, which is what lets
       UTF-16 text that is mostly non-Latin (few NULs) through, but the mark
       has to be borne out (``_utf16_bom_is_borne_out``): cp1252 text can
-      begin with "ÿþ". Known limit: a binary that begins with a UTF-16 BOM,
-      has a code unit below U+0100 (or no whitespace byte at all) and
+      begin with "ÿþ". Known limits: a binary that begins with a UTF-16 BOM,
+      has a code unit below U+0100 (or decodes to plausible characters) and
       contains no NUL code unit and no unpaired surrogate decodes as CJK
-      characters and is accepted.
+      characters and is accepted; so does one-byte text behind "ÿþ" that is
+      lower-case letters with nothing between them, or contains a NUL.
     * cp1252 and latin-1 are one byte per character, so the byte-level test
       gates them. cp1252 goes first so legacy memos keep their curly quotes
       and €. latin-1 cannot fail, which also means text in another legacy
@@ -2932,16 +2997,16 @@ def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
     interleaved_ascii = 0.25 <= nul_fraction <= 0.60 and not bytes_look_binary
     utf16_encodings: tuple[str, ...] = ()
     if raw.startswith(_UTF16_BOMS):
-        if interleaved_ascii or _utf16_bom_is_borne_out(raw):
-            utf16_encodings = ("utf-16",)
+        utf16_encodings = ("utf-16",)
     elif interleaved_ascii:
         utf16_encodings = _bomless_utf16_encodings(raw)
     for encoding in utf16_encodings:
         text = _try_decode(raw, encoding, complete)
-        if text is not None and not _decoded_looks_binary(
-            text, bytes_vouch_for_tail=interleaved_ascii
-        ):
-            return text
+        if text is None or _decoded_looks_binary(text, bytes_vouch_for_tail=interleaved_ascii):
+            continue
+        if encoding == "utf-16" and not (interleaved_ascii or _utf16_bom_is_borne_out(raw, text)):
+            continue
+        return text
 
     if bytes_look_binary:
         return None
