@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Security
+- **The frontend build tool (vite) is updated to 8.3.8 for a critical dev-server advisory.** `npm audit` reports GHSA-p4f5-76q4-ffq7 against vite 8.3.0–8.3.6: a development server exposed to the network permits remote code execution. Production serves the built files from nginx and does not run the dev server, so deployed sites were not exposed; the update protects development machines and clears the audit gate that otherwise fails CI. The range is narrowed to `~8.3.8` so a routine install stays on the 8.3 line.
 - **Chat's browser is held to read-only, and page text can't instruct it.** An independent review of the new browser tools found the "Read-only" promise was not enforced. Fixed before release:
   - **Clicks.** The extension refused buttons by a list of words and missed many: "Mark as complete", "Publish", "Yes", "OK", "Continue", "Buy now", "Revoke access", "Disable account", "Terminate award", and links such as `/users/5/disable` or `?action=mark_paid` were all clicked. The list is longer, and where a click is most likely to act (a button in a dialog or a form, or a bare confirmation) the label must say it shows something, such as Search, View, Next or Close.
   - **Typing and drop-downs** had no check at all: chat could fill a comment box or set a record's status, and a field that saves on change was written. They now work only in search, filter and view fields.
