@@ -4,6 +4,7 @@ Ported from Flask app/utilities/document_readers.py.
 All functions are synchronous — safe for Celery workers.
 """
 
+import codecs
 import io
 import logging
 import os
@@ -2185,8 +2186,8 @@ def _looks_like_binary(text: str) -> bool:
     * ``app.utils.file_validation.is_valid_file_content`` — the intake
       allow-list. Runs on the upload/attachment bytes before anything is
       stored: magic bytes for the binary formats, and for text extensions
-      ``decode_text_bytes`` below, so intake accepts exactly the text files
-      the reader can read (it used to be strict UTF-8 on the first 8 KB,
+      ``decode_text_bytes`` below on the first 8 MB, so intake and the
+      reader apply one rule (it used to be strict UTF-8 on the first 8 KB,
       which refused UTF-16 and cp1252 files; #1288).
     * ``_looks_like_binary`` (this function) — the post-decode gate. Runs on
       the *decoded* string after a codec has accepted the bytes and decides
@@ -2230,24 +2231,13 @@ def read_text_file(file_path: str, file_extension: str) -> str:
     refusal whatever it is named, instead of a raw codec error on one path
     and a latin-1 mojibake ingest on the other.
 
-    Encodings are tried best-first, and a decode only counts when the result
-    looks like text: BOM-less UTF-16LE ASCII is *valid UTF-8* (as
-    NUL-interleaved junk), so "utf-8 decoded it" alone proves nothing — the
-    NUL check sends it on to the utf-16 codec instead. utf-16 itself is only
-    attempted when the byte-level NUL fraction carries the interleaved-text
-    signature (~50% for ASCII), because the codec happily "decodes" arbitrary
-    even-length binaries into CJK soup that would pass the density gate.
-    cp1252 is tried before latin-1 so legacy memos keep their curly quotes
-    and € instead of surviving as C1 mojibake.
+    The decode ladder and its rules are in ``decode_text_bytes``.
     """
     with open(file_path, "rb") as f:
         head = f.read(_BINARY_SNIFF_BYTES)
-        # Refused before the rest is read, so a huge binary never becomes a
-        # Python str. A UTF-16 BOM skips this byte-level test (see
-        # ``decode_text_bytes``).
-        if not head.startswith(_UTF16_BOMS) and (
-            _byte_junk_fraction(head) > _BINARY_JUNK_THRESHOLD
-        ):
+        # Refused on the first sample, before the rest is read, so a huge
+        # binary never becomes a Python str in the worker.
+        if decode_text_bytes(head, complete=False) is None:
             _refuse_binary(file_path, file_extension)
         raw = head + f.read()
 
@@ -2260,7 +2250,48 @@ def read_text_file(file_path: str, file_extension: str) -> str:
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 
-def decode_text_bytes(raw: bytes) -> str | None:
+def _bytes_look_binary(raw: bytes) -> bool:
+    """Byte-level density test on the head and, for a large file, the tail.
+
+    Only meaningful for one-byte-per-character encodings: the "never printed"
+    byte values are ordinary continuation bytes in UTF-8 (every hiragana
+    character is ``E3 81 xx``) and ordinary halves of UTF-16 code units.
+    """
+    if _byte_junk_fraction(raw[:_BINARY_SNIFF_BYTES]) > _BINARY_JUNK_THRESHOLD:
+        return True
+    return len(raw) > 2 * _BINARY_SNIFF_BYTES and (
+        _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
+    )
+
+
+def _text_looks_binary(text: str) -> bool:
+    """``_looks_like_binary`` on the head and, for a large text, the tail."""
+    if _looks_like_binary(text):
+        return True
+    return len(text) > 2 * _BINARY_SNIFF_BYTES and _looks_like_binary(
+        text[-_BINARY_SNIFF_BYTES:]
+    )
+
+
+def _try_decode(raw: bytes, encoding: str, complete: bool) -> str | None:
+    try:
+        if complete:
+            return raw.decode(encoding)
+        # A sample cut from a longer file may end inside a character.
+        if encoding == "utf-16":
+            # The incremental utf-16 decoder insists on a byte-order mark, so
+            # trim by hand: to a whole code unit, then past a split pair.
+            even = raw[: len(raw) - len(raw) % 2]
+            try:
+                return even.decode(encoding)
+            except UnicodeDecodeError:
+                return even[:-2].decode(encoding)
+        return codecs.getincrementaldecoder(encoding)().decode(raw, final=False)
+    except (UnicodeDecodeError, UnicodeError):
+        return None
+
+
+def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
     """Decode the bytes of a plain-text file, or ``None`` when they aren't text.
 
     The one definition of "this is a text file we can read", shared by the
@@ -2269,37 +2300,47 @@ def decode_text_bytes(raw: bytes) -> str | None:
     strict UTF-8, so a UTF-16 export (Tableau) or a cp1252 CSV (Excel on
     Windows) that this reader handles was refused at upload (#1288).
 
-    A UTF-16 byte-order mark is taken at its word: without it, utf-16 is only
-    attempted when the NUL fraction looks like interleaved ASCII, which a
-    UTF-16 file of mostly non-Latin text does not have. The decoded result
-    still has to pass ``_looks_like_binary``.
-    """
-    has_utf16_bom = raw.startswith(_UTF16_BOMS)
-    # The byte-level density test assumes one byte per character. Half the
-    # bytes of UTF-16 non-Latin text fall in the "never printed" set, so with
-    # a BOM the judgement is left to the decoded text below.
-    if not has_utf16_bom:
-        if _byte_junk_fraction(raw[:_BINARY_SNIFF_BYTES]) > _BINARY_JUNK_THRESHOLD:
-            return None
-        if len(raw) > 2 * _BINARY_SNIFF_BYTES and (
-            _byte_junk_fraction(raw[-_BINARY_SNIFF_BYTES:]) > _BINARY_JUNK_THRESHOLD
-        ):
-            return None
+    ``complete=False`` says ``raw`` is the start of a longer file, so an
+    unfinished character at its end is not an error.
 
-    nul_fraction = (raw.count(0) / len(raw)) if raw else 0.0
-    encodings = ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1")
-    for encoding in encodings:
-        if encoding == "utf-16" and not (
-            has_utf16_bom or 0.25 <= nul_fraction <= 0.60
-        ):
-            continue
-        try:
-            text = raw.decode(encoding)
-        except (UnicodeDecodeError, UnicodeError):
-            continue
-        if _looks_like_binary(text):
-            continue
+    Encodings are tried best-first, and a decode only counts when the result
+    looks like text:
+
+    * UTF-8 is judged on its decoded characters. The byte-level density test
+      does not apply to it (see ``_bytes_look_binary``); applying it first
+      used to refuse valid UTF-8 Japanese text outright.
+    * BOM-less UTF-16LE ASCII is *valid UTF-8* (as NUL-interleaved junk), so
+      "utf-8 decoded it" alone proves nothing: the NUL check sends it on to
+      utf-16. Without a byte-order mark utf-16 is only attempted when the NUL
+      fraction carries the interleaved-ASCII signature, because the codec
+      happily "decodes" arbitrary even-length binaries into CJK soup. A
+      byte-order mark is taken at its word, which is what lets UTF-16 text
+      that is mostly non-Latin (few NULs) through. Known limit: a binary that
+      begins with a UTF-16 BOM and contains no NUL code unit and no unpaired
+      surrogate decodes as CJK characters and is accepted.
+    * cp1252 and latin-1 are one byte per character, so the byte-level test
+      gates them. cp1252 goes first so legacy memos keep their curly quotes
+      and €. latin-1 cannot fail, which also means text in another legacy
+      encoding (cp1251, GBK…) is read as mojibake rather than refused.
+    """
+    text = _try_decode(raw, "utf-8-sig", complete)
+    if text is not None and not _text_looks_binary(text):
         return text
+
+    has_utf16_bom = raw.startswith(_UTF16_BOMS)
+    nul_fraction = (raw.count(0) / len(raw)) if raw else 0.0
+    bytes_look_binary = _bytes_look_binary(raw)
+    if has_utf16_bom or (0.25 <= nul_fraction <= 0.60 and not bytes_look_binary):
+        text = _try_decode(raw, "utf-16", complete)
+        if text is not None and not _text_looks_binary(text):
+            return text
+
+    if bytes_look_binary:
+        return None
+    for encoding in ("cp1252", "latin-1"):
+        text = _try_decode(raw, encoding, complete)
+        if text is not None and not _looks_like_binary(text):
+            return text
     return None
 
 

@@ -162,7 +162,7 @@ class TestUnreadableTextMessage:
         from app.utils.file_validation import unreadable_text_message
 
         assert unreadable_text_message("csv") == (
-            "This CSV isn't in a text encoding Vandalizer can read. "
+            "This CSV doesn't contain text Vandalizer can read. "
             "Save it as CSV UTF-8 and upload again."
         )
 
@@ -172,18 +172,136 @@ class TestUnreadableTextMessage:
         assert ".txt file" in unreadable_text_message(".TXT")
 
 
-class TestUtf16BomIsNotAFreePass:
-    def test_binary_behind_a_utf16_bom_is_refused(self):
+class TestUtf16ByteOrderMark:
+    def test_control_characters_behind_a_bom_are_refused(self):
         import random
 
         rng = random.Random(7)
-        # Control characters and NULs once decoded: not text in any encoding.
+        # NUL and control characters once decoded: not text in any encoding.
         body = bytes(rng.randrange(0, 9) for _ in range(20_000))
         assert is_valid_file_content(b"\xff\xfe" + body, "txt") is False
 
-    def test_odd_length_binary_behind_a_bom_is_refused(self):
+    def test_random_bytes_behind_a_bom_are_refused(self):
         import random
 
         rng = random.Random(8)
         body = bytes(rng.randrange(256) for _ in range(20_001))
         assert is_valid_file_content(b"\xff\xfe" + body, "csv") is False
+
+    def test_bom_does_not_switch_off_the_binary_test_for_other_encodings(self, tmp_path):
+        """Not UTF-16 after all (odd length), so it falls to cp1252/latin-1,
+        where the byte-level test must still see the binary tail."""
+        import random
+
+        from app.services.document_readers import decode_text_bytes
+
+        rng = random.Random(9)
+        text = b"plain line of text\n" * 120_000  # 2.28 MB
+        tail = bytes(rng.randrange(1, 256) for _ in range(1_100_001))
+        data = b"\xff\xfe" + text + tail
+        assert len(data) % 2 == 1
+        assert decode_text_bytes(data) is None
+
+
+class TestNonLatinUtf8:
+    """UTF-8 is judged on its characters, not on byte values: the bytes of
+    Japanese, Cyrillic or Devanagari text overlap the "never printed" set."""
+
+    JAPANESE = (
+        "これは日本語のテキストファイルです。研究費の予算について説明します。"
+        "ひらがなとカタカナと漢字が含まれています。\n"
+    ) * 12
+
+    @pytest.mark.parametrize("ext", ["txt", "csv", "md"])
+    def test_japanese_utf8_is_accepted(self, ext):
+        data = self.JAPANESE.encode("utf-8")
+        assert len(data) > 256
+        assert is_valid_file_content(data, ext) is True
+
+    @pytest.mark.parametrize("text", [
+        "Отдел управления научными исследованиями и грантами\n" * 20,
+        "अनुसंधान प्रशासन विभाग का बजट विवरण\n" * 20,
+        "연구 행정 부서 예산 설명서\n" * 30,
+        "名前,金額\n" + "東京都,千\n" * 200,
+    ])
+    def test_other_scripts_are_accepted(self, text):
+        assert is_valid_file_content(text.encode("utf-8"), "csv") is True
+
+    def test_the_reader_reads_it_back_unchanged(self, tmp_path):
+        from app.services.document_readers import read_text_file
+
+        path = tmp_path / "notes.txt"
+        path.write_bytes(self.JAPANESE.encode("utf-8"))
+        assert read_text_file(str(path), "txt") == self.JAPANESE
+
+    def test_utf8_bom_is_stripped(self, tmp_path):
+        from app.services.document_readers import read_text_file
+
+        path = tmp_path / "bom.csv"
+        path.write_bytes(b"\xef\xbb\xbfa,b\n1,2\n")
+        assert read_text_file(str(path), "csv") == "a,b\n1,2\n"
+
+    def test_utf8_control_character_soup_is_still_refused(self):
+        data = ("\x01\x02\x03\x04 text " * 200).encode("utf-8")
+        assert is_valid_file_content(data, "txt") is False
+
+
+class TestLargeTextUpload:
+    def test_only_the_first_sample_is_decoded(self, monkeypatch):
+        from app.services import document_readers
+        from app.utils import file_validation
+
+        monkeypatch.setattr(file_validation, "TEXT_SAMPLE_BYTES", 1024)
+        seen = []
+        real = document_readers.decode_text_bytes
+
+        def spy(raw, *, complete=True):
+            seen.append((len(raw), complete))
+            return real(raw, complete=complete)
+
+        monkeypatch.setattr(document_readers, "decode_text_bytes", spy)
+
+        # The sample ends inside a three-byte character: not an error.
+        data = b"a" * 1023 + "–".encode() * 2000
+        assert is_valid_file_content(data, "csv") is True
+        assert seen == [(1024, False)]
+
+        seen.clear()
+        assert is_valid_file_content(b"a,b\n", "csv") is True
+        assert seen == [(4, True)]
+
+    def test_large_utf16_sample_ending_mid_pair_is_accepted(self, monkeypatch):
+        from app.utils import file_validation
+
+        monkeypatch.setattr(file_validation, "TEXT_SAMPLE_BYTES", 1024)
+        data = ("Category\tAmount\n" + "😀\t1\n" * 2000).encode("utf-16")
+        assert is_valid_file_content(data, "csv") is True
+
+    def test_a_truncated_character_at_the_real_end_is_not_utf8(self):
+        from app.services.document_readers import decode_text_bytes
+
+        data = "x" * 300 + "–"
+        cut = data.encode("utf-8")[:-1]
+        # As a whole file it is not valid UTF-8 (it falls through to cp1252);
+        # as the start of a longer one the cut is expected.
+        assert decode_text_bytes(cut, complete=False) == "x" * 300
+        assert decode_text_bytes(cut) != "x" * 300
+
+
+class TestUtf16WithoutByteOrderMark:
+    TEXT = "Category\tAmount\r\n" + "Salaries\t1,200\r\n" * 60
+
+    def test_is_still_read(self, tmp_path):
+        from app.services.document_readers import read_text_file
+
+        data = self.TEXT.encode("utf-16-le")
+        assert is_valid_file_content(data, "csv") is True
+        path = tmp_path / "nobom.csv"
+        path.write_bytes(data)
+        assert read_text_file(str(path), "csv") == self.TEXT
+
+    def test_sample_of_a_longer_file_is_accepted(self, monkeypatch):
+        from app.utils import file_validation
+
+        monkeypatch.setattr(file_validation, "TEXT_SAMPLE_BYTES", 1024)
+        assert is_valid_file_content(self.TEXT.encode("utf-16-le"), "csv") is True
