@@ -29,7 +29,8 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
     ("kb-2cfr200", re.compile(
         r"\b2\s*c\.?\s*f\.?\s*r\.?\b|\buniform guidance\b|\bomb (?:circular|guidance)\b|\bsingle audits?\b"
         r"|\b(?:§\s*)?200\.\d{3}\b|\bindirect cost rate\b|\bde minimis\b|\bmtdc\b|\bmodified total direct costs?\b"
-        r"|\bcost principles\b|\ballowab(?:le|ility)\b|\bsubrecipient\b|\bpass-through entit|\bprocurement standards\b"
+        r"|\bcost principles\b|\ballowab(?:le|ility)\b|\bsubrecipients?\b|\bsubawards?\b|\bsubawardees?\b"
+        r"|\bpass-through entit|\bprocurement standards\b"
         r"|\bprogram income\b|\bcost[- ]shar(?:e|ing)\b|\bequipment threshold\b|\bprior approval\b",
         re.IGNORECASE)),
     ("kb-nsf-pappg", re.compile(
@@ -58,6 +59,20 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 MAX_ROUTED = 2
+
+# Words research offices use for the subrecipient/contractor question (2 CFR
+# 200.331, and consultants under 200.459) that federal contracting uses too.
+# They mean the Uniform Guidance unless the message names a contracting
+# rulebook: "FAR clause on subcontract consent" is a FAR question.
+_UG_CONTRACT_WORDS = re.compile(
+    r"\bsubcontract(?:s|ors?|ing)?\b|\bconsultants?\b"
+    r"|\b(?:vendors?|contractors?)\b(?=[\s\S]*\bprocurements?\b)"
+    r"|\bprocurements?\b(?=[\s\S]*\b(?:vendors?|contractors?)\b)",
+    re.IGNORECASE,
+)
+_CONTRACT_RULEBOOK = re.compile(
+    r"\bfar\b|\bdfars\b|\bfederal acquisition\b|\b48\s*c\.?f\.?r\.?\b", re.IGNORECASE,
+)
 
 # With a document attached, the topic words above are usually about the
 # document ("is this cost allowable?", "who is the subrecipient?"), so they
@@ -89,7 +104,20 @@ _ACTION = re.compile(
 )
 _QUESTION = re.compile(
     r"\?|^\s*(?:what|when|which|who|whom|where|why|how|is|are|was|were|does|do|did|can|could|may|must|should"
-    r"|shall|will|would|has|have|explain|describe|define|list|cite|summari[sz]e|tell me|what's|show|give me)\b",
+    r"|shall|will|would|has|have|explain|describe|define|list|cite|summari[sz]e|tell me|what's|show|give me)\b"
+    # A comparison asks for one, with or without a question mark ("subaward
+    # versus vendor differences", a saved Library prompt).
+    r"|\b(?:vs\.?|versus)(?=\s|$)|\bdifferences?\b|\bcompared? (?:to|with)\b",
+    re.IGNORECASE,
+)
+
+# A short phrase that names a regulation topic and nothing else ("allowable
+# costs for travel", "single audit threshold") is a question typed as a search.
+# Not when it reads as conversation or is about something in hand.
+MAX_TOPIC_PHRASE_WORDS = 8
+_CONVERSATIONAL = re.compile(
+    r"\b(?:thanks?|thank you|ok(?:ay)?|yes|yeah|no|nope|hi|hello|hey|please|sorry|great|good|got it"
+    r"|i|i'm|i've|i'll|we|we're|me|us|my|our|you|your|it|its|it's|this|that|these|those)\b",
     re.IGNORECASE,
 )
 
@@ -109,6 +137,18 @@ def is_policy_question(message: str) -> bool:
     return bool(_QUESTION.search(text)) and not _ACTION.search(text) and not _APP_OBJECT.search(text)
 
 
+def _is_topic_phrase(text: str) -> bool:
+    """A few words, no task verb, nothing conversational. Only meaningful
+    together with a topic match, which the caller checks."""
+    words = len(text.split())
+    return (
+        2 <= words <= MAX_TOPIC_PHRASE_WORDS
+        and not _ACTION.search(text)
+        and not _APP_OBJECT.search(text)
+        and not _CONVERSATIONAL.search(text)
+    )
+
+
 def matching_seed_ids(message: str, *, with_documents: bool = False) -> list[str]:
     """Built-in KB seed ids a question is about, most specific first.
 
@@ -116,13 +156,20 @@ def matching_seed_ids(message: str, *, with_documents: bool = False) -> list[str
     rulebook and asks what it requires matches (see ``_NAMES``).
     """
     text = message or ""
-    if not is_policy_question(text):
-        return []
     if with_documents:
-        if not _RULEBOOK_ASK.search(text):
+        if not is_policy_question(text) or not _RULEBOOK_ASK.search(text):
             return []
         return [seed for seed, pattern in _NAMES if pattern.search(text)][:MAX_ROUTED]
-    return [seed for seed, pattern in _TOPICS if pattern.search(text)][:MAX_ROUTED]
+    if not (is_policy_question(text) or _is_topic_phrase(text)):
+        return []
+    seeds = [seed for seed, pattern in _TOPICS if pattern.search(text)]
+    if (
+        "kb-2cfr200" not in seeds
+        and _UG_CONTRACT_WORDS.search(text)
+        and not _CONTRACT_RULEBOOK.search(text)
+    ):
+        seeds.insert(0, "kb-2cfr200")
+    return seeds[:MAX_ROUTED]
 
 
 def _searchable(kb: Any) -> bool:

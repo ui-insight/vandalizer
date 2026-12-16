@@ -32,6 +32,69 @@ def test_policy_questions_route_to_the_matching_built_in_kb(question, seeds):
     assert builtin_kbs.matching_seed_ids(question) == seeds
 
 
+# Support ticket #1293: "subaward versus vendor differences" got "upload a
+# document". The Uniform Guidance KB has the Subaward and Contract definitions
+# and § 200.331; the topic list lacked the words research offices use, and a
+# phrase without a "?" or a question word was not treated as a question.
+@pytest.mark.parametrize("question, seeds", [
+    ("subaward versus vendor differences", ["kb-2cfr200"]),
+    ("What are the differences between a subaward and a vendor?", ["kb-2cfr200"]),
+    ("subrecipient vs contractor", ["kb-2cfr200"]),
+    ("What is the difference between a subrecipient and a contractor?", ["kb-2cfr200"]),
+    ("consultant vs subrecipient", ["kb-2cfr200"]),
+    ("Subrecipients vs. contractors", ["kb-2cfr200"]),
+    ("How do I tell a subcontract from a vendor agreement?", ["kb-2cfr200"]),
+    ("Are consultant fees an allowed cost?", ["kb-2cfr200"]),
+    ("Is a vendor chosen through procurement a contractor?", ["kb-2cfr200"]),
+    ("subawardee monitoring requirements", ["kb-2cfr200"]),
+    # Short topic phrases, typed like a search.
+    ("allowable costs for travel", ["kb-2cfr200"]),
+    ("single audit threshold", ["kb-2cfr200"]),
+    ("NIH salary cap", ["kb-nih-gps"]),
+    ("PAPPG 24-1 effective date", ["kb-nsf-pappg"]),
+])
+def test_subaward_vocabulary_and_terse_prompts_route(question, seeds):
+    assert builtin_kbs.matching_seed_ids(question) == seeds
+
+
+@pytest.mark.parametrize("question, seeds", [
+    # Contracting words belong to the FAR when the FAR is named.
+    ("Which FAR clause covers subcontract consent?", ["kb-far"]),
+    ("FAR part 44 subcontracting vs DFARS", ["kb-far", "kb-dod-research"]),
+    ("Does the Federal Acquisition Regulation limit consultant rates?", ["kb-far"]),
+    ("What does 48 CFR say about contractor procurement systems?", ["kb-far"]),
+    # Both named: both consulted.
+    ("Is a subaward under 2 CFR 200 treated like a subcontract under a FAR clause?", ["kb-2cfr200", "kb-far"]),
+])
+def test_far_questions_still_route_to_the_far(question, seeds):
+    assert builtin_kbs.matching_seed_ids(question) == seeds
+
+
+@pytest.mark.parametrize("message", [
+    "vendor vs contractor",                   # no regulation topic named
+    "Thanks, NSF it is",                      # conversation, not a question
+    "ok NIH",
+    "that subaward",
+    "NSF",                                    # one word says nothing about what is asked
+    "my subaward budget",                     # about the user's own thing
+    "Draft a subaward agreement",             # a task
+    "Save the subrecipient vs contractor answer",
+    "The subaward to Boise State was signed last week and the vendor quote came in",  # a statement
+    "subaward workflow vs vendor workflow",   # about the app
+])
+def test_terse_messages_that_are_not_policy_questions_do_not_route(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
+@pytest.mark.parametrize("message", [
+    "subaward versus vendor differences",     # with a document, it is about the document
+    "subrecipient vs contractor",
+    "allowable costs for travel",
+])
+def test_terse_prompts_do_not_route_with_a_document_attached(message):
+    assert builtin_kbs.matching_seed_ids(message, with_documents=True) == []
+
+
 @pytest.mark.parametrize("message", [
     "Run the NSF budget review workflow on my folder",   # a task, not a question
     "Create a knowledge base from the PAPPG",
