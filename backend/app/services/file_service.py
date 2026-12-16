@@ -394,12 +394,6 @@ async def delete_document(
             logger.warning("Failed to delete file for document %s: %s", doc_uuid, relative_path)
 
     await doc.delete()
-    # Its chunks in the vector store go with it: the uploader's collection (a
-    # team document may be deleted by someone else), and the deleter's, where
-    # chat may have indexed it.
-    from app.services.document_manager import purge_chunks_for_documents
-
-    await purge_chunks_for_documents([(doc.uuid, (doc.user_id, user.user_id))])
     await audit_service.log_event(
         action="document.delete",
         actor_user_id=user.user_id,
@@ -409,6 +403,12 @@ async def delete_document(
         team_id=doc.team_id,
         detail={"folder": doc.folder},
     )
+    # Last, so a slow vector store can't hold up the bookkeeping above: the
+    # document's chunks, from the uploader's collection (a team document may
+    # be deleted by someone else) and the deleter's.
+    from app.services.document_manager import purge_chunks_for_documents
+
+    await purge_chunks_for_documents([(doc.uuid, (doc.user_id, user.user_id))])
     return True
 
 

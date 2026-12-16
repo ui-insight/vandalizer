@@ -144,11 +144,6 @@ async def delete_folder(folder_uuid: str, user: User) -> bool:
     ).to_list(None)
     await SmartFolder.find({"uuid": {"$in": folder_uuids}}).delete()
     await SmartDocument.find({"folder": {"$in": folder_uuids}}).delete()
-    from app.services.document_manager import purge_chunks_for_documents
-
-    await purge_chunks_for_documents(
-        (row.get("uuid", ""), (row.get("user_id"), user.user_id)) for row in doomed
-    )
     await audit_service.log_event(
         action="folder.delete",
         actor_user_id=user.user_id,
@@ -160,6 +155,12 @@ async def delete_folder(folder_uuid: str, user: User) -> bool:
             "documents_deleted": doc_count,
             "subfolders_deleted": len(folder_uuids) - 1,
         },
+    )
+    # Last, so a slow vector store can't hold up the audit entry.
+    from app.services.document_manager import purge_chunks_for_documents
+
+    await purge_chunks_for_documents(
+        (row.get("uuid", ""), (row.get("user_id"), user.user_id)) for row in doomed
     )
     return True
 
