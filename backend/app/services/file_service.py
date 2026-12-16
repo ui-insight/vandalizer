@@ -406,6 +406,12 @@ async def delete_document(
         team_id=doc.team_id,
         detail={"folder": doc.folder},
     )
+    # Last, so a slow vector store can't hold up the bookkeeping above: the
+    # document's chunks, from the uploader's collection (a team document may
+    # be deleted by someone else) and the deleter's.
+    from app.services.document_manager import purge_chunks_for_documents
+
+    await purge_chunks_for_documents([(doc.uuid, (doc.user_id, user.user_id))])
     return True
 
 
