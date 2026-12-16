@@ -91,6 +91,20 @@ def test_policy_questions_route_to_the_matching_built_in_kb(question, seeds):
     ("requirements for NSF annual reports", ["kb-nsf-pappg"]),
     ("data management plan requirements", ["kb-rcr"]),
     ("2 CFR 200 vs FAR", ["kb-2cfr200", "kb-far"]),
+    # Rule questions with no comparison, rule noun or definition: a word that
+    # places them in the regulation, or "each subaward" / "fixed amount".
+    ("Can I subaward to a foreign entity?", ["kb-2cfr200"]),
+    ("Are subawards included in indirect costs?", ["kb-2cfr200"]),
+    ("Is F&A charged on the first $25,000 of each subaward?", ["kb-2cfr200"]),
+    ("Do subawards need to be reported in FSRS?", ["kb-2cfr200"]),
+    ("Do subawardees need a UEI?", ["kb-2cfr200"]),
+    ("Are fixed amount subawards allowed?", ["kb-2cfr200"]),
+    ("Who is responsible for subaward closeout?", ["kb-2cfr200"]),
+    ("Can a subaward be issued to a for-profit company?", ["kb-2cfr200"]),
+    ("What makes something a subaward instead of a contract?", ["kb-2cfr200"]),
+    ("Do I have to check whether subrecipients are debarred?", ["kb-2cfr200"]),
+    # An agency before the word is not a party to one.
+    ("DHS subaward requirements", ["kb-2cfr200"]),
 ])
 def test_subaward_vocabulary_and_terse_prompts_route(question, seeds):
     assert builtin_kbs.matching_seed_ids(question) == seeds
@@ -217,6 +231,35 @@ def test_file_names_labels_and_versions_do_not_route(message):
     assert builtin_kbs.matching_seed_ids(message) == []
 
 
+# A second review: numbered and lettered records, a name at the start of the
+# message, and "about subawards" when no rulebook is the one talking.
+@pytest.mark.parametrize("message", [
+    "Is subaward 12345 allowed to be extended?", "Is subaward #3 subject to audit?",
+    "Does subaward SA-22 require a modification?", "Are subawards 1 and 2 treated the same?",
+    "Explain subaward 2", "What does subaward section 3 require?", "Is subaward PI allowed to rebudget?",
+    "What's the difference between subaward 1 and subaward 2?",
+    "WSU subaward limit", "WSU subaward requirements", "MIT subaward policy", "BSU subaward allowed costs?",
+    "Any news regarding subawards?", "What did Jane say about subawards?",
+    # Words that place a question in the regulation do not outrank a record.
+    "Is the subaward federal?", "Is the subaward subject to audit?", "Is subaward required here?",
+    "We received a subaward. What rules apply?",
+])
+def test_numbered_named_and_reported_subawards_do_not_route(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
+# The same review: labels whose head noun was not listed, and statements.
+@pytest.mark.parametrize("message", [
+    "NSF policy webinar", "NSF requirements tab", "NSF rules summary", "NIH salary cap calculator",
+    "NIH policy newsletter", "NSF Policy Team", "subaward determination worksheet",
+    "subaward vs vendor presentation", "subaward vs vendor quiz", "Subaward Policy FINAL", "subaward policy rev 3",
+    "NSF requirements met", "NSF limit reached", "subaward cap exceeded", "re: NSF rules", "not allowable",
+    "Subject: NSF requirements", "per NSF policy", "subaward monitoring done",
+])
+def test_more_labels_and_statements_do_not_route(message):
+    assert builtin_kbs.matching_seed_ids(message) == []
+
+
 # "FAR" in capitals names the regulation only where capitals mean something.
 @pytest.mark.parametrize("message", [
     "HOW FAR ALONG ARE WE?", "SO FAR SO GOOD?", "IS THE SUBAWARD FAR ALONG?", "AS FAR AS I KNOW, IS IT DONE?",
@@ -253,7 +296,7 @@ def test_routing_stays_fast_on_a_very_long_message():
         message = prefix + unit * (size // len(unit)) + " subaward"
         started = time_now()
         builtin_kbs.matching_seed_ids(message)
-        assert time_now() - started < 10.0, (prefix, unit)
+        assert time_now() - started < 5.0, (prefix, unit)
 
 
 def test_a_long_message_about_a_notice_of_award_is_not_quadratic():
@@ -261,7 +304,7 @@ def test_a_long_message_about_a_notice_of_award_is_not_quadratic():
     message = "? " + "notice of award " * 30_000
     started = time_now()
     assert builtin_kbs.matching_seed_ids(message) == []
-    assert time_now() - started < 10.0
+    assert time_now() - started < 5.0
     assert builtin_kbs.matching_seed_ids("What does an NIH notice of award include?") == ["kb-nih-gps"]
     assert builtin_kbs.matching_seed_ids("What does a notice of award from NIH include?") == ["kb-nih-gps"]
 

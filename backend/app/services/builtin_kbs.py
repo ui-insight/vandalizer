@@ -110,8 +110,9 @@ def _names_the_far(text: str) -> bool:
 # these words were added; a false route answers a question about someone's
 # subaward from the regulation.
 _OWN_RECORD = re.compile(
-    r"\b(?:our|my|status|amounts?|invoices?|signed|tracker|do we have|did we"
-    r"|draft|write|create|generate|show(?: me)?|list|find|send|email|update)\b",
+    r"\b(?:our|my|status|(?<!fixed )(?<!fixed-)amounts?|invoices?|signed|tracker|do we have|did we"
+    r"|draft|write|create|generate|show(?: me)?|list|find|send|email|update"
+    r"|here|yet|already|came|got|received|uploaded|attached)\b",
     re.IGNORECASE,
 )
 _TERM = r"(?:sub[- ]?(?:awards?|awardees?|recipients?|contract(?:s|ors?|ing)?)|vendors?|contractors?|consultants?)"
@@ -126,7 +127,7 @@ _RULE_NOUN = (
 # when the word only describes a rule ("the subaward monitoring requirements").
 # Every repeat is bounded so a long message stays linear.
 _DETERMINER = (
-    r"\b(?i:the|this|that|these|those|our|my|your|their|his|her|its|which|whose|each|both"
+    r"\b(?i:the|this|that|these|those|our|my|your|their|his|her|its|which|whose"
     r"|(?!(?:what|that|it|there|here|who|how|where|when|let)['’]s)\w{1,30}['’]s)\s+"
 )
 _BETWEEN_WORD = (
@@ -145,10 +146,19 @@ _POINTS_AT_ONE_CAPS = re.compile(
 # A name right before the word ("Boise State subaward vs WSU subaward"): a
 # capitalised word, not the first of a sentence and not a sponsor or rulebook,
 # before the word in lower case (so not a title-cased prompt).
-_NAMED_ONE = re.compile(
-    r"(?<=[^\s.?!:] )(?!(?:NSF|NIH|DOE|DOD|DoD|DARPA|ONR|AFOSR|NASA|USDA|EPA|HHS|PHS|OMB|FAR|DFARS"
-    r"|PAPPG|GPS|CFR|UG|MTDC|FFATA|FSRS|IRB|FCOI|Federal|Uniform|Guidance|I)\b)"
-    r"[A-Z][\w&'’-]{0,30}\s+(?=sub[- ]?(?:award|recipient|contract)|vendor|contractor|consultant)",
+_NOT_A_PARTY = (
+    r"(?!(?:NSF|NIH|DOE|DOD|DoD|DARPA|ONR|AFOSR|NASA|USDA|EPA|HHS|PHS|OMB|DHS|NOAA|DOJ|DOT|ED|CDC|USAID|NEH"
+    r"|FAR|DFARS|PAPPG|GPS|CFR|UG|MTDC|FFATA|FSRS|IRB|FCOI|Federal|Uniform|Guidance|I)\b)"
+)
+_NEXT_IS_A_TERM = r"\s+(?=sub[- ]?(?:award|recipient|contract)|vendor|contractor|consultant)"
+_NAMED_ONE = re.compile(r"(?<=[^\s.?!:] )" + _NOT_A_PARTY + r"[A-Z][\w&'’-]{0,30}" + _NEXT_IS_A_TERM)
+# At the start of the message only an acronym is taken for a name ("WSU
+# subaward limit"): any first word is capitalised ("Are subawards…").
+_STARTS_WITH_A_NAME = re.compile(r"^\s*" + _NOT_A_PARTY + r"[A-Z][A-Z&]{1,9}" + _NEXT_IS_A_TERM)
+# A numbered or lettered one, or a part of one: "subaward 12345", "subaward
+# #3", "subaward SA-22", "subawards 1 and 2", "subaward section 3", "subaward PI".
+_NUMBERED_ONE = re.compile(
+    r"\b[Ss]ub[- ]?(?:awards?|recipients?)\s+(?:\d|#|[A-Z]\b|[A-Z]{2,}-?\d|No\.|section|PI\b)",
 )
 
 
@@ -157,7 +167,10 @@ def _names_a_record(text: str) -> bool:
     party, not at the kind of thing the regulation defines."""
     if text == text.upper():
         return bool(_POINTS_AT_ONE_CAPS.search(text))
-    return bool(_POINTS_AT_ONE.search(text) or _NAMED_ONE.search(text))
+    return bool(
+        _POINTS_AT_ONE.search(text) or _NAMED_ONE.search(text) or _STARTS_WITH_A_NAME.search(text)
+        or _NUMBERED_ONE.search(text)
+    )
 
 
 # "Subaward or vendor?", "Subaward v. vendor": the determination itself. A bare
@@ -182,14 +195,34 @@ _RULE_VERB = re.compile(
     r"|flows?\s+down|subject\s+to)\b",
     re.IGNORECASE,
 )
-# "What does the PAPPG say about subawards?": the kind, in the plural.
+# "What does the PAPPG say about subawards?": the kind, in the plural, when a
+# rulebook or sponsor is the one saying it ("What did Jane say about
+# subawards?" and "Any news regarding subawards?" are not rule questions).
 _ABOUT_THE_KIND = re.compile(
     r"\b(?:about|regarding|concerning)\s+sub[- ]?(?:awards|awardees|recipients)\b", re.IGNORECASE,
 )
+# Words that place the question in the regulation without a rule noun or verb
+# ("Can I subaward to a foreign entity?", "Do subawardees need a UEI?", "Who
+# is responsible for subaward closeout?").
+_REGULATORY_CONTEXT = re.compile(
+    r"\b(?:indirect|f&a|mtdc|ffata|fsrs|uei|debar\w*|foreign|for-profit|federal|prime award|risk assessments?"
+    r"|closeout|audits?|fixed[- ]amount|lower[- ]tier|nicra|must|(?:have|has|need|needs) to|comply|compliance"
+    r"|instead of|rather than)\b",
+    re.IGNORECASE,
+)
+
+
+def _a_rulebook_says(text: str) -> bool:
+    return bool(_ABOUT_THE_KIND.search(text)) and (
+        _names_the_far(text) or any(pattern.search(text) for _, pattern in _NAMES)
+    )
 
 
 def _asks_the_rule_about_these_words(text: str) -> bool:
-    if _asks_for_a_rule(text) or _RULE_VERB.search(text) or _DEFINES.search(text) or _ABOUT_THE_KIND.search(text):
+    if (
+        _asks_for_a_rule(text) or _RULE_VERB.search(text) or _DEFINES.search(text)
+        or _REGULATORY_CONTEXT.search(text) or _a_rulebook_says(text)
+    ):
         return True
     # "How do I tell a subcontract from a vendor agreement?", "Is a vendor
     # chosen through procurement a contractor?": two kinds, neither a record.
@@ -283,12 +316,15 @@ _ASKS_THE_RULE = re.compile(r"\b" + _RULE_NOUN + r"\b", re.IGNORECASE)
 # preposition between, makes the phrase a name, and so does one anywhere in a
 # comparison ("NIH policy memo v1 vs v2").
 _LABEL_NOUN = re.compile(
-    r"\b(?:forms?|letters?|memos?|memorand(?:um|a)|checklists?|(?<!management )(?<!sharing )plans?|reports?"
+    r"\b(?:summar(?:y|ies)|sections?|tabs?|webinars?|trainings?|newsletters?|worksheets?|calculators?|calc"
+    r"|questionnaires?|tools?|pages?|links?|websites?|guides?|presentations?|handouts?|charts?|quiz(?:zes)?"
+    r"|binders?|posters?|teams?|copy|final|rev\s?\d*|forms?|letters?|memos?|memorand(?:um|a)|checklists?|(?<!management )(?<!sharing )plans?|reports?"
     r"|tables?|docs?|documents?|files?|spreadsheets?|sheets?|slides?|decks?|pdfs?|offices?|officers?"
     r"|contacts?|visits?|issues?|reminders?|invoices?|amendments?|modifications?|actuals|trackers?|logs?"
     r"|emails?|meetings?|calls?|notes?|agendas?|minutes|versions?|v\d{1,4}|fy\s?\d{2,4}|q[1-4])\b",
     re.IGNORECASE,
 )
+# Only ever ``.match``ed at one position: ``.search`` would be quadratic in whitespace.
 _HEAD_FOLLOWS = re.compile(r"\s+(?:for|of|on|about|in|under|regarding)\b", re.IGNORECASE)
 # A comparison of two records, not two rules: "subrecipient budget
 # differences", "NSF 24-1 vs 23-1", "amendment 2 vs amendment 3". A number
@@ -318,7 +354,7 @@ def _asks_for_a_rule(text: str) -> bool:
         return True
     return (
         bool(_COMPARISON.search(text))
-        and (last is not None or not _COMPARED_RECORDS.search(text))
+        and not _COMPARED_RECORDS.search(text)
         and (bool(_CITES_CFR.search(text)) or not _COMPARED_NUMBERS.search(text))
     )
 
@@ -337,7 +373,8 @@ _NOT_A_SEARCH = re.compile(
     r"|sorry|great|good|nice|cool|perfect|sure|correct|right|maybe|probably|definitely|hmm|um|lol|nvm"
     r"|i|we|me|us|my|our|you|your|it|its|this|that|these|those|their|his|her|here|there|above"
     r"|attached|uploaded|is|are|was|were|has|have|had|came|went|got|sent|signed|due|today|tomorrow|yesterday"
-    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\.[a-z]{2,4}\b|\d{4,}",
+    r"|met|changed|reached|exceeded|done|complete|pending|overdue|received|hit|used|per|re|fw|fwd|subject(?=:)"
+    r"|not|all|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\.[a-z]{2,4}\b|\d{4,}",
     re.IGNORECASE,
 )
 
