@@ -116,9 +116,10 @@ async def delete_user_account(user_id: str) -> None:
     try:
         from app.services.document_manager import DocumentManager
         dm = DocumentManager(persist_directory=settings.chromadb_persist_dir)
-        # The name comes from DocumentManager: it is sanitized and hashed,
-        # and the "user_<id>_docs" this used to build never existed, so a
-        # deleted account's chunks were all left behind (#1292).
+        # The name comes from DocumentManager: it is sanitized and hashed.
+        # The "user_<id>_docs" this used to build stopped matching when the
+        # naming changed, so a deleted account's chunks were left behind
+        # (#1292).
         if await asyncio.to_thread(dm.delete_user_collection, user_id):
             logger.info("Deleted ChromaDB user collection")
     except Exception as e:
