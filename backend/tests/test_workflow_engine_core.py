@@ -1143,6 +1143,82 @@ def test_truncation_in_one_task_does_not_taint_its_siblings():
     assert "warning" not in clean
 
 
+def _pipeline(*steps):
+    engine = WorkflowEngine()
+    for step in steps:
+        engine.add_node(step)
+    for a, b in zip(steps, steps[1:]):
+        engine.connect(a, b)
+    return engine
+
+
+class _RecordingNode(Node):
+    def __init__(self, name="Format"):
+        super().__init__(name)
+        self.data = {}
+        self.seen = None
+
+    def process(self, inputs):
+        self.seen = inputs.get("output")
+        return {"output": f"Polished report of: {self.seen}", "step_name": self.name}
+
+
+def test_truncated_step_stops_the_run_before_a_later_step():
+    """A Prior Approval extraction cut off at 8,192 tokens left invalid JSON;
+    the Format step then turned it into a polished, incomplete report. The run
+    must fail at the truncated step instead of handing the fragment on."""
+    extract = MultiTaskNode("Extract")
+    extract.add_task(_TruncatingNode())
+    fmt_task = _RecordingNode()
+    fmt = MultiTaskNode("Format")
+    fmt.add_task(fmt_task)
+
+    persisted = {}
+    with pytest.raises(WorkflowStepError) as exc:
+        _pipeline(extract, fmt).execute(workflow_result_updater=persisted.update)
+
+    assert exc.value.step_name == "Extract"
+    assert "8,192-token output limit" in exc.value.message
+    assert "Max output tokens" in exc.value.message
+    assert fmt_task.seen is None
+    # The partial output is kept on the run for the author to inspect.
+    assert persisted["steps_output.Extract"]["output"] == "Domain 10 of 14, cut off mid-"
+
+
+def test_truncated_last_step_finishes_with_its_warning():
+    """Nothing runs after the last step, so its partial output is returned
+    with the warning rather than failing the run."""
+    report = MultiTaskNode("Report")
+    report.add_task(_TruncatingNode())
+    final, data = _pipeline(report).execute()
+
+    assert final == "Domain 10 of 14, cut off mid-"
+    assert "cut off" in data[-1]["warning"]
+
+
+def test_task_output_cap_reaches_the_tasks_llm_calls():
+    """process_task applies the task's own max_output_tokens around its work."""
+    from app.services.context_budget import resolve_response_reserve
+
+    class _CapReader(Node):
+        def __init__(self, cap):
+            super().__init__("Prompt")
+            self.data = {"max_output_tokens": cap}
+            self.cap_seen = None
+
+        def process(self, inputs):
+            self.cap_seen = resolve_response_reserve(1_000_000)
+            return {"output": "ok", "step_name": self.name}
+
+    capped, uncapped = _CapReader(65_536), _CapReader(None)
+    node = MultiTaskNode("Step")
+    node.add_tasks([capped, uncapped])
+    node.process({"output": "input"})
+
+    assert capped.cap_seen == 65_536
+    assert uncapped.cap_seen == 8_192
+
+
 class TestBrowserTaskNameAlias:
     def test_the_editors_browser_name_builds_the_automation_node(self):
         """The editor's palette persists this task as 'Browser'; the builder

@@ -475,6 +475,29 @@ def format_model(model: str, formatting_prompt: str, text, system_config_doc: di
 
 STEP_SIDE_EFFECTS_ATTR = "workflow_step_side_effects"
 
+# Set on a step result when a model response in it stopped at its output cap.
+# The value is the cap it hit (or True when unknown). A truncated step that has
+# a later step stops the run: the later step would format, check or file the
+# partial output as though it were whole — a polished report missing half its
+# requirements, with nothing on it saying so.
+OUTPUT_TRUNCATED_KEY = "output_truncated"
+
+
+def truncated_step_message(cap: object) -> str:
+    """The failure a run reports when a step's output was cut off mid-run."""
+    limit = (
+        f"its {cap:,}-token output limit"
+        if isinstance(cap, int) and not isinstance(cap, bool)
+        else "its output limit"
+    )
+    return (
+        f"The model stopped at {limit} before finishing this step, so its "
+        "output is incomplete. The run stopped here so later steps would not "
+        "build on a partial result. Raise \"Max output tokens\" on this step's "
+        "task in the task editor, ask for a tighter output "
+        "format, or split the step into smaller steps."
+    )
+
 
 def _process_tagged(node: "Node", inputs):
     """``node.process(inputs)``, tagging an escaping exception when the step
@@ -561,15 +584,23 @@ class MultiTaskNode(Node):
         # Capture per task, not per step: each task runs in its own copied
         # context (see process below), so the sink only sees this task's LLM
         # calls — including the post-process pass and any nested sub-calls.
+        from app.services.context_budget import task_output_cap
         from app.services.llm_service import capture_truncation, describe_truncation
 
-        with capture_truncation() as truncations:
+        # The task's own "Max output tokens", if its author set one, governs
+        # every LLM call the task makes — the post-process pass included.
+        with capture_truncation() as truncations, task_output_cap((getattr(task, "data", None) or {}).get("max_output_tokens")):
             result = task.process(task.inputs)
             result = task._apply_post_process(result)
         if truncations and isinstance(result, dict):
             warning = describe_truncation(truncations)
             existing = result.get("warning")
             result["warning"] = f"{existing} | {warning}" if existing else warning
+            # Machine-readable twin of the warning: execute() stops the run
+            # before a later step builds on this output. Holds the cap the
+            # response hit, so the stop message can name it.
+            cap = next((e.get("max_tokens") for e in truncations if e.get("max_tokens")), None)
+            result[OUTPUT_TRUNCATED_KEY] = cap or True
         return result
 
     def has_side_effects(self) -> bool:
@@ -608,9 +639,15 @@ class MultiTaskNode(Node):
         fill_report: list[dict] = []
         field_sources: list[dict] = []
         filled_values: dict = {}
+        truncated: int | bool | None = None
         for result in results:
             if result.get("_approval_pause"):
                 return result
+            # Before the no-output skip below: a task cut off mid-answer may
+            # have nothing parseable to contribute, and that is the case the
+            # flag exists for.
+            if result.get(OUTPUT_TRUNCATED_KEY):
+                truncated = truncated or result[OUTPUT_TRUNCATED_KEY]
             # Citations, warnings, errors, and the API request preview must
             # survive the wrapper even when a task produced no output (e.g. a
             # failed KB lookup reports a warning, a blocked API call an error).
@@ -682,6 +719,8 @@ class MultiTaskNode(Node):
             out["field_sources"] = field_sources
         if filled_values:
             out["filled_values"] = filled_values
+        if truncated:
+            out[OUTPUT_TRUNCATED_KEY] = truncated
         return out
 
 
@@ -2606,6 +2645,15 @@ class WorkflowEngine:
             step_error = latest_output.get("error") if isinstance(latest_output, dict) else None
             if isinstance(step_error, str) and step_error:
                 raise WorkflowStepError(node.name, step_error, step_output=latest_output)
+
+            # A step cut off at the output cap halts the run when anything
+            # runs after it. The last step keeps its partial output with the
+            # truncation warning — there is nothing left for it to mislead.
+            truncated = latest_output.get(OUTPUT_TRUNCATED_KEY) if isinstance(latest_output, dict) else None
+            if truncated and idx < len(nodes) - 1:
+                raise WorkflowStepError(
+                    node.name, truncated_step_message(truncated), step_output=latest_output,
+                )
 
             entry = {
                 "name": node.name,

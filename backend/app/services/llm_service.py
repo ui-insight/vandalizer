@@ -716,10 +716,11 @@ def describe_truncation(events: list[dict]) -> str:
     plural = "responses were" if len(events) > 1 else "response was"
     return (
         f"{TRUNCATION_WARNING_PREFIX}: the model {plural} stopped at its {limit} "
-        "before finishing. The result below is incomplete. To fit within the "
-        "limit, ask for a tighter output format (shorter answers, fewer fields, "
-        "no restated input), split this step into smaller steps, or run it per "
-        "document instead of across the whole set."
+        "before finishing. The result below is incomplete. In a workflow, raise "
+        "\"Max output tokens\" on the task in the task editor. To "
+        "fit within the limit instead, ask for a tighter output format (shorter "
+        "answers, fewer fields, no restated input), split this step into smaller "
+        "steps, or run it per document instead of across the whole set."
     )
 
 
