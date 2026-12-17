@@ -9,7 +9,7 @@ import { saveChatArtifact } from '../../api/artifacts'
 import { conversationToCsv, conversationToText, copyMessages, exportMessages } from './conversationExport'
 import { openPrintPage, readableMathMarkup } from '../../lib/printPage'
 import { announceWorkspaceWrite } from '../../lib/chatWrites'
-import { emailDraftFromReply, mailtoUrl, MAILTO_SAFE_LENGTH, openMailto } from '../../lib/emailChatReply'
+import { openEmailDraft } from '../../lib/emailChatReply'
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
@@ -118,15 +118,10 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
       // Opens the person's own email app with the reply as a draft. Nothing is sent from here.
       setError('')
       setEmailNote('')
-      const { subject, body } = emailDraftFromReply(exportMessages(messages, names).map(m => m.content).filter(Boolean).join('\n\n'))
-      const url = mailtoUrl(subject, body)
-      if (url.length <= MAILTO_SAFE_LENGTH) { openMailto(url); return }
-      // Too long for a mailto: link, which email apps cut short. Copy it instead.
-      try {
-        await navigator.clipboard.writeText(body)
-        setEmailNote('This reply is too long to pass to your email app, so it was copied. Paste it into the email.')
-        openMailto(mailtoUrl(subject))
-      } catch { setError('This reply is too long to pass to your email app. Use Copy, then paste it into an email.') }
+      const sent = await openEmailDraft(exportMessages(messages, names).map(m => m.content).filter(Boolean).join('\n\n'))
+      // Too long for a mailto: link, which email apps cut short: it was copied instead.
+      if (sent === 'copied') setEmailNote('This reply is too long to pass to your email app, so it was copied. Paste it into the email.')
+      if (sent === 'failed') setError('This reply is too long to pass to your email app. Use Copy, then paste it into an email.')
     }}><Mail size={16} /></button>}
     {canExport && <button ref={button} type="button" className={actionClass} aria-label={`Export ${scope}`} title={`Export ${scope}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled || busy} onClick={() => setOpen(!open)}><Download size={16} />{label('Export conversation')}</button>}
     {busy && <span role="status" className="text-xs">Preparing export…</span>}

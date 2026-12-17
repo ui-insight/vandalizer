@@ -82,6 +82,7 @@ import {
 } from './stepInputConfig'
 import { FileOutputCard } from './FileOutputCard'
 import { summarizeFilePayload } from './outputFilePayload'
+import { EmailOutputButton } from './EmailOutputButton'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer } from 'recharts'
@@ -6687,6 +6688,11 @@ export function WorkflowOutputCard({ status, sessionId, workflowName, currentVer
             )}
           </div>
           )}
+            {/* A text result (a Form Filler's filled email, a Prompt's
+                summary) opens as a draft in the person's own email app. */}
+            {!fileSummary && typeof output === 'string' && output.trim() !== '' && (
+              <EmailOutputButton text={output} subject={workflowName} />
+            )}
             <button
               onClick={() => setShowSaveToFolder(true)}
               disabled={!sessionId}

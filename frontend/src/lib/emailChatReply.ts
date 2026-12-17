@@ -77,3 +77,22 @@ export function openMailto(url: string): void {
   link.href = url
   link.click()
 }
+
+/** Hand text to the person's own email app as a draft. A "Subject:" line in
+ * the text is the subject; `fallbackSubject` is used when it has none.
+ *
+ * - `opened`: the draft holds the whole text.
+ * - `copied`: the text is too long for a mailto: link, so it was copied and
+ *   the draft opened without a body, ready for a paste.
+ * - `failed`: too long, and the copy was refused. Nothing opened. */
+export async function openEmailDraft(text: string, fallbackSubject = ''): Promise<'opened' | 'copied' | 'failed'> {
+  const draft = emailDraftFromReply(text)
+  const subject = draft.subject || fallbackSubject.replace(/\s+/g, ' ').trim()
+  const url = mailtoUrl(subject, draft.body)
+  if (url.length <= MAILTO_SAFE_LENGTH) { openMailto(url); return 'opened' }
+  try {
+    await navigator.clipboard.writeText(draft.body)
+  } catch { return 'failed' }
+  openMailto(mailtoUrl(subject))
+  return 'copied'
+}
