@@ -21,6 +21,7 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   get_document_text:     { label: 'Reading document',         category: 'read' },
   search_attached_documents: { label: 'Searching attached documents', category: 'read' },
   calculate:             { label: 'Calculating',              category: 'read' },
+  query_table:           { label: 'Computing from the spreadsheet', category: 'read' },
   get_app_help:          { label: 'Looking up help',          category: 'read' },
   fetch_url:             { label: 'Reading web page',         category: 'read' },
   browser_open:          { label: 'Opening site in your browser', category: 'read' },

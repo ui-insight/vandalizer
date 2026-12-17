@@ -1034,6 +1034,14 @@ async def get_workflow_status(
         "current_step_name": result.current_step_name,
         "current_step_detail": result.current_step_detail,
         "current_step_preview": result.current_step_preview,
+        # Whether a long step is advancing (#1295): when it started, each of
+        # its tasks' state and model retries, the last time the worker wrote
+        # anything at all, and how many times the run has been picked up
+        # (more than 1 means the whole task was retried or redelivered).
+        "current_step_started_at": getattr(result, "current_step_started_at", None),
+        "step_progress": getattr(result, "step_progress", None),
+        "last_progress_at": getattr(result, "last_progress_at", None),
+        "delivery_attempts": getattr(result, "delivery_attempts", 0) or 0,
         "final_output": result.final_output,
         "steps_output": result.steps_output,
         "output_step_names": result.output_step_names,
@@ -1119,6 +1127,22 @@ async def _cancel_result(result: WorkflowResult) -> None:
         return
     result.status = "canceled"
     result.error = "Canceled by user"
+    # The revoke below kills the worker mid-step, so nothing there gets to say
+    # the step's tasks stopped; left alone they would read "running" (#1295).
+    try:
+        from app.services.workflow_engine import close_step_progress
+
+        # Read after the flip, not from `result`: that copy was loaded before
+        # it (seconds before, for a batch), and the worker kept reporting in
+        # between. Once the run is canceled the worker's step reports are no
+        # longer written, so what is read here is final.
+        collection = WorkflowResult.get_motor_collection()
+        current = await collection.find_one({"_id": result.id}, {"step_progress": 1}) or {}
+        closed = close_step_progress(current.get("step_progress"))
+        if closed is not None:
+            await collection.update_one({"_id": result.id}, {"$set": {"step_progress": closed}})
+    except Exception:
+        logger.warning("Could not close step progress for session %s", result.session_id, exc_info=True)
 
     # Interrupt the worker. revoke(terminate=True) kills the prefork child
     # running this task id; if the task is still queued it is dropped before it

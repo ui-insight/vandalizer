@@ -27,6 +27,15 @@ passages it cites — and only those:
    chat needs: advice ("should") with a figure is still advice, while the
    workflow gate excuses any sentence that states a limit.
 
+Before any of that, text a claim puts in quotation marks and credits to
+the regulation must be in the passage it cites word for word
+(``regulation_quotes.misquote``, #1279): the checker may accept a claim
+that restates its passage, and a reader takes quotation marks after
+"§ 200.308 states:" to be the regulation's own words. A claim that fails
+is ``unverified`` (``quote_not_verbatim``) without a model call. Only a
+quote the sentence itself credits to the regulation is compared, and one
+found in anything else the turn read is left alone.
+
 A claim that passes is ``verified`` with its excerpt; one that fails is
 ``unverified`` with the reason, and the UI marks its chip so. Nothing here
 changes the answer. The check runs after the answer has streamed; it never
@@ -41,9 +50,10 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Optional, cast
+from typing import Any, Awaitable, Callable, Iterable, Optional, cast
 
 from app.services import output_sourcing as osrc
+from app.services import regulation_quotes
 from app.services.kb_grounding import match_source_index
 from app.services.output_statements import Statement, markdown_statements
 
@@ -462,6 +472,53 @@ async def _check_batch(batch: list[Claim], sources: list[dict], question: str, a
                     "votes": f"{len(passed)}/{len(settled)}"}
 
 
+def _full_text(source: dict) -> list[str]:
+    """Everything of a passage a quote may be taken from: its whole text
+    (the checker reads only the first ``PASSAGE_CHARS``), the lead-in it is
+    shown under, and its source line and title."""
+    return [str(source.get(k) or "") for k in ("content", "content_preview", "lead_in", "label", "document_title")]
+
+
+def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: Iterable[str],
+                  question: str = "") -> None:
+    """Mark each claim ``unverified`` that credits a quote to the regulation
+    which is not its cited passages' own words, nor in anything else the
+    turn read (``read``: the attached documents and the like; every passage
+    of ``sources`` counts too). The others are left for the checker."""
+    quotes = regulation_quotes.quote_spans(answer)
+    if not quotes:
+        return
+    # Folded once each, and only when a quote has to be looked for.
+    by_source: dict[int, regulation_quotes.Texts] = {}
+    everything = regulation_quotes.Texts([*(t for s in sources if s for t in _full_text(s)), *read])
+    asked = regulation_quotes.Texts([question])
+    for c in claims:
+        st = c.statement
+        if st.start is None or st.end is None:
+            continue
+        # What this citation closes: back to the citation before it on the line.
+        line_start = answer.rfind("\n", 0, st.start) + 1
+        # A blockquote is one quotation: its last line's citation ("> — 2 CFR
+        # 200.475 [Source: …]") closes the lines above it.
+        while line_start > 0 and answer.startswith(">", line_start):
+            above = answer.rfind("\n", 0, line_start - 1) + 1
+            if not answer.startswith(">", above):
+                break
+            line_start = above
+        lead = regulation_quotes.without_quotes(answer[line_start:st.start], quotes, line_start)
+        earlier = [m.end() for m in _BRACKET_RE.finditer(lead)]
+        key = hash(tuple(c.sources))
+        if key not in by_source:
+            by_source[key] = regulation_quotes.Texts(t for i in c.sources for t in _full_text(sources[i]))
+        wrong = regulation_quotes.misquote(
+            answer, st.start, st.end, by_source[key], quotes=quotes,
+            lead_from=line_start + (earlier[-1] if earlier else 0), read=everything, asked=asked,
+        )
+        if wrong:
+            c.result = {"status": "unverified", "reason": "quote_not_verbatim", "source": c.sources[0],
+                        "misquote": wrong[:300]}
+
+
 def _record(c: Claim) -> dict:
     st = c.statement
     return {
@@ -476,19 +533,35 @@ def _record(c: Claim) -> dict:
 
 
 async def check_claims(answer: str, sources: list[dict], question: str, ask: Ask,
-                       *, timeout: float = TIMEOUT_SECONDS) -> Optional[dict]:
+                       *, timeout: float = TIMEOUT_SECONDS, read: Iterable[str] = ()) -> Optional[dict]:
     """The check of every cited claim in ``answer``, or None when it cites
     no retrieved passage. ``sources`` is the turn's citation list (each
-    with ``label`` and ``content``); ``cites`` in a result indexes it."""
+    with ``label`` and ``content``); ``cites`` in a result indexes it.
+    ``read``: the text of whatever else the turn read (attached documents,
+    chat attachments), where a quote may be from."""
     claims = cited_claims(answer, sources)
     if not claims:
         return None
     checked, skipped = claims[:MAX_CLAIMS], claims[MAX_CLAIMS:]
     for c in skipped:
         c.result = {"status": "unchecked", "reason": "too_many_claims"}
+    # Quoted text first, in code: it needs no model call and holds for every
+    # claim, however many there are and whether or not the checker answers.
+    # Off the event loop (an attached document can be a megabyte to fold),
+    # and a failure leaves every claim to the checker.
+    try:
+        await asyncio.to_thread(_check_quotes, answer, claims, sources, list(read), question)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Chat quote check failed: %s", e)
+        for c in claims:
+            if c.result.get("reason") == "quote_not_verbatim":
+                c.result = {}
+        for c in skipped:
+            c.result = {"status": "unchecked", "reason": "too_many_claims"}
+    to_ask = [c for c in checked if c.result.get("reason") != "quote_not_verbatim"]
     try:
         await asyncio.wait_for(
-            asyncio.gather(*[_check_batch(b, sources, question, ask) for b in _batches(checked, sources)]),
+            asyncio.gather(*[_check_batch(b, sources, question, ask) for b in _batches(to_ask, sources)]),
             timeout,
         )
     except asyncio.TimeoutError:

@@ -77,6 +77,8 @@ from app.services.chat_diagnostics import trace_chat_output
 from app.services.chat_budget_tables import reconcile_budget_tables
 from app.services.chat_source_claims import attachment_sources, ground_source_checks
 from app.services.chat_spreadsheet_figures import spreadsheet_figures_note
+from app.services.chat_table_claims import ranking_note
+from app.services.chat_table_tool import is_spreadsheet_document, is_spreadsheet_name, table_formulas
 from app.services.chat_browser_tools import relay_fields as browser_relay_fields
 from app.services.compliance_claims import relabel_presence_checks, superseded_threshold_note
 from app.services import kb_no_evidence
@@ -2231,11 +2233,11 @@ async def chat_stream(
         len(file_attachments),
         sum(1 for a in file_attachments if a.content),
     )
-    for att in file_attachments:
-        if att.content:
+    for file_att in file_attachments:
+        if file_att.content:
             attachment_segments.append(DocumentSegment(
-                label=f"file:{att.filename}",
-                text=f"\n\n## Document: {att.filename}\n\n{att.content[:10000]}\n",
+                label=f"file:{file_att.filename}",
+                text=f"\n\n## Document: {file_att.filename}\n\n{file_att.content[:10000]}\n",
             ))
 
     # If the conversation was created during first-session onboarding, honour
@@ -3230,6 +3232,8 @@ async def chat_stream(
             model_name=model_name,
             context_document_uuids=effective_doc_uuids,
             attachment_texts=[a.content for a in file_attachments if a.content],
+            attachment_names=[getattr(a, "filename", "") or "" for a in file_attachments if a.content],
+            attachment_ids=[getattr(a, "id", None) for a in file_attachments if a.content],
             active_kb_uuid=active_kbs[0][0] if active_kbs else None,
             active_project_uuid=project_uuid,
             capabilities_off=capabilities_off,
@@ -3692,11 +3696,44 @@ async def chat_stream(
                         *(getattr(d, "raw_text", None) or "" for d in documents or []),
                         *(a.content or "" for a in file_attachments),
                     ])
+                    # Sent back once for naming the wrong row or category as
+                    # the highest or lowest of a spreadsheet column (#1290);
+                    # if it still does, say so under the reply.
+                    answer += ranking_note(
+                        answer, deps=deps, user_message=message,
+                        tool_outputs=[
+                            (r.get("tool_name") or "",
+                             r["content"] if isinstance(r["content"], str) else json.dumps(r["content"], default=str))
+                            for r in streamed_tool_results
+                        ],
+                    )
                 if not getattr(deps, "inbox_read", False) and credits_inbox(answer):
                     answer += "\n\n" + INBOX_REPLY_NOTE
+                # A regulation quoted or described with no citation is not
+                # covered by any check below, which read cited claims only:
+                # the reader is told it was not compared with a source, and
+                # which built-in knowledge base holds the text (#1279). Read
+                # before the threshold note is added, which states a rule
+                # itself.
+                unsourced_note = await _unsourced_regulation_note(
+                    answer, message,
+                    [
+                        *_texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
+                        # A follow-up ("turn that into an email") reads
+                        # nothing itself: what an earlier answer of this
+                        # chat already sourced is not unsourced now.
+                        *_earlier_sourced_answers(previous_messages),
+                    ],
+                    # A built-in knowledge base searched for this question
+                    # that returned nothing is no longer in ``active_kbs``.
+                    [*active_kbs, *((kb["uuid"], kb["title"]) for kb in auto_kbs)],
+                    kbs_enabled="knowledge_bases" not in capabilities_off,
+                )
                 threshold_note = superseded_threshold_note(answer)
                 if threshold_note:
                     answer += "\n\n" + threshold_note
+                if unsourced_note:
+                    answer += "\n\n" + unsourced_note
                 if page_requested and announces_unfinished_action(answer) and not any(
                     result["tool_name"] in {"create_html_artifact", "revise_html_artifact"}
                     and isinstance(result["content"], dict) and result["content"].get("preview_id")
@@ -3882,6 +3919,24 @@ async def chat_stream(
                 by_tool = calculation_formulas(unsupported, calculation_outputs) if calculation_outputs else {}
                 calculated_figures += [{"figure": f, "formula": formula} for f, formula in by_tool.items()]
                 unsupported = [f for f in unsupported if f not in by_tool]
+                # A total or average the table tool computed from a
+                # spreadsheet's rows is listed the same way, with what it
+                # covered ("sum of Amount over 412 rows (409 numbers)").
+                table_outputs = [t for name, t in named_outputs if name == "query_table"]
+                if table_outputs:
+                    # Only a figure the documents do not themselves state: one
+                    # quoted from a PDF that happens to equal a category's sum
+                    # was read, not calculated.
+                    read_figures = without_refuted_figures(assistant_message)
+                    not_in_documents, _ = check_figures(read_figures, "\n".join(workspace_sources) or " ")
+                    by_table = table_formulas(
+                        read_figures, table_outputs,
+                        skip={c["figure"] for c in calculated_figures}, only=set(not_in_documents),
+                    )
+                    calculated_figures += [{"figure": f, "formula": formula} for f, formula in by_table.items()]
+                    # Worked out by the tool, so not also "may be general
+                    # knowledge": "$8.4M" after a sum of 8,384,678 is that sum, rounded.
+                    unsupported = [f for f in unsupported if f not in by_table]
                 # An answer from a web search: its exact dates and figures
                 # must be on a page it read, not only in a search snippet.
                 unconfirmed_web = (
@@ -3929,6 +3984,9 @@ async def chat_stream(
                     yield _activity_chunk("checking", "Checking citations against sources")
                 claim_checks = await _check_cited_claims(
                     assistant_message, message, streamed_citations, model_name, sys_config_doc,
+                    # A quote may be the attached document's, not the
+                    # regulation's (#1279).
+                    read=_texts_read(None, kb_passages, streamed_tool_results, documents, file_attachments),
                 )
                 if claim_checks:
                     yield json.dumps({
@@ -5814,12 +5872,114 @@ def _will_check_document_answer(
     return in_scope(tool_results) or bool(held_back and in_scope([]))
 
 
+def _texts_read(
+    citations: Optional[list[dict]],
+    kb_passages: Optional[dict[int, dict]],
+    tool_results: Optional[list[dict]],
+    documents: Optional[list],
+    file_attachments: Optional[list],
+) -> list[str]:
+    """The text of everything the turn was given, where a quote or a
+    section number in the answer may come from: every passage, tool result,
+    attached document and chat attachment."""
+    texts: list[str] = []
+    for passage in [*(citations or []), *(kb_passages or {}).values()]:
+        if isinstance(passage, dict):
+            texts += [str(passage.get(k) or "") for k in ("label", "document_title", "lead_in", "content", "content_preview")]
+    for r in tool_results or []:
+        content = r.get("content") if isinstance(r, dict) else None
+        if content:
+            # The strings themselves: serialized, "§", a curly mark or a
+            # line break would be an escape, and no quote would be found.
+            texts.append(content if isinstance(content, str) else "\n".join(_strings_in(content)))
+    for d in documents or []:
+        texts.append(getattr(d, "raw_text", None) or "")
+    for a in file_attachments or []:
+        texts.append(getattr(a, "content", None) or "")
+    return [t for t in texts if isinstance(t, str) and t]
+
+
+def _earlier_sourced_answers(history: Optional[list], max_turns: int = 12) -> list[str]:
+    """The recent answers of this chat that a follow-up may restate. An
+    answer that itself carried the unsourced-regulation note is left out:
+    restating it is still unsourced."""
+    from app.services import regulation_quotes
+
+    try:
+        return [
+            text for role, text in _recent_turns(history or [], max_turns=max_turns)
+            if role == "assistant" and regulation_quotes.NOTE_PREFIX not in text
+        ]
+    except Exception as e:  # noqa: BLE001 — the note is then decided on this turn alone
+        logger.warning("Reading earlier answers for the regulation note failed: %s", e)
+        return []
+
+
+def _strings_in(value: Any, limit: int = 5000) -> list[str]:
+    """Every string in a tool result's nested lists and dicts, keys
+    included, in order; other values as text. At most ``limit`` of them."""
+    out: list[str] = []
+    stack = [value]
+    while stack and len(out) < limit:
+        v = stack.pop()
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, dict):
+            stack.extend(reversed([x for pair in v.items() for x in pair]))
+        elif isinstance(v, (list, tuple)):
+            stack.extend(reversed(v))
+        elif v is not None and not isinstance(v, (bytes, bytearray)):
+            out.append(str(v))
+    return [t for t in out if t]
+
+
+async def _unsourced_regulation_note(
+    answer: str,
+    question: str,
+    read: list[str],
+    consulted_kbs: list[tuple[str, str]],
+    *,
+    kbs_enabled: bool = True,
+) -> str:
+    """The note for a regulation ``answer`` quotes or describes without a
+    citation (``regulation_quotes``), read against everything the turn was
+    given (``read``); "" when there is none.
+
+    ``consulted_kbs``: every knowledge base this turn searched, the
+    built-in ones it was routed to included, whether or not they returned
+    anything; the note does not tell the reader to attach one of those. It
+    names only a built-in knowledge base that is installed and searchable
+    here, and none when knowledge bases are turned off for this chat
+    (``kbs_enabled``). Never raises: a turn's answer must not depend on it."""
+    from app.services import builtin_kbs, regulation_quotes
+
+    try:
+        # Off the event loop: an attached document can be a megabyte to fold.
+        found = await asyncio.to_thread(regulation_quotes.unsourced_regulation, answer, read, question)
+        if not found:
+            return ""
+        suggestable: dict[str, str] = {}
+        if kbs_enabled and any(u.seed_id for u in found):
+            try:
+                suggestable = await builtin_kbs.installed_titles()
+            except Exception as e:  # noqa: BLE001 — unsourced is still said, without a suggestion
+                logger.warning("Listing built-in knowledge bases failed: %s", e)
+        return regulation_quotes.note_for(
+            found, suggestable=suggestable, consulted_titles=[title for _, title in consulted_kbs or []],
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Unsourced regulation check failed: %s", e)
+        return ""
+
+
 async def _check_cited_claims(
     answer: str,
     question: str,
     citations: list[dict],
     model_name: str,
     system_config_doc: Optional[dict],
+    *,
+    read: Optional[list[str]] = None,
 ) -> Optional[dict]:
     """Every claim of ``answer`` that cites a knowledge-base passage,
     checked against it (``chat_claim_check``); None when none does, or
@@ -5840,6 +6000,7 @@ async def _check_cited_claims(
     try:
         return await chat_claim_check.check_claims(
             answer, sources, question, chat_claim_check.model_ask(model_name, system_config_doc),
+            read=read or (),
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("Chat claim check failed: %s", e)
@@ -6333,6 +6494,14 @@ def _build_model_block(model_name: str, sys_config_doc: Optional[dict]) -> str:
     return "\n".join(lines)
 
 
+# Said where the spreadsheet is listed, so the routing does not depend on the
+# model recalling a rule from the system prompt (#1291).
+_SPREADSHEET_HINT = (
+    " — a spreadsheet: for any total, count, breakdown by category, ranking or highest/lowest "
+    "row, call query_table with {how} as document; never work those out by reading the cells"
+)
+
+
 def _build_open_documents_block(
     documents: list[SmartDocument],
     file_attachments: list | None = None,
@@ -6399,9 +6568,16 @@ def _build_open_documents_block(
                 'it reliably and point them to "Retry extraction" on the document.'
             )
         else:
-            lines.append(f'- Document: "{_display_title(doc, documents)}" (uuid: {doc.uuid})')
+            lines.append(
+                f'- Document: "{_display_title(doc, documents)}" (uuid: {doc.uuid})'
+                + (_SPREADSHEET_HINT.format(how="this uuid") if is_spreadsheet_document(doc) else "")
+            )
     for att in file_attachments:
-        lines.append(f'- Uploaded file: "{getattr(att, "filename", "file")}"')
+        name = getattr(att, "filename", "file")
+        lines.append(
+            f'- Uploaded file: "{name}"'
+            + (_SPREADSHEET_HINT.format(how="this filename") if is_spreadsheet_name(name) else "")
+        )
     for att in url_attachments:
         title = getattr(att, "title", None) or getattr(att, "url", "URL")
         url = getattr(att, "url", "")

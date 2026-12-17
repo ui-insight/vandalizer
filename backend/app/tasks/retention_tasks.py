@@ -178,6 +178,23 @@ async def _execute_hard_deletes() -> None:
         logger.info("Hard-deleted %d documents", deleted_count)
 
 
+async def _delete_chat_attachments(cutoff: datetime.datetime) -> int:
+    """Delete the file attachments of conversations created on or before *cutoff*."""
+    from app.models.chat import ChatConversation, FileAttachment
+
+    ids: list = []
+    cursor = ChatConversation.get_motor_collection().find(
+        {"created_at": {"$lte": cutoff}, "file_attachments.0": {"$exists": True}}, {"file_attachments": 1},
+    )
+    async for raw in cursor:
+        ids.extend(raw.get("file_attachments") or [])
+    deleted = 0
+    for start in range(0, len(ids), 500):
+        result = await FileAttachment.find({"_id": {"$in": ids[start:start + 500]}}).delete()
+        deleted += getattr(result, "deleted_count", 0) or 0
+    return deleted
+
+
 @celery.task(name="tasks.retention.cleanup_ancillary", bind=True)
 def cleanup_ancillary_task(self: Task) -> None:
     """Clean up old activity logs, chats, and workflow results."""
@@ -220,6 +237,13 @@ async def _cleanup_ancillary() -> None:
     # Clean up old chat conversations
     chat_days = retention_config.get("chat_retention_days", 365)
     chat_cutoff = now - datetime.timedelta(days=chat_days)
+    # Their attached files first: a FileAttachment belongs to one conversation
+    # and holds the file's text (for a large spreadsheet, all of it), which
+    # must not outlive the conversation. Deleted before the conversations, so
+    # a run that stops between the two leaves nothing unreachable.
+    attachments_deleted = await _delete_chat_attachments(chat_cutoff)
+    if attachments_deleted:
+        logger.info("Deleted %d file attachments of old chat conversations", attachments_deleted)
     chat_result = await ChatConversation.find(
         ChatConversation.created_at <= chat_cutoff,
     ).delete()

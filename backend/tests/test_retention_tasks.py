@@ -227,6 +227,90 @@ class TestCleanupAncillary:
         mock_wf_query.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_old_chats_attachments_are_deleted_before_the_chats(self):
+        """A conversation's FileAttachment rows hold its files' text (a large
+        spreadsheet's whole text): they go in the same purge, first, so a run
+        that stops midway leaves no attachment that nothing points to."""
+        mock_config = MagicMock()
+        mock_config.get_retention_config.return_value = {"enabled": True, "chat_retention_days": 30}
+        order: list[str] = []
+        cutoffs: list = []
+
+        async def delete_attachments(cutoff):
+            order.append("attachments")
+            cutoffs.append(cutoff)
+            return 2
+
+        async def delete_chats():
+            order.append("chats")
+            return MagicMock(deleted_count=1)
+
+        other = MagicMock()
+        other.delete = AsyncMock(return_value=MagicMock(deleted_count=0))
+        chats = MagicMock()
+        chats.delete = delete_chats
+
+        with patch("app.database.init_db", new_callable=AsyncMock), \
+             patch("app.config.Settings"), \
+             patch("app.models.system_config.SystemConfig") as MockConfig, \
+             patch("app.models.activity.ActivityEvent") as MockActivity, \
+             patch("app.models.chat.ChatConversation") as MockChat, \
+             patch("app.models.workflow.WorkflowResult") as MockWF, \
+             patch("app.tasks.retention_tasks._delete_chat_attachments", side_effect=delete_attachments):
+            MockConfig.get_config = AsyncMock(return_value=mock_config)
+            MockActivity.find = MagicMock(return_value=other)
+            MockActivity.created_at = _Field()
+            MockChat.find = MagicMock(return_value=chats)
+            MockChat.created_at = _Field()
+            MockWF.find = MagicMock(return_value=other)
+            MockWF.start_time = _Field()
+
+            from app.tasks.retention_tasks import _cleanup_ancillary
+            await _cleanup_ancillary()
+
+        assert order == ["attachments", "chats"]
+        age = datetime.datetime.now(tz=datetime.timezone.utc) - cutoffs[0]
+        assert datetime.timedelta(days=30) <= age < datetime.timedelta(days=30, minutes=5)
+
+    @pytest.mark.asyncio
+    async def test_attachments_of_old_chats_are_found_and_deleted_in_batches(self):
+        ids = list(range(1201))
+
+        class Cursor:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def __aiter__(self):
+                return self._walk()
+
+            async def _walk(self):
+                for row in self.rows:
+                    yield row
+
+        collection = MagicMock()
+        collection.find = MagicMock(return_value=Cursor([{"file_attachments": ids[:700]}, {"file_attachments": ids[700:]},
+                                                         {"_id": "no attachments"}]))
+        batches: list[list] = []
+
+        def find(query):
+            batches.append(query["_id"]["$in"])
+            found = MagicMock()
+            found.delete = AsyncMock(return_value=MagicMock(deleted_count=len(query["_id"]["$in"])))
+            return found
+
+        cutoff = datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc)
+        with patch("app.models.chat.ChatConversation") as MockChat, patch("app.models.chat.FileAttachment") as MockFile:
+            MockChat.get_motor_collection = MagicMock(return_value=collection)
+            MockFile.find = find
+
+            from app.tasks.retention_tasks import _delete_chat_attachments
+            assert await _delete_chat_attachments(cutoff) == 1201
+
+        query, projection = collection.find.call_args.args
+        assert query["created_at"] == {"$lte": cutoff} and projection == {"file_attachments": 1}
+        assert [len(batch) for batch in batches] == [500, 500, 201] and sum(batches, []) == ids
+
+    @pytest.mark.asyncio
     async def test_disabled_config_returns_early(self):
         """When retention is disabled, nothing is cleaned up."""
         mock_config = MagicMock()
