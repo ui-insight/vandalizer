@@ -55,4 +55,59 @@ describe('email a workflow output', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Copy it, then paste it into an email')
     expect(opened()).toEqual([])
   })
+
+  // Review of #1324.
+  it('puts no line break in the subject, from the output or the workflow name', () => {
+    const hrefs = () => vi.mocked(HTMLAnchorElement.prototype.click).mock.contexts.map(a => (a as HTMLAnchorElement).getAttribute('href') ?? '')
+    const { unmount } = render(<EmailOutputButton text={'Subject: Hi\rBcc: evil@example.org\n\nBody'} subject={'Award\rBcc: evil@example.org'} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    unmount()
+    render(<EmailOutputButton text={'Subject: Hi\u0085there\u000bnow\n\nBody'} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(hrefs()).toHaveLength(2)
+    for (const href of hrefs()) {
+      const subject = href.slice('mailto:?subject='.length, href.indexOf('&body='))
+      expect(subject).not.toMatch(/%0[A-D]|%C2%85/i)
+      expect([...new URLSearchParams(href.slice('mailto:?'.length)).keys()]).toEqual(['subject', 'body'])
+    }
+    expect(decodeURIComponent(hrefs()[1])).toBe('mailto:?subject=Hi there now&body=Body')
+  })
+
+  it('keeps a summary whole when Subject is one of its fields', () => {
+    render(<EmailOutputButton text={'# Award Summary\n\n**Sponsor:** NSF\n**Subject:** Climate modeling\n**Amount:** $148,500\n\nSigned: __________'} subject="Award summary" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(opened()).toEqual(['mailto:?subject=Award summary&body=# Award Summary\r\n\r\nSponsor: NSF\r\nSubject: Climate modeling\r\nAmount: $148,500\r\n\r\nSigned: __________'])
+  })
+
+  it('is not offered when there is nothing to put in the draft', () => {
+    for (const text of ['', '  \n ', 'Subject: Only']) {
+      const { unmount } = render(<EmailOutputButton text={text} subject="Award email" />)
+      expect(screen.queryByRole('button', { name: 'Email workflow output' })).toBeNull()
+      unmount()
+    }
+  })
+
+  it('opens marks-only output as it is, never an empty draft', () => {
+    for (const text of ['---', '***', '```\n```', '# ', '[ACTION:x]y[/ACTION]']) {
+      const { unmount } = render(<EmailOutputButton text={text} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+      unmount()
+    }
+    expect(opened()).toEqual(['mailto:?body=---', 'mailto:?body=***', 'mailto:?body=```\r\n```', 'mailto:?body=#', 'mailto:?body=[ACTION:x]y[/ACTION]'])
+  })
+
+  it('drops the copied note when the output changes', async () => {
+    const { rerender } = render(<EmailOutputButton text={'x '.repeat(1500)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    await screen.findByRole('status')
+    rerender(<EmailOutputButton text="short new output" />)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('reports a failure when the email app cannot be opened after a copy', async () => {
+    vi.mocked(HTMLAnchorElement.prototype.click).mockImplementation(() => { throw new Error('blocked') })
+    render(<EmailOutputButton text={'x '.repeat(1500)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Copy it, then paste it into an email')
+  })
 })

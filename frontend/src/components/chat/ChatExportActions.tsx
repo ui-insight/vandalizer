@@ -9,7 +9,7 @@ import { saveChatArtifact } from '../../api/artifacts'
 import { conversationToCsv, conversationToText, copyMessages, exportMessages } from './conversationExport'
 import { openPrintPage, readableMathMarkup } from '../../lib/printPage'
 import { announceWorkspaceWrite } from '../../lib/chatWrites'
-import { openEmailDraft } from '../../lib/emailChatReply'
+import { emailDraftFromReply, openEmailDraft } from '../../lib/emailChatReply'
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
@@ -118,7 +118,7 @@ export function ChatExportActions({ messages, scope = 'message', names = {}, dis
       // Opens the person's own email app with the reply as a draft. Nothing is sent from here.
       setError('')
       setEmailNote('')
-      const sent = await openEmailDraft(exportMessages(messages, names).map(m => m.content).filter(Boolean).join('\n\n'))
+      const sent = await openEmailDraft(emailDraftFromReply(exportMessages(messages, names).map(m => m.content).filter(Boolean).join('\n\n')))
       // Too long for a mailto: link, which email apps cut short: it was copied instead.
       if (sent === 'copied') setEmailNote('This reply is too long to pass to your email app, so it was copied. Paste it into the email.')
       if (sent === 'failed') setError('This reply is too long to pass to your email app. Use Copy, then paste it into an email.')
