@@ -1924,3 +1924,36 @@ def test_the_second_look_leaves_what_it_cannot_tell_apart():
     }
     result = _trace({"final": value}, Judge(), docs=[doc])
     assert _links(result, "final") == [] and result["anchored"] == 0
+
+
+def test_late_fragments_get_first_looks_without_reordering_the_report():
+    report = "Southern Utah University is the recipient.\n\nForestry Suppliers Inc. is the vendor.\n\nSouthern Utah University received the grant."
+    targets = {
+        "step:Read": [
+            json.dumps({"one": "Southern Utah University", "two": "Forestry Suppliers Inc."}),
+            json.dumps({"late": "The total invoice amount is $1,240.00."}),
+        ],
+        "step:Write": report,
+        "final": report,
+    }
+    before = copy.deepcopy(targets)
+    judge = Judge()
+    result = trace_sources(targets, [NOA, EXPENSE], [], ask=judge, workers=1, first={"final"},
+                           max_judged=4, max_retried=0)
+    assert targets == before
+    asked = [item["statement"] for item in judge.asked]
+    assert asked[:2] == report.split("\n\n")[:2]
+    assert set(asked[2:]) == {"Southern Utah University", "The total invoice amount is $1,240.00."}
+    assert result["judged"] == 4 and result["unchecked"] == 2
+
+
+def test_short_outputs_return_unused_slots_and_repeated_claims_count_once():
+    targets = {"final": "Southern Utah University is the recipient.",
+               "copy": "Southern Utah University is the recipient.",
+               "step": {"vendor": "Forestry Suppliers Inc.", "recipient": "Southern Utah University",
+                        "amount": "Invoice total of $1,240.00"}}
+    judge = Judge()
+    result = trace_sources(targets, [NOA, EXPENSE], [], ask=judge, workers=1,
+                           first={"final"}, max_judged=3, max_retried=0)
+    assert result["judged"] == 3 and result["unchecked"] == 1
+    assert [it["statement"] for it in judge.asked].count(targets["final"]) == 1

@@ -90,11 +90,12 @@ import logging
 import math
 import re
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any, Callable, Iterator
+from itertools import islice
+from typing import Any, Callable, Iterable, Iterator
 
 from app.services.extraction_sources import (
     normalize_with_map,
@@ -2596,6 +2597,37 @@ RETRY_ELSEWHERE_REASONS = frozenset({
 _NOTHING_FOUND = frozenset({"judge_unsupported", "judge_named_no_passage", "judge_call_failed"})
 
 
+def _round_robin(groups: Iterable[Iterable[str]]) -> Iterator[str]:
+    """Take one claim from each nonempty queue, returning unused slots to the rest."""
+    active = deque(iter(group) for group in groups)
+    while active:
+        group = active.popleft()
+        key = next(group, None)
+        if key is not None:
+            yield key
+            active.append(group)
+
+
+def _select_claims(
+    candidates: dict[str, list[int]], unique: dict[str, Statement], owners: dict[str, str], limit: int,
+) -> set[str]:
+    """Share scarce first looks across outputs, then top-level array entries.
+
+    Each distinct claim belongs to its earliest target (deliverable first).
+    A parallel extraction's array indexes identify its separate tasks. Only
+    selection changes here; the scheduler still runs the deliverable first.
+    """
+    if len(candidates) <= limit:
+        return set(candidates)
+    groups: dict[str, dict[int | None, list[str]]] = {}
+    for key in candidates:
+        path = unique[key].path
+        index = path[0] if path and isinstance(path[0], int) else None
+        groups.setdefault(owners[key], {}).setdefault(index, []).append(key)
+    queues = (_round_robin(parts.values()) for parts in groups.values())
+    return set(islice(_round_robin(queues), max(0, limit)))
+
+
 def trace_sources(
     targets: dict,
     documents: list[dict],
@@ -2626,7 +2658,9 @@ def trace_sources(
     count code points. ``src`` indexes ``sources``; ``t`` marks an
     ``absent`` or ``verdict`` statement. The outputs themselves are only read.
 
-    The statements of the ``first`` targets (all of them when not given)
+    When eligible claims exceed max_judged, outputs share the available
+    slots, and top-level array entries share each output's slots.
+    The selected statements of the ``first`` targets (all when not given)
     are checked first, in the order they are written, so the top of a
     report is underlined first; then their second looks; then the other
     targets'. ``publish`` receives the sidecar so far, ``status:
@@ -2638,6 +2672,7 @@ def trace_sources(
     keys_in_order = first_keys + [k for k in targets if k not in first_keys]
     split: dict[str, tuple[str, list[Statement]]] = {}
     unique: dict[str, Statement] = {}
+    owners: dict[str, str] = {}
     lead: dict[str, int] = {}   # 0: in a first target, 1: not
     for key in keys_in_order:
         fmt, stmts = split_output(targets[key])
@@ -2646,6 +2681,7 @@ def trace_sources(
             if st.kind == "claim":
                 skey = statement_key(st)
                 unique.setdefault(skey, st)
+                owners.setdefault(skey, key)
                 lead[skey] = min(lead.get(skey, 1), 0 if key in first_keys else 1)
 
     settled: dict[str, Verdict] = {}
@@ -2792,21 +2828,16 @@ def trace_sources(
         sched.add(1 + 2 * cls + (1 if retry else 0),
                   lambda: _judge_batch(batch, corpus, ask, instructions), done, failed)
 
-    # First looks: the first targets' statements in the order written, then
-    # the rest; past the budget a statement stays plain.
+    # Select before batching, then restore the original order within each priority.
+    candidates = {key: matches for key, st in unique.items() if (matches := corpus.candidates(st))}
+    selected = _select_claims(candidates, unique, owners, max_judged)
+    stats["unchecked"] += len(candidates) - len(selected)
+    stats["judged"] += len(selected)
     jobs: dict[int, list] = {0: [], 1: []}
-    budget = max_judged
-    for skey, st in unique.items():
-        cands = corpus.candidates(st)
-        if not cands:
-            continue
-        if budget <= 0:
-            stats["unchecked"] += 1
-            continue
-        budget -= 1
-        stats["judged"] += 1
-        open_keys.add(skey)
-        jobs[lead[skey]].append((skey, st, cands))
+    for skey, cands in candidates.items():
+        if skey in selected:
+            open_keys.add(skey)
+            jobs[lead[skey]].append((skey, unique[skey], cands))
     for batch in _batches(jobs[0], corpus, ordered=True):
         look(batch, 0, retry=False)
 
