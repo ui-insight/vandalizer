@@ -53,6 +53,7 @@ const ACTION_LABELS: Record<string, string> = {
   create_extraction_from_document: 'Create extraction', run_workflow: 'Run workflow', run_validation: 'Run validation',
   approve_workflow_step: 'Approve and continue', reject_workflow_step: 'Reject run',
   complete_certification_module: 'Complete module', create_html_artifact: 'Save page', revise_html_artifact: 'Save page',
+  edit_spreadsheet: 'Save new version',
 }
 
 /** The approve button's label. The preview names its own (approval_label);

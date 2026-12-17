@@ -527,3 +527,68 @@ describe('figures computed from a spreadsheet', () => {
     expect(screen.getByText('Read 1 sheet (incomplete: the file was cut, so some rows are missing)')).toBeVisible()
   })
 })
+
+describe('editing a spreadsheet from chat', () => {
+  const call = { tool_name: 'edit_spreadsheet', tool_call_id: 'edit', args: { document: 'doc-1', confirmed: false } }
+  const edit = (content: unknown) => ({ tool_name: 'edit_spreadsheet', tool_call_id: 'edit', content, quality: null })
+  const preview = {
+    action: 'edit_spreadsheet', needs_confirmation: true, status: 'awaiting_user_confirmation', approval_label: 'Save new version',
+    preview: 'Change “budget.xlsx” and save it as version 2. Sheet “Budget”: add column E “Total”. 47 cells change.',
+    destination: 'Save it as version 2. Version 1, the file as it is now, stays in the file\u2019s version history.',
+    document_title: 'budget.xlsx', saves_as: 'new_version', cells_changed: 47,
+    changes: ['Sheet “Budget”: add column E “Total” with the formula =B2+C2+D2 (adjusted for each row) in rows 2–47'],
+    cells: [{ cell: 'E1', before: '', after: 'Total', kind: 'value' }, { cell: 'E2', before: '', after: '=B2+C2+D2', kind: 'formula' }],
+    notes: [], warnings: ['This workbook has charts, images or shapes. They may not look the same, or may be missing, in the edited copy. The original file is kept.'],
+  }
+
+  it('lists the planned changes and the cells on the approval card, and approves only on the button', () => {
+    const onConfirm = vi.fn()
+    render(<ToolStatusLine call={call} result={edit(preview)} onConfirm={onConfirm} />)
+    expect(screen.getByText('Planned changes')).toBeVisible()
+    expect(screen.getByText(/add column E “Total” with the formula =B2\+C2\+D2/)).toBeVisible()
+    expect(screen.getByText(/Version 1, the file as it is now, stays/)).toBeVisible()
+    expect(screen.getByText('budget.xlsx')).toBeVisible()
+    expect(screen.getByRole('note')).toHaveTextContent('charts, images or shapes')
+    fireEvent.click(screen.getByText('Cells that will change (47)'))
+    expect(screen.getByRole('rowheader', { name: 'E2' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: '=B2+C2+D2' })).toBeVisible()
+    expect(screen.getByText('Showing the first 2 of 47 cells.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Open the new version' })).toBeNull()
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save new version' }))
+    expect(onConfirm).toHaveBeenCalledWith('Yes, go ahead', undefined, { approve: 'edit' })
+  })
+
+  it('says what was saved, shows the cells changed and opens the new version in Files', () => {
+    const viewDocument = vi.fn()
+    const setWorkspaceMode = vi.fn()
+    Object.assign(workspace, { viewDocument, setWorkspaceMode })
+    render(<ToolStatusLine call={{ ...call, args: { document: 'doc-1', confirmed: true } }} result={edit({
+      status: 'saved', document_uuid: 'NEW', title: 'budget.xlsx', saved_as: 'new_version', version_number: 2, previous_version_uuid: 'doc-1',
+      cells_changed: 2, cells_omitted: 0, changes: preview.changes, cells: preview.cells, notes: [], warnings: [],
+      message: 'Saved “budget.xlsx” as version 2.',
+    })} />)
+    expect(screen.getByText('Saved “budget.xlsx” as version 2; the earlier version is kept · 2 cells changed')).toBeVisible()
+    expect(screen.getByText('Changes made')).toBeVisible()
+    fireEvent.click(screen.getByText('Cells changed (2)'))
+    expect(screen.getByRole('cell', { name: 'Total' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Open the new version' }))
+    expect(setWorkspaceMode).toHaveBeenCalledWith('files')
+    expect(viewDocument).toHaveBeenCalledWith('NEW', 'budget.xlsx')
+  })
+
+  it('names a separate copy as a new file and shows an error without a list of changes', () => {
+    Object.assign(workspace, { viewDocument: vi.fn(), setWorkspaceMode: vi.fn() })
+    const { unmount } = render(<ToolStatusLine call={call} result={edit({
+      status: 'saved', document_uuid: 'COPY', title: 'budget-edited.xlsx', saved_as: 'new_file', version_number: null,
+      cells_changed: 1, changes: ['Sheet “Budget”: rename column D from “Travel” to “Trips”'], cells: [{ cell: 'D1', before: 'Travel', after: 'Trips', kind: 'value' }],
+    })} />)
+    expect(screen.getByText('Saved a new file “budget-edited.xlsx”; the original is unchanged · 1 cell changed')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open the new file' })).toBeVisible()
+    unmount()
+    render(<ToolStatusLine call={call} result={edit({ error: 'There is no column “Supplies” in row 1.', hint: 'Columns: A “Item”.' })} />)
+    expect(screen.getByText('Columns: A “Item”.')).toBeVisible()
+    expect(screen.queryByText('Planned changes')).toBeNull()
+    expect(screen.queryByText('Changes made')).toBeNull()
+  })
+})

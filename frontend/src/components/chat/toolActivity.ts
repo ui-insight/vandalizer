@@ -52,6 +52,7 @@ export const TOOL_META: Record<string, { label: string; category: ToolCategory }
   apply_optimization:    { label: 'Applying optimized config',  category: 'write' },
   regenerate_validation_plan: { label: 'Regenerating validation plan', category: 'write' },
   save_to_folder:        { label: 'Saving to folder',         category: 'write' },
+  edit_spreadsheet:      { label: 'Editing the spreadsheet',  category: 'write' },
   create_html_artifact:  { label: 'Creating page',        category: 'write' },
   revise_html_artifact:  { label: 'Updating page',        category: 'write' },
   find_pages:            { label: 'Finding pages',        category: 'read' },

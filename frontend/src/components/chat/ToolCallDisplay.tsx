@@ -496,6 +496,16 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       const t = obj.title ? `"${String(obj.title).slice(0, 40)}"` : 'document'
       return { text: `Saved ${t}`, qualityHint }
     }
+    case 'edit_spreadsheet': {
+      if (obj.status !== 'saved') return { text: typeof obj.message === 'string' ? obj.message : 'Spreadsheet edit', qualityHint: '' }
+      const t = obj.title ? `“${String(obj.title).slice(0, 60)}”` : 'the workbook'
+      const cells = typeof obj.cells_changed === 'number' ? ` · ${obj.cells_changed.toLocaleString()} cell${obj.cells_changed === 1 ? '' : 's'} changed` : ''
+      return {
+        text: obj.saved_as === 'new_file' ? `Saved a new file ${t}; the original is unchanged${cells}`
+          : `Saved ${t} as version ${typeof obj.version_number === 'number' ? obj.version_number : 'new'}; the earlier version is kept${cells}`,
+        qualityHint: '',
+      }
+    }
 
     case 'create_project': {
       const t = obj.title ? `"${String(obj.title).slice(0, 40)}"` : 'project'
@@ -1250,6 +1260,47 @@ export function TableWorking({ content }: { content: Record<string, unknown> }) 
   )
 }
 
+interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string }
+
+/** What an edit_spreadsheet call changes (on its approval card) or changed
+ *  (on its result): each operation in words, then the cells, so the person
+ *  approving sees exactly what will be written and can check it afterwards. */
+export function SheetEditChanges({ content, done = false }: { content: Record<string, unknown>; done?: boolean }) {
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
+  const changes = strings(content.changes)
+  const warnings = strings(content.warnings)
+  const notes = strings(content.notes)
+  const cells = Array.isArray(content.cells) ? (content.cells as SheetCellChange[]).filter(cell => cell && typeof cell.cell === 'string') : []
+  const total = typeof content.cells_changed === 'number' ? content.cells_changed : cells.length
+  if (!changes.length && !cells.length) return null
+  return (
+    <div className="agent-sheet-edit">
+      <p className="text-sm"><strong>{done ? 'Changes made' : 'Planned changes'}</strong></p>
+      <ul className="list-disc pl-5 text-sm">{changes.map((change, index) => <li key={index} className="break-words">{change}</li>)}</ul>
+      {warnings.map((warning, index) => <p key={`w${index}`} role="note" className="text-sm"><AlertTriangle size={12} aria-hidden="true" style={{ display: 'inline', marginRight: 4 }} />{warning}</p>)}
+      {notes.map((note, index) => <p key={`n${index}`} className="text-sm">{note}</p>)}
+      {cells.length > 0 && (
+        <details className="agent-calculation">
+          <summary>{done ? 'Cells changed' : 'Cells that will change'} ({total.toLocaleString()})</summary>
+          <table>
+            <thead><tr><th scope="col">Cell</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+            <tbody>
+              {cells.map((cell, index) => (
+                <tr key={`${cell.cell}-${index}`}>
+                  <th scope="row">{cell.cell}</th>
+                  <td>{cell.before ? cell.before : <span className="sr-only">empty</span>}</td>
+                  <td>{cell.after ? cell.after : <span className="sr-only">empty</span>}{cell.kind === 'format' ? ' (number format)' : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {total > cells.length && <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>}
+        </details>
+      )}
+    </div>
+  )
+}
+
 /** Render completed workflow output as structured content. */
 function WorkflowOutput({ content, sources = [] }: {
   content: Record<string, unknown>
@@ -1651,7 +1702,7 @@ export function ToolStatusLine({
   // carried one: the two used to drift, and a reject card read "Approve reject
   // workflow step" (support ticket).
   const actionLabel = cardActionLabel(name, obj, args, approveLabel)
-  const target = args.name ?? args.title ?? obj?.default_title
+  const target = args.name ?? args.title ?? obj?.default_title ?? (name === 'edit_spreadsheet' ? obj?.document_title : undefined)
   const artifact = !isActive && !needsConfirmation && !isError && obj
     ? (name === 'create_workflow' || name === 'update_workflow') && typeof obj.workflow_id === 'string' ? { label: 'Open workflow', open: () => openWorkflow(obj.workflow_id as string) }
       : name === 'create_extraction_from_document' && typeof obj.extraction_set_uuid === 'string' ? { label: 'Open extraction', open: () => openExtraction(obj.extraction_set_uuid as string) }
@@ -1659,6 +1710,9 @@ export function ToolStatusLine({
       // The copy just saved, so the next click is on it and not the original.
       : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'workflow' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openWorkflow(obj.item_ref as string) }
       : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'search_set' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openExtraction(obj.item_ref as string) }
+      // The edited workbook, not the one the chat was reading: it opens in Files, where it can be downloaded.
+      : name === 'edit_spreadsheet' && obj.status === 'saved' && typeof obj.document_uuid === 'string' && obj.document_uuid
+        ? { label: obj.saved_as === 'new_file' ? 'Open the new file' : 'Open the new version', open: () => { setWorkspaceMode('files'); viewDocument(obj.document_uuid as string, typeof obj.title === 'string' ? obj.title : 'Spreadsheet') } }
       : null
     : null
 
@@ -1773,6 +1827,9 @@ export function ToolStatusLine({
       {result && name === 'query_table' && !isError && obj && obj.operation !== 'describe' && (
         <TableWorking content={obj} />
       )}
+      {result && name === 'edit_spreadsheet' && !isError && !isActive && !needsConfirmation && obj?.status === 'saved' && (
+        <SheetEditChanges content={obj} done />
+      )}
       {result && !workflowResultAlreadyShown && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
         <details className="agent-workflow-result"><summary>View workflow result</summary><WorkflowOutput content={obj} sources={result.sources} /></details>
       )}
@@ -1848,8 +1905,9 @@ export function ToolStatusLine({
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
             ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
               {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
-            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
+            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{name === 'edit_spreadsheet' && typeof obj?.destination === 'string' ? obj.destination : typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
+          {name === 'edit_spreadsheet' && obj && <SheetEditChanges content={obj} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}
           {decisionError && <p role="alert">{decisionError}</p>}
           {!decision && !onConfirm && <p>Continue from the latest Assistant response to make a decision about this preview.</p>}

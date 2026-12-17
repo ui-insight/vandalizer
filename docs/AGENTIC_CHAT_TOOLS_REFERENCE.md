@@ -49,7 +49,7 @@ The gated set:
 | Workflows | `run_workflow`, `approve_workflow_step`, `reject_workflow_step` |
 | Validation | `run_validation`, `create_extraction_from_document` |
 | Autovalidate | `start_optimization`, `apply_optimization`, `regenerate_validation_plan` |
-| Output | `save_to_folder` |
+| Output | `save_to_folder`, `edit_spreadsheet` |
 | Projects | `create_project`, `run_pin_on_project`, `pin_to_project`, `unpin_from_project`, `set_project_status` |
 | Authoring | `create_automation`, `create_workflow` |
 
@@ -452,6 +452,27 @@ Saves generated text as a real `SmartDocument` in the user's folder tree — how
 | `folder_uuid` | `str?` | `None` | Resolve names via `list_folders` |
 | `extension` | `str` | `'md'` | `md` or `txt` |
 | `confirmed` | `bool` | `False` | |
+
+### `edit_spreadsheet`
+
+Changes an Excel workbook (`.xlsx`) in the user's Files and saves the result, so the user is not handed a formula or macro to apply themselves. The stored file is never written: the result is saved through the "Upload new version" path as the next version (the earlier one stays in the file's history), or as a new file. Confirm-gated; the preview lists each change and the cells it writes.
+
+| Param | Type | Default | Notes |
+|---|---|---|---|
+| `operations` | `list[SheetEdit]` | required | At most 20, applied in order to one sheet |
+| `document` | `str?` | `None` | Library uuid, or the title of a document attached from Files |
+| `sheet` | `str?` | `None` | Required when the workbook has several visible sheets |
+| `header_row` | `int?` | `None` | Excel row number of the header; found automatically otherwise |
+| `save_as` | `str` | `'new_version'` | `new_file` for a separate copy |
+| `confirmed` | `bool` | `False` | |
+
+Operations (`op`): `add_column`, `fill_column`, `rename_column`, `set_cells`, `format_column`, `clean_column`, `add_total_row`. Nothing moves existing cells: a new column goes to the right of the sheet's last column, a total row below its last row. Deleting or reordering rows and inserting a column between others are not offered.
+
+Formulas are text written into cells, never evaluated by the server. In `add_column` / `fill_column` a column is named by its header in braces (`={Personnel}+{Fringe}`) and written per row (`=D2+E2`). A formula may use cells of the same workbook and an allow-list of functions (`spreadsheet_edits.ALLOWED_FUNCTIONS`); links to other workbooks, DDE and web functions are refused. A `value` that starts with `=` is stored as text.
+
+Access: reading follows `get_document_text` plus the Files rule. A new version needs manage access to the document, as "Upload new version" does; a user who can only read it gets a new file instead (beside the original when they may add files to that folder, else in their root folder).
+
+Limits: 15 MB file, 20,000 rows, 200 columns and 500,000 cells on the edited sheet, 50,000 cells changed per call, 500 cells per `set_cells`, 500 characters per formula. Not supported: `.xls`, `.csv`, workbooks with macros, protected sheets, and files attached to the chat itself (those are kept as text only).
 
 ---
 

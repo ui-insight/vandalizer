@@ -51,6 +51,8 @@ export function chatWriteTargets(result: ToolResultInfo): ChatWriteTarget[] {
     case 'create_workflow': return has('workflow_id') ? ['library'] : []
     case 'create_automation': return has('id') ? ['automations'] : []
     case 'save_to_folder': return has('document_uuid') ? ['documents'] : []
+    // A new version replaces the file it was made from in the list.
+    case 'edit_spreadsheet': return has('document_uuid') ? ['documents'] : []
     default: return []
   }
 }

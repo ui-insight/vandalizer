@@ -325,6 +325,11 @@
 .agent-calculation th, .agent-calculation td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; vertical-align: top; }
 .agent-calculation td:last-child { text-align: right; white-space: nowrap; font-weight: 600; }
 .agent-calculation code { white-space: pre-wrap; word-break: break-word; }
+/* edit_spreadsheet: the planned or made changes, and the cells, on its card. */
+.agent-sheet-edit { margin: 6px 0; }
+.agent-sheet-edit .agent-calculation { margin-left: 0; }
+.agent-sheet-edit .agent-calculation td:last-child { text-align: left; white-space: normal; font-weight: 400; }
+.agent-sheet-edit .agent-calculation td { word-break: break-word; }
 .agent-calculation p { margin: 6px 0 0; color: #4b5563; }
 .agent-calculation-error { color: #b45309; font-weight: 400; white-space: normal; }
 .agent-run-status svg { flex-shrink: 0; }
