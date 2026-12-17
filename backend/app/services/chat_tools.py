@@ -6959,7 +6959,7 @@ async def create_automation(
         description: Optional description.
         confirmed: Must be true to actually create. If false, returns a preview.
         file_types: Folder-watch extensions, e.g. ["pdf"] for PDFs only. Supports
-            pdf, doc, docx, xls, xlsx, csv, txt, md; omitted or [] means all types.
+            pdf, doc, docx, xls, xlsx, csv, txt, md, png, jpg, jpeg; omitted or [] means all types.
         exclude_patterns: Folder-watch filename globs separated by commas, e.g. "draft*, temp_*".
         batch_mode: Save the editor's folder-watch Batch mode option. The current
             runner still processes files individually; disclose this limitation.

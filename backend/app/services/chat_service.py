@@ -82,6 +82,7 @@ from app.services.chat_table_tool import is_spreadsheet_document, is_spreadsheet
 from app.services.chat_browser_tools import relay_fields as browser_relay_fields
 from app.services.compliance_claims import relabel_presence_checks, superseded_threshold_note
 from app.services import kb_no_evidence
+from app.utils.file_validation import IMAGE_EXTS, IMAGE_TEXT_CAVEAT
 from app.services.tool_call_markup import shown_answer
 from app.services.inbox_provenance import REPLY_NOTE as INBOX_REPLY_NOTE, credits_inbox
 from app.services.web_answer_grounding import (
@@ -874,9 +875,10 @@ def build_document_segments(
             body = annotate_pages(doc.raw_text, markers)
             page_note = page_note_for(markers, annotated=body != doc.raw_text, title=display_title)
             sheet_note = sheet_note_for(markers, title=display_title)
+            image_note = f"[Note: {IMAGE_TEXT_CAVEAT}]\n" if is_image_document(doc) else ""
             segments.append(DocumentSegment(
                 label=f"doc:{display_title}",
-                text=f"\n\n## Document: {display_title}\n{page_note}{sheet_note}{body}",
+                text=f"\n\n## Document: {display_title}\n{image_note}{page_note}{sheet_note}{body}",
                 source_uuid=doc.uuid,
             ))
             if document_service.is_extraction_low_quality(doc):
@@ -906,6 +908,19 @@ def documents_in_context(built: list[DocumentSegment], sent: list[DocumentSegmen
         )
         for seg in built if seg.source_uuid
     }
+
+
+def is_image_document(doc: object) -> bool:
+    """True when the document is a picture, so its text is what OCR read off it."""
+    return (getattr(doc, "extension", None) or "").lower().lstrip(".") in IMAGE_EXTS
+
+
+def image_document_titles(documents: list) -> list[str]:
+    """Titles of selected documents whose text was read from an image."""
+    return [
+        (doc.title or doc.uuid) for doc in documents
+        if doc.raw_text and is_image_document(doc)
+    ]
 
 
 def partially_ingested_titles(documents: list) -> list[str]:
@@ -2356,6 +2371,7 @@ async def chat_stream(
     )
     partial_docs = partially_ingested_titles(documents)
     unchecked_docs = unchecked_hidden_text_titles(documents)
+    image_docs = image_document_titles(documents)
 
     # Warn the caller about any selected document that the model won't see
     # because text extraction hasn't finished, errored out, or the doc is gone.
@@ -2440,6 +2456,24 @@ async def chat_stream(
                 "with suspicion."
             ),
             "action": "documents_hidden_text_unchecked",
+            "tokens_dropped": 0,
+        }) + "\n"
+
+    if image_docs:
+        # OCR text reads as confidently as any other. A digit misread off a
+        # chart, or a bar whose value was never written on it, gives no sign
+        # in the answer, so the person is told where the text came from.
+        joined = ", ".join(image_docs[:5]) + ("…" if len(image_docs) > 5 else "")
+        yield json.dumps({
+            "kind": "context_notice",
+            "content": (
+                f"{len(image_docs)} selected file(s) are images: {joined}. "
+                "Their text was read from the picture by text recognition, "
+                "which can misread letters and figures and cannot see a value "
+                "a chart shows only by the height of a bar or the position of "
+                "a point. Check any figure in the answer against the image."
+            ),
+            "action": "documents_read_from_image",
             "tokens_dropped": 0,
         }) + "\n"
 

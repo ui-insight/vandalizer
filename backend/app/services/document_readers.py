@@ -11,6 +11,7 @@ import io
 import logging
 import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Callable, Collection, Iterator
 from datetime import date, datetime, time
@@ -3021,6 +3022,129 @@ def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
     return None
 
 
+# An image goes to OCR as a one-page PDF, the only thing the OCR services are
+# asked to read. The page is sized so that a service rasterizing it at about
+# this density gets the image's own pixels back: at the 72 or 96 per inch an
+# image file usually declares, a 4000-pixel photo becomes a 55-inch page, and
+# a service that renders pages at a fixed density is handed several times the
+# pixels the image has.
+_IMAGE_PDF_PIXELS_PER_INCH = 150
+# A page shorter than this on its long side is one some PDF readers refuse.
+_IMAGE_PDF_MIN_LONG_SIDE_POINTS = 144.0
+
+IMAGE_NO_TEXT_MESSAGE = (
+    "No readable text was found in this image. Text in a picture is read by "
+    "text recognition (OCR), which returned nothing for it. If the image does "
+    "show text, retry, or upload a sharper or larger copy."
+)
+IMAGE_BLANK_MESSAGE = (
+    "This image has no readable text: it looks blank."
+)
+IMAGE_OCR_NOT_CONFIGURED_MESSAGE = (
+    "This image has no readable text yet. Text in a picture is read by text "
+    "recognition (OCR), which is not set up on this site. Ask an administrator "
+    "to configure OCR in Admin -> System Config, then retry."
+)
+IMAGE_OCR_REFUSED_MESSAGE = (
+    "This image has no readable text yet: the text-recognition (OCR) service "
+    "would not read it. Retry, and if it keeps happening ask an administrator "
+    "to check the OCR settings in Admin -> System Config."
+)
+
+
+def _image_as_single_page_pdf(data: bytes, ext: str, pdf_path: str) -> None:
+    """Decode an image and write it as a one-page PDF at ``pdf_path``.
+
+    Raises ``UnreadableFileError`` when the bytes do not decode as the image
+    they claim to be. The caller has already bounded the declared dimensions.
+    """
+    import pymupdf
+
+    from app.utils.file_validation import DAMAGED_IMAGE_MESSAGE, MAX_IMAGE_PIXELS
+
+    try:
+        # The real decode. MuPDF picks the decoder from the bytes, and the
+        # caller's check has already held those to PNG or JPEG.
+        pixmap = pymupdf.Pixmap(data)
+        width, height = pixmap.width, pixmap.height
+        del pixmap
+        if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+            raise ValueError(f"decoded to {width} x {height} pixels")
+        # Opened as a document rather than inserted as a picture: this is the
+        # route that turns a phone photo the way its EXIF orientation says and
+        # keeps a PNG's transparency (drawn over the white page).
+        with pymupdf.open(stream=data, filetype=ext) as image_doc:
+            if image_doc.is_pdf or image_doc.page_count != 1:
+                raise ValueError("not a single image")
+            embedded = image_doc.convert_to_pdf()
+        with pymupdf.open("pdf", embedded) as source, pymupdf.open() as out:
+            rect = source[0].rect
+            long_side = max(rect.width, rect.height)
+            target = max(
+                max(width, height) * 72.0 / _IMAGE_PDF_PIXELS_PER_INCH,
+                _IMAGE_PDF_MIN_LONG_SIDE_POINTS,
+            )
+            scale = target / long_side
+            page = out.new_page(width=rect.width * scale, height=rect.height * scale)
+            page.show_pdf_page(page.rect, source, 0)
+            out.save(pdf_path)
+    except Exception as e:
+        logger.warning("Could not decode image for OCR (%s): %s", ext, e)
+        raise UnreadableFileError(DAMAGED_IMAGE_MESSAGE) from e
+
+
+def extract_text_from_image(
+    image_path: str, file_extension: str, report: dict | None = None,
+) -> str:
+    """Read the text in a PNG or JPEG through the configured OCR service.
+
+    OCR is the only reader an image has, so every way of coming back without
+    text raises with the reason instead of returning "": an empty document
+    that looks processed tells nobody that the picture was never read. A
+    transient OCR outage raises ``OcrUnavailableError`` as it does for a PDF,
+    so the task's backoff retries it.
+
+    The image is untrusted: its type and declared size are checked again here
+    (the upload check is not the only way a file reaches a reader) before
+    anything is decoded.
+    """
+    from app.utils.file_validation import describe_image_problem
+
+    ext = file_extension.lower().lstrip(".")
+    if report is None:
+        report = {}
+    with open(image_path, "rb") as f:
+        data = f.read()
+    problem = describe_image_problem(data, ext)
+    if problem:
+        raise UnreadableFileError(problem)
+
+    fd, pdf_path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        _image_as_single_page_pdf(data, ext, pdf_path)
+        del data
+        # The same precheck a PDF gets: the OCR service is a vision model, and
+        # handed a blank page it writes plausible text rather than nothing.
+        if not pdf_has_ocrable_content(pdf_path):
+            raise UnreadableFileError(IMAGE_BLANK_MESSAGE)
+        text = ocr_extract_text_from_pdf(pdf_path, report=report)
+    finally:
+        try:
+            os.unlink(pdf_path)
+        except OSError:
+            pass
+
+    text = split_ocr_page_markers(text or "")[0]
+    if text.strip():
+        return text
+    if report.get("ocr_skipped"):
+        raise DocumentReadError(IMAGE_OCR_NOT_CONFIGURED_MESSAGE)
+    if not report.get("ocr_completed"):
+        raise DocumentReadError(IMAGE_OCR_REFUSED_MESSAGE)
+    raise DocumentReadError(IMAGE_NO_TEXT_MESSAGE)
+
+
 def extract_text_from_file(file_path: str, file_extension: str) -> str:
     """Extract text from a file based on its extension.
 
@@ -3040,6 +3164,11 @@ def extract_text_from_file(file_path: str, file_extension: str) -> str:
 
         elif file_extension in ("html", "htm"):
             return convert_to_markdown(file_path, keep_data_uris=False)
+
+        elif file_extension in ("png", "jpg", "jpeg"):
+            # OCR is the only reader an image has; this raises with the
+            # reason when it returns no text (#1289).
+            return extract_text_from_image(file_path, file_extension)
 
         elif file_extension in ("txt", "md", "csv", "json", "xml", "log"):
             # Through the gated reader rather than a strict utf-8 open: a

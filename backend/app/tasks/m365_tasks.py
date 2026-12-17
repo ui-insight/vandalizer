@@ -53,10 +53,13 @@ def _attachment_rejection(filename: str, content_bytes: bytes) -> str | None:
     fully read, and only then refused — a permanent error-state document per
     attachment (#834). Never logs or returns content.
     """
-    from app.utils.file_validation import is_allowed_file, is_valid_file_content
+    from app.utils.file_validation import IMAGE_EXTS, is_allowed_file, is_valid_file_content
 
     ext = Path(filename).suffix.lstrip(".").lower()
-    if not is_allowed_file(filename):
+    # Images are accepted as uploads (#1289) but still not from mail: nearly
+    # every image attached to an email is a signature or a logo, and each
+    # would become a document and an OCR request.
+    if not is_allowed_file(filename) or ext in IMAGE_EXTS:
         return f"unsupported file type .{ext}" if ext else "no file extension"
     if not content_bytes:
         return "empty file"

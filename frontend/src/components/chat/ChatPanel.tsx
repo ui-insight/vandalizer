@@ -961,7 +961,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             Drop files to add to chat &amp; files
           </div>
           <div style={{ fontSize: 'var(--workspace-font-meta)', color: '#6b7280' }}>
-            pdf, doc, docx, xls, xlsx, csv, txt, md
+            pdf, doc, docx, xls, xlsx, csv, txt, md, png, jpg, jpeg
           </div>
         </div>
       )}

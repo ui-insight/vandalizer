@@ -102,6 +102,12 @@ MEDIA_TYPES = {
     ".csv": "text/csv",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/markdown; charset=utf-8",
+    # Only these two image types, each checked against its bytes at upload.
+    # SVG is not accepted and must never be added here without sanitizing: it
+    # is the one "image" a browser runs scripts from.
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
 }
 
 

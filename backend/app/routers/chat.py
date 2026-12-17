@@ -646,6 +646,12 @@ async def add_document(
                         )
                 else:
                     content_text = extract_text_from_file(tmp_path, ext or "txt")
+                    from app.utils.file_validation import IMAGE_EXTS, IMAGE_TEXT_CAVEAT
+
+                    if ext in IMAGE_EXTS:
+                        # This text goes straight into the model's context:
+                        # it has to say that it was read off a picture.
+                        content_text = f"[Note: {IMAGE_TEXT_CAVEAT}]\n" + content_text
             finally:
                 os.unlink(tmp_path)
 

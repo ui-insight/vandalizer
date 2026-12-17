@@ -328,7 +328,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     retryTimer.current = null
   }, [])
   const [lowQuality, setLowQuality] = useState(false)
-  const [blobUrl, setBlobUrl] = useState<string | null>(null) // for non-PDF iframe fallback
+  const [blobUrl, setBlobUrl] = useState<string | null>(null) // an uploaded image
   const [previewUnavailable, setPreviewUnavailable] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   // Read through a ref so a new callback identity doesn't reload the file.
@@ -457,8 +457,8 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
             if (!cancelled) setLoadError('The source text could not be loaded. Retry to reconnect.')
           })
         } else if (ct.startsWith('image/')) {
-          // Fetch into a blob URL so the iframe inherits browser-side
-          // caching and doesn't need a second auth round-trip.
+          // Fetch into a blob URL so the image doesn't need a second auth
+          // round-trip.
           const fullResp = await fetch(inlineUrl, { credentials: 'include' })
           if (cancelled) return
           if (!fullResp.ok) throw new Error('The source image could not be loaded. Retry to reconnect.')
@@ -507,6 +507,19 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     }).catch(() => {})
     return () => { cancelled = true }
   }, [isDocx, processing, docUuid])
+
+  // An image's text comes only from text recognition. When that read nothing,
+  // say so beside the picture: the picture itself looks like a document that
+  // loaded fine.
+  useEffect(() => {
+    if (!blobUrl || processing) return
+    let cancelled = false
+    pollStatus(docUuid).then(res => {
+      if (cancelled) return
+      setExtractionError(res.status === 'error' ? (res.error_message || 'No readable text was found in this image.') : null)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [blobUrl, processing, docUuid])
 
   const handleRetryExtraction = useCallback(async () => {
     if (retryPending.current) return
@@ -1274,7 +1287,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     )
   }
 
-  // Non-PDF fallback: iframe
+  // Non-PDF fallback: an uploaded image (the only type that sets blobUrl)
   if (!isPdf) {
     return (
       <div {...fullView.rootProps} style={{ height: '100%', display: 'flex', flexDirection: 'column', position: 'relative', ...fullView.style }}>
@@ -1296,6 +1309,17 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
           <div style={{ width: 1, height: 20, backgroundColor: '#d1d5db', margin: "0 var(--workspace-space-4)" }} />
           <FullViewButton expanded={fullView.expanded} onOpen={fullView.open} onClose={fullView.close} style={btnStyle} />
         </div>
+        {blobUrl && extractionError && (
+          <div role="alert" style={{
+            display: 'flex', alignItems: 'flex-start', gap: 'var(--workspace-space-8)',
+            padding: "var(--workspace-space-8) var(--workspace-space-12)", flexShrink: 0,
+            backgroundColor: '#fef2f2', borderBottom: '1px solid #fecaca',
+            color: '#7f1d1d', fontSize: 'var(--workspace-font-body)', lineHeight: 1.5,
+          }}>
+            <AlertCircle style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }} />
+            <span>{extractionError}</span>
+          </div>
+        )}
         <div style={{
           flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center',
           backgroundColor: '#525659',
@@ -1308,10 +1332,13 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
             minHeight: '100%',
           }}>
             {blobUrl ? (
-              <iframe
+              // An <img>, never a frame: an uploaded image is untrusted, and a
+              // frame would run whatever the bytes turned out to be as a page
+              // of this site. An <img> can only ever paint pixels.
+              <img
                 src={blobUrl}
-                style={{ width: '100%', height: '100%', border: 'none' }}
-                title="Document viewer"
+                alt="Uploaded image"
+                style={{ display: 'block', maxWidth: '100%', height: 'auto', margin: '0 auto', backgroundColor: '#fff' }}
               />
             ) : (
               <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9ca3af', fontSize: 'var(--workspace-font-control)' }}>

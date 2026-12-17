@@ -18,7 +18,10 @@ from app.models.user import User
 from app.services.extraction_dispatch import record_extraction_dispatch
 from app.services import access_control, audit_service
 from app.utils.file_validation import (
+    IMAGE_EXTS,
     TEXT_EXTS,
+    apple_export_hint,
+    describe_image_problem,
     is_allowed_file,
     is_valid_file_content,
     unreadable_text_message,
@@ -98,7 +101,9 @@ async def upload_document(
         raise ValueError('Course sample creation requires its original identity and lab folder.')
 
     if not is_allowed_file(safe_name):
-        raise ValueError(f"File type '{extension}' is not allowed.")
+        # An Apple-only format gets the export to use; every other refused
+        # type keeps the message it has always had.
+        raise ValueError(apple_export_hint(safe_name) or f"File type '{extension}' is not allowed.")
 
     # Pre-decode size estimate (base64 expands ~4/3x) — cheap check before DB queries
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
@@ -185,6 +190,12 @@ async def upload_document(
             f"exceeds {settings.max_upload_size_mb}MB limit."
         )
 
+    if extension in IMAGE_EXTS:
+        # Says which check failed: a JPEG named .png and an image too large
+        # to decode call for different fixes.
+        image_problem = describe_image_problem(file_data, extension)
+        if image_problem:
+            raise ValueError(image_problem)
     if not is_valid_file_content(file_data, extension):
         if extension.lower().lstrip(".") in TEXT_EXTS:
             raise ValueError(unreadable_text_message(extension))
