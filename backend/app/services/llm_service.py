@@ -1072,6 +1072,49 @@ def capture_truncation() -> Iterator[list[dict]]:
         _truncation_sink.reset(token)
 
 
+class TruncationAttempt:
+    """The truncation events of one attempt; see :func:`truncation_attempt`."""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+        self.discarded = False
+
+    def discard(self) -> None:
+        """Drop this attempt's events: its output is not the one being returned."""
+        self.discarded = True
+
+
+@contextmanager
+def truncation_attempt() -> Iterator[TruncationAttempt]:
+    """Scope one attempt whose output the caller may throw away.
+
+    A task makes model calls whose output never reaches its result: an
+    extraction replicate that fails while the others carry the vote, a
+    refinement pass that fails and leaves the first pass's draft standing, a
+    structured response the model was asked to redo. A cut-off response among
+    those says nothing about the output the task returns, so it must not mark
+    that output truncated.
+
+    Events from calls inside the block reach the enclosing capture only when
+    the block finishes without raising and :meth:`TruncationAttempt.discard`
+    was not called. Outside any capture this does nothing.
+    """
+    outer = _truncation_sink.get()
+    attempt = TruncationAttempt()
+    if outer is None:
+        yield attempt
+        return
+    token = _truncation_sink.set(attempt.events)
+    try:
+        yield attempt
+    except BaseException:
+        _truncation_sink.reset(token)
+        raise
+    _truncation_sink.reset(token)
+    if not attempt.discarded:
+        outer.extend(attempt.events)
+
+
 def record_truncation(model_name: Optional[str], max_tokens: Optional[int]) -> None:
     """Report that a model response stopped at its output cap. Never raises."""
     logger.warning(
@@ -1098,10 +1141,11 @@ def describe_truncation(events: list[dict]) -> str:
     plural = "responses were" if len(events) > 1 else "response was"
     return (
         f"{TRUNCATION_WARNING_PREFIX}: the model {plural} stopped at its {limit} "
-        "before finishing. The result below is incomplete. To fit within the "
-        "limit, ask for a tighter output format (shorter answers, fewer fields, "
-        "no restated input), split this step into smaller steps, or run it per "
-        "document instead of across the whole set."
+        "before finishing. The result below is incomplete. In a workflow, raise "
+        "\"Max output tokens\" on the task (under Model in the task editor). To "
+        "fit within the limit instead, ask for a tighter output format (shorter "
+        "answers, fewer fields, no restated input), split this step into smaller "
+        "steps, or run it per document instead of across the whole set."
     )
 
 
@@ -1739,7 +1783,8 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "- When the person describes a task and has not named an item for it, call search_library "
     "with the task in a few words. If a sample fits (a result with verified true), suggest it "
     "by name as a starting point, in one line, and say it is a sample. Suggest at most two, "
-    "and only ones the search returned.\n"
+    "and only ones the search returned. If the search returns no matches, say so. Never "
+    "present names from conversation history or example prompts as matches.\n"
     "- The approval card for running a workflow or using a Skill shows the person a "
     "provenance pill, and the same facts reach you as `provenance` in that tool result: "
     "whether it was tested on examples, reviewed by an examiner, tried by other people and "
@@ -2021,6 +2066,8 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "- User wants to run a workflow → run_workflow, then get_workflow_status\n"
     "- User uploads a new doc type and asks what fields to pull, or says 'build a template from this', "
     "'what should I extract', or 'make an extraction out of this' → create_extraction_from_document. "
+    "If there is no readable document, ask for the missing source and stop. Never "
+    "substitute a saved file or empty placeholder for a reusable extraction set. "
     "When the user named or agreed on the fields, pass exactly those as fields; never swap in "
     "discovered ones. To change the fields before approval, call it again with the new list.\n"
     "- User says an extraction result looks right, says 'save this', 'use this as a test case', "

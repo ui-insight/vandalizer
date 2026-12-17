@@ -1494,16 +1494,25 @@ def condense_query(
         return query, None
     if model:
         try:
-            from app.services.llm_service import PROMPT_AGENT_SYSTEM_PROMPT, create_chat_agent
+            from app.services.llm_service import (
+                PROMPT_AGENT_SYSTEM_PROMPT,
+                capture_truncation,
+                create_chat_agent,
+            )
 
             agent = create_chat_agent(
                 model, system_prompt=PROMPT_AGENT_SYSTEM_PROMPT,
                 system_config_doc=system_config_doc,
             )
-            run = agent.run_sync(
-                "Generate a search prompt for this user question: "
-                f"{query[:6000]}"
-            )
+            # Its own capture: this call writes a search query, not the step's
+            # output, so a rewrite cut off at the output cap must not mark the
+            # workflow step truncated (which stops the run). An over-long
+            # rewrite is already handled below.
+            with capture_truncation():
+                run = agent.run_sync(
+                    "Generate a search prompt for this user question: "
+                    f"{query[:6000]}"
+                )
             if usage_acc is not None:
                 usage_acc.record(run)
             condensed = (run.output or "").strip()
