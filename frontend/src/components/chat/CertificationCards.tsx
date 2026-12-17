@@ -132,7 +132,7 @@ function CardButton({ label, icon, onClick, subtle }: {
 // ---------------------------------------------------------------------------
 
 export function CertProgressCard({ content }: { content: Record<string, unknown> }) {
-  const { sendChatMessage } = useWorkspace()
+  const { sendChatMessage, activeProjectRole } = useWorkspace()
   const certification = useCertificationPanelOptional()
   const modules = (content.modules as ModuleRow[]) || []
   const completed = Number(content.modules_completed ?? 0)
@@ -147,7 +147,8 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
   return (
     <CardShell content={content} footer={<>
       {certified && <ChatCertificateAccess content={content} />}
-      {!certified && completed === 0 && <OrientationOffer lead="New to Vandalizer?" className="mt-3" />}
+      {/* Not for a shared-in project viewer: they see Chat only, and the bar has no What's where button for them. */}
+      {!certified && completed === 0 && activeProjectRole !== 'viewer' && <OrientationOffer lead="New to Vandalizer?" className="mt-3" />}
       {content.program_id && certification ? <button type="button" className="mt-3 text-xs font-medium underline" onClick={certification.openPrograms}>
         View both certification programs
       </button> : null}

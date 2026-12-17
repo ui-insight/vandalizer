@@ -15,6 +15,10 @@ interface WorkspaceTourValue {
   start: () => void
   /** True until this person has opened the overview or declined the offer. */
   offered: boolean
+  /** Whether the overview is on screen now. */
+  open: boolean
+  /** Identifies the signed-in person; null when signed out. */
+  userKey: string | null
   dismissOffer: () => void
 }
 
@@ -26,12 +30,17 @@ function readSeen(key: string) {
 }
 
 export function WorkspaceTourProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false)
   // With no auth provider at all (unit tests) the choice is kept under a
   // shared key; signed out, there is nobody to offer the overview to.
   const auth = useContext(AuthContext)
   const userId = auth ? auth.user?.user_id ?? null : 'local'
   const storageKey = userId ? `${SEEN_PREFIX}${userId}` : null
+  // Who the overview was opened by. The provider wraps the whole app, so the
+  // overview must not outlive the session: when that person signs out or the
+  // account changes, it is no longer open (and does not reopen on return).
+  const [openFor, setOpenFor] = useState<string | null>(null)
+  const open = openFor !== null && openFor === storageKey
+  if (openFor !== null && !open) setOpenFor(null)
   // Choices made in this tab, by storage key; storage is the fallback so a
   // change of signed-in user reads that person's own choice.
   const [chosen, setChosen] = useState<Record<string, boolean>>({})
@@ -49,11 +58,11 @@ export function WorkspaceTourProvider({ children }: { children: ReactNode }) {
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [storageKey])
-  const start = useCallback(() => { markSeen(); setOpen(true) }, [markSeen])
-  const value = useMemo(() => ({ start, offered: !seen, dismissOffer: markSeen }), [start, seen, markSeen])
+  const start = useCallback(() => { markSeen(); setOpenFor(storageKey) }, [markSeen, storageKey])
+  const value = useMemo(() => ({ start, offered: !seen, dismissOffer: markSeen, open, userKey: storageKey }), [start, seen, markSeen, open, storageKey])
   return <WorkspaceTourContext.Provider value={value}>
     {children}
-    {open && <FirstRunTour onDismiss={() => setOpen(false)} />}
+    {open && <FirstRunTour onDismiss={() => setOpenFor(null)} />}
   </WorkspaceTourContext.Provider>
 }
 
