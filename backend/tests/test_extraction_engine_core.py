@@ -897,3 +897,25 @@ class TestSkippedDocumentTracking:
             assert engine.skipped_doc_indices == [0]
             engine.extract(["F"], doc_texts=["text"], model="m1")
         assert engine.skipped_doc_indices == []
+
+
+def test_consensus_replicates_run_in_the_callers_context():
+    """Both replicates run on worker threads. Without a copied context they
+    lost the workflow task's output cap and the truncation sink, so a replicate
+    cut off at its cap went unreported."""
+    from unittest.mock import patch as _patch
+
+    from app.services.context_budget import resolve_response_reserve, task_output_cap
+    from app.services.extraction_engine import ExtractionEngine
+
+    seen: list[int] = []
+
+    def fake_dispatch(self, *args, **kwargs):
+        seen.append(resolve_response_reserve(1_000_000))
+        return [{"a": "1"}]
+
+    engine = ExtractionEngine(system_config_doc={})
+    with _patch.object(ExtractionEngine, "_dispatch_extraction", fake_dispatch), task_output_cap(65_536):
+        engine._extract_with_consensus(None, ["a"], "m", {})
+
+    assert seen == [65_536, 65_536]

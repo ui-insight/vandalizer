@@ -4,6 +4,7 @@ All methods are synchronous so they can run in Celery workers or via asyncio.to_
 The caller must pre-fetch any async data (SystemConfig, document texts) and pass it in.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -801,9 +802,13 @@ class ExtractionEngine:
         # A minority of failed replicates degrades to voting among the
         # successes (logged); ALL replicates failing raises — a total failure
         # must never come back as an empty "nothing found" result.
+        # Each replicate runs in a copy of the caller's context: the workflow
+        # task's output cap, the truncation sink and the metering scope are all
+        # contextvars, and ThreadPoolExecutor does not carry them across. Without
+        # the copy, a replicate cut off at its cap went unreported.
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_1 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
-            future_2 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
+            future_1 = executor.submit(contextvars.copy_context().run, self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
+            future_2 = executor.submit(contextvars.copy_context().run, self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
             results: list[list] = []
             errors: list[ExtractionError] = []
             for future in (future_1, future_2):
