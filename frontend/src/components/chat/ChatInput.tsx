@@ -20,6 +20,9 @@ interface Props {
   initialDraft?: string
   draftInsertion?: DraftInsertion
   documentCount?: number
+  /** An attached folder counts as files: its document count is not known
+   *  here, and the model reads every document in it. */
+  hasFolders?: boolean
   hasKnowledge?: boolean
   onDraftChange?: (draft: string) => void
   onSend: (message: string) => void | Promise<void>
@@ -67,7 +70,7 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion, documentCount = 0, hasKnowledge,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
@@ -75,7 +78,9 @@ export function ChatInput({
   const messageRef = useRef(message)
   const [source, setSource] = useState<IdeaSource>()
   const required = source === 'pair' ? 2 : 1
-  const needsSource = !!source && (source === 'knowledge' ? !hasKnowledge : documentCount < required)
+  const needsSource = !!source && (source === 'knowledge' ? !hasKnowledge : !hasFolders && documentCount < required)
+  const sourceNeed = source === 'knowledge' ? 'Choose a knowledge base to continue'
+    : required === 2 ? `Select at least two files · ${documentCount} selected` : 'Add a document to continue'
   const updateMessage = (value: string) => {
     if (!value.trim()) setSource(undefined)
     messageRef.current = value
@@ -236,9 +241,10 @@ export function ChatInput({
       className="chat-composer shrink-0 px-[15px] py-[10px] bg-white"
       style={{ boxShadow: '0 0px 23px -8px rgb(211, 211, 211)', zIndex: 500 }}
     >
+      {/* Always mounted so screen readers announce the requirement when it appears. */}
+      <span className="sr-only" role="status" aria-live="polite">{needsSource ? sourceNeed : ''}</span>
       {needsSource && <div ref={sourceRef} className="idea-source">
-        <strong role="status">{source === 'knowledge' ? 'Choose a knowledge base to continue'
-          : required === 2 ? `Select at least two files · ${documentCount} selected` : 'Add a document to continue'}</strong>
+        <strong aria-hidden="true">{sourceNeed}</strong>
         {source === 'knowledge'
           ? <button type="button" onClick={onAddKnowledge}>Choose knowledge base</button>
           : <>

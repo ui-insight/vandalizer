@@ -103,7 +103,7 @@ function IdeaChoices({ picker, idea, disabled, onClose, onPrepare, hasDraft }: P
         : !results.data.length ? <p role="status">No matching items available. {emptyHint}</p>
         : results.data.map(choice => <button key={choice.id} type="button" disabled={disabled} onClick={() => pick(choice)}>
           <span><strong>{choice.name}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
-          <b>{opens ? 'Open' : 'Choose'} {choice.kind}</b>
+          <b>{opens ? 'Open' : 'Choose'} {choice.kind ?? picker}</b>
         </button>)}
     </div>
   </>

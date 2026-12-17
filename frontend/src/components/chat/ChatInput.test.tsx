@@ -50,6 +50,27 @@ describe('ChatInput', () => {
     expect(onSend).toHaveBeenCalledExactlyOnceWith('Compare.')
   })
 
+  it('counts an attached folder as files, since its documents reach the model', () => {
+    const onSend = vi.fn()
+    const props = { onSend, draftInsertion: { id: 1, text: 'Compare.', source: 'pair' as const } }
+    const view = render(<ChatInput {...props} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Select at least two files · 0 selected')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    view.rerender(<ChatInput {...props} hasFolders />)
+    expect(screen.queryByText(/Select at least two files/)).toBeNull()
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message input' }), { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Compare.')
+  })
+
+  it('announces a source requirement through a live region that is already mounted', () => {
+    const view = render(<ChatInput onSend={vi.fn()} />)
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('')
+    view.rerender(<ChatInput onSend={vi.fn()} draftInsertion={{ id: 1, text: 'Summarize.', source: 'file' }} />)
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('Add a document to continue')
+  })
+
   it('requires a knowledge base even when documents are attached and allows opting out', () => {
     const onSend = vi.fn(), onAddKnowledge = vi.fn()
     render(<ChatInput onSend={onSend} onAddKnowledge={onAddKnowledge} documentCount={1}

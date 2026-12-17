@@ -1137,6 +1137,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           draftInsertion={draftInsertion}
           onDraftChange={text => { setHasDraft(!!text.trim()); onDraftChange?.(text) }}
           documentCount={new Set([...selectedDocUuids, ...fileAttachments.map(file => file.id)]).size}
+          hasFolders={selectedFolderUuids.length > 0}
           hasKnowledge={activeKBs.length > 0}
           onSend={async (msg) => {
             if (!isStreaming && sendTypedApproval(msg)) return
