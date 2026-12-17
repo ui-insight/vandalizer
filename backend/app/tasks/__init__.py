@@ -81,10 +81,17 @@ def is_transient_llm_error(exc: BaseException) -> bool:
         from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
     except ImportError:  # pragma: no cover
         return False
+    from app.services.llm_service import LLMCallDeadlineExceeded
+
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        if isinstance(current, LLMCallDeadlineExceeded):
+            # The call already spent its whole retry budget and it chains to
+            # the transient error it gave up on: running the step again would
+            # only spend that budget again (#1295).
+            return False
         if isinstance(current, ModelHTTPError):
             return current.status_code in _RETRYABLE_LLM_STATUSES
         if isinstance(current, ModelAPIError):

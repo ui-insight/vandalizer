@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from app.models.chat import FileAttachment
+    from app.models.chat import FileAttachment, FileAttachmentView
     from app.models.document import SmartDocument
     from app.services.context_budget import DocumentSegment
 
@@ -79,7 +79,7 @@ def _extension(source: Source) -> str:
 
 def attachment_sources(
     documents: list["SmartDocument"],
-    files: list["FileAttachment"],
+    files: list["FileAttachment"] | list["FileAttachmentView"],
     document_segments: list["DocumentSegment"],
     attachment_segments: list["DocumentSegment"],
     aliases: dict[str, list[str]] | None = None,

@@ -39,9 +39,10 @@ class Capability:
 ALWAYS_ON: tuple[Capability, ...] = (
     Capability(
         "files", "Read your files",
-        "Finds, opens and reads the files and folders you can already see, and does arithmetic on their figures.",
+        "Finds, opens and reads the files and folders you can already see, does arithmetic on their figures, "
+        "and totals, counts and ranks the rows of a spreadsheet.",
         ("search_documents", "list_documents", "list_folders", "get_document_text", "search_attached_documents",
-         "analyze_documents", "calculate", "search_library", "get_quality_info"),
+         "analyze_documents", "calculate", "query_table", "search_library", "get_quality_info"),
     ),
     Capability(
         "skills", "Skills",

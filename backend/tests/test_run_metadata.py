@@ -326,6 +326,8 @@ async def test_status_payload_carries_run_metadata(monkeypatch):
     result.num_steps_completed = 1
     result.num_steps_total = 1
     result.current_step_name = result.current_step_detail = result.current_step_preview = None
+    result.current_step_started_at = result.step_progress = result.last_progress_at = None
+    result.delivery_attempts = 1
     result.final_output = {"output": "done"}
     result.steps_output = {}
     result.output_step_names = []

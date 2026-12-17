@@ -71,6 +71,21 @@ describe('claim checks on chat citation chips', () => {
     expect(dialog).toHaveTextContent('Requests must be submitted at least 10 calendar days before the end')
   })
 
+  it('says a quote is not the passage\'s wording, and shows the quoted text (#1279)', () => {
+    const misquoted: ClaimChecks = { version: 1, claims: [{
+      ...CHECKS.claims[0], reason: 'quote_not_verbatim',
+      misquote: 'All requests must arrive 10 days before the end',
+    }] }
+    const { container } = render(<ChatMessage message={answer(ANSWER, [part5], misquoted)} />)
+    const chip = container.querySelector('.chat-markdown .kb-cite') as HTMLElement
+    expect(chip).toHaveClass('kb-cite-unverified')
+    fireEvent.click(chip)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Not an exact quote.')
+    expect(dialog).toHaveTextContent('All requests must arrive 10 days before the end')
+    expect(dialog).not.toHaveTextContent('does not state the claim as written')
+  })
+
   it('highlights the excerpt a verified claim rests on', () => {
     const { container } = render(<ChatMessage message={answer(ANSWER, [part5], CHECKS)} />)
     fireEvent.click(container.querySelectorAll('.chat-markdown .kb-cite')[1])

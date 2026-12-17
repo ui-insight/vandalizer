@@ -6,6 +6,7 @@ import logging
 import random
 import weakref
 from email.utils import parsedate_to_datetime
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace as dataclass_replace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator, Optional, SupportsInt, SupportsIndex, Sequence
@@ -14,6 +15,7 @@ from types import TracebackType
 import httpx
 from contextlib import asynccontextmanager, contextmanager
 from pydantic_ai.agent import Agent
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart
@@ -34,7 +36,7 @@ from pydantic_ai.tools import RunContext
 from app.services.chat_deps import AgenticChatDeps
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable
 
     from pydantic_ai.tools import ToolDefinition
 
@@ -184,6 +186,10 @@ class RateLimitRetryTransport(httpx.AsyncBaseTransport):
             logger.warning(
                 "LLM gateway rate-limited (429) by %s — waiting %.1fs before attempt %d/%d",
                 request.url.host, wait, attempt + 1, self.max_attempts,
+            )
+            _notify_retry(
+                attempt, "The model provider is rate limiting requests (HTTP 429)", wait,
+                kind="rate_limit", max_attempts=self.max_attempts,
             )
             await asyncio.sleep(wait)
         raise AssertionError("unreachable")  # pragma: no cover
@@ -754,6 +760,8 @@ _NON_RETRYABLE_INDICATORS = (
 
 def is_transient_llm_error(exc: Exception) -> bool:
     """True when retrying the identical request can plausibly succeed."""
+    if isinstance(exc, LLMCallDeadlineExceeded):
+        return False
     status = getattr(exc, "status_code", None)
     if status is not None:
         return status in _TRANSIENT_STATUS_CODES
@@ -769,6 +777,175 @@ def _retry_backoff_seconds(attempt: int) -> float:
     return float(min(0.5 * (2 ** (attempt - 1)), 32.0)) * (1.0 + random.random() * 0.25)
 
 
+#: Wording every spent-budget message contains. Kept stable: a caller that
+#: only has the text (a Celery result the backend could not rebuild into the
+#: original type) recognises the error by it.
+CALL_DEADLINE_MARKER = "did not return a response within"
+
+
+def is_call_deadline_text(text: str) -> bool:
+    """Whether ``text`` (an error's type name and message) is a spent call budget."""
+    lowered = text.lower()
+    return "llmcalldeadlineexceeded" in lowered or CALL_DEADLINE_MARKER in lowered
+
+
+def _seconds_text(seconds: float) -> str:
+    return f"{seconds:g}"
+
+
+class LLMCallDeadlineExceeded(ModelAPIError):
+    """One model call got no answer inside its total time budget.
+
+    Raised by :class:`RetryingModel` in place of the last attempt's error. A
+    ``ModelAPIError``, which is what a timed-out call raised before the
+    budget existed: the callers that treat an unreachable provider as a
+    handled outage (title generation, auto-classification, the extraction
+    error text) keep doing so. Unlike its parent it is never *transient*:
+    both ``is_transient_llm_error`` functions say no before they look at the
+    type, because the budget already covered every retry worth making and
+    repeating the whole sequence only multiplies the wait (#1295).
+    """
+
+    def __init__(self, model_name: str | None, deadline_seconds: float, attempts: int,
+                 request_timeout_seconds: float | None, last_error: str | None,
+                 rate_limit_waits: int = 0) -> None:
+        self.deadline_seconds = deadline_seconds
+        self.attempts = attempts
+        self.request_timeout_seconds = request_timeout_seconds
+        self.last_error = last_error
+        self.rate_limit_waits = rate_limit_waits
+        super().__init__(model_name or "", self._describe(model_name))
+        # Celery's JSON result backend rebuilds an exception as cls(*args).
+        self.args = (model_name, deadline_seconds, attempts, request_timeout_seconds, last_error, rate_limit_waits)
+
+    def __reduce__(self) -> tuple[type, tuple[Any, ...]]:
+        return self.__class__, self.args
+
+    def _describe(self, model_name: str | None) -> str:
+        model = f"The model ({model_name})" if model_name else "The model"
+        text = f"{model} {CALL_DEADLINE_MARKER} {_seconds_text(self.deadline_seconds)} seconds"
+        # Only what was observed. One attempt here can be three by the
+        # provider client, and time spent waiting out a rate limit is not an
+        # attempt at all, so a bare "1 attempt" would mislead.
+        details = []
+        if self.attempts > 1:
+            details.append(f"{self.attempts} attempts")
+        if self.rate_limit_waits:
+            details.append(
+                f"rate limited (HTTP 429) {self.rate_limit_waits} time{'s' if self.rate_limit_waits != 1 else ''}"
+            )
+        if self.last_error:
+            details.append(f"last error: {self.last_error}")
+        if details:
+            text += f" ({'; '.join(details)})"
+        text += "."
+        timed_out = "timed out" in (self.last_error or "").lower() or "timeout" in (self.last_error or "").lower()
+        if timed_out and self.request_timeout_seconds:
+            text += (
+                f" Each request is limited to {_seconds_text(self.request_timeout_seconds)} seconds; "
+                "if this step needs longer than that to produce its output, an admin can raise "
+                "the model's request limit under System Config, or the step can be split into "
+                "smaller ones. Otherwise the provider may be overloaded."
+            )
+        elif self.rate_limit_waits:
+            text += (
+                " The provider was limiting how many requests it accepts, and the time went "
+                "to waiting for it. Run this again later, or run fewer things at once."
+            )
+        else:
+            text += " The provider may be overloaded or unreachable."
+        return text
+
+
+def find_call_deadline(exc: BaseException | None) -> LLMCallDeadlineExceeded | None:
+    """The spent call budget in ``exc``'s cause chain, if there is one. The
+    engines wrap it (``ExtractionError("Extraction failed: ...") from e``)."""
+    seen: set[int] = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, LLMCallDeadlineExceeded):
+            return current
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return None
+
+
+def llm_call_deadline_seconds(model_settings: ModelSettings | None) -> float | None:
+    """Total seconds one non-streaming model call may take, retries and
+    backoff included; None when the budget is switched off.
+
+    Never less than twice the request's own limit: a model an admin gave a
+    long ``request_timeout_seconds`` (the remedy the error recommends) must
+    keep room for a second attempt, not be cut to exactly one.
+    """
+    from app.config import Settings
+
+    budget = Settings().llm_call_deadline_seconds
+    if budget <= 0:
+        return None
+    request_timeout = (model_settings or {}).get("timeout")
+    if isinstance(request_timeout, (int, float)) and 2 * request_timeout > budget:
+        return 2.0 * request_timeout
+    return float(budget)
+
+
+# A retry is invisible from outside the call: the run just looks idle. Callers
+# that report progress (a workflow step's tasks) register an observer here and
+# are told each time an attempt failed and another is coming. Same contextvar
+# pattern as the truncation sink below, for the same reason.
+_retry_observer: ContextVar[Optional[Callable[[dict], None]]] = ContextVar(
+    "llm_retry_observer", default=None
+)
+
+
+@contextmanager
+def observe_llm_retries(observer: Callable[[dict], None]) -> Iterator[None]:
+    """Call ``observer`` for every transient failure retried inside the block.
+
+    The event is ``{"kind": "transient" | "rate_limit", "attempt": int,
+    "max_attempts": int, "error": str, "retry_in_seconds": float}``, where
+    ``attempt`` is the one that failed. ``rate_limit`` is a 429 the HTTP
+    transport is waiting out; ``transient`` is a failed attempt of the whole
+    call. The provider client's own two quick retries are not reported.
+    """
+    token = _retry_observer.set(observer)
+    try:
+        yield
+    finally:
+        _retry_observer.reset(token)
+
+
+# Rate-limit waits happen in the HTTP transport, below RetryingModel, which
+# cannot see them. It opens a tally for the length of one call so the budget's
+# error can say where the time went.
+_rate_limit_tally: ContextVar[Optional[list[int]]] = ContextVar("llm_rate_limit_tally", default=None)
+
+#: Longest provider error text kept on a progress record.
+RETRY_ERROR_MAX_CHARS = 300
+
+
+def _notify_retry(attempt: int, error: Exception | str, delay: float, *,
+                  kind: str = "transient", max_attempts: int | None = None) -> None:
+    if kind == "rate_limit":
+        tally = _rate_limit_tally.get()
+        if tally is not None:
+            tally[0] += 1
+    observer = _retry_observer.get()
+    if observer is None:
+        return
+    try:
+        observer({
+            "kind": kind,
+            "attempt": attempt,
+            "max_attempts": max_attempts or MAX_TRANSIENT_LLM_RETRIES + 1,
+            "error": str(error)[:RETRY_ERROR_MAX_CHARS],
+            "retry_in_seconds": round(delay, 1),
+        })
+    except Exception:
+        # Progress reporting must never break an LLM call.
+        pass
+
+
 class RetryingModel(WrapperModel):
     """Retries transient provider failures before any output was produced.
 
@@ -776,25 +953,60 @@ class RetryingModel(WrapperModel):
     raised while OPENING the stream — once entered, a mid-stream error means
     partial output may have been consumed and the caller's partial-turn
     handling owns it. CancelledError passes through untouched (BaseException).
+
+    ``request`` also holds the whole sequence to one time budget (see
+    :func:`llm_call_deadline_seconds`). Each attempt here is itself up to
+    three by the provider SDK, each allowed the full request limit, so five
+    attempts against a provider that never answers took 5 x 3 x 120s = 30
+    minutes to fail, and the workflow task then retried all of it (#1295).
     """
 
     async def request(self, messages: list[ModelMessage], model_settings: ModelSettings | None, model_request_parameters: ModelRequestParameters) -> ModelResponse:
         attempt = 0
-        while True:
-            try:
-                return await self.wrapped.request(
-                    messages, model_settings, model_request_parameters
-                )
-            except Exception as e:
-                if attempt >= MAX_TRANSIENT_LLM_RETRIES or not is_transient_llm_error(e):
-                    raise
-                attempt += 1
-                delay = _retry_backoff_seconds(attempt)
-                logger.warning(
-                    "Transient LLM failure, retrying in %.1fs (%d/%d): %s",
-                    delay, attempt, MAX_TRANSIENT_LLM_RETRIES, e,
-                )
-                await asyncio.sleep(delay)
+        started = 0   # attempts begun, which a wait between two is not
+        last_error: Exception | None = None
+        deadline = llm_call_deadline_seconds(model_settings)
+        tally = [0]
+        tally_token = _rate_limit_tally.set(tally)
+        try:
+            async with asyncio.timeout(deadline) as budget:
+                while True:
+                    started += 1
+                    try:
+                        return await self.wrapped.request(
+                            messages, model_settings, model_request_parameters
+                        )
+                    except Exception as e:
+                        if attempt >= MAX_TRANSIENT_LLM_RETRIES or not is_transient_llm_error(e):
+                            raise
+                        attempt += 1
+                        last_error = e
+                        delay = _retry_backoff_seconds(attempt)
+                        logger.warning(
+                            "Transient LLM failure, retrying in %.1fs (%d/%d): %s",
+                            delay, attempt, MAX_TRANSIENT_LLM_RETRIES, e,
+                        )
+                        _notify_retry(attempt, e, delay)
+                        await asyncio.sleep(delay)
+        except TimeoutError:
+            # Only the budget's own expiry is rewritten; a TimeoutError the
+            # provider stack raised itself keeps its meaning.
+            if deadline is None or not budget.expired():
+                raise
+            request_timeout = (model_settings or {}).get("timeout")
+            logger.error(
+                "LLM call abandoned after %ss without a response (model=%s, attempts=%d, "
+                "rate-limit waits=%d, last error: %s)",
+                _seconds_text(deadline), getattr(self, "model_name", None), started, tally[0], last_error,
+            )
+            raise LLMCallDeadlineExceeded(
+                getattr(self, "model_name", None), deadline, started,
+                float(request_timeout) if isinstance(request_timeout, (int, float)) else None,
+                str(last_error)[:RETRY_ERROR_MAX_CHARS] if last_error else None,
+                rate_limit_waits=tally[0],
+            ) from last_error
+        finally:
+            _rate_limit_tally.reset(tally_token)
 
     @asynccontextmanager
     async def request_stream(
@@ -1351,6 +1563,11 @@ def create_agentic_chat_agent(
         # the file, so only a check by row and year catches it.
         from app.services.chat_spreadsheet_figures import require_spreadsheet_figures
         agent.output_validator(within_retry_budget(unseen_draft_retry(require_spreadsheet_figures)))
+        # A total, a count per category or a "highest" that the sheet's rows
+        # contradict (#1290, #1291): every figure can be in the file and
+        # still be the wrong row's, so it is recomputed from the rows.
+        from app.services.chat_table_claims import require_table_claims
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_table_claims)))
         # "All steps completed / saved" while this reply's approval cards wait.
         from app.services.approval_claims import require_approved_action_ran, require_honest_completion
         agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_completion)))
@@ -1701,6 +1918,23 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "the result) and state conclusions from the tool's results and checks, e.g. 'Indirect "
     "for Y1–Y4 ($51k–$57k) matches the stated range; Y5 works out to $49k, below it.' "
     "Say calculated figures were calculated from the document.\n"
+    "- Anything computed over the rows of a spreadsheet (.xlsx, .xls, .csv): the total or "
+    "average of a column, how many rows or how many of each category, distinct counts, a "
+    "breakdown by category, a ranking, the highest or lowest row, the top N, how many rows "
+    "are over an amount → query_table, however the question is worded and without being asked "
+    "to calculate. It computes over the rows of the sheet itself, not over what you can see "
+    "of it, so it covers rows cut from your context; when its result says INCOMPLETE the "
+    "file itself was cut and the figure covers only the rows kept: say so. "
+    "Never count, add up or rank cells by reading them, and never copy a column into "
+    "calculate: you will skip or misread rows. If the sheet has no total row, compute the "
+    "total; \"there is no total in the document\" is never the answer to \"total this "
+    "column\". Call describe first if you are unsure of the column names. State the figures "
+    "as returned and pass on what the result's description says was assumed: the header row "
+    "used, rows left out as totals, cells skipped, hidden rows, rounding. If that reading of "
+    "the sheet looks wrong, adjust the call or tell the user rather than using the figure; "
+    "if it returns an error there is no figure, so do not work one out by eye. For "
+    "arithmetic on its results (a share of the total, a difference) pass them to "
+    "calculate.\n"
     "- User wants reporting deadlines or obligations added to a project → read the documents, "
     "then propose_obligations. For relative deadlines, pass the quoted timing rule and dated "
     "performance/budget periods with relative_deadline=true; let the server compute the dates. "
@@ -2573,7 +2807,9 @@ DOCUMENT_CHAT_RULES = (
     "column: read every year's cell separately, and never repeat one year's figure for "
     "another. State only rows, people, rates and items the table lists. Before sending "
     "a table of your own, check with the calculate tool that the figures you show add "
-    "up to the total you show.\n"
+    "up to the total you show. For a spreadsheet, anything computed over its rows (a "
+    "column total, a count, a breakdown by category, a ranking, which row is highest or "
+    "lowest) comes from query_table, never from reading the cells.\n"
     "- **When the sources don't address something** (a page limit, an eligibility rule, a waiver, a required form), say plainly that they don't state it and name what you checked. Never conclude from that silence that it is unlimited, allowed, not required, or prohibited: \"may be any length\" or \"does not require\" turns a gap into a rule the sponsor never gave. Recommend confirming with the sponsor or the governing guide instead.\n"
     "## Beyond these documents\n"
     "You also have tools to search the user's broader workspace — other documents, "

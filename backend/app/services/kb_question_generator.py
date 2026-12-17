@@ -23,7 +23,7 @@ from pydantic_ai.exceptions import ModelAPIError
 from app.models.kb_test_query import KBTestQuery
 from app.models.knowledge import KnowledgeBase, KnowledgeBaseSource
 from app.services.document_manager import DocumentManager
-from app.services.llm_service import get_agent_model
+from app.services.llm_service import LLMCallDeadlineExceeded, get_agent_model
 from app.services.config_service import get_user_model_name
 from app.services.kb_test_query_ids import (
     AutoQueryIdAllocator,
@@ -359,6 +359,12 @@ class KBQuestionGenerator:
         for attempt in range(1, self._MAX_LLM_ATTEMPTS + 1):
             try:
                 return await agent.run(prompt)
+            except LLMCallDeadlineExceeded:
+                # A ModelAPIError, so it would match below, but the call has
+                # already spent its whole retry budget (ten minutes by
+                # default): two more rounds would hold the request, or the
+                # worker slot, for half an hour to learn the same thing.
+                raise
             except self._TRANSIENT as e:
                 last_exc = e
                 logger.warning(
