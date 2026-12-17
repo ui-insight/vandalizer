@@ -622,3 +622,97 @@ describe('review of #1285: failed files and dropped uploads', () => {
     await waitFor(() => expect(screen.queryByText(/Preparing|Processing|Reading/)).toBeNull())
   })
 })
+
+describe('revealing a newly arrived answer after tool blocks', () => {
+  function mockScrollHost() {
+    const scrolledTo: number[] = []
+    const restore = [
+      Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent'),
+      Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo'),
+    ] as const
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body })
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      writable: true,
+      value(options: ScrollToOptions | number) {
+        scrolledTo.push(typeof options === 'number' ? options : (options.top ?? 0))
+      },
+    })
+    return {
+      scrolledTo,
+      cleanup() {
+        const names = ['offsetParent', 'scrollTo'] as const
+        restore.forEach((descriptor, i) => {
+          if (descriptor) Object.defineProperty(HTMLElement.prototype, names[i], descriptor)
+          else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[names[i]]
+        })
+      },
+    }
+  }
+
+  it('scrolls to the start of the answer when the reader was scrolled down inside tool blocks', () => {
+    const { scrolledTo, cleanup } = mockScrollHost()
+    try {
+      const kbCall = { tool_name: 'search_knowledge_base', tool_call_id: 'kb-1', args: { query: 'deadlines' } }
+      const kbResult = { tool_name: 'search_knowledge_base', tool_call_id: 'kb-1', quality: null, content: [{ content: '90 days', source_name: 'PAPPG' }] }
+      mocks.isStreaming = true
+      mocks.segments = [
+        { kind: 'tool_call', call: kbCall },
+        { kind: 'tool_result', result: kbResult },
+      ]
+      mocks.toolResults = [kbResult]
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const view = render(<QueryClientProvider client={client}><ChatPanel /></QueryClientProvider>)
+
+      const scroller = screen.getByRole('region', { name: 'Conversation' })
+      scroller.scrollTop = 2400
+      scrolledTo.length = 0
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 700, left: 0, right: 640, width: 640, height: 600, x: 0, y: 100, toJSON: () => ({}) })
+
+      // Simulate the top of the live reply sitting 1,200px above the viewport.
+      const liveWrapper = screen.getByText('Searched knowledge base · 1 passage').closest('div[style]')?.parentElement
+      expect(liveWrapper).toBeTruthy()
+      vi.spyOn(liveWrapper!, 'getBoundingClientRect').mockReturnValue({ top: -1100, bottom: 800, left: 0, right: 640, width: 640, height: 1900, x: 0, y: -1100, toJSON: () => ({}) })
+
+      // Now the final answer arrives at the top of the live reply.
+      mocks.streamingContent = 'Ten FAQs for a New Research Administrator'
+      mocks.segments = [...mocks.segments, { kind: 'text', content: mocks.streamingContent }]
+      view.rerender(<QueryClientProvider client={client}><ChatPanel /></QueryClientProvider>)
+
+      expect(scrolledTo).toEqual([2400 + (-1100 - 100) - 12])
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('does not disturb scroll when the reader scrolled up to read an earlier message', () => {
+    const { scrolledTo, cleanup } = mockScrollHost()
+    try {
+      const kbCall = { tool_name: 'search_knowledge_base', tool_call_id: 'kb-2', args: { query: 'retention' } }
+      mocks.isStreaming = true
+      mocks.segments = [{ kind: 'tool_call', call: kbCall }]
+      mocks.activeToolCalls = [kbCall]
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const view = render(<QueryClientProvider client={client}><ChatPanel /></QueryClientProvider>)
+
+      const scroller = screen.getByRole('region', { name: 'Conversation' })
+      scroller.scrollTop = 100
+      scrolledTo.length = 0
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 700, left: 0, right: 640, width: 640, height: 600, x: 0, y: 100, toJSON: () => ({}) })
+
+      // The live reply starts below the viewport because the reader scrolled up.
+      const liveWrapper = screen.getByText('retention').closest('.agent-tool-card')?.parentElement?.parentElement?.parentElement?.parentElement
+      expect(liveWrapper).toBeTruthy()
+      vi.spyOn(liveWrapper!, 'getBoundingClientRect').mockReturnValue({ top: 900, bottom: 1100, left: 0, right: 640, width: 640, height: 200, x: 0, y: 900, toJSON: () => ({}) })
+
+      mocks.activeToolCalls = []
+      mocks.streamingContent = 'Here is the answer.'
+      mocks.segments = [...mocks.segments, { kind: 'text', content: mocks.streamingContent }]
+      view.rerender(<QueryClientProvider client={client}><ChatPanel /></QueryClientProvider>)
+
+      expect(scrolledTo).toEqual([])
+    } finally {
+      cleanup()
+    }
+  })
+})
