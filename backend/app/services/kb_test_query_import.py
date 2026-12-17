@@ -172,7 +172,11 @@ def _raw_rows_from_xlsx(data: bytes) -> list[list[str]]:
             "Couldn't read the Excel file. Re-save it as .xlsx (or export as CSV) and try again."
         )
     try:
+        # The tab the file was saved on can be a chartsheet (a tab that is only
+        # a chart), which has no rows to read. Use the first sheet with cells.
         ws = wb.active
+        if ws is None or not hasattr(ws, "iter_rows"):
+            ws = wb.worksheets[0] if wb.worksheets else None
         if ws is None:
             return []
         return [[_cell_to_str(c) for c in row] for row in ws.iter_rows(values_only=True)]
