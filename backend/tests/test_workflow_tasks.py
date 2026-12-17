@@ -2134,3 +2134,49 @@ class TestContextOverflowFailure:
         for bad in ("lots", 0, -1, None, True, float("inf")):
             steps = self._steps({"prompt": "Summarise", "max_output_tokens": bad})
             assert self._check_capped(steps) is None
+
+    # --- an uncapped reader beside a small cap still sends the model's reserve ---
+
+    RESERVED = {"available_models": [
+        {"name": "qwen3.8", "context_window": 131072, "response_reserve_tokens": 32_000},
+    ]}
+
+    def _check_reserved(self, steps, tokens=80_000):
+        from app.tasks.workflow_tasks import context_overflow_failure
+
+        db = MagicMock()
+        db.smart_document.find.return_value = [
+            {"uuid": "d0", "title": "Doc 0", "token_count": tokens},
+        ]
+        return context_overflow_failure(db, steps, "qwen3.8", self.RESERVED)
+
+    def test_a_small_cap_beside_an_uncapped_reader_does_not_widen_the_budget(self):
+        """131,072 window, model reserve 32,000, 80,000-token document. The
+        uncapped Prompt's request is built with the 32,000 reserve (98,048 for
+        input), so its 2,048-capped sibling must not lend the group its
+        128,000-token budget."""
+        steps = self._steps({"prompt": "Summarise"})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 2_048}})
+
+        message, payload = self._check_reserved(steps)
+        assert message.startswith("Doc 0 is too large to read inline")
+        assert payload["input_budget"] == 131_072 - 32_000 - 1_024
+
+    def test_a_small_cap_beside_an_uncapped_reader_of_the_steps_own_document(self):
+        steps = [
+            {"name": "Ask", "data": {}, "tasks": [
+                {"name": "Prompt", "data": {"selected_document_uuid": "d0"}},
+                {"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 2_048}},
+            ]},
+        ]
+        _, payload = self._check_reserved(steps)
+        assert payload["input_budget"] == 131_072 - 32_000 - 1_024
+
+    def test_readers_that_all_set_a_small_cap_get_the_larger_budget(self):
+        """The mirror: with no uncapped reader, every request is built with at
+        most a 2,048 reserve, so the document the model's reserve refuses fits."""
+        assert self._check_reserved(self._steps({"prompt": "Summarise"})) is not None
+
+        steps = self._steps({"prompt": "Summarise", "max_output_tokens": 2_048})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 1_024}})
+        assert self._check_reserved(steps) is None
