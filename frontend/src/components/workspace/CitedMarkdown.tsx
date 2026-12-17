@@ -304,7 +304,12 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
     n.className = 'kb-cite-n'
     n.textContent = unverified ? '?' : String(idx + 1)
     chip.appendChild(n)
-    if (!compact) chip.appendChild(doc.createTextNode(shortLabel(c)))
+    if (!compact) {
+      const label = doc.createElement('span')
+      label.className = 'kb-cite-label'
+      label.textContent = shortLabel(c)
+      chip.appendChild(label)
+    }
     return chip
   }
 
@@ -738,12 +743,14 @@ export const SOURCING_CSS = `
 const CITATION_CHIP_CSS = `
 .kb-cite {
   display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline;
-  margin: 0 2px; padding: 0 7px 0 3px; max-width: 280px; height: 18px;
+  margin: 0 2px; padding: 0 7px 0 3px; max-width: min(100%, 16rem); height: 18px;
   font: inherit; font-size: 11px; font-weight: 500; line-height: 18px;
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.kb-cite:hover, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; outline: none; }
+.kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
+.kb-cite:hover, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
 .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; height: 16px; vertical-align: super; font-size: 9px; line-height: 16px; }
 .kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
 .kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }

@@ -77,6 +77,21 @@ describe('ChatMessage source citations', () => {
     workspace.openDocumentUuid = null
   })
 
+  it('folds a long source trail while keeping unchecked citations visible', () => {
+    const message = messageWith({})
+    message.citations = Array.from({ length: 11 }, (_, i) => ({
+      ...messageWith({}).citations![0], document_id: String(i), chunk_id: String(i),
+      document_title: 'Document ' + i, grounding: i === 10 ? 'unchecked' : undefined,
+    }))
+    render(<ChatMessage message={message} />)
+    expect(screen.getByText(/Document 10.*not checked/)).toBeVisible()
+    expect(screen.queryByText(/Document 9/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more sources' }))
+    expect(screen.getByText(/Document 9/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer sources' }))
+    expect(screen.queryByText(/Document 9/)).toBeNull()
+  })
+
   it('offers Preview and Open when the cited document can be opened', () => {
     render(<ChatMessage message={messageWith({ document_uuid: 'doc-1' })} />)
 
@@ -214,6 +229,106 @@ describe('ChatMessage source citations', () => {
     expect(screen.getAllByText('View workflow result')).toHaveLength(1)
     const text = container.textContent || ''
     expect(text.indexOf('Readiness summary')).toBeLessThan(text.indexOf('workflow · Run accepted'))
+  })
+
+  it('keeps notices and Sources directly below the answer, with multi-search KB receipts collapsed underneath', () => {
+    const searches = Array.from({ length: 6 }, (_, index) => ({
+      call: { tool_name: 'search_knowledge_base', tool_call_id: `kb-${index}`, args: { query: `topic ${index + 1}` } },
+      result: {
+        tool_name: 'search_knowledge_base',
+        tool_call_id: `kb-${index}`,
+        quality: null,
+        content: [
+          { content: `Passage ${index + 1}A`, source_name: `Subpart ${index + 1}` },
+          { content: `Passage ${index + 1}B`, source_name: `Subpart ${index + 1}` },
+        ],
+      },
+    }))
+    const message: ChatMessageType = {
+      role: 'assistant',
+      content: 'Ten FAQs for a New Research Administrator',
+      answer_check: { version: 1, outcome: 'repaired' },
+      citations: [{
+        document_title: 'Subpart D',
+        document_id: 'src-d',
+        chunk_id: 'chunk-d',
+        label: 'Subpart D · § 200.334',
+        content_preview: 'Retain records for three years.',
+        used: true,
+      }],
+      segments: [
+        ...searches.flatMap(({ call, result }) => [
+          { kind: 'tool_call' as const, call },
+          { kind: 'tool_result' as const, result },
+        ]),
+        { kind: 'text', content: 'Ten FAQs for a New Research Administrator' },
+      ],
+    }
+
+    const { container } = render(<ChatMessage message={message} />)
+    const summary = screen.getByText('Searched knowledge base · 6 searches · 12 passages')
+    const groupDetails = summary.closest('details')!
+    expect(groupDetails.open).toBe(false)
+
+    // Answer -> Corrected after checking -> Sources -> collapsed lookup receipt group.
+    const text = container.textContent || ''
+    const answerAt = text.indexOf('Ten FAQs for a New Research Administrator')
+    const checkAt = text.indexOf('Corrected after checking')
+    const sourcesAt = text.indexOf('Sources:')
+    const lookupsAt = text.indexOf('Searched knowledge base · 6 searches · 12 passages')
+    expect(answerAt).toBeLessThan(checkAt)
+    expect(checkAt).toBeLessThan(sourcesAt)
+    expect(sourcesAt).toBeLessThan(lookupsAt)
+
+    // Expanding the group reveals the individual searches with opt-in passages.
+    fireEvent.click(summary)
+    expect(groupDetails.open).toBe(true)
+    expect(screen.getAllByText('View retrieved passages')).toHaveLength(6)
+    expect(container.querySelectorAll('details.agent-kb-passages[open]')).toHaveLength(0)
+  })
+
+  it('keeps active tool calls below completed lookups while streaming before answer text arrives', () => {
+    const completedCall = { tool_name: 'search_knowledge_base', tool_call_id: 'kb-done', args: { query: 'first query' } }
+    const completedResult = {
+      tool_name: 'search_knowledge_base',
+      tool_call_id: 'kb-done',
+      quality: null,
+      content: [{ content: 'First passage', source_name: 'Subpart E' }],
+    }
+    const activeCall = { tool_name: 'search_knowledge_base', tool_call_id: 'kb-live', args: { query: 'second query' } }
+    const { container } = render(<ChatMessage
+      message={{ role: 'assistant', content: '' }}
+      isStreaming
+      activeToolCalls={[activeCall]}
+      toolResults={[completedResult]}
+      streamSegments={[
+        { kind: 'tool_call', call: completedCall },
+        { kind: 'tool_result', result: completedResult },
+        { kind: 'tool_call', call: activeCall },
+      ]}
+    />)
+
+    const text = container.textContent || ''
+    expect(text.indexOf('Searched knowledge base · 1 passage')).toBeLessThan(text.indexOf('second query'))
+  })
+
+  it('collapses long Sources lists past 8 chips with an inline toggle', () => {
+    const citations: Citation[] = Array.from({ length: 12 }, (_, index) => ({
+      document_title: `Policy ${index + 1}`,
+      document_id: `doc-${index + 1}`,
+      chunk_id: `chunk-${index + 1}`,
+      label: `Policy ${index + 1} · part ${index + 1}`,
+      content_preview: `Excerpt ${index + 1}`,
+      used: true,
+    }))
+    render(<ChatMessage message={{ role: 'assistant', content: 'Long FAQ answer.', citations }} />)
+
+    expect(screen.getByRole('button', { name: 'Policy 8 · part 8' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Policy 9 · part 9' })).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Show 4 more sources' })
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Policy 12 · part 12' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show fewer sources' })).toBeInTheDocument()
   })
 
   it('goes straight to Preview once that document is already open', () => {

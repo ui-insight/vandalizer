@@ -6,11 +6,24 @@ import type { ModelInfo } from '../../types/workflow'
 import { ModelEffortPicker } from '../ModelEffortPicker'
 import { useBranding } from '../../contexts/BrandingContext'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
+import type { IdeaSource } from './ideaPool'
 import './chat-composer.css'
+
+export interface DraftInsertion {
+  id: number
+  text: string
+  replace?: boolean
+  source?: IdeaSource
+}
 
 interface Props {
   initialDraft?: string
-  draftInsertion?: { id: number; text: string }
+  draftInsertion?: DraftInsertion
+  documentCount?: number
+  /** An attached folder counts as files: its document count is not known
+   *  here, and the model reads every document in it. */
+  hasFolders?: boolean
+  hasKnowledge?: boolean
   onDraftChange?: (draft: string) => void
   onSend: (message: string) => void | Promise<void>
   onAttachFile?: (files: File[]) => void
@@ -57,13 +70,19 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
   const [message, setMessage] = useState(initialDraft)
   const messageRef = useRef(message)
+  const [source, setSource] = useState<IdeaSource>()
+  const required = source === 'pair' ? 2 : 1
+  const needsSource = !!source && (source === 'knowledge' ? !hasKnowledge : !hasFolders && documentCount < required)
+  const sourceNeed = source === 'knowledge' ? 'Choose a knowledge base to continue'
+    : required === 2 ? `Select at least two files · ${documentCount} selected` : 'Add a document to continue'
   const updateMessage = (value: string) => {
+    if (!value.trim()) setSource(undefined)
     messageRef.current = value
     setMessage(value)
     onDraftChange?.(value)
@@ -92,6 +111,7 @@ export function ChatInput({
   const helpId = useId()
   const onModelsLoadedRef = useRef(onModelsLoaded)
   onModelsLoadedRef.current = onModelsLoaded
+  const sourceRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const addMenuRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
@@ -104,7 +124,8 @@ export function ChatInput({
   useEffect(() => {
     if (!draftInsertion || insertedDraft.current === draftInsertion.id) return
     insertedDraft.current = draftInsertion.id
-    const next = [messageRef.current, draftInsertion.text].filter(Boolean).join('\n\n')
+    setSource(draftInsertion.source)
+    const next = draftInsertion.replace ? draftInsertion.text : [messageRef.current, draftInsertion.text].filter(Boolean).join('\n\n')
     messageRef.current = next
     setMessage(next)
     draftChangeRef.current?.(next)
@@ -113,6 +134,11 @@ export function ChatInput({
     // into view so it is clear where it went.
     textareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
   }, [draftInsertion])
+
+  // The source controls mount above the textarea, outside its focus target.
+  useEffect(() => {
+    if (needsSource) sourceRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [needsSource, draftInsertion])
 
   // Auto-grow the textarea to fit its content, capped by max-height (CSS).
   useEffect(() => {
@@ -166,7 +192,7 @@ export function ChatInput({
 
   const handleSend = async () => {
     const trimmed = message.trim()
-    if (!trimmed || disabled || sendDisabled || sending.current) return
+    if (!trimmed || needsSource || disabled || sendDisabled || sending.current) return
     sending.current = true
     setSubmitting(true)
     setSendError(null)
@@ -215,6 +241,21 @@ export function ChatInput({
       className="chat-composer shrink-0 px-[15px] py-[10px] bg-white"
       style={{ boxShadow: '0 0px 23px -8px rgb(211, 211, 211)', zIndex: 500 }}
     >
+      {/* Always mounted so screen readers announce the requirement when it appears. */}
+      <span className="sr-only" role="status" aria-live="polite">{needsSource ? sourceNeed : ''}</span>
+      {needsSource && <div ref={sourceRef} className="idea-source">
+        <strong aria-hidden="true">{sourceNeed}</strong>
+        {source === 'knowledge'
+          ? <button type="button" onClick={onAddKnowledge}>Choose knowledge base</button>
+          : <>
+            <button type="button" onClick={onAddExistingFiles}>My files</button>
+            <button type="button" onClick={() => fileInputRef.current?.click()}>Upload</button>
+          </>}
+        <button type="button" className="idea-detach" onClick={() => {
+          setSource(undefined)
+          textareaRef.current?.focus()
+        }}>Edit as plain message</button>
+      </div>}
       {/* Link input row */}
       {showLinkInput && (
         <div className="mb-3 flex gap-2">
@@ -417,7 +458,7 @@ export function ChatInput({
             <button
               type="button"
               onClick={handleSend}
-              disabled={!message.trim() || disabled || sendDisabled || submitting}
+              disabled={!message.trim() || needsSource || disabled || sendDisabled || submitting}
               aria-label="Send message"
               className="chat-composer-send bg-highlight text-highlight-text disabled:cursor-not-allowed disabled:opacity-50"
             >

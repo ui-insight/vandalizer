@@ -33,6 +33,56 @@ describe('ChatInput', () => {
     expect(changed).toHaveBeenCalledOnce()
     expect(send).not.toHaveBeenCalled()
   })
+  it('blocks both Enter and Send until the two comparison files are available', () => {
+    const onSend = vi.fn(), onAddExistingFiles = vi.fn()
+    const props = { onSend, onAddExistingFiles, initialDraft: 'Old notes',
+      draftInsertion: { id: 1, text: 'Compare.', source: 'pair' as const, replace: true } }
+    const view = render(<ChatInput {...props} documentCount={1} />)
+    const input = screen.getByRole('textbox', { name: 'Message input' })
+    expect(input).toHaveValue('Compare.')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    fireEvent.click(screen.getByText('My files'))
+    expect(onAddExistingFiles).toHaveBeenCalledOnce()
+    view.rerender(<ChatInput {...props} documentCount={2} />)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Compare.')
+  })
+
+  it('counts an attached folder as files, since its documents reach the model', () => {
+    const onSend = vi.fn()
+    const props = { onSend, draftInsertion: { id: 1, text: 'Compare.', source: 'pair' as const } }
+    const view = render(<ChatInput {...props} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Select at least two files · 0 selected')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    view.rerender(<ChatInput {...props} hasFolders />)
+    expect(screen.queryByText(/Select at least two files/)).toBeNull()
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message input' }), { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Compare.')
+  })
+
+  it('announces a source requirement through a live region that is already mounted', () => {
+    const view = render(<ChatInput onSend={vi.fn()} />)
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('')
+    view.rerender(<ChatInput onSend={vi.fn()} draftInsertion={{ id: 1, text: 'Summarize.', source: 'file' }} />)
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('Add a document to continue')
+  })
+
+  it('requires a knowledge base even when documents are attached and allows opting out', () => {
+    const onSend = vi.fn(), onAddKnowledge = vi.fn()
+    render(<ChatInput onSend={onSend} onAddKnowledge={onAddKnowledge} documentCount={1}
+      draftInsertion={{ id: 1, text: 'Find gaps.', source: 'knowledge' }} />)
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    fireEvent.click(screen.getByText('Choose knowledge base'))
+    expect(onAddKnowledge).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByText('Edit as plain message'))
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('keeps the one-line composer from producing a horizontal scrollbar', () => {
     render(<ChatInput onSend={vi.fn()} />)
 

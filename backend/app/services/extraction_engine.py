@@ -4,6 +4,7 @@ All methods are synchronous so they can run in Celery workers or via asyncio.to_
 The caller must pre-fetch any async data (SystemConfig, document texts) and pass it in.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -29,6 +30,7 @@ from app.services.llm_service import (
     build_thinking_model_settings,
     create_chat_agent,
     get_agent_model,
+    truncation_attempt,
     use_native_structured_output,
 )
 
@@ -699,19 +701,25 @@ class ExtractionEngine:
         # failing the document — the draft is a complete extraction, and
         # refinement is best-effort. A pass-1 failure above still propagates:
         # with no draft there is nothing honest to return.
+        # The pass is one truncation attempt: when it fails or comes back empty
+        # and the draft is returned instead, a pass-2 response cut off at the
+        # output cap is not in the result, and must not mark it truncated.
         try:
-            if p2_structured:
-                final = self._extract_structured(
-                    p2_content, keys, p2_model,
-                    thinking_override=p2_thinking,
-                    draft_hint=draft_hint,
-                    allow_fallback=False,
-                    meta_map=meta_map,
-                    prompt_variant=prompt_variant,
-                    capture_sources=p2_capture,
-                )
-            else:
-                final = self._extract_fallback_json(p2_content, keys, p2_model, thinking_override=p2_thinking, meta_map=meta_map, prompt_variant=prompt_variant, capture_sources=p2_capture)
+            with truncation_attempt() as refinement:
+                if p2_structured:
+                    final = self._extract_structured(
+                        p2_content, keys, p2_model,
+                        thinking_override=p2_thinking,
+                        draft_hint=draft_hint,
+                        allow_fallback=False,
+                        meta_map=meta_map,
+                        prompt_variant=prompt_variant,
+                        capture_sources=p2_capture,
+                    )
+                else:
+                    final = self._extract_fallback_json(p2_content, keys, p2_model, thinking_override=p2_thinking, meta_map=meta_map, prompt_variant=prompt_variant, capture_sources=p2_capture)
+                if not final and draft:
+                    refinement.discard()
         except ExtractionError as e:
             if not draft:
                 raise
@@ -802,9 +810,16 @@ class ExtractionEngine:
         # A minority of failed replicates degrades to voting among the
         # successes (logged); ALL replicates failing raises — a total failure
         # must never come back as an empty "nothing found" result.
+        # Each replicate runs in a copy of the caller's context: the workflow
+        # task's output cap, the truncation sink and the metering scope are all
+        # contextvars, and ThreadPoolExecutor does not carry them across. Without
+        # the copy, a replicate cut off at its cap went unreported.
+        # Each replicate is also its own truncation attempt (_run_replicate): a
+        # replicate that is cut off and fails takes no part in the vote, so it
+        # must not mark the voted result truncated.
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_1 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
-            future_2 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
+            future_1 = executor.submit(contextvars.copy_context().run, self._run_replicate, content, keys, model_name, config, meta_map, capture_sources)
+            future_2 = executor.submit(contextvars.copy_context().run, self._run_replicate, content, keys, model_name, config, meta_map, capture_sources)
             results: list[list] = []
             errors: list[ExtractionError] = []
             for future in (future_1, future_2):
@@ -830,7 +845,7 @@ class ExtractionEngine:
                 return result_1 if result_1 else result_2
 
         try:
-            results.append(self._dispatch_extraction(content, keys, model_name, config, meta_map, capture_sources))
+            results.append(self._run_replicate(content, keys, model_name, config, meta_map, capture_sources))
         except ExtractionError as e:
             if len(results) < 2:
                 raise
@@ -846,6 +861,11 @@ class ExtractionEngine:
             if sidecar:
                 consensus[SOURCE_KEY] = sidecar
         return [consensus]
+
+    def _run_replicate(self, content: ExtractionContent, keys: list[str], model_name: str, config: dict, meta_map: dict[str, dict] | None = None, capture_sources: bool = False) -> list:
+        """One consensus replicate, its truncation events dropped if it fails."""
+        with truncation_attempt():
+            return self._dispatch_extraction(content, keys, model_name, config, meta_map, capture_sources)
 
     @staticmethod
     def _strip_sources(entity: dict) -> dict:
@@ -1201,7 +1221,16 @@ class ExtractionEngine:
                 retries={"tools": structured_retries, "output": structured_retries},
             )
 
-            result = agent.run_sync(prompt, model_settings=model_settings)
+            # The agent asks the model again when a response fails validation,
+            # so one run can hold a response cut off at the output cap followed
+            # by a complete one. Only the last response is the output: when it
+            # was not cut off, the earlier ones are not in the result. A run
+            # that raises drops its events too; the JSON fallback below then
+            # reports its own.
+            with truncation_attempt() as attempt:
+                result = agent.run_sync(prompt, model_settings=model_settings)
+                if getattr(getattr(result, "response", None), "finish_reason", None) != "length":
+                    attempt.discard()
             self._record_usage(result)
 
             if not hasattr(result, "output") or result.output is None:

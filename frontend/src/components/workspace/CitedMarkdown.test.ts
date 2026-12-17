@@ -174,7 +174,7 @@ describe('injectCitationChips', () => {
     const out = injectCitationChips(html, SOURCES)
     expect(out).toContain('<button type="button" class="kb-cite" data-cite="0"')
     expect(out).toContain('<span class="kb-cite-n">1</span>')
-    expect(out).toContain('2 CFR Part 200 Subpart F -- Audit Requirements · p. 12</button>.')
+    expect(out).toContain('<span class="kb-cite-label">2 CFR Part 200 Subpart F -- Audit Requirements · p. 12</span></button>.')
     expect(out).toMatch(/^<p>Audits are required above \$1M <button/)
   })
 
@@ -254,7 +254,7 @@ describe('section references', () => {
   it('leaves a bracket citation alone when it already contains the section', () => {
     const html = `<p>Rule [${SEC_407.label}] applies.</p>`
     const out = injectCitationChips(html, [SEC_407])
-    expect(out.match(/kb-cite/g)!.length).toBe(2) // one chip (class + kb-cite-n span), no second ref chip
+    expect(out.match(/<button /g)).toHaveLength(1)
     expect(out).not.toContain('kb-cite-ref')
   })
 })

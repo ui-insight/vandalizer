@@ -5,7 +5,12 @@ import json
 import pytest
 
 from app.services.chat_stream_transport import with_heartbeats
-from app.services.chat_service import _ToolPreparationProgress, chat_stream
+from app.services.chat_service import (
+    _ToolPreparationProgress,
+    _will_check_cited_claims,
+    _will_repair_answer,
+    chat_stream,
+)
 from pydantic_ai.messages import PartStartEvent, PartDeltaEvent, ToolCallPart, ToolCallPartDelta, TextPart
 
 
@@ -92,3 +97,32 @@ async def test_independent_source_cancellation_does_not_heartbeat_forever():
     assert await anext(stream) == 'start'
     with pytest.raises(asyncio.CancelledError):
         await anext(stream)
+
+
+def test_checking_activity_guards_match_answer_and_citation_checks(monkeypatch):
+    passage = {'label': 'Subpart D · § 200.334', 'content': 'Retain records for three years.', 'ref': 1}
+    assert _will_check_cited_claims([passage]) is True
+    assert _will_check_cited_claims([{'document_title': 'No content'}]) is False
+    monkeypatch.setenv('CHAT_CLAIM_CHECK', 'off')
+    assert _will_check_cited_claims([passage]) is False
+
+    kb_results = [{'tool_name': 'search_knowledge_base', 'content': [{'content': 'Retain records for three years.'}]}]
+    assert _will_repair_answer(
+        'Records must be retained for three years.',
+        {},
+        [passage],
+        {1: 'Retain records for three years.'},
+        kb_results,
+        False,
+        None,
+    ) is True
+    assert _will_repair_answer(
+        'Records must be retained for three years.',
+        {},
+        [passage],
+        {1: 'Retain records for three years.'},
+        kb_results,
+        False,
+        {'chat_config': {'answer_repair_enabled': False}},
+    ) is False
+    assert _will_repair_answer('', {}, [passage], {1: 'x'}, kb_results, False, None) is False
