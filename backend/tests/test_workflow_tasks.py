@@ -2059,3 +2059,124 @@ class TestContextOverflowFailure:
         assert message.startswith("These 4 documents total ")
         assert payload["overflow_kind"] == "combined"
         assert payload["total_tokens"] > payload["input_budget"]
+
+    # --- a task's "Max output tokens" comes out of the room for documents ---
+
+    def _check_capped(self, steps, tokens=75_000):
+        from app.tasks.workflow_tasks import context_overflow_failure
+
+        db = MagicMock()
+        db.smart_document.find.return_value = [
+            {"uuid": "d0", "title": "Doc 0", "token_count": tokens},
+        ]
+        return context_overflow_failure(db, steps, "qwen3.8", self.MODELS)
+
+    @staticmethod
+    def _steps(first_task_data, later_task_data=None):
+        steps = [
+            {"name": "Document", "data": {"doc_uuids": ["d0"]}},
+            {"name": "Extract", "tasks": [{"name": "Prompt", "data": first_task_data}], "data": {}},
+        ]
+        if later_task_data is not None:
+            steps.append(
+                {"name": "Format", "tasks": [{"name": "Formatter", "data": later_task_data}], "data": {}},
+            )
+        return steps
+
+    def test_a_document_that_fits_the_models_reserve_but_not_the_tasks_cap_is_refused(self):
+        """128K window, 75,000-token document, task cap 64,000: the request is
+        built with a 64,000-token reserve, so the provider rejects it mid-run
+        unless the pre-flight budgets against the same cap."""
+        assert self._check_capped(self._steps({"prompt": "Summarise"})) is None
+
+        message, payload = self._check_capped(
+            self._steps({"prompt": "Summarise", "max_output_tokens": 64_000}),
+        )
+        assert message.startswith("Doc 0 is too large to read inline")
+        assert payload["overflow_kind"] == "single"
+        assert payload["input_budget"] == 131_072 - 64_000 - 1_024
+
+    def test_the_largest_cap_among_a_steps_tasks_is_the_one_checked(self):
+        steps = self._steps({"prompt": "Summarise", "max_output_tokens": 2_048})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 64_000}})
+        assert self._check_capped(steps) is not None
+
+    def test_a_cap_on_a_later_step_that_reads_only_the_previous_output_does_not_refuse(self):
+        """The Format step never sees the document, so its cap takes nothing
+        from the room the document needs."""
+        steps = self._steps({"prompt": "Summarise"}, {"max_output_tokens": 64_000})
+        assert self._check_capped(steps) is None
+
+    def test_a_cap_on_a_later_step_that_reads_the_workflow_documents_is_checked(self):
+        steps = self._steps(
+            {"prompt": "Summarise"},
+            {"max_output_tokens": 64_000, "input_sources": ["step_input", "workflow_documents"]},
+        )
+        assert self._check_capped(steps) is not None
+        # The same choice made on the step, which is where input is configured.
+        steps = self._steps({"prompt": "Summarise"}, {"max_output_tokens": 64_000})
+        steps[2]["data"] = {"input_sources": ["workflow_documents"]}
+        assert self._check_capped(steps) is not None
+        # Resolving the step's input must not rewrite the run's task data.
+        assert "input_sources" not in steps[2]["tasks"][0]["data"]
+
+    def test_a_cap_on_a_step_with_its_own_document_is_checked(self):
+        steps = [
+            {"name": "Ask", "data": {}, "tasks": [{"name": "Prompt", "data": {
+                "selected_document_uuid": "d0", "max_output_tokens": 64_000,
+            }}]},
+        ]
+        assert self._check_capped(steps) is not None
+        steps[0]["tasks"][0]["data"].pop("max_output_tokens")
+        assert self._check_capped(steps) is None
+
+    def test_an_invalid_cap_is_no_cap(self):
+        for bad in ("lots", 0, -1, None, True, float("inf")):
+            steps = self._steps({"prompt": "Summarise", "max_output_tokens": bad})
+            assert self._check_capped(steps) is None
+
+    # --- an uncapped reader beside a small cap still sends the model's reserve ---
+
+    RESERVED = {"available_models": [
+        {"name": "qwen3.8", "context_window": 131072, "response_reserve_tokens": 32_000},
+    ]}
+
+    def _check_reserved(self, steps, tokens=80_000):
+        from app.tasks.workflow_tasks import context_overflow_failure
+
+        db = MagicMock()
+        db.smart_document.find.return_value = [
+            {"uuid": "d0", "title": "Doc 0", "token_count": tokens},
+        ]
+        return context_overflow_failure(db, steps, "qwen3.8", self.RESERVED)
+
+    def test_a_small_cap_beside_an_uncapped_reader_does_not_widen_the_budget(self):
+        """131,072 window, model reserve 32,000, 80,000-token document. The
+        uncapped Prompt's request is built with the 32,000 reserve (98,048 for
+        input), so its 2,048-capped sibling must not lend the group its
+        128,000-token budget."""
+        steps = self._steps({"prompt": "Summarise"})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 2_048}})
+
+        message, payload = self._check_reserved(steps)
+        assert message.startswith("Doc 0 is too large to read inline")
+        assert payload["input_budget"] == 131_072 - 32_000 - 1_024
+
+    def test_a_small_cap_beside_an_uncapped_reader_of_the_steps_own_document(self):
+        steps = [
+            {"name": "Ask", "data": {}, "tasks": [
+                {"name": "Prompt", "data": {"selected_document_uuid": "d0"}},
+                {"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 2_048}},
+            ]},
+        ]
+        _, payload = self._check_reserved(steps)
+        assert payload["input_budget"] == 131_072 - 32_000 - 1_024
+
+    def test_readers_that_all_set_a_small_cap_get_the_larger_budget(self):
+        """The mirror: with no uncapped reader, every request is built with at
+        most a 2,048 reserve, so the document the model's reserve refuses fits."""
+        assert self._check_reserved(self._steps({"prompt": "Summarise"})) is not None
+
+        steps = self._steps({"prompt": "Summarise", "max_output_tokens": 2_048})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 1_024}})
+        assert self._check_reserved(steps) is None

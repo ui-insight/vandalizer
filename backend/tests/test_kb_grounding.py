@@ -194,6 +194,27 @@ class TestCondenseQuery:
         assert query == "indirect cost rate waiver"
         assert warning is None
 
+    def test_a_cut_off_rewrite_does_not_mark_the_step_truncated(self, monkeypatch):
+        """The rewrite is a search query, not the step's output: a workflow
+        stops at a step marked truncated, and this must not be what marks it."""
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        long = " ".join(f"w{i}" for i in range(200))
+        agent = MagicMock()
+
+        def cut_off(*args, **kwargs):
+            record_truncation("qwen3", 8192)
+            return MagicMock(output="indirect cost rate waiver")
+
+        agent.run_sync.side_effect = cut_off
+        monkeypatch.setattr(
+            "app.services.llm_service.create_chat_agent", lambda *a, **k: agent,
+        )
+        with capture_truncation() as events:
+            query, _ = condense_query(long, model="m", system_config_doc={})
+        assert query == "indirect cost rate waiver"
+        assert events == []
+
 
 # ---------------------------------------------------------------------------
 # Merge

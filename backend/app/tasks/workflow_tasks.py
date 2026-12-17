@@ -554,6 +554,62 @@ def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
     doc. Docs attached to *different* steps never do — summing across the whole
     workflow would refuse runs that fit fine.
     """
+    return [group for group, _ in _document_context_checks(steps_data)]
+
+
+def _task_output_caps(step: dict) -> list[tuple[dict, int | None]]:
+    """``(task data, cap)`` for each task of a step; ``None`` for a task with no cap.
+
+    An uncapped task still reads its documents: its requests are built against
+    the model's own reserve, so it must stay in the reckoning beside its capped
+    siblings rather than drop out of it.
+    """
+    from app.services.context_budget import coerce_output_cap
+
+    caps: list[tuple[dict, int | None]] = []
+    for task in step.get("tasks", []) or []:
+        task_data = task.get("data", {}) or {}
+        caps.append((task_data, coerce_output_cap(task_data.get("max_output_tokens"))))
+    return caps
+
+
+def _workflow_documents_caps(steps_data: list[dict]) -> list[int | None]:
+    """The output cap of each task that reads the workflow documents.
+
+    ``None`` stands for a reader with no cap, which sends the model's own
+    reserve. A later step that reads only the previous step's output does not
+    count: its cap takes nothing from the room the documents need.
+    """
+    from app.services.workflow_engine import _resolve_input_sources, apply_step_input_config
+
+    caps: list[int | None] = []
+    prev_step_name: str | None = None
+    for step in steps_data:
+        if step.get("name") != "Document":
+            step_data = step.get("data", {}) or {}
+            for task_data, cap in _task_output_caps(step):
+                # On a copy: resolving a task's input must not rewrite the run's data.
+                resolved = apply_step_input_config(step_data, dict(task_data))
+                if "workflow_documents" in _resolve_input_sources(resolved, prev_step_name):
+                    caps.append(cap)
+        prev_step_name = step.get("name")
+    return caps
+
+
+def _document_context_checks(
+    steps_data: list[dict],
+) -> list[tuple[set[str], list[int | None]]]:
+    """Each document group with the output caps of the tasks reading it.
+
+    A task's "Max output tokens" replaces the model's reserve in its requests,
+    so the documents must fit what is left after the *largest reserve* among
+    the tasks that read them: a capped task's cap, an uncapped task's model
+    reserve (``None`` in the list). An empty list means no task reads the
+    group, which is held to the model's reserve.
+
+    The trigger's documents on their own are held to the tasks that read the
+    workflow documents; a step's own documents to every task of that step.
+    """
     trigger_uuids: set[str] = set()
     for step in steps_data:
         if step.get("name") != "Document":
@@ -562,7 +618,9 @@ def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
             if u:
                 trigger_uuids.add(u)
 
-    groups: list[set[str]] = [set(trigger_uuids)] if trigger_uuids else []
+    checks: list[tuple[set[str], list[int | None]]] = (
+        [(set(trigger_uuids), _workflow_documents_caps(steps_data))] if trigger_uuids else []
+    )
     for step in steps_data:
         if step.get("name") == "Document":
             continue
@@ -575,8 +633,8 @@ def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
             if u:
                 own.add(u)
         if own:
-            groups.append(own | trigger_uuids)
-    return groups
+            checks.append((own | trigger_uuids, [cap for _, cap in _task_output_caps(step)]))
+    return checks
 
 
 def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dict]:
@@ -598,6 +656,27 @@ def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dic
     }
 
 
+def _binding_output_cap(
+    reader_caps: list[int | None], model: str | None, model_cfg: dict | None,
+) -> int | None:
+    """The reader cap that leaves a group the least room for its documents.
+
+    Each reader's request is built against its own reserve (its cap, or the
+    model's reserve when it has none), so the group must fit the smallest of
+    their input budgets. ``None`` keeps the model's reserve in force.
+    """
+    from app.services.context_budget import input_budget, task_output_cap
+
+    binding: int | None = None
+    smallest: int | None = None
+    for cap in dict.fromkeys(reader_caps or [None]):
+        with task_output_cap(cap):
+            budget = input_budget(model or "", model_cfg)
+        if smallest is None or budget < smallest:
+            binding, smallest = cap, budget
+    return binding
+
+
 def context_overflow_failure(
     db: Database[dict], steps_data: list[dict], model: str | None, sys_config: dict,
 ) -> tuple[str, dict] | None:
@@ -607,7 +686,7 @@ def context_overflow_failure(
     Shared by the interactive run and the automation run (passive_tasks), so
     both refuse an oversize run the same way before any model call is made.
     """
-    from app.services.context_budget import find_context_overflow
+    from app.services.context_budget import find_context_overflow, task_output_cap
 
     # Resolve the actual model config so context_window and
     # response_reserve_tokens overrides are honored.
@@ -617,18 +696,26 @@ def context_overflow_failure(
             model_cfg = m
             break
 
-    groups = _document_context_groups(steps_data)
+    checks = _document_context_checks(steps_data)
+    groups = [group for group, _ in checks]
     token_counts = _document_token_counts(db, set().union(*groups) if groups else set())
 
     # Score every group; report the worst. Groups are per-step, so docs that
     # never share a prompt are never summed together.
     overflow = None
-    for group in groups:
-        candidate = find_context_overflow(
-            documents=[token_counts[u] for u in sorted(group) if u in token_counts],
-            model_name=model or "",
-            model_config=model_cfg,
-        )
+    for group, reader_caps in checks:
+        output_cap = _binding_output_cap(reader_caps, model, model_cfg)
+        # Under the reserve of the group's most demanding reader, so the budget
+        # here is the one its requests are built against
+        # (resolve_response_reserve): a 64,000-token cap on a 128K model leaves
+        # room for far less document than the model's own reserve does, and an
+        # uncapped reader beside a small cap still sends the model's reserve.
+        with task_output_cap(output_cap):
+            candidate = find_context_overflow(
+                documents=[token_counts[u] for u in sorted(group) if u in token_counts],
+                model_name=model or "",
+                model_config=model_cfg,
+            )
         if candidate and (overflow is None or candidate.total_tokens > overflow.total_tokens):
             overflow = candidate
     if not overflow:
