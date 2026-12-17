@@ -864,3 +864,14 @@ def test_an_unreadable_settings_object_still_falls_back_to_the_default(tmp_path,
     # Falls back to the default and finds it, rather than reading the failure
     # as an operator opt-out.
     assert cb.resolve_exact_tokenizer("Fake/Defaulted", {}) is not None
+
+
+def test_an_infinite_task_output_cap_is_no_cap():
+    """int(float("inf")) raises OverflowError, not ValueError. A stored value
+    that decodes to infinity must not fail the task that carries it."""
+    from app.services.context_budget import coerce_output_cap, resolve_response_reserve, task_output_cap
+
+    for value in (float("inf"), float("-inf"), float("nan")):
+        assert coerce_output_cap(value) is None
+        with task_output_cap(value):
+            assert resolve_response_reserve(1_000_000) == 8_192

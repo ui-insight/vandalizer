@@ -919,3 +919,152 @@ def test_consensus_replicates_run_in_the_callers_context():
         engine._extract_with_consensus(None, ["a"], "m", {})
 
     assert seen == [65_536, 65_536]
+
+
+# ---------------------------------------------------------------------------
+# A response cut off at the output cap counts only when its output is returned
+# ---------------------------------------------------------------------------
+
+
+class TestTruncationOfDiscardedAttempts:
+    """A workflow stops at a step whose output was cut off. An attempt the
+    engine recovered from — its output thrown away — must not stop the run."""
+
+    def test_a_cut_off_replicate_that_fails_does_not_mark_the_vote(self):
+        import threading
+
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        lock = threading.Lock()
+        calls = {"n": 0}
+
+        def fake_dispatch(self, *args, **kwargs):
+            with lock:
+                calls["n"] += 1
+                first = calls["n"] == 1
+            if first:
+                record_truncation("qwen3", 8192)
+                raise ExtractionError("Failed to parse extraction JSON")
+            return [{"a": "1"}]
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(ExtractionEngine, "_dispatch_extraction", fake_dispatch), \
+                capture_truncation() as events:
+            result = engine._extract_with_consensus("text", ["a"], "m", {})
+
+        assert result == [{"a": "1"}]
+        assert calls["n"] == 3  # two replicates, one failed, then the tiebreak
+        assert events == []
+
+    def test_a_cut_off_replicate_that_votes_is_still_reported(self):
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        def fake_dispatch(self, *args, **kwargs):
+            record_truncation("qwen3", 8192)
+            return [{"a": "1"}]
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(ExtractionEngine, "_dispatch_extraction", fake_dispatch), \
+                capture_truncation() as events:
+            engine._extract_with_consensus("text", ["a"], "m", {})
+
+        assert len(events) == 2
+
+    def test_a_cut_off_refinement_pass_leaves_the_draft_unmarked(self):
+        """Pass 2 failed, so the complete pass-1 draft is what comes back."""
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        def cut_off_pass_2(*args, **kwargs):
+            record_truncation("qwen3", 8192)
+            raise ExtractionError("Structured extraction failed: token limit exceeded")
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(engine, "_extract_fallback_json", return_value=[{"a": "draft"}]), \
+                patch.object(engine, "_extract_structured", side_effect=cut_off_pass_2), \
+                capture_truncation() as events:
+            result = engine._execute_two_pass("text", ["a"], "m", {}, {})
+
+        assert result == [{"a": "draft"}]
+        assert events == []
+
+    def test_a_cut_off_refinement_pass_that_is_returned_is_still_reported(self):
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        def cut_off_pass_2(*args, **kwargs):
+            record_truncation("qwen3", 8192)
+            return [{"a": "refined, cut off mid-"}]
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(engine, "_extract_fallback_json", return_value=[{"a": "draft"}]), \
+                patch.object(engine, "_extract_structured", side_effect=cut_off_pass_2), \
+                capture_truncation() as events:
+            result = engine._execute_two_pass("text", ["a"], "m", {}, {})
+
+        assert result == [{"a": "refined, cut off mid-"}]
+        assert len(events) == 1
+
+    def test_a_cut_off_draft_pass_is_still_reported(self):
+        """Pass 1's draft feeds pass 2, so its truncation is not discarded."""
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        def cut_off_pass_1(*args, **kwargs):
+            record_truncation("qwen3", 8192)
+            return [{"a": "draft"}]
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(engine, "_extract_fallback_json", side_effect=cut_off_pass_1), \
+                patch.object(engine, "_extract_structured", return_value=[{"a": "final"}]), \
+                capture_truncation() as events:
+            engine._execute_two_pass("text", ["a"], "m", {}, {})
+
+        assert len(events) == 1
+
+    @staticmethod
+    def _structured_model(responses):
+        """A real agent run over scripted responses, through MeteredModel —
+        where truncation is detected."""
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+        from pydantic_ai.models.function import FunctionModel
+
+        from app.services.llm_service import MeteredModel
+
+        turn = {"n": 0}
+
+        def respond(messages, info):
+            kind, finish = responses[min(turn["n"], len(responses) - 1)]
+            turn["n"] += 1
+            if kind == "text":
+                return ModelResponse(parts=[TextPart('{"entities": [{"Name": "Ac')], finish_reason=finish)
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"entities": [{"Name": "Acme"}]})],
+                finish_reason=finish,
+            )
+
+        return MeteredModel(FunctionModel(respond)), turn
+
+    def test_a_cut_off_structured_response_that_was_redone_is_not_reported(self):
+        """The agent asks again when a response fails validation. The first
+        response stopped at the cap; the retry is complete and is the output."""
+        from app.services.llm_service import capture_truncation
+
+        model, turn = self._structured_model([("text", "length"), ("tool", "stop")])
+        engine = ExtractionEngine(system_config_doc={})
+        with patch("app.services.extraction_engine.get_agent_model", return_value=model), \
+                capture_truncation() as events:
+            result = engine._extract_structured("Acme Corp", ["Name"], "gpt-4o")
+
+        assert turn["n"] == 2
+        assert result == [{"Name": "Acme"}]
+        assert events == []
+
+    def test_a_structured_output_whose_last_response_was_cut_off_is_reported(self):
+        from app.services.llm_service import capture_truncation
+
+        model, _ = self._structured_model([("tool", "length")])
+        engine = ExtractionEngine(system_config_doc={})
+        with patch("app.services.extraction_engine.get_agent_model", return_value=model), \
+                capture_truncation() as events:
+            result = engine._extract_structured("Acme Corp", ["Name"], "gpt-4o")
+
+        assert result == [{"Name": "Acme"}]
+        assert len(events) == 1

@@ -1992,3 +1992,98 @@ class TestContextOverflowFailure:
         assert message.startswith("These 4 documents total ")
         assert payload["overflow_kind"] == "combined"
         assert payload["total_tokens"] > payload["input_budget"]
+
+    # --- a task's "Max output tokens" comes out of the room for documents ---
+
+    def _check_capped(self, steps, tokens=75_000):
+        from app.tasks.workflow_tasks import context_overflow_failure
+
+        db = MagicMock()
+        db.smart_document.find.return_value = [
+            {"uuid": "d0", "title": "Doc 0", "token_count": tokens},
+        ]
+        return context_overflow_failure(db, steps, "qwen3.8", self.MODELS)
+
+    @staticmethod
+    def _steps(first_task_data, later_task_data=None):
+        steps = [
+            {"name": "Document", "data": {"doc_uuids": ["d0"]}},
+            {"name": "Extract", "tasks": [{"name": "Prompt", "data": first_task_data}], "data": {}},
+        ]
+        if later_task_data is not None:
+            steps.append(
+                {"name": "Format", "tasks": [{"name": "Formatter", "data": later_task_data}], "data": {}},
+            )
+        return steps
+
+    def test_a_document_that_fits_the_models_reserve_but_not_the_tasks_cap_is_refused(self):
+        """128K window, 75,000-token document, task cap 64,000: the request is
+        built with a 64,000-token reserve, so the provider rejects it mid-run
+        unless the pre-flight budgets against the same cap."""
+        assert self._check_capped(self._steps({"prompt": "Summarise"})) is None
+
+        message, payload = self._check_capped(
+            self._steps({"prompt": "Summarise", "max_output_tokens": 64_000}),
+        )
+        assert message.startswith("Doc 0 is too large to read inline")
+        assert payload["overflow_kind"] == "single"
+        assert payload["input_budget"] == 131_072 - 64_000 - 1_024
+
+    def test_the_largest_cap_among_a_steps_tasks_is_the_one_checked(self):
+        steps = self._steps({"prompt": "Summarise", "max_output_tokens": 2_048})
+        steps[1]["tasks"].append({"name": "Prompt", "data": {"prompt": "List", "max_output_tokens": 64_000}})
+        assert self._check_capped(steps) is not None
+
+    def test_a_cap_on_a_later_step_that_reads_only_the_previous_output_does_not_refuse(self):
+        """The Format step never sees the document, so its cap takes nothing
+        from the room the document needs."""
+        steps = self._steps({"prompt": "Summarise"}, {"max_output_tokens": 64_000})
+        assert self._check_capped(steps) is None
+
+    def test_a_cap_on_a_later_step_that_reads_the_workflow_documents_is_checked(self):
+        steps = self._steps(
+            {"prompt": "Summarise"},
+            {"max_output_tokens": 64_000, "input_sources": ["step_input", "workflow_documents"]},
+        )
+        assert self._check_capped(steps) is not None
+        # The same choice made on the step, which is where input is configured.
+        steps = self._steps({"prompt": "Summarise"}, {"max_output_tokens": 64_000})
+        steps[2]["data"] = {"input_sources": ["workflow_documents"]}
+        assert self._check_capped(steps) is not None
+        # Resolving the step's input must not rewrite the run's task data.
+        assert "input_sources" not in steps[2]["tasks"][0]["data"]
+
+    def test_a_cap_on_a_step_with_its_own_document_is_checked(self):
+        steps = [
+            {"name": "Ask", "data": {}, "tasks": [{"name": "Prompt", "data": {
+                "selected_document_uuid": "d0", "max_output_tokens": 64_000,
+            }}]},
+        ]
+        assert self._check_capped(steps) is not None
+        steps[0]["tasks"][0]["data"].pop("max_output_tokens")
+        assert self._check_capped(steps) is None
+
+    def test_an_invalid_cap_is_no_cap(self):
+        for bad in ("lots", 0, -1, None, True, float("inf")):
+            steps = self._steps({"prompt": "Summarise", "max_output_tokens": bad})
+            assert self._check_capped(steps) is None
+
+    def test_content_sent_with_the_run_is_held_to_the_cap_too(self):
+        """Inline input lands in the same prompt as the trigger documents, so a
+        task's cap takes room from it the same way — with or without documents."""
+        from app.tasks.workflow_tasks import context_overflow_failure
+
+        def check(task_data):
+            steps = [
+                {"name": "Document", "data": {"inline_inputs": [{"label": "Rows", "text": "x"}]}},
+                {"name": "Extract", "tasks": [{"name": "Prompt", "data": task_data}], "data": {}},
+            ]
+            db = MagicMock()
+            db.smart_document.find.return_value = []
+            with patch("app.services.context_budget.count_raw_tokens", return_value=75_000):
+                return context_overflow_failure(db, steps, "qwen3.8", self.MODELS)
+
+        assert check({"prompt": "Summarise"}) is None
+        message, payload = check({"prompt": "Summarise", "max_output_tokens": 64_000})
+        assert message.startswith("The input sent with this run (Rows) is too large")
+        assert payload["code"] == "context_over_budget"
