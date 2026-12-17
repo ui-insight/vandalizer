@@ -517,6 +517,7 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
     pollStatus(docUuid).then(res => {
       if (cancelled) return
       setExtractionError(res.status === 'error' ? (res.error_message || 'No readable text was found in this image.') : null)
+      setExtractionRetryable(res.error_retryable !== false)
     }).catch(() => {})
     return () => { cancelled = true }
   }, [blobUrl, processing, docUuid])
@@ -1309,6 +1310,15 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
           <div style={{ width: 1, height: 20, backgroundColor: '#d1d5db', margin: "0 var(--workspace-space-4)" }} />
           <FullViewButton expanded={fullView.expanded} onOpen={fullView.open} onClose={fullView.close} style={btnStyle} />
         </div>
+        {blobUrl && retrying && !extractionError && (
+          <div role="status" aria-live="polite" style={{
+            padding: "var(--workspace-space-8) var(--workspace-space-12)", flexShrink: 0,
+            backgroundColor: '#f9fafb', borderBottom: '1px solid var(--workspace-border)',
+            color: '#555', fontSize: 'var(--workspace-font-body)',
+          }}>
+            Reading the text in this image again...
+          </div>
+        )}
         {blobUrl && extractionError && (
           <div role="alert" style={{
             display: 'flex', alignItems: 'flex-start', gap: 'var(--workspace-space-8)',
@@ -1317,7 +1327,24 @@ export function DocumentViewer({ docUuid, onMissing, highlightTerms = [], highli
             color: '#7f1d1d', fontSize: 'var(--workspace-font-body)', lineHeight: 1.5,
           }}>
             <AlertCircle style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }} />
-            <span>{extractionError}</span>
+            <span style={{ flex: 1 }}>{extractionError}</span>
+            {/* Offered only when reading again could help: not for a blank,
+                damaged or oversized image. */}
+            {extractionRetryable && (
+              <button
+                type="button"
+                onClick={handleRetryExtraction}
+                disabled={retrying}
+                style={{
+                  flexShrink: 0, padding: "var(--workspace-space-4) var(--workspace-space-12)",
+                  fontSize: 'var(--workspace-font-body)', fontWeight: 500,
+                  backgroundColor: '#fff', color: '#7f1d1d', border: '1px solid #fecaca',
+                  borderRadius: 'var(--workspace-radius-small)', cursor: retrying ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {retrying ? 'Retrying...' : 'Retry extraction'}
+              </button>
+            )}
           </div>
         )}
         <div style={{

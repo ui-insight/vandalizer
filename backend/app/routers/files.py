@@ -121,6 +121,11 @@ def _resolve_media_type(extension: str, title: str) -> str:
     media_type = MEDIA_TYPES.get(f".{extension.lower().lstrip('.')}")
     if media_type is None:
         media_type = MEDIA_TYPES.get(PurePosixPath(title).suffix.lower())
+        # A title is whatever the file was renamed to. It may name a document
+        # format for a legacy record, but never makes a file an image: only a
+        # stored extension that was checked against the bytes does that.
+        if media_type and media_type.startswith("image/"):
+            media_type = None
     return media_type or "application/octet-stream"
 
 

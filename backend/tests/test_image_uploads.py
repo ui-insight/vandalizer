@@ -31,11 +31,13 @@ from app.utils import file_validation as fv
 from app.utils.file_validation import (
     ALLOWED_EXTS,
     APPLE_EXPORT_HINTS,
+    DEFAULT_MAX_IMAGE_MEGAPIXELS,
     IMAGE_EXTS,
-    MAX_IMAGE_PIXELS,
     MAX_IMAGE_SIDE,
+    ImageHeader,
     apple_export_hint,
     describe_image_problem,
+    image_header,
     image_size,
     is_allowed_file,
     is_valid_file_content,
@@ -60,24 +62,74 @@ def _png_chunk(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
 
 
-def _png_declaring(width: int, height: int) -> bytes:
+def _png_declaring(width: int, height: int, depth: int = 8, colour_type: int = 2) -> bytes:
     """A tiny, well-formed PNG whose header claims the given dimensions."""
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, depth, colour_type, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", header)
         + _png_chunk(b"IDAT", zlib.compress(b"\x00" * 64)) + _png_chunk(b"IEND", b"")
     )
 
 
-def _jpeg_declaring(width: int, height: int) -> bytes:
-    """A real JPEG with the dimensions in its frame header overwritten."""
-    data = bytearray(_chart("jpeg"))
+def _frame_header_at(data: bytes) -> int:
     # The frame header (baseline, extended or progressive) of a 3-channel image.
-    found = re.search(rb"\xff[\xc0-\xc2]\x00\x11\x08", bytes(data))
+    found = re.search(rb"\xff[\xc0-\xc2]\x00\x11\x08", data)
     assert found, "no JPEG frame header in the fixture"
-    at = found.start()
+    return found.start()
+
+
+def _jpeg_declaring(width: int, height: int, source: bytes | None = None) -> bytes:
+    """A real JPEG with the dimensions in its frame header overwritten."""
+    data = bytearray(source or _chart("jpeg"))
+    at = _frame_header_at(bytes(data))
     data[at + 5:at + 9] = struct.pack(">HH", height, width)
     return bytes(data)
+
+
+def _small_jpeg() -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
+    pix.set_rect(pix.irect, (200, 30, 30))
+    return pix.tobytes("jpeg")
+
+
+def _wrapped_jpeg(marker: int, hidden_size: tuple[int, int] = (12_000, 12_000)) -> bytes:
+    """A complete JPEG of ``hidden_size`` tucked inside a pseudo-segment.
+
+    ``FF <marker>`` and a two-byte length covering the whole hidden image come
+    first, then a decoy 8 x 8 frame header. A parser that steps over the
+    pseudo-segment reports 8 x 8; a decoder that does not honour the "length"
+    (libjpeg treats ``FF 00`` as a stuffed byte and keeps scanning) decodes
+    the hidden image. With marker 0x00 this is the 677-byte file that got a
+    144-megapixel decode past the first version of the bound (#1329 review).
+    """
+    small = _small_jpeg()
+    at = _frame_header_at(small)
+    decoy = _jpeg_declaring(8, 8, small)[at:at + 19]
+    hidden = _jpeg_declaring(*hidden_size, small)[2:]
+    return (
+        b"\xff\xd8\xff" + bytes([marker]) + struct.pack(">H", len(hidden) + 2)
+        + hidden + decoy + b"\xff\xd9"
+    )
+
+
+def _decoder_size(data: bytes, ext: str) -> tuple[int, int] | None:
+    """What MuPDF's decoder says the size is, from the header; None if it refuses."""
+    try:
+        with pymupdf.open(stream=data, filetype=ext) as doc:
+            return dr._decoder_image_size(doc[0])
+    except Exception:
+        return None
+
+
+def _segment(marker: int, body: bytes) -> bytes:
+    return b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+
+
+def _coloured_text(fmt: str, colour: tuple[float, float, float]) -> bytes:
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=300, height=80)
+        page.insert_text((10, 50), "Total: 412", fontsize=28, color=colour)
+        return page.get_pixmap().tobytes(fmt)
 
 
 PNG = _chart("png")
@@ -168,7 +220,7 @@ class TestDimensionBound:
         assert not is_valid_file_content(bomb, "png")
         message = describe_image_problem(bomb, "png")
         assert message is not None and "60,000 × 60,000 pixels" in message
-        assert "50 megapixels" in message
+        assert f"{DEFAULT_MAX_IMAGE_MEGAPIXELS} megapixels" in message
 
     def test_a_jpeg_declaring_huge_dimensions_is_refused(self):
         message = describe_image_problem(_jpeg_declaring(65_000, 65_000), "jpg")
@@ -176,11 +228,65 @@ class TestDimensionBound:
 
     def test_a_long_thin_strip_is_refused_by_its_side(self):
         strip = _png_declaring(MAX_IMAGE_SIDE + 1, 10)
-        assert (MAX_IMAGE_SIDE + 1) * 10 < MAX_IMAGE_PIXELS
+        assert (MAX_IMAGE_SIDE + 1) * 10 < DEFAULT_MAX_IMAGE_MEGAPIXELS * 1_000_000
         assert describe_image_problem(strip, "png") is not None
 
-    def test_the_largest_phone_photo_is_within_the_bound(self):
-        assert describe_image_problem(_png_declaring(8160, 6120), "png") is None
+    def test_the_default_bound_is_25_megapixels(self):
+        assert DEFAULT_MAX_IMAGE_MEGAPIXELS == 25
+        assert Settings(jwt_secret_key="s").max_image_megapixels == 25
+        # A 5K screenshot and a current phone's default photo are within it.
+        assert describe_image_problem(_png_declaring(5120, 2880), "png") is None
+        assert describe_image_problem(_png_declaring(5712, 4284), "png") is None
+        # A 50-megapixel photo is not.
+        message = describe_image_problem(_png_declaring(8160, 6120), "png")
+        assert message is not None and "25 megapixels" in message
+
+    def test_the_bound_is_a_deployment_setting(self):
+        photo = _png_declaring(8160, 6120)
+        with patch.object(fv, "max_image_megapixels", return_value=50):
+            assert describe_image_problem(photo, "png") is None
+        with patch.object(fv, "max_image_megapixels", return_value=10):
+            message = describe_image_problem(_png_declaring(5120, 2880), "png")
+        assert message is not None and "10 megapixels" in message
+
+    def test_the_setting_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("MAX_IMAGE_MEGAPIXELS", "40")
+        assert fv.max_image_megapixels() == 40
+        monkeypatch.setenv("MAX_IMAGE_MEGAPIXELS", "0")
+        assert fv.max_image_megapixels() == DEFAULT_MAX_IMAGE_MEGAPIXELS
+
+    def test_a_16_bit_image_gets_half_the_pixels(self):
+        """Memory is what the bound protects, and 16 bits per channel doubles it."""
+        deep = _png_declaring(4000, 4000, depth=16, colour_type=6)
+        assert image_header(deep) == ImageHeader(4000, 4000, 4, 2)
+        message = describe_image_problem(deep, "png")
+        assert message is not None and "16 bits per channel" in message
+        assert describe_image_problem(_png_declaring(4000, 4000, depth=8, colour_type=6), "png") is None
+        assert describe_image_problem(_png_declaring(3500, 3500, depth=16, colour_type=6), "png") is None
+
+    def test_an_image_file_larger_than_its_decoded_bound_is_refused(self):
+        """Megabytes of padding ride along in memory while the image is read."""
+        padded = _png_declaring(10, 10) + b"\x00" * 4_100_000
+        assert describe_image_problem(padded, "png") is None
+        with patch.object(fv, "max_image_megapixels", return_value=1):
+            message = describe_image_problem(padded, "png")
+        assert message is not None and "This image file is 4 MB" in message and "(4 MB)" in message
+
+    def test_the_reader_refuses_an_oversized_file_before_reading_it(self, tmp_path):
+        """A route with no upload check can hand the reader a file of any size."""
+        path = tmp_path / "padded.png"
+        path.write_bytes(_png_declaring(10, 10) + b"\x00" * 4_100_000)
+        with patch.object(fv, "max_image_megapixels", return_value=1), \
+             patch("builtins.open") as opened, \
+             patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError, match="This image file is 4 MB"):
+                dr.extract_text_from_image(str(path), "png")
+        opened.assert_not_called()
+        ocr.assert_not_called()
+
+    def test_a_png_with_an_impossible_header_is_damaged(self):
+        assert describe_image_problem(_png_declaring(100, 100, depth=3), "png") == fv.DAMAGED_IMAGE_MESSAGE
+        assert describe_image_problem(_png_declaring(100, 100, colour_type=5), "png") == fv.DAMAGED_IMAGE_MESSAGE
 
     def test_zero_dimensions_are_damaged(self):
         assert describe_image_problem(_png_declaring(0, 100), "png") == fv.DAMAGED_IMAGE_MESSAGE
@@ -189,12 +295,150 @@ class TestDimensionBound:
         """The upload check is not the only way a file reaches the reader."""
         path = tmp_path / "bomb.png"
         path.write_bytes(_png_declaring(60_000, 60_000))
-        with patch.object(pymupdf, "Pixmap") as decode, \
+        with patch.object(pymupdf, "open") as opened, \
              patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
             with pytest.raises(UnreadableFileError, match="larger than"):
                 dr.extract_text_from_image(str(path), "png")
-        decode.assert_not_called()
+        opened.assert_not_called()
         ocr.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The header parser must never see a smaller image than the decoder does
+# ---------------------------------------------------------------------------
+
+
+BYPASS = _wrapped_jpeg(0x00)
+
+
+def _header_variants() -> list[tuple[str, bytes, str]]:
+    """Well-formed and malformed files that reach a frame header by different routes."""
+    small = _small_jpeg()
+    body = small[2:]
+    exif = b"Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08" + struct.pack(">HHHIHHI", 1, 0x0112, 3, 1, 6, 0, 0)
+    dense = bytearray(small)
+    jfif = dense.index(b"JFIF\x00")
+    dense[jfif + 7:jfif + 12] = b"\x01\xff\xff\xff\xff"  # 65,535 dots per inch
+    variants = [
+        ("plain jpeg", small, "jpg"),
+        ("chart jpeg", JPEG, "jpg"),
+        ("chart png", PNG, "png"),
+        ("blank png", _blank(), "png"),
+        ("jpeg at an extreme density", bytes(dense), "jpg"),
+        ("jpeg with exif orientation", b"\xff\xd8" + _segment(0xE1, exif) + body, "jpg"),
+        ("jpeg with a comment", b"\xff\xd8" + _segment(0xFE, b"hello") + body, "jpg"),
+        ("jpeg with app segments", b"\xff\xd8" + _segment(0xE2, b"x" * 500) + _segment(0xEF, b"") + body, "jpg"),
+        ("jpeg with padding", b"\xff\xd8" + b"\xff" * 4 + body, "jpg"),
+        ("jpeg declaring 12000 square", _jpeg_declaring(12_000, 12_000, small), "jpg"),
+        ("decoy header first", b"\xff\xd8" + _jpeg_declaring(8, 8, small)[_frame_header_at(small):][:19] + body, "jpg"),
+        ("stray bytes", b"\xff\xd8" + b"\x00\x01\x02" + body, "jpg"),
+        ("second start marker", b"\xff\xd8\xff\xd8" + body, "jpg"),
+        ("restart marker", b"\xff\xd8\xff\xd0" + body, "jpg"),
+        ("TEM marker", b"\xff\xd8\xff\x01" + body, "jpg"),
+        ("stuffed byte, short", b"\xff\xd8\xff\x00\x00\x02" + body, "jpg"),
+        ("number-of-lines segment", b"\xff\xd8" + _segment(0xDC, b"\x40\x00") + body, "jpg"),
+        ("png declaring 60000 square", _png_declaring(60_000, 60_000), "png"),
+    ]
+    variants += [(f"wrapped in FF {marker:02X}", _wrapped_jpeg(marker, (600, 500)), "jpg") for marker in range(256)]
+    return variants
+
+
+class TestParserAgreesWithDecoder:
+    def test_the_bypass_file_is_what_the_review_described(self):
+        """Small, and the decoder really does see the hidden 144-megapixel image."""
+        assert len(BYPASS) < 1000
+        assert _decoder_size(BYPASS, "jpg") == (12_000, 12_000)
+
+    def test_the_parser_never_reports_a_size_the_decoder_disagrees_with(self):
+        """Either the parser has no answer (the file is refused), or it has the
+        decoder's answer, or the decoder itself refuses the file. A size the
+        decoder reads differently is a way past the bound."""
+        accepted = 0
+        for name, data, ext in _header_variants():
+            parsed = image_size(data)
+            if parsed is None:
+                continue
+            accepted += 1
+            # None from the decoder means it refuses the file from its header
+            # (a second frame header, say), which the reader reports as damaged.
+            assert _decoder_size(data, ext) in (parsed, None), name
+        assert accepted >= 10  # the well-formed ones are not all being refused
+
+    def test_ordinary_headers_are_still_read(self):
+        named = {name: (data, ext) for name, data, ext in _header_variants()}
+        for name in ("plain jpeg", "jpeg at an extreme density", "jpeg with exif orientation",
+                     "jpeg with a comment", "jpeg with app segments", "jpeg with padding"):
+            data, ext = named[name]
+            assert image_size(data) == (40, 30), name
+            assert describe_image_problem(data, ext) is None, name
+
+    @pytest.mark.parametrize("marker", [0x00, 0x01, 0xD0, 0xD7, 0xD8, 0xD9, 0xDC, 0xDE, 0xDF, 0xF0, 0xFD, 0x02, 0xBF, 0xC8])
+    def test_a_pseudo_segment_before_the_frame_header_is_refused(self, marker):
+        data = _wrapped_jpeg(marker)
+        assert image_size(data) is None
+        assert describe_image_problem(data, "jpg") == fv.DAMAGED_IMAGE_MESSAGE
+        assert not is_valid_file_content(data, "jpg")
+
+    def test_the_decoder_size_is_in_pixels_whatever_density_the_file_declares(self):
+        named = {name: data for name, data, _ in _header_variants()}
+        assert _decoder_size(named["jpeg at an extreme density"], "jpg") == (40, 30)
+        assert _decoder_size(named["jpeg with exif orientation"], "jpg") == (40, 30)
+
+
+class TestBypassIsRefusedEverywhere:
+    @pytest.mark.asyncio
+    async def test_at_upload_nothing_is_stored(self):
+        from app.services.file_service import upload_document
+
+        with patch("app.services.storage.get_storage") as get_storage, \
+             patch("app.services.file_service.SmartDocument") as MockDoc:
+            MockDoc.find_one = AsyncMock(return_value=None)
+            with pytest.raises(ValueError, match="damaged or incomplete"):
+                await upload_document(
+                    blob=base64.b64encode(BYPASS).decode(), filename="chart.jpg",
+                    raw_extension="jpg", user=_user(), settings=_settings(),
+                )
+        get_storage.assert_not_called()
+
+    def test_in_the_reader_before_anything_is_opened(self, tmp_path):
+        path = tmp_path / "chart.jpg"
+        path.write_bytes(BYPASS)
+        with patch.object(pymupdf, "open") as opened, \
+             patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError):
+                dr.extract_text_from_file(str(path), "jpg")
+        opened.assert_not_called()
+        ocr.assert_not_called()
+
+    def test_the_decoders_own_size_stops_a_file_the_parser_was_fooled_by(self, tmp_path):
+        """The reader's second check, tested with the parser deliberately
+        fooled: it reports the 8 x 8 decoy, as the first version did. The
+        decoder reads 12,000 x 12,000 from the header, the two disagree, and
+        no pixel is decoded."""
+        path = tmp_path / "chart.jpg"
+        path.write_bytes(BYPASS)
+        with patch.object(fv, "describe_image_problem", return_value=None), \
+             patch.object(fv, "image_header", return_value=ImageHeader(8, 8, 3, 1)), \
+             patch.object(pymupdf.Page, "get_pixmap") as render, \
+             patch.object(pymupdf.Document, "convert_to_pdf") as convert, \
+             patch.object(pymupdf, "Pixmap") as decode, \
+             patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError) as raised:
+                dr.extract_text_from_image(str(path), "jpg")
+        assert str(raised.value) == fv.DAMAGED_IMAGE_MESSAGE
+        for decoder in (render, convert, decode, ocr):
+            decoder.assert_not_called()
+
+    def test_the_reader_applies_the_bound_itself(self, tmp_path):
+        """Reached by a route with no upload check, an in-format image over
+        the bound is still refused before it is opened."""
+        path = tmp_path / "big.jpg"
+        path.write_bytes(_jpeg_declaring(12_000, 12_000))
+        with patch.object(fv, "describe_image_problem", return_value=None), \
+             patch.object(pymupdf, "open") as opened:
+            with pytest.raises(UnreadableFileError, match="larger than"):
+                dr.extract_text_from_image(str(path), "jpg")
+        opened.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +542,45 @@ class TestImageReading:
             with pytest.raises(OcrUnavailableError):
                 dr.extract_text_from_file(_write(tmp_path, PNG, "c.png"), "png")
 
+    @pytest.mark.parametrize("colour", [(1, 1, 0), (0.75, 0.9, 1), (1, 0.85, 0.85)])
+    @pytest.mark.parametrize("fmt,ext", [("png", "png"), ("jpeg", "jpg")])
+    def test_pale_text_on_white_is_still_sent_to_ocr(self, tmp_path, colour, fmt, ext):
+        """Yellow on white is nearly white as a grey level; the first version
+        called it blank and never asked OCR (#1329 review)."""
+        def fake_ocr(pdf_path, retries=3, report=None):
+            report["ocr_completed"] = True
+            return "Total: 412"
+
+        data = _coloured_text(fmt, colour)
+        with patch.object(dr, "ocr_extract_text_from_pdf", side_effect=fake_ocr) as ocr:
+            text = dr.extract_text_from_image(_write(tmp_path, data, f"pale.{ext}"), ext)
+        assert text == "Total: 412"
+        ocr.assert_called_once()
+
+    @pytest.mark.parametrize("fill", [(255, 255, 255), (0, 0, 0), (30, 90, 200)])
+    def test_any_flat_colour_is_blank(self, tmp_path, fill):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 200), False)
+        pix.set_rect(pix.irect, fill)
+        with patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError, match="looks blank"):
+                dr.extract_text_from_image(_write(tmp_path, pix.tobytes("jpeg"), "flat.jpg"), "jpg")
+        ocr.assert_not_called()
+
+    def test_the_pdf_blank_check_is_unchanged(self):
+        """The image check is separate; PDFs keep the ink test they had."""
+        with pymupdf.open() as doc:
+            doc.new_page()
+            blank_pdf = doc.tobytes()
+        with pymupdf.open("pdf", blank_pdf) as doc:
+            assert dr._rendered_page_has_ink(doc[0], scanned=False) is False
+
+    def test_a_truncated_jpeg_is_refused_as_damaged(self, tmp_path):
+        with patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError) as raised:
+                dr.extract_text_from_image(_write(tmp_path, JPEG[: len(JPEG) // 2], "cut.jpg"), "jpg")
+        ocr.assert_not_called()
+        assert str(raised.value) == fv.DAMAGED_IMAGE_MESSAGE
+
     def test_a_truncated_png_is_refused_as_damaged(self, tmp_path):
         with patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
             with pytest.raises(UnreadableFileError) as raised:
@@ -307,7 +590,7 @@ class TestImageReading:
 
     def test_html_named_png_never_reaches_a_decoder(self, tmp_path):
         path = _write(tmp_path, b"<html><script>alert(1)</script></html>", "x.png")
-        with patch.object(pymupdf, "Pixmap") as decode, \
+        with patch.object(pymupdf, "open") as decode, \
              patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
             with pytest.raises(UnreadableFileError):
                 dr.extract_text_from_file(path, "png")
@@ -544,6 +827,20 @@ class TestServing:
         # Nothing a browser would run: no SVG, no HTML, under any extension.
         assert _resolve_media_type("svg", "logo.svg") == "application/octet-stream"
         assert not any("svg" in value or "html" in value for value in MEDIA_TYPES.values())
+
+    def test_a_title_never_makes_a_file_an_image(self):
+        """Renaming a file to x.png must not get it served, and shown, as one."""
+        from app.routers.files import _resolve_media_type
+
+        assert _resolve_media_type("html", "renamed.png") == "application/octet-stream"
+        assert _resolve_media_type("bin", "renamed.JPG") == "application/octet-stream"
+        assert _resolve_media_type("", "renamed.jpeg") == "application/octet-stream"
+        # The document fallback legacy records rely on is as it was.
+        assert _resolve_media_type("html", "Old_Budget.XLS") == "application/vnd.ms-excel"
+        assert _resolve_media_type("html", "notes.pdf") == "application/pdf"
+        assert _resolve_media_type("html", "notes.txt").startswith("text/plain")
+        # A stored docx stays a docx whatever it is renamed to.
+        assert "wordprocessingml" in _resolve_media_type("docx", "renamed.png")
 
 
 class TestMailIntakeStillSkipsImages:

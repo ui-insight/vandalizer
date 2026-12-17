@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { pollStatus } from '../../api/documents'
+import { pollStatus, retryExtraction } from '../../api/documents'
 import { DocumentViewer } from './DocumentViewer'
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
@@ -32,6 +32,23 @@ describe('an uploaded image in the viewer (#1289)', () => {
     render(<DocumentViewer docUuid="blank" />)
     expect((await screen.findByRole('alert')).textContent).toContain(message)
     expect(screen.getByRole('img', { name: 'Uploaded image' })).toBeTruthy()
+  })
+
+  it('offers Retry beside the message when reading again could help', async () => {
+    vi.mocked(pollStatus).mockResolvedValue({ complete: true, status: 'error', raw_text: '', error_message: 'No readable text was found in this image.', error_retryable: true } as never)
+    vi.mocked(retryExtraction).mockResolvedValue({ ok: true } as never)
+    render(<DocumentViewer docUuid="faint" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry extraction' }))
+    await waitFor(() => expect(retryExtraction).toHaveBeenCalledWith('faint'))
+    expect(await screen.findByText('Reading the text in this image again...')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'Uploaded image' })).toBeTruthy()
+  })
+
+  it('offers no Retry when the image itself is the problem', async () => {
+    vi.mocked(pollStatus).mockResolvedValue({ complete: true, status: 'error', raw_text: '', error_message: 'This image has no readable text: it looks blank.', error_retryable: false } as never)
+    render(<DocumentViewer docUuid="blank" />)
+    expect((await screen.findByRole('alert')).textContent).toContain('it looks blank')
+    expect(screen.queryByRole('button', { name: 'Retry extraction' })).toBeNull()
   })
 
   it('does not report a failure while the image is still being read', async () => {
