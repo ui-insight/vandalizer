@@ -8,7 +8,14 @@ The tool applies a fixed set of operations (``spreadsheet_edits``) to a copy
 of the stored .xlsx and saves the result through the same path as "Upload new
 version" (``file_service.upload_document``), so the original stays as the
 previous version, or as a new file beside it. Nothing is saved before the
-user approves the card that lists the changes.
+user approves the card, and what the card shows is what is saved: the row
+read as the header and its column names, each change in words with the number
+of cells it writes, the cells that need a look, and the existing formulas
+Vandalizer will read differently from the saved copy. Every changed cell can
+be listed from the card (``edit_changes``, behind a route).
+
+The workbook is opened in a child process with a time limit
+(``spreadsheet_edit_worker``), a few at a time.
 
 Who may do what follows the rules already in force:
 
@@ -19,7 +26,8 @@ Who may do what follows the rules already in force:
   document. Someone who can only read it gets a new file of their own instead;
 * a new file: beside the original when the person may add files to that
   folder, else in their own root folder. ``upload_document`` sets its owner
-  and team as for any upload.
+  and team as for any upload, and it takes the original's classification,
+  retention hold and scheduled deletion, as a duplicate does.
 
 A file attached to the chat itself (not from Files) is kept as text only, so
 there is no workbook to edit: the tool says so.
@@ -27,14 +35,15 @@ there is no workbook to edit: the tool says so.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import logging
+from types import SimpleNamespace
 from typing import Any, Literal, Optional
 
 from pydantic_ai.tools import RunContext
 
+from app.services import spreadsheet_edit_worker as worker
 from app.services import spreadsheet_edits as se
 from app.services.chat_deps import AgenticChatDeps
 from app.services.spreadsheet_edits import SheetEdit
@@ -44,8 +53,12 @@ logger = logging.getLogger(__name__)
 TOOL_NAME = "edit_spreadsheet"
 MAX_CELLS_PREVIEWED = 20
 MAX_CELLS_LISTED = 100
+MAX_ATTENTION_SHOWN = 20
+MAX_DIFFERENCES_SHOWN = 20
+MAX_COLUMNS_SHOWN = 40
 MAX_VERSION_CHAIN = 50
 MAX_COPY_NAMES = 20
+FALLBACK_NAME = "spreadsheet.xlsx"
 _CELL_CHARS = 60
 
 _ATTACHED_ONLY_HINT = (
@@ -56,17 +69,33 @@ _ATTACHED_ONLY_HINT = (
 )
 
 
-def _cells_listed(cells: list[se.CellChange], most: int) -> list[dict[str, str]]:
-    return [{"cell": c.cell, "before": c.before[:_CELL_CHARS], "after": c.after[:_CELL_CHARS], "kind": c.kind}
-            for c in cells[:most]]
+def _clipped(cells: list[dict], most: int) -> list[dict]:
+    return [{**cell, "before": str(cell.get("before", ""))[:_CELL_CHARS], "after": str(cell.get("after", ""))[:_CELL_CHARS]}
+            for cell in cells[:most]]
 
 
 def _xlsx_name(title: str) -> str:
-    title = (title or "").strip() or "workbook.xlsx"
+    title = (title or "").strip() or FALLBACK_NAME
     return title if title.lower().endswith(".xlsx") else f"{title}.xlsx"
 
 
-async def _resolve_document(context: RunContext[AgenticChatDeps], document: str | None) -> tuple[Any, dict | None]:
+def _upload_name(title: str) -> str:
+    """A filename the upload path accepts for a file titled *title*.
+
+    The upload path tidies names to ASCII (``secure_filename``): a title such
+    as "预算.xlsx" comes out as "xlsx", which it then refuses. That used to
+    surface only after the user had approved the edit.
+    """
+    from werkzeug.utils import secure_filename
+
+    from app.utils.file_validation import is_allowed_file
+
+    name = _xlsx_name(title)
+    safe = secure_filename(name)
+    return name if is_allowed_file(safe) and safe.lower() != ".xlsx" and safe[: -len(".xlsx")].strip("._-") else FALLBACK_NAME
+
+
+async def _resolve_document(context: Any, document: str | None, *, allow_superseded: bool = False) -> tuple[Any, dict | None]:
     """The library workbook asked for, once this chat may read it, or an error envelope."""
     from app.models.document import SmartDocument
     from app.services import access_control
@@ -135,7 +164,7 @@ async def _resolve_document(context: RunContext[AgenticChatDeps], document: str 
                      "computes over it as it is.",
             )
         return None, _err(f"“{name}” is not a spreadsheet.", hint="Pass the uuid of an .xlsx document in the user's Files.")
-    if getattr(doc, "superseded_by", None):
+    if getattr(doc, "superseded_by", None) and not allow_superseded:
         latest = doc
         for _ in range(MAX_VERSION_CHAIN):
             newer = await SmartDocument.find_one(SmartDocument.uuid == latest.superseded_by) if latest.superseded_by else None
@@ -150,18 +179,19 @@ async def _resolve_document(context: RunContext[AgenticChatDeps], document: str 
     return doc, None
 
 
-async def _destination(context: RunContext[AgenticChatDeps], doc: Any, save_as: str) -> dict[str, Any]:
+async def _destination(context: Any, doc: Any, save_as: str) -> dict[str, Any]:
     """Where the edited workbook goes, by the access the user has."""
     from app.services import access_control
 
     deps = context.deps
     version = (doc.version_number or 1) + 1
+    filename = _upload_name(doc.title or "")
     may_manage = await access_control.get_authorized_document(
         doc.uuid, deps.user, manage=True, team_access=deps.team_access,
     )
     if save_as == "new_version" and may_manage:
         return {
-            "save_as": "new_version", "folder": None, "label": "Save new version",
+            "save_as": "new_version", "folder": None, "label": "Save new version", "filename": filename,
             "said": f"save it as version {version}. Version {version - 1}, the file as it is now, stays in the "
                     "file's version history",
         }
@@ -174,13 +204,99 @@ async def _destination(context: RunContext[AgenticChatDeps], doc: Any, save_as: 
         if found:
             folder, where = found.uuid, f"the folder “{found.title}”, beside the original"
     why = "" if save_as == "new_file" else " (the user can open this file but not replace it, so no new version is made)"
+    stem = filename[: -len(".xlsx")]
     return {
-        "save_as": "new_file", "folder": folder, "label": "Save as new file",
-        "said": f"save it as a new file in {where}{why}. The original file is not changed",
+        "save_as": "new_file", "folder": folder, "label": "Save as new file", "filename": filename,
+        "said": f"save it as a new file named “{stem}-edited.xlsx” in {where}{why}. The original file is not changed",
     }
 
 
-async def _save(context: RunContext[AgenticChatDeps], doc: Any, destination: dict[str, Any], data: bytes) -> dict[str, Any]:
+async def _expected_headers(context: Any, doc: Any) -> dict[str, list[str]]:
+    """Each sheet's column names as the app's own reading of the file has them."""
+    from app.services.chat_table_tool import document_tables
+
+    if not (getattr(doc, "raw_text", "") or "").strip():
+        return {}
+    try:
+        found: dict[str, list[str]] = {}
+        for table in await document_tables(context.deps, doc):
+            found.setdefault(table.sheet, list(table.columns))  # a sheet's first table is the one edited
+        return found
+    except Exception:
+        logger.warning("edit_spreadsheet could not read the tables of %s", doc.uuid, exc_info=True)
+        return {}
+
+
+async def _run_edit(data: bytes, operations: list[SheetEdit], sheet: str | None, header_row: int | None,
+                    expected_headers: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """The edit, made in a child process. ``error`` in the answer means it was not made."""
+    return await worker.run({
+        "task": "edit", "data": base64.b64encode(data).decode("ascii"),
+        "operations": [op.model_dump(exclude_none=True) for op in operations],
+        "sheet": sheet, "header_row": header_row, "expected_headers": expected_headers or {},
+    })
+
+
+async def _formula_check(data: bytes, result: dict[str, Any]) -> dict[str, Any]:
+    """Which existing formulas Vandalizer will read differently from the edited copy."""
+    before, after = int(result.get("formulas_before") or 0), int(result.get("formulas_after") or 0)
+    if not before:
+        return {"checked": True, "total": 0, "differences": []}
+    if after > se.MAX_FORMULAS_CHECKED:
+        return {"checked": False, "why": f"the edited workbook has {after:,} formulas, too many to check here"}
+    answer = await worker.run({
+        "task": "check", "original": base64.b64encode(data).decode("ascii"), "edited": result["data"],
+        "sheet": result["sheet"], "touched": [cell["cell"] for cell in result["cells"]],
+    }, worker.CHECK_TIMEOUT)
+    if answer.get("error") or not answer.get("checked"):
+        return {"checked": False, "why": "the check took too long" if answer.get("timed_out") else "the check could not be run"}
+    return {"checked": True, "total": int(answer.get("total") or 0), "compared": int(answer.get("compared") or 0),
+            "differences": list(answer.get("differences") or [])[:MAX_DIFFERENCES_SHOWN]}
+
+
+def _formula_warnings(check: dict[str, Any]) -> list[str]:
+    if not check.get("checked"):
+        return [
+            "Whether Vandalizer will read this workbook's existing formulas as it does now could not be checked "
+            f"({check.get('why') or 'the check could not be run'}). Until the file is opened and re-saved in Excel, "
+            "chat may read some of them differently from the edited copy."
+        ]
+    total = int(check.get("total") or 0)
+    if not total:
+        return []
+    shown = "; ".join(
+        f"{d['sheet']}!{d['cell']} {d['formula']} reads {d['before']} now and will read {d['after']}"
+        for d in check["differences"][:5]
+    )
+    return [
+        f"{total:,} existing formula{'s' if total != 1 else ''} will read differently in Vandalizer once this is "
+        f"saved, until the file is opened and re-saved in Excel: {shown}"
+        + (f"; and {total - 5:,} more" if total > 5 else "") + ". In Excel they calculate as before."
+    ]
+
+
+async def _already_saved(context: Any, doc: Any, destination: dict[str, Any], copy_name: str | None) -> dict[str, Any] | None:
+    """The record a failed upload left behind, if it got as far as storing one."""
+    from werkzeug.utils import secure_filename
+
+    from app.models.document import SmartDocument
+
+    try:
+        if destination["save_as"] == "new_version":
+            fresh = await SmartDocument.find_one(SmartDocument.uuid == doc.uuid)
+            new_uuid = getattr(fresh, "superseded_by", None)
+            return {"uuid": new_uuid, "version_number": (doc.version_number or 1) + 1, "unread": True} if new_uuid else None
+        found = await SmartDocument.find_one({
+            "title": secure_filename(copy_name or ""), "user_id": context.deps.user_id, "folder": destination["folder"] or "0",
+            "superseded_by": None, "soft_deleted": {"$ne": True},
+        })
+        return {"uuid": found.uuid, "title": copy_name, "unread": True} if found else None
+    except Exception:
+        logger.warning("edit_spreadsheet could not tell whether %s was saved", doc.uuid, exc_info=True)
+        return None
+
+
+async def _save(context: Any, doc: Any, destination: dict[str, Any], data: bytes) -> dict[str, Any]:
     """Store *data* through the upload path; returns its result or an error envelope."""
     from werkzeug.utils import secure_filename
 
@@ -192,12 +308,13 @@ async def _save(context: RunContext[AgenticChatDeps], doc: Any, destination: dic
     deps = context.deps
     settings = get_settings()
     blob = base64.b64encode(data).decode("ascii")
-    name = _xlsx_name(doc.title or "")
+    name = destination["filename"]
+    copy_name: str | None = None
     try:
         if destination["save_as"] == "new_version":
-            saved = await file_service.upload_document(
+            saved = dict(await file_service.upload_document(
                 blob=blob, filename=name, raw_extension="xlsx", user=deps.user, settings=settings, replaces=doc,
-            )
+            ))
             if saved.get("uuid") and doc.title and secure_filename(name) != doc.title:
                 # The upload path tidies a filename ("FY26 Budget.xlsx" becomes
                 # "FY26_Budget.xlsx"); a new version keeps the name it had.
@@ -208,21 +325,62 @@ async def _save(context: RunContext[AgenticChatDeps], doc: Any, destination: dic
                     )
                 except Exception:
                     logger.warning("Could not keep the title of %s on its new version", doc.uuid, exc_info=True)
-            return dict(saved)
+            return saved
         stem = name[: -len(".xlsx")]
         for attempt in range(1, MAX_COPY_NAMES + 1):
             copy_name = f"{stem}-edited{'' if attempt == 1 else f'-{attempt}'}.xlsx"
-            saved = await file_service.upload_document(
+            saved = dict(await file_service.upload_document(
                 blob=blob, filename=copy_name, raw_extension="xlsx", user=deps.user, settings=settings,
-                folder=destination["folder"],
-            )
+                # As a duplicate does: the copy keeps the original's
+                # classification, must not outlive its scheduled deletion,
+                # and is held by a hold on it.
+                folder=destination["folder"], copy_of=doc,
+            ))
             if not saved.get("exists"):
-                return {**saved, "title": copy_name}
-        return _err("An edited copy could not be saved: too many files there already have that name.",
-                    hint="Ask the user to rename or remove earlier edited copies.")
+                break
+        else:
+            return _err("An edited copy could not be saved: too many files there already have that name.",
+                        hint="Ask the user to rename or remove earlier edited copies.")
+        saved["title"] = secure_filename(copy_name or "") or copy_name
+        return saved
     except ValueError as exc:
         return _err(f"The edited workbook was not saved: {exc}",
                     hint="Nothing was changed. Tell the user what went wrong; do not say it was saved.")
+    except Exception:
+        # upload_document stores the file and the record before it starts the
+        # reading task: a failure after that leaves a saved file behind.
+        logger.exception("edit_spreadsheet: saving the edit of %s failed", doc.uuid)
+        left = await _already_saved(context, doc, destination, copy_name)
+        if left is not None:
+            return left
+        return _err("The edited workbook was not saved because of an unexpected problem.",
+                    hint="Nothing was changed. Tell the user the save failed; do not say it was saved.")
+
+
+def _described(result: dict[str, Any], check: dict[str, Any], most_cells: int) -> dict[str, Any]:
+    """What an edit does, as the card shows it and the model reads it."""
+    changed = len(result["cells"])
+    attention = list(result.get("attention") or [])
+    flagged = sum(1 for cell in result["cells"] if cell.get("flag"))
+    return {
+        "sheet": result["sheet"],
+        "header_row": result["header_row"],
+        "columns": list(result.get("columns") or [])[:MAX_COLUMNS_SHOWN],
+        "columns_omitted": max(0, len(result.get("columns") or []) - MAX_COLUMNS_SHOWN),
+        "changes": result["summaries"],
+        "operations": [{"summary": summary, "cells": count}
+                       for summary, count in zip(result["summaries"], result.get("counts") or [])],
+        "cells_changed": changed,
+        # Cells that need a look come first, so they are among those shown.
+        "cells": _clipped(result["cells"], most_cells),
+        "cells_flagged": flagged,
+        "attention": _clipped(attention, MAX_ATTENTION_SHOWN),
+        "attention_total": len(attention) + int(result.get("attention_omitted") or 0),
+        "notes": result.get("notes") or [],
+        "warnings": [*(result.get("warnings") or []), *_formula_warnings(check)],
+        "formula_differences": check.get("differences") or [],
+        "formula_differences_total": int(check.get("total") or 0),
+    }
 
 
 async def _edit(
@@ -249,52 +407,65 @@ async def _edit(
         logger.warning("edit_spreadsheet could not read the stored file of %s", doc.uuid, exc_info=True)
         return _err(f"The stored file of “{name}” could not be read.",
                     hint="Tell the user the file could not be opened for editing. Nothing was changed.")
-    try:
-        result = await asyncio.to_thread(se.apply_edits, data, operations, sheet=sheet, header_row=header_row)
-    except se.EditError as exc:
-        return _err(str(exc), hint=exc.hint)
+    expected = await _expected_headers(context, doc) if header_row is None else {}
+    result = await _run_edit(data, operations, sheet, header_row, expected)
+    if result.get("error"):
+        return _err(str(result["error"]), hint=result.get("hint"))
 
     source = hashlib.sha256(data).hexdigest()
     key = {
-        "document": doc.uuid, "sheet": result.sheet, "header_row": result.header_row,
+        "document": doc.uuid, "sheet": result["sheet"], "header_row": result["header_row"],
         "save_as": destination["save_as"], "folder": destination["folder"],
         "operations": [op.model_dump(exclude_none=True, exclude_defaults=True) for op in operations],
     }
-    changed = len(result.cells)
+    stash = _armed_stash(context, TOOL_NAME, key)
+    if confirmed and stash is not None and stash.get("source") not in (None, source):
+        return _err(f"“{name}” changed after these edits were previewed, so they were not saved.",
+                    hint="Call edit_spreadsheet again with confirmed=false to show the user a fresh preview.")
+    # The comparison a preview of this exact edit already made is used again:
+    # the file is the same (checked above), so the answer is too.
+    reuse = stash is not None and stash.get("source") == source and isinstance(stash.get("formula_check"), dict)
+    check = stash["formula_check"] if reuse and stash is not None else await _formula_check(data, result)
+    described = _described(result, check, MAX_CELLS_PREVIEWED)
+    changed = described["cells_changed"]
     cells_said = f"{changed:,} cell{'s' if changed != 1 else ''}"
+    edit_request = {"document_uuid": doc.uuid, "sheet": result["sheet"], "header_row": result["header_row"],
+                    "operations": key["operations"]}
+    header_said = f"Row {result['header_row']} of sheet “{result['sheet']}” is read as the header"
     preview = {
         "action": TOOL_NAME,
-        "preview": f"Change “{name}” and {destination['said']}. " + "; ".join(result.summaries)
+        "preview": f"Change “{name}” and {destination['said']}. {header_said}. " + "; ".join(result["summaries"])
                    + f". {cells_said} change{'s' if changed == 1 else ''}.",
         "needs_confirmation": True,
         "approval_label": destination["label"],
         # The card lists the changes itself; this line says where the result goes.
         "destination": destination["said"][0].upper() + destination["said"][1:] + ".",
         "document_title": name,
-        "sheet": result.sheet,
-        "header_row": result.header_row,
+        "source_document_uuid": doc.uuid,
+        # What the card sends to list every changed cell (``edit_changes``):
+        # this edit exactly, with the header row it was read with.
+        "edit_request": edit_request,
         "saves_as": destination["save_as"],
-        "changes": result.summaries,
-        "cells_changed": changed,
-        "cells": _cells_listed(result.cells, MAX_CELLS_PREVIEWED),
-        "notes": result.notes,
-        "warnings": result.warnings,
+        **described,
     }
-    stash = _armed_stash(context, TOOL_NAME, key)
-    if confirmed and stash is not None and stash.get("source") not in (None, source):
-        return _err(f"“{name}” changed after these edits were previewed, so they were not saved.",
-                    hint="Call edit_spreadsheet again with confirmed=false to show the user a fresh preview.")
     gate = await _confirm_gate(context, tool_name=TOOL_NAME, key=key, confirmed=confirmed, preview=preview,
-                               stash={"source": source})
+                               stash={"source": source, "formula_check": check})
     if gate is not None:
         return gate
 
-    saved = await _save(context, doc, destination, result.data)
+    saved = await _save(context, doc, destination, base64.b64decode(result["data"]))
     if saved.get("error") or not saved.get("uuid"):
         return saved if saved.get("error") else _err("The edited workbook was not saved.")
     new_version = destination["save_as"] == "new_version"
     title = name if new_version else str(saved.get("title") or name)
     version = saved.get("version_number") if new_version else None
+    reading = (
+        "It was saved, but Vandalizer could not start reading it: it may show as not read in Files, where Retry "
+        f"starts the reading again. Tell the user that. Its document id is {saved['uuid']}."
+        if saved.get("unread") else
+        "Vandalizer is reading the new file now: for totals from it or further edits, use document "
+        f"{saved['uuid']} once that finishes."
+    )
     return {
         "status": "saved",
         "document_uuid": saved["uuid"],
@@ -303,20 +474,53 @@ async def _edit(
         "version_number": version,
         "previous_version_uuid": doc.uuid if new_version else None,
         "original_document_uuid": doc.uuid,
-        "sheet": result.sheet,
-        "changes": result.summaries,
-        "cells_changed": changed,
-        "cells": _cells_listed(result.cells, MAX_CELLS_LISTED),
+        **{**described, "cells": _clipped(result["cells"], MAX_CELLS_LISTED)},
         "cells_omitted": max(0, changed - MAX_CELLS_LISTED),
-        "notes": result.notes,
-        "warnings": result.warnings,
+        "edit_request": edit_request,
+        "reading_started": not saved.get("unread"),
         "message": (
             (f"Saved “{title}” as version {version}; the earlier version is kept in the file's version history. "
              if new_version else f"Saved the edited workbook as a new file, “{title}”; the original is unchanged. ")
             + f"{cells_said} changed. It is in Files now and can be opened or downloaded there. Formulas show their "
-            "results when the file is opened in Excel. Vandalizer is reading the new file now: for totals from it or "
-            f"further edits, use document {saved['uuid']} once that finishes."
+            f"results when the file is opened in Excel. {reading}"
         ),
+    }
+
+
+async def edit_changes(user: Any, team_access: Any, document_uuid: str, operations: list[SheetEdit],
+                       sheet: str | None, header_row: int | None) -> dict[str, Any]:
+    """Every cell an edit changes, for the card's full list.
+
+    The card holds the first cells only, so the chat's history stays small.
+    This makes the same edit again on the same stored file, for the same
+    person under the same reading rules, and saves nothing. An older version
+    is allowed: after the save, the file the edit was made from is one.
+    """
+    deps = SimpleNamespace(
+        user=user, user_id=user.user_id, team_id=str(user.current_team) if getattr(user, "current_team", None) else None,
+        team_access=team_access, context_document_uuids=[], attachment_names=[],
+    )
+    from app.dependencies import get_settings
+    from app.services.storage import get_storage
+
+    if not operations or len(operations) > se.MAX_OPERATIONS:
+        return {"error": f"An edit has between 1 and {se.MAX_OPERATIONS} operations."}
+    doc, error = await _resolve_document(SimpleNamespace(deps=deps), document_uuid, allow_superseded=True)
+    if error is not None or doc is None:
+        return error or {"error": "The spreadsheet could not be found."}
+    try:
+        data = await get_storage(get_settings()).read(str(doc.path or doc.downloadpath))
+    except Exception:
+        return {"error": "The stored file could not be read."}
+    result = await _run_edit(data, operations, sheet, header_row)
+    if result.get("error"):
+        return {"error": str(result["error"])}
+    return {
+        "sheet": result["sheet"], "header_row": result["header_row"], "total": len(result["cells"]),
+        "cells": result["cells"], "attention": result.get("attention") or [],
+        "attention_omitted": int(result.get("attention_omitted") or 0),
+        "operations": [{"summary": summary, "cells": count}
+                       for summary, count in zip(result["summaries"], result.get("counts") or [])],
     }
 
 
@@ -363,12 +567,24 @@ async def edit_spreadsheet(
 
     Formulas: when the user wants something calculated, write a formula, not
     the worked-out values, so the sheet keeps calculating in Excel. In
-    add_column and fill_column, name a column by its header in braces and
-    the tool writes each row's own cell: ={Personnel}+{Fringe}+{Travel}
-    becomes =D2+E2+F2 on row 2. A formula may use cells of this workbook and
-    common functions (SUM, IF, ROUND, VLOOKUP, TEXT, DATE and the like); it
-    cannot link to other files or the web. Use query_table (describe) first
-    when you do not know the exact headers.
+    add_column and fill_column the formula is written on every row: name this
+    row's cells by column header in braces, and the tool writes each row's
+    own cell (={Personnel}+{Fringe}+{Travel} becomes =D2+E2+F2 on row 2,
+    =D3+E3+F3 on row 3). Do NOT write this row's cells as addresses (=D2+E2 is
+    refused: it would be the same on every row). A cell that is the same for
+    every row takes $ signs ({Personnel}*$B$1). A formula may use cells of
+    this workbook and common functions (SUM, IF, ROUND, VLOOKUP, TEXT, DATE
+    and the like); it cannot link to other files or the web. Use query_table
+    (describe) first when you do not know the exact headers.
+
+    The header row: on a plain table it is found for you. When the sheet has
+    a title or other rows above the table, or the names are not certain, the
+    tool asks for ``header_row`` and shows the sheet's first rows; pass the
+    row number. The approval card shows the user the row used and its names.
+
+    The preview's ``warnings`` and ``attention`` are shown to the user on the
+    card. Mention any warning in your reply, in particular existing formulas
+    that Vandalizer will read differently from the saved copy.
 
     Not available: deleting or reordering rows, inserting a column between
     existing ones, .xls or .csv files, and files attached to the chat that
@@ -384,8 +600,7 @@ async def edit_spreadsheet(
             when it is attached to this chat. Omit when one is attached.
         sheet: Sheet name. Omit when the workbook has one visible sheet.
         header_row: The row that holds the column names, as Excel numbers
-            rows. Omit to use the first row that looks like a header; the
-            preview says which row was used.
+            rows. Omit on a plain table; pass it when the tool asks.
         save_as: "new_version" (default) or "new_file" for a separate copy.
         confirmed: Must be true to save. If false, returns a preview.
     """
@@ -396,4 +611,5 @@ async def edit_spreadsheet(
     except Exception:  # Nothing here may end the turn.
         logger.exception("edit_spreadsheet failed")
         return _err("The spreadsheet could not be edited because of an unexpected problem.",
-                    hint="Nothing was saved. Tell the user the edit failed; do not describe it as done.")
+                    hint="Tell the user the edit failed, and to check Files before trying again in case a copy "
+                         "was saved; do not describe the edit as done.")

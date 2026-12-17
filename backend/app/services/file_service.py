@@ -6,7 +6,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
@@ -78,6 +78,7 @@ async def upload_document(
     root_folder_name: str | None = None,
     certification_provisioning_key: str | None = None,
     replaces: SmartDocument | None = None,
+    copy_of: SmartDocument | None = None,
 ) -> dict:
     """Store an upload and start reading it.
 
@@ -85,6 +86,12 @@ async def upload_document(
     the new file lands in the same folder and team, skips the duplicate-name
     check, and the old version is marked superseded so it leaves the file
     list. Pages built from the old version then offer an update.
+
+    ``copy_of`` marks the upload as a changed copy of that document: it is
+    stored with the original's classification and retention
+    (``handling_fields``), as a duplicate is, from the moment it exists, so
+    the automatic classification that reading starts leaves a classification
+    someone set by hand alone.
     """
     safe_name = secure_filename(filename)
     extension = raw_extension.lower().lstrip(".")
@@ -224,6 +231,7 @@ async def upload_document(
         task_id=None,
         task_status="layout",
         certification_provisioning_key=certification_provisioning_key,
+        **(handling_fields(copy_of) if copy_of is not None and replaces is None else {}),
     )
     if replaces is not None:
         document.version_root = replaces.version_root or replaces.uuid
@@ -501,6 +509,24 @@ def _copy_title(title: str, n: int, extension: str | None = None) -> str:
     return f"{title} {label}"
 
 
+def handling_fields(doc: SmartDocument) -> dict[str, Any]:
+    """What a copy of *doc* takes from it so it is handled as the original is.
+
+    Its classification, and its retention: the copy must not outlive the
+    original's scheduled deletion, and a hold on the original holds the copy
+    too. A duplicate and an edited copy saved from chat (#1294) both use it.
+    """
+    return {
+        "classification": doc.classification,
+        "classification_confidence": doc.classification_confidence,
+        "classified_at": doc.classified_at,
+        "classified_by": doc.classified_by,
+        "scheduled_deletion_at": doc.scheduled_deletion_at,
+        "retention_hold": bool(doc.retention_hold),
+        "retention_hold_reason": doc.retention_hold_reason,
+    }
+
+
 async def duplicate_document(doc_uuid: str, settings: Settings, *, user: User) -> dict | None:
     """Make an independent copy of a document in the same folder.
 
@@ -601,17 +627,9 @@ async def copy_document_into(
         # The copy holds identical text, so it holds identical caveats.
         ingestion_warnings=list(doc.ingestion_warnings or []),
         unread_pages=list(doc.unread_pages or []),
-        classification=doc.classification,
-        classification_confidence=doc.classification_confidence,
-        classified_at=doc.classified_at,
-        classified_by=doc.classified_by,
+        **handling_fields(doc),
         # A copy of a file Vandalizer wrote is still one.
         generated_by=doc.generated_by,
-        # Retention: the copy must not outlive the original's scheduled
-        # deletion, and a hold on the original holds the copy too.
-        scheduled_deletion_at=doc.scheduled_deletion_at,
-        retention_hold=bool(doc.retention_hold),
-        retention_hold_reason=doc.retention_hold_reason,
         processing=False,
         # Reading is done: the copy is where an upload stands once its text
         # is in. Not an in-progress status, so the stuck-document sweep

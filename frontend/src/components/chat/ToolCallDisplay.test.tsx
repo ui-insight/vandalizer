@@ -2,12 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallDisplay, ToolStatusLine, WorkflowProgress, supersededCallIds, toolResultExportText, toolResultToText } from './ToolCallDisplay'
 import { getWorkflowStatus } from '../../api/workflows'
+import { getSheetEditChanges } from '../../api/chat'
 import type { WorkflowStatus } from '../../types/workflow'
 
 const workspace = { openWorkflow: vi.fn() }
 vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => workspace }))
 vi.mock('./CertificationCards', () => ({ useCertificationSync: vi.fn(), CertCheckCard: () => null }))
 vi.mock('../../api/workflows', () => ({ getWorkflowStatus: vi.fn() }))
+vi.mock('../../api/chat', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../api/chat')>()), getSheetEditChanges: vi.fn() }))
 const courseRefresh = vi.hoisted(() => vi.fn())
 vi.mock('../../contexts/CertificationPanelContext', () => ({ useCertificationPanelOptional: () => ({ refresh: courseRefresh }) }))
 const status = (changes: Partial<WorkflowStatus> = {}): WorkflowStatus => ({ status:'running', num_steps_completed:1, num_steps_total:3, current_step_name:'Review findings', current_step_detail:null, current_step_preview:null, final_output:null, steps_output:{Extract:'Preserved findings'}, output_step_names:[], approval_request_id:null, ...changes })
@@ -536,7 +538,7 @@ describe('editing a spreadsheet from chat', () => {
     preview: 'Change “budget.xlsx” and save it as version 2. Sheet “Budget”: add column E “Total”. 47 cells change.',
     destination: 'Save it as version 2. Version 1, the file as it is now, stays in the file\u2019s version history.',
     document_title: 'budget.xlsx', saves_as: 'new_version', cells_changed: 47,
-    changes: ['Sheet “Budget”: add column E “Total” with the formula =B2+C2+D2 (adjusted for each row) in rows 2–47'],
+    changes: ['Sheet “Budget”: add column E “Total” with the formula =B2+C2+D2 on row 2 and the same for each row\u2019s own cells in rows 2–47'],
     cells: [{ cell: 'E1', before: '', after: 'Total', kind: 'value' }, { cell: 'E2', before: '', after: '=B2+C2+D2', kind: 'formula' }],
     notes: [], warnings: ['This workbook has charts, images or shapes. They may not look the same, or may be missing, in the edited copy. The original file is kept.'],
   }
@@ -590,5 +592,49 @@ describe('editing a spreadsheet from chat', () => {
     expect(screen.getByText('Columns: A “Item”.')).toBeVisible()
     expect(screen.queryByText('Planned changes')).toBeNull()
     expect(screen.queryByText('Changes made')).toBeNull()
+  })
+
+  it('names the header row and its columns, counts each change and puts the cells to check first, open', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, sheet: 'Budget', header_row: 3, columns: ['A “Item”', 'B “Amount”'], columns_omitted: 0,
+      operations: [{ summary: 'Sheet “Budget”: clean column B “Amount” (to number): 2 cells changed', cells: 2 }],
+      cells_changed: 2, cells_flagged: 1, attention_total: 1,
+      cells: [{ cell: 'B4', before: '(500)', after: '-500', kind: 'value', op: 1, flag: 'written in brackets: read as a negative number' },
+        { cell: 'B5', before: '12', after: '12 (number)', kind: 'value', op: 1 }],
+      attention: [{ cell: 'B6', before: 'n/a', after: 'n/a', kind: 'unchanged', op: 1, flag: 'not a number: left as text' }],
+    })} onConfirm={vi.fn()} />)
+    expect(screen.getByTestId('sheet-edit-header')).toHaveTextContent('Header row: row 3 of sheet “Budget”, read as A “Item”, B “Amount”')
+    expect(screen.getByText('Sheet “Budget”: clean column B “Amount” (to number): 2 cells changed (2 cells)')).toBeVisible()
+    const check = screen.getByRole('table', { name: 'Cells to check' })
+    expect(check).toBeVisible()
+    expect(check).toHaveTextContent('B4(500)-500 · written in brackets: read as a negative number')
+    expect(check).toHaveTextContent('B6n/aLeft as it is · not a number: left as text')
+    expect(screen.getByText('Cells to check (2)')).toBeVisible()
+  })
+
+  it('shows the existing formulas Vandalizer will read differently', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, formula_differences_total: 1,
+      formula_differences: [{ sheet: 'Data', cell: 'C2', formula: '=SUMPRODUCT(--(B2:B3>5),B2:B3)', before: '30', after: '0' }],
+    })} onConfirm={vi.fn()} />)
+    const table = screen.getByRole('table', { name: 'Existing formulas Vandalizer will read differently' })
+    expect(table).toBeVisible()
+    expect(table).toHaveTextContent('Data!C2=SUMPRODUCT(--(B2:B3>5),B2:B3)300')
+  })
+
+  it('lists every changed cell on request, a page at a time, from the edit the card shows', async () => {
+    const request = { document_uuid: 'doc-1', sheet: 'Budget', header_row: 1, operations: [{ op: 'add_column', header: 'Total', formula: '={P}' }] }
+    const all = Array.from({ length: 150 }, (_, index) => ({ cell: `E${index + 1}`, before: '', after: `=B${index + 1}`, kind: 'formula' }))
+    vi.mocked(getSheetEditChanges).mockResolvedValueOnce({ sheet: 'Budget', header_row: 1, total: 150, cells: all, attention: [], attention_omitted: 0, operations: [] })
+    render(<ToolStatusLine call={call} result={edit({ ...preview, cells_changed: 150, edit_request: request })} onConfirm={vi.fn()} />)
+    fireEvent.click(screen.getByText('Cells that will change (150)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 150 cells' }))
+    const table = await screen.findByRole('table', { name: 'Every cell in this edit' })
+    expect(getSheetEditChanges).toHaveBeenCalledWith(request)
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(100)
+    expect(screen.getByText(/Cells 1–100 of 150/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText(/Cells 101–150 of 150/)).toBeVisible()
+    expect(screen.getByRole('table', { name: 'Every cell in this edit' }).querySelectorAll('tbody tr')).toHaveLength(50)
   })
 })

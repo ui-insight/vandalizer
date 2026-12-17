@@ -41,6 +41,7 @@ from app.schemas.chat import (
     CompactContextRequest,
     MemoryPauseRequest,
     QueueMessageRequest,
+    SheetEditChangesRequest,
     StopTurnRequest,
     TruncateContextRequest,
 )
@@ -1119,6 +1120,36 @@ async def export_chat(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/sheet-edit/changes", response_model=None)
+@limiter.limit("20/minute")
+async def sheet_edit_changes(
+    request: Request,
+    body: SheetEditChangesRequest,
+    user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    """Every cell an ``edit_spreadsheet`` preview's edit changes (#1294).
+
+    The approval card holds the first cells only, so the chat history stays
+    small; its full list comes from here. The edit is made again on the stored
+    file, for this user under the access rules chat uses, and nothing is saved.
+    """
+    from pydantic import ValidationError
+
+    from app.services.chat_sheet_edit_tool import edit_changes
+    from app.services.spreadsheet_edits import SheetEdit
+
+    try:
+        operations = [SheetEdit.model_validate(item) for item in body.operations]
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="These are not spreadsheet edits.") from exc
+    team_access = await access_control.get_team_access_context(user)
+    answer = await edit_changes(user, team_access, body.document_uuid, operations, body.sheet, body.header_row)
+    if answer.get("error"):
+        denied = answer["error"] == "You do not have access to this document."
+        raise HTTPException(status_code=404 if denied else 422, detail=str(answer["error"]))
+    return answer
 
 
 @router.post("/download", response_model=None)

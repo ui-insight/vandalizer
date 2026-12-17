@@ -455,24 +455,36 @@ Saves generated text as a real `SmartDocument` in the user's folder tree — how
 
 ### `edit_spreadsheet`
 
-Changes an Excel workbook (`.xlsx`) in the user's Files and saves the result, so the user is not handed a formula or macro to apply themselves. The stored file is never written: the result is saved through the "Upload new version" path as the next version (the earlier one stays in the file's history), or as a new file. Confirm-gated; the preview lists each change and the cells it writes.
+Changes an Excel workbook (`.xlsx`) in the user's Files and saves the result, so the user is not handed a formula or macro to apply themselves. The stored file is never written: the result is saved through the "Upload new version" path as the next version (the earlier one stays in the file's history), or as a new file. Confirm-gated.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `operations` | `list[SheetEdit]` | required | At most 20, applied in order to one sheet |
 | `document` | `str?` | `None` | Library uuid, or the title of a document attached from Files |
 | `sheet` | `str?` | `None` | Required when the workbook has several visible sheets |
-| `header_row` | `int?` | `None` | Excel row number of the header; found automatically otherwise |
+| `header_row` | `int?` | `None` | Excel row number of the header. Found only on a plain table; otherwise the tool refuses and asks for it (see below) |
 | `save_as` | `str` | `'new_version'` | `new_file` for a separate copy |
 | `confirmed` | `bool` | `False` | |
 
 Operations (`op`): `add_column`, `fill_column`, `rename_column`, `set_cells`, `format_column`, `clean_column`, `add_total_row`. Nothing moves existing cells: a new column goes to the right of the sheet's last column, a total row below its last row. Deleting or reordering rows and inserting a column between others are not offered.
 
-Formulas are text written into cells, never evaluated by the server. In `add_column` / `fill_column` a column is named by its header in braces (`={Personnel}+{Fringe}`) and written per row (`=D2+E2`). A formula may use cells of the same workbook and an allow-list of functions (`spreadsheet_edits.ALLOWED_FUNCTIONS`); links to other workbooks, DDE and web functions are refused. A `value` that starts with `=` is stored as text.
+**What the card shows is what is saved.** The preview carries `sheet`, `header_row` and `columns` (the header row as read), `operations` (each change in words with its cell count), the first 20 `cells` with those that need a look first (`flag`), `attention` (cells left alone that the user should see, e.g. text `to_number` could not read), `warnings`, `notes`, and `formula_differences`. `edit_request` is the exact edit; the card posts it to `POST /api/chat/sheet-edit/changes` to list every changed cell, which makes the edit again on the same stored file under the same access rules and saves nothing.
 
-Access: reading follows `get_document_text` plus the Files rule. A new version needs manage access to the document, as "Upload new version" does; a user who can only read it gets a new file instead (beside the original when they may add files to that folder, else in their root folder).
+**Header row.** Detected only when the sheet leaves no doubt: names on the first filled row, every name text, data straight under them, a name over every column with values, and the same names the app's own reading (`spreadsheet_tables`) found. Anything else is refused with the sheet's first rows in the hint, and the model passes `header_row`.
 
-Limits: 15 MB file, 20,000 rows, 200 columns and 500,000 cells on the edited sheet, 50,000 cells changed per call, 500 cells per `set_cells`, 500 characters per formula. Not supported: `.xls`, `.csv`, workbooks with macros, protected sheets, and files attached to the chat itself (those are kept as text only).
+**Formulas** are text written into cells, never evaluated by the server. In `add_column` / `fill_column` a column is named by its header in braces (`={Personnel}+{Fringe}`) and written per row (`=D2+E2` on row 2). A relative cell address in a column formula (`=B2+C2`, `$B2`, `B2:D2`) is refused, since it would be identical on every row; a fixed cell takes `$` signs (`$B$1`, or `B$1`). Braces inside quoted text are left as text. A formula may use cells of the same workbook and an allow-list of functions (`spreadsheet_edits.ALLOWED_FUNCTIONS`); links to other workbooks, DDE and web functions are refused. Strings and quoted sheet names are tokenised left to right in one pass, so a quoted sheet name holding `"` cannot hide a call. A `value` that starts with `=` is stored as text.
+
+**Formula results.** openpyxl keeps no cached results, so every formula in the saved copy is worked out again by Excel on open and by Vandalizer's reader (`document_readers`) when it reads the file. The preview compares, for every existing formula the edit does not touch (up to 2,000 formulas), Excel's stored result with what the reader's engine makes of the edited copy, and lists any that differ as a warning (`=SUMPRODUCT(--(B2:B3>5),B2:B3)` stored 30, the engine reads 0). The edit is not refused for this: in Excel the formulas calculate as before, and only Vandalizer's reading differs until the file is re-saved in Excel; the user decides with that on the card.
+
+**Package parts.** Any part of the .xlsx that openpyxl does not write back (an allow-list, not a list of known losses) is named in a warning: charts and images, pivot tables and slicers, threaded comments, data connections and query tables, `xl/metadata.xml`, a data model, embedded objects, ActiveX and form controls, custom XML, printer settings, anything unknown. Rich text is kept; `clean_column` leaves a cell with mixed formatting as it is and lists it.
+
+**`clean_column`.** `upper` / `lower` change one character for one (`ß` stays `ß`); `title` raises the first letter of all-lowercase words only (`NSF`, `McDonald` are left as written); `to_number` flags bracketed negatives and percentages and leaves numbers of more than 15 digits as text.
+
+**Access and where the result goes.** Reading follows `get_document_text` plus the Files rule. A new version needs manage access to the document, as "Upload new version" does, and behaves as it: the new version takes the folder and team of the old one, and a classification set by hand on the old version is not copied (reading classifies the new one). A user who can only read the file gets a new file named `<name>-edited.xlsx` (beside the original when they may add files to that folder, else in their root folder) that carries the original's classification, retention hold and scheduled deletion (`file_service.handling_fields`, shared with duplicate). A title the upload path cannot keep (`预算.xlsx`) is caught at the preview: the file is uploaded as `spreadsheet.xlsx` and a new version is renamed back to its title. If the upload fails after the record is stored (the reading task could not be started), the tool reports it as saved but not yet read.
+
+**Resources.** The workbook is opened in a child process (`spreadsheet_edit_worker`, `python -m`), never in the web process, with a wall-clock limit (45 s for the edit, 30 s for the formula comparison) after which it is killed, and at most 2 at a time per web process (a third waits up to 20 s, then is told to try again). Measured worst cases under the bounds, on a loaded laptop: a 300,000-cell workbook ~3–10 s and ~230–310 MB peak in the child, the web process ~+50 MB; a 2-million-cell workbook (refused) ~1 s and ~90 MB; the formula comparison over 2,000 formulas ~10 s and ~330 MB.
+
+Limits: 15 MB file, 80 MB unpacked, 300,000 cells across all sheets, 20,000 rows, 200 columns and 500,000 cells on the edited sheet, 50,000 cells changed per call, 500 cells per `set_cells`, 500 characters per formula. Not supported: `.xls`, `.csv`, workbooks with macros, protected sheets, and files attached to the chat itself (those are kept as text only).
 
 ---
 

@@ -330,6 +330,7 @@
 .agent-sheet-edit .agent-calculation { margin-left: 0; }
 .agent-sheet-edit .agent-calculation td:last-child { text-align: left; white-space: normal; font-weight: 400; }
 .agent-sheet-edit .agent-calculation td { word-break: break-word; }
+.agent-sheet-edit-flag { color: #b45309; }
 .agent-calculation p { margin: 6px 0 0; color: #4b5563; }
 .agent-calculation-error { color: #b45309; font-weight: 400; white-space: normal; }
 .agent-run-status svg { flex-shrink: 0; }

@@ -36,6 +36,7 @@ import { useCertificationPanelOptional } from '../../contexts/CertificationPanel
 import type { WorkspaceMode } from '../../contexts/WorkspaceContext'
 import type { CardDecision, ToolCallInfo, ToolResultInfo, QualityMeta } from '../../types/chat'
 import { getWorkflowStatus } from '../../api/workflows'
+import { getSheetEditChanges } from '../../api/chat'
 import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
@@ -1260,41 +1261,148 @@ export function TableWorking({ content }: { content: Record<string, unknown> }) 
   )
 }
 
-interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string }
+interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string; op?: number; flag?: string }
+interface FormulaDifference { sheet?: string; cell?: string; formula?: string; before?: string; after?: string }
+
+const SHEET_CELLS_PER_PAGE = 100
+
+function SheetCellTable({ cells, label }: { cells: SheetCellChange[]; label: string }) {
+  return (
+    <table aria-label={label}>
+      <thead><tr><th scope="col">Cell</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+      <tbody>
+        {cells.map((cell, index) => (
+          <tr key={`${cell.cell}-${index}`}>
+            <th scope="row">{cell.cell}</th>
+            <td>{cell.before ? cell.before : <span className="sr-only">empty</span>}</td>
+            <td>
+              {cell.kind === 'unchanged' ? 'Left as it is' : cell.after ? cell.after : <span className="sr-only">empty</span>}
+              {cell.kind === 'format' ? ' (number format)' : ''}
+              {cell.flag ? <span className="agent-sheet-edit-flag"> · {cell.flag}</span> : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** Every changed cell, a page at a time, fetched when asked for: the card
+ *  itself holds only the first ones so the chat history stays small. */
+function AllSheetCells({ request, total }: { request: Record<string, unknown>; total: number }) {
+  const [state, setState] = useState<{ cells?: SheetCellChange[]; error?: string; loading?: boolean }>({})
+  const [page, setPage] = useState(0)
+  const load = async () => {
+    setState({ loading: true })
+    try {
+      const answer = await getSheetEditChanges(request)
+      setState({ cells: [...answer.attention, ...answer.cells] })
+      setPage(0)
+    } catch (error) {
+      setState({ error: error instanceof Error ? error.message : 'The full list could not be loaded.' })
+    }
+  }
+  if (!state.cells) {
+    return (
+      <p>
+        <button type="button" className="chat-action-btn" onClick={load} disabled={state.loading}>
+          {state.loading ? 'Loading…' : `Show all ${total.toLocaleString()} cells`}
+        </button>
+        {state.error && <span role="alert"> {state.error}</span>}
+      </p>
+    )
+  }
+  const pages = Math.max(1, Math.ceil(state.cells.length / SHEET_CELLS_PER_PAGE))
+  const shown = state.cells.slice(page * SHEET_CELLS_PER_PAGE, (page + 1) * SHEET_CELLS_PER_PAGE)
+  return (
+    <div>
+      <SheetCellTable cells={shown} label="Every cell in this edit" />
+      <p>
+        Cells {(page * SHEET_CELLS_PER_PAGE + 1).toLocaleString()}–{(page * SHEET_CELLS_PER_PAGE + shown.length).toLocaleString()} of {state.cells.length.toLocaleString()}
+        {pages > 1 && <>
+          {' '}<button type="button" className="chat-action-btn" onClick={() => setPage(page - 1)} disabled={page === 0}>Previous</button>
+          {' '}<button type="button" className="chat-action-btn" onClick={() => setPage(page + 1)} disabled={page >= pages - 1}>Next</button>
+        </>}
+      </p>
+    </div>
+  )
+}
 
 /** What an edit_spreadsheet call changes (on its approval card) or changed
- *  (on its result): each operation in words, then the cells, so the person
- *  approving sees exactly what will be written and can check it afterwards. */
+ *  (on its result). What the person approves is what is saved, so the card
+ *  names the row read as the header and its columns, each operation with the
+ *  number of cells it writes, the cells that need a look first, every changed
+ *  cell on request, and the existing formulas Vandalizer will read
+ *  differently from the saved copy. */
 export function SheetEditChanges({ content, done = false }: { content: Record<string, unknown>; done?: boolean }) {
   const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
+  const cellList = (value: unknown) => Array.isArray(value) ? (value as SheetCellChange[]).filter(cell => cell && typeof cell.cell === 'string') : []
   const changes = strings(content.changes)
+  const operations = Array.isArray(content.operations)
+    ? (content.operations as { summary?: unknown; cells?: unknown }[]).filter(op => op && typeof op.summary === 'string')
+    : []
   const warnings = strings(content.warnings)
   const notes = strings(content.notes)
-  const cells = Array.isArray(content.cells) ? (content.cells as SheetCellChange[]).filter(cell => cell && typeof cell.cell === 'string') : []
+  const columns = strings(content.columns)
+  const columnsOmitted = typeof content.columns_omitted === 'number' ? content.columns_omitted : 0
+  const cells = cellList(content.cells)
+  const attention = cellList(content.attention)
+  const flagged = cells.filter(cell => cell.flag)
+  const lookAt = [...flagged, ...attention]
+  const lookTotal = (typeof content.cells_flagged === 'number' ? content.cells_flagged : flagged.length)
+    + (typeof content.attention_total === 'number' ? content.attention_total : attention.length)
+  const differences = Array.isArray(content.formula_differences) ? (content.formula_differences as FormulaDifference[]).filter(d => d && typeof d.cell === 'string') : []
+  const differencesTotal = typeof content.formula_differences_total === 'number' ? content.formula_differences_total : differences.length
   const total = typeof content.cells_changed === 'number' ? content.cells_changed : cells.length
+  const request = content.edit_request && typeof content.edit_request === 'object' ? content.edit_request as Record<string, unknown> : null
+  const headerRow = typeof content.header_row === 'number' ? content.header_row : null
+  const sheet = typeof content.sheet === 'string' ? content.sheet : ''
   if (!changes.length && !cells.length) return null
   return (
     <div className="agent-sheet-edit">
+      {headerRow !== null && (
+        <p className="text-sm break-words" data-testid="sheet-edit-header">
+          <strong>Header row:</strong> row {headerRow}{sheet ? ` of sheet “${sheet}”` : ''}
+          {columns.length > 0 && <>, read as {columns.join(', ')}{columnsOmitted > 0 ? ` and ${columnsOmitted.toLocaleString()} more` : ''}</>}
+        </p>
+      )}
       <p className="text-sm"><strong>{done ? 'Changes made' : 'Planned changes'}</strong></p>
-      <ul className="list-disc pl-5 text-sm">{changes.map((change, index) => <li key={index} className="break-words">{change}</li>)}</ul>
+      <ul className="list-disc pl-5 text-sm">
+        {(operations.length ? operations : changes.map(summary => ({ summary, cells: undefined }))).map((op, index) => (
+          <li key={index} className="break-words">{String(op.summary)}{typeof op.cells === 'number' ? ` (${op.cells.toLocaleString()} cell${op.cells === 1 ? '' : 's'})` : ''}</li>
+        ))}
+      </ul>
       {warnings.map((warning, index) => <p key={`w${index}`} role="note" className="text-sm"><AlertTriangle size={12} aria-hidden="true" style={{ display: 'inline', marginRight: 4 }} />{warning}</p>)}
       {notes.map((note, index) => <p key={`n${index}`} className="text-sm">{note}</p>)}
-      {cells.length > 0 && (
-        <details className="agent-calculation">
-          <summary>{done ? 'Cells changed' : 'Cells that will change'} ({total.toLocaleString()})</summary>
-          <table>
-            <thead><tr><th scope="col">Cell</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+      {lookAt.length > 0 && (
+        <details className="agent-calculation" open={!done}>
+          <summary>Cells to check ({lookTotal.toLocaleString()})</summary>
+          <SheetCellTable cells={lookAt} label="Cells to check" />
+          {lookTotal > lookAt.length && <p>Showing {lookAt.length.toLocaleString()} of {lookTotal.toLocaleString()}; the full list below has them all first.</p>}
+        </details>
+      )}
+      {differences.length > 0 && (
+        <details className="agent-calculation" open={!done}>
+          <summary>Existing formulas Vandalizer will read differently ({differencesTotal.toLocaleString()})</summary>
+          <table aria-label="Existing formulas Vandalizer will read differently">
+            <thead><tr><th scope="col">Cell</th><th scope="col">Formula</th><th scope="col">Reads now</th><th scope="col">Will read</th></tr></thead>
             <tbody>
-              {cells.map((cell, index) => (
-                <tr key={`${cell.cell}-${index}`}>
-                  <th scope="row">{cell.cell}</th>
-                  <td>{cell.before ? cell.before : <span className="sr-only">empty</span>}</td>
-                  <td>{cell.after ? cell.after : <span className="sr-only">empty</span>}{cell.kind === 'format' ? ' (number format)' : ''}</td>
-                </tr>
+              {differences.map((d, index) => (
+                <tr key={`${d.sheet}-${d.cell}-${index}`}><th scope="row">{d.sheet ? `${d.sheet}!` : ''}{d.cell}</th><td>{d.formula}</td><td>{d.before}</td><td>{d.after}</td></tr>
               ))}
             </tbody>
           </table>
-          {total > cells.length && <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>}
+          {differencesTotal > differences.length && <p>Showing {differences.length.toLocaleString()} of {differencesTotal.toLocaleString()}.</p>}
+        </details>
+      )}
+      {cells.length > 0 && (
+        <details className="agent-calculation">
+          <summary>{done ? 'Cells changed' : 'Cells that will change'} ({total.toLocaleString()})</summary>
+          <SheetCellTable cells={cells} label={done ? 'Cells changed' : 'Cells that will change'} />
+          {total > cells.length && <>
+            <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>
+            {request && <AllSheetCells request={request} total={total} />}
+          </>}
         </details>
       )}
     </div>

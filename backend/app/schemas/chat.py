@@ -81,3 +81,14 @@ class StopTurnRequest(BaseModel):
 
 class MemoryPauseRequest(BaseModel):
     paused: bool
+
+
+class SheetEditChangesRequest(BaseModel):
+    """An ``edit_spreadsheet`` preview's edit, to list every cell it changes (#1294)."""
+
+    document_uuid: str = Field(min_length=1, max_length=64)
+    # Validated as spreadsheet_edits.SheetEdit by the service; kept loose here
+    # so this module does not import the edit code.
+    operations: list[dict] = Field(min_length=1, max_length=20)
+    sheet: Optional[str] = Field(default=None, max_length=200)
+    header_row: Optional[int] = Field(default=None, ge=1, le=1_048_576)
