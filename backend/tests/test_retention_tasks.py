@@ -3,21 +3,31 @@
 Verifies scheduling, soft-delete, hard-delete, and ancillary cleanup logic.
 """
 
+import collections
+import contextlib
 import datetime
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 
-class _Field:
-    """Dummy descriptor that supports comparison operators for Beanie-style queries."""
+_Cmp = collections.namedtuple("_Cmp", "field op value")
 
-    def __le__(self, other): return True
-    def __ge__(self, other): return True
-    def __lt__(self, other): return True
-    def __gt__(self, other): return True
-    def __eq__(self, other): return True
-    def __ne__(self, other): return True
+
+class _Field:
+    """Stand-in for a Beanie ExpressionField: a comparison records the field,
+    the operator and the value, as the query expression would carry them."""
+
+    def __init__(self, name=""):
+        self.name = name
+
+    def __le__(self, other): return _Cmp(self.name, "<=", other)
+    def __ge__(self, other): return _Cmp(self.name, ">=", other)
+    def __lt__(self, other): return _Cmp(self.name, "<", other)
+    def __gt__(self, other): return _Cmp(self.name, ">", other)
+    def __eq__(self, other): return _Cmp(self.name, "==", other)
+    def __ne__(self, other): return _Cmp(self.name, "!=", other)
     def __hash__(self): return id(self)
 
 
@@ -269,7 +279,8 @@ class TestCleanupAncillary:
             await _cleanup_ancillary()
 
         assert order == ["attachments", "chats"]
-        age = datetime.datetime.now(tz=datetime.timezone.utc) - cutoffs[0]
+        # The chat cutoff is local time with no timezone, as created_at is stored.
+        age = datetime.datetime.now() - cutoffs[0]
         assert datetime.timedelta(days=30) <= age < datetime.timedelta(days=30, minutes=5)
 
     @pytest.mark.asyncio
@@ -331,27 +342,72 @@ class TestCleanupAncillary:
 
 
 # ---------------------------------------------------------------------------
-# Field names and step isolation (#1317)
+# What the purges select (#1317)
 # ---------------------------------------------------------------------------
 #
 # The tests above replace each model with a MagicMock, which has every
-# attribute, so a query on a field the model lacks passes them. That is how
+# attribute and answers every query the same way. That is how
 # ``ActivityEvent.created_at`` (the field is ``started_at``) shipped: against
-# a real database it raised AttributeError and stopped the whole cleanup.
+# a real database it raised AttributeError and stopped the whole cleanup. They
+# also could not tell ``<=`` from ``>=`` or one cutoff from another.
+#
 # The stand-ins below have only the fields the real model declares, which is
-# what Beanie gives an initialised Document class.
+# what Beanie gives an initialised Document class, and they hold rows and
+# evaluate each query against them, so a test can say which rows are left.
 
 
-class _StrictModel:
-    """A Document class stand-in that knows only the real model's fields."""
+def _value(row, name):
+    return row.get(name) if isinstance(row, dict) else getattr(row, name)
 
-    def __init__(self, model, docs=(), raw_rows=()):
+
+def _raw_matches(row, key, cond):
+    name, _, index = key.partition(".")
+    value = _value(row, name)
+    if index:  # {"file_attachments.0": {"$exists": True}}: a non-empty list
+        assert index == "0" and set(cond) == {"$exists"}, (key, cond)
+        return bool(value) == cond["$exists"]
+    if isinstance(cond, dict):
+        ((op, operand),) = cond.items()
+        if op == "$lte":
+            return value is not None and value <= operand
+        if op == "$in":
+            return value in operand
+        raise AssertionError(f"the fake does not evaluate {op}")
+    return value == cond
+
+
+def _matches(row, criteria):
+    for criterion in criteria:
+        if isinstance(criterion, _Cmp):
+            value = _value(row, criterion.field)
+            if criterion.op == "==":
+                ok = value == criterion.value
+            elif criterion.op == "!=":
+                ok = value != criterion.value
+            else:
+                ok = value is not None and {
+                    "<=": value.__le__, ">=": value.__ge__, "<": value.__lt__, ">": value.__gt__,
+                }[criterion.op](criterion.value)
+                if ok is NotImplemented:  # e.g. a naive datetime against an aware one
+                    raise TypeError(f"can't compare {value!r} {criterion.op} {criterion.value!r}")
+        elif isinstance(criterion, dict):
+            ok = all(_raw_matches(row, key, cond) for key, cond in criterion.items())
+        else:
+            raise AssertionError(f"not a query the fake understands: {criterion!r}")
+        if not ok:
+            return False
+    return True
+
+
+class _FakeModel:
+    """A Document class stand-in with the real model's fields and some rows."""
+
+    def __init__(self, model, rows=()):
         self._model = model
-        self._raw_rows = list(raw_rows)
+        self.rows = list(rows)
         self.referenced: set[str] = set()
-        self.query = MagicMock()
-        self.query.delete = AsyncMock(return_value=MagicMock(deleted_count=0))
-        self.query.to_list = AsyncMock(return_value=list(docs))
+        self.deletes: list[tuple] = []  # the filter of every delete issued
+        self.fail_delete = None  # callable(filter) -> exception to raise, or None
 
     def _known(self, name):
         if name not in self._model.model_fields:
@@ -362,7 +418,7 @@ class _StrictModel:
         if name.startswith("_"):
             raise AttributeError(name)
         self._known(name)
-        return _Field()
+        return _Field(name)
 
     def _check_filter(self, criteria):
         """Raw-dict filters name fields as keys ("file_attachments.0")."""
@@ -372,29 +428,49 @@ class _StrictModel:
                     if key != "_id" and not key.startswith("$"):
                         self._known(key.split(".")[0])
 
+    def ids(self):
+        return {row["id"] for row in self.rows}
+
     def find(self, *criteria):
         self._check_filter(criteria)
-        return self.query
+        model = self
+
+        class _Query:
+            async def to_list(self):
+                return [row for row in model.rows if _matches(row, criteria)]
+
+            async def delete(self):
+                model.deletes.append(criteria)
+                error = model.fail_delete(criteria) if model.fail_delete else None
+                if error is not None:
+                    raise error
+                kept = [row for row in model.rows if not _matches(row, criteria)]
+                result = MagicMock(deleted_count=len(model.rows) - len(kept))
+                model.rows = kept
+                return result
+
+        return _Query()
 
     def get_motor_collection(self):
         model = self
 
         class _Cursor:
+            def __init__(self, rows):
+                self._rows = rows
+
             def __aiter__(self):
                 return self._walk()
 
             async def _walk(self):
-                for row in model._raw_rows:
+                for row in self._rows:
                     yield row
 
-        collection = MagicMock()
+        class _Collection:
+            def find(self, query, projection=None):
+                model._check_filter([query, projection or {}])
+                return _Cursor([row for row in model.rows if _matches(row, [query])])
 
-        def find(query, projection=None):
-            model._check_filter([query, projection or {}])
-            return _Cursor()
-
-        collection.find = find
-        return collection
+        return _Collection()
 
 
 class _StrictDoc:
@@ -423,23 +499,55 @@ def _retention_config(**extra):
     config.get_retention_config.return_value = {
         "enabled": True,
         "policies": {"unrestricted": {"retention_days": 30, "soft_delete_grace_days": 30}},
+        "activity_retention_days": 180,
+        "chat_retention_days": 365,
+        "workflow_result_retention_days": 365,
         **extra,
     }
     return config
 
 
-class _AncillaryModels:
-    """Patch the models ``_cleanup_ancillary`` reads with strict stand-ins."""
+def _days_ago(days, *, local=False):
+    """An aware UTC time *days* ago, or with ``local`` a naive local one, which
+    is what ``ChatConversation.created_at`` holds."""
+    now = datetime.datetime.now() if local else datetime.datetime.now(tz=datetime.timezone.utc)
+    return now - datetime.timedelta(days=days)
 
-    def __init__(self):
+
+class _Ancillary:
+    """The collections ``_cleanup_ancillary`` purges, as fakes with rows of
+    known ages (the number in each id is its age in days)."""
+
+    def __init__(self, **config):
         from app.models.activity import ActivityEvent
         from app.models.chat import ChatConversation, FileAttachment
         from app.models.workflow import WorkflowResult
 
-        self.activity = _StrictModel(ActivityEvent)
-        self.chats = _StrictModel(ChatConversation, raw_rows=[{"file_attachments": ["attachment-1"]}])
-        self.workflow_results = _StrictModel(WorkflowResult)
-        self.attachments = _StrictModel(FileAttachment)
+        self._config = config
+
+        def entry(conversation, days):
+            return {"id": f"entry-{conversation}", "type": "conversation", "conversation_id": conversation,
+                    "started_at": _days_ago(days)}
+
+        def run(kind, days):
+            return {"id": f"{kind}-{days}", "type": kind, "conversation_id": None, "started_at": _days_ago(days)}
+
+        self.activity = _FakeModel(ActivityEvent, [
+            entry("c181", 181), entry("c364", 364), entry("c366", 366),
+            # A chat entry whose conversation is gone. Nothing finds it: see
+            # test_a_chat_entry_with_no_conversation_is_left_alone.
+            {"id": "entry-orphan", "type": "conversation", "conversation_id": None, "started_at": _days_ago(400)},
+            run("workflow_run", 181), run("workflow_run", 179), run("search_set_run", 181),
+        ])
+        self.chats = _FakeModel(ChatConversation, [
+            {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True), "file_attachments": ["a3"]},
+            {"id": "c364", "uuid": "c364", "created_at": _days_ago(364, local=True), "file_attachments": []},
+            {"id": "c366", "uuid": "c366", "created_at": _days_ago(366, local=True), "file_attachments": ["a1", "a2"]},
+        ])
+        self.workflow_results = _FakeModel(WorkflowResult, [
+            {"id": "wf-366", "start_time": _days_ago(366)}, {"id": "wf-364", "start_time": _days_ago(364)},
+        ])
+        self.attachments = _FakeModel(FileAttachment, [{"id": i, "_id": i} for i in ("a1", "a2", "a3")])
         self._patches = [
             patch("app.database.init_db", new_callable=AsyncMock),
             patch("app.config.Settings"),
@@ -452,20 +560,46 @@ class _AncillaryModels:
 
     def __enter__(self):
         started = [p.start() for p in self._patches]
-        started[2].get_config = AsyncMock(return_value=_retention_config())
+        started[2].get_config = AsyncMock(return_value=_retention_config(**self._config))
         return self
 
     def __exit__(self, *exc):
         for p in reversed(self._patches):
             p.stop()
 
-    @property
-    def purged(self):
-        return [self.activity, self.attachments, self.chats, self.workflow_results]
+    def left(self):
+        """The ids still in each collection."""
+        return {
+            "activity": self.activity.ids(),
+            "chats": self.chats.ids(),
+            "workflow_results": self.workflow_results.ids(),
+            "attachments": self.attachments.ids(),
+        }
+
+
+# What is left after a run with the default periods (activity 180 days, chats
+# and workflow results 365).
+_LEFT_AT_DEFAULTS = {
+    "activity": {"entry-c181", "entry-c364", "entry-orphan", "workflow_run-179"},
+    "chats": {"c181", "c364"},
+    "workflow_results": {"wf-364"},
+    "attachments": {"a3"},
+}
+_EVERYTHING = {
+    "activity": {"entry-c181", "entry-c364", "entry-c366", "entry-orphan",
+                 "workflow_run-181", "workflow_run-179", "search_set_run-181"},
+    "chats": {"c181", "c364", "c366"},
+    "workflow_results": {"wf-366", "wf-364"},
+    "attachments": {"a1", "a2", "a3"},
+}
+
+
+async def _run_cleanup():
+    from app.tasks.retention_tasks import _cleanup_ancillary
+    await _cleanup_ancillary()
 
 
 class TestRetentionQueryFields:
-    @pytest.mark.asyncio
     async def test_old_activity_is_purged_by_started_at(self):
         """ActivityEvent has no ``created_at``. Filtering on it raised
         AttributeError at the first step, so nothing was ever purged (#1317)."""
@@ -474,103 +608,346 @@ class TestRetentionQueryFields:
         assert "created_at" not in ActivityEvent.model_fields
         assert "started_at" in ActivityEvent.model_fields
 
-        with _AncillaryModels() as models:
-            from app.tasks.retention_tasks import _cleanup_ancillary
-            await _cleanup_ancillary()
+        with _Ancillary() as world:
+            await _run_cleanup()
 
-        assert models.activity.referenced == {"started_at"}
-        for model in models.purged:
-            model.query.delete.assert_awaited_once()
+        assert "started_at" in world.activity.referenced
+        assert world.left() == _LEFT_AT_DEFAULTS
 
-    @pytest.mark.asyncio
     async def test_every_field_the_retention_queries_name_exists_on_its_model(self):
         """Guard for the whole task: run every retention step against stand-ins
         that have only the real models' fields. A query, a raw filter key or a
         document attribute naming a field its model lacks fails here."""
         from app.models.document import SmartDocument
 
-        now = datetime.datetime.now(tz=datetime.timezone.utc)
         doc = _StrictDoc(
             SmartDocument,
             classification="unrestricted",
+            created_at=_days_ago(400),
             soft_deleted=True,
-            soft_deleted_at=now - datetime.timedelta(days=60),
+            soft_deleted_at=_days_ago(60),
             path="/tmp/retention-guard.pdf",
             uuid="doc-uuid-1",
             user_id="uploader-1",
         )
-        documents = _StrictModel(SmartDocument, docs=[doc])
+        documents = _FakeModel(SmartDocument, [doc])
 
-        with _AncillaryModels() as models, \
+        with _Ancillary() as world, \
              patch("app.models.document.SmartDocument", new=documents), \
              patch("os.path.exists", return_value=False), \
              patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock):
             from app.tasks import retention_tasks
 
             await retention_tasks._schedule_deletions()
-            # Hard deletes before soft deletes: a soft delete stamps the
-            # document as deleted now, which restarts its grace period.
-            await retention_tasks._execute_hard_deletes()
             await retention_tasks._execute_soft_deletes()
+            await retention_tasks._execute_hard_deletes()
             await retention_tasks._cleanup_ancillary()
 
-        # Each step really ran, so each query above was really built.
-        assert doc.scheduled_deletion_at is not None
-        assert doc.save.await_count == 2
-        doc.delete.assert_awaited_once()
+        doc.delete.assert_awaited_once()  # the hard delete reached the document
         assert {"classification", "created_at", "soft_deleted", "retention_hold",
                 "scheduled_deletion_at"} <= documents.referenced
-        assert models.activity.referenced == {"started_at"}
-        assert models.chats.referenced == {"created_at", "file_attachments"}
-        assert models.workflow_results.referenced == {"start_time"}
-        for model in models.purged:
-            model.query.delete.assert_awaited_once()
+        assert world.activity.referenced == {"started_at", "type", "conversation_id"}
+        assert world.chats.referenced == {"created_at", "uuid", "file_attachments"}
+        assert world.workflow_results.referenced == {"start_time"}
+        assert world.left() == _LEFT_AT_DEFAULTS
+
+
+class TestCleanupAncillaryRules:
+    """Which rows go, and when. Each row's id carries its age in days."""
+
+    async def test_default_periods(self):
+        """Older than the period goes, younger stays: non-chat activity at 180
+        days, conversations and workflow results at 365."""
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert world.left() == _LEFT_AT_DEFAULTS
+
+    async def test_a_chat_keeps_its_list_entry_for_as_long_as_the_chat_is_kept(self):
+        """The chat list is built from a chat's activity entry, whose
+        ``started_at`` is set once when the chat starts. Purged on the activity
+        period, a chat started 181 days ago and used yesterday would drop out
+        of the list while its conversation was kept for another six months."""
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert {"c181", "c364"} <= world.chats.ids()
+        assert {"entry-c181", "entry-c364"} <= world.activity.ids()
+
+    async def test_a_conversation_and_its_list_entry_go_together(self):
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert "c366" not in world.chats.ids()
+        assert "entry-c366" not in world.activity.ids()
+
+    async def test_an_activity_period_longer_than_the_chat_period_leaves_no_entry_for_a_deleted_chat(self):
+        with _Ancillary(activity_retention_days=730) as world:
+            await _run_cleanup()
+
+        assert world.chats.ids() == {"c181", "c364"}
+        assert world.activity.ids() == _EVERYTHING["activity"] - {"entry-c366"}
+
+    async def test_non_chat_activity_still_goes_at_the_activity_period(self):
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert not {"workflow_run-181", "search_set_run-181"} & world.activity.ids()
+        assert "workflow_run-179" in world.activity.ids()
+
+    async def test_a_chat_entry_with_no_conversation_is_left_alone(self):
+        """Known gap, kept on the side of deleting less: an entry is reached
+        only through its conversation, so one whose conversation is already
+        gone is never purged."""
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert "entry-orphan" in world.activity.ids()
+
+    async def test_the_configured_periods_are_used(self):
+        with _Ancillary(activity_retention_days=100, chat_retention_days=200,
+                        workflow_result_retention_days=400) as world:
+            await _run_cleanup()
+
+        left = world.left()
+        assert left["activity"] == {"entry-c181", "entry-orphan"}
+        assert left["chats"] == {"c181"}
+        assert left["workflow_results"] == {"wf-366", "wf-364"}
+
+    async def test_chat_entries_go_before_their_conversations(self):
+        """An entry is found through its conversation, so it has to go first:
+        if the entries can't be deleted the conversations are kept."""
+        with _Ancillary() as world:
+            world.activity.fail_delete = lambda criteria: (
+                RuntimeError("boom") if isinstance(criteria[0], dict) else None)
+            with pytest.raises(RuntimeError, match="Retention cleanup failed for: chat conversations$"):
+                await _run_cleanup()
+
+        assert world.chats.ids() == _EVERYTHING["chats"]
+        assert "entry-c366" in world.activity.ids()
+        assert world.workflow_results.ids() == {"wf-364"}
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+    async def test_a_server_behind_utc_does_not_delete_chats_hours_early(self, monkeypatch):
+        """``ChatConversation.created_at`` is local time with no timezone.
+        Against a UTC cutoff, a server eight hours behind UTC deleted a
+        conversation eight hours before its period was up."""
+        monkeypatch.setenv("TZ", "America/Los_Angeles")
+        time.tzset()
+        try:
+            local_now = datetime.datetime.now()
+            with _Ancillary() as world:
+                world.chats.rows = [
+                    {"id": "two-hours-short", "uuid": "short", "file_attachments": [],
+                     "created_at": local_now - datetime.timedelta(days=365) + datetime.timedelta(hours=2)},
+                    {"id": "two-hours-over", "uuid": "over", "file_attachments": [],
+                     "created_at": local_now - datetime.timedelta(days=365, hours=2)},
+                ]
+                await _run_cleanup()
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+        assert world.chats.ids() == {"two-hours-short"}
+
+
+_NOT_A_PERIOD = [0, -1, None, "30", float("nan"), True]
+
+
+class TestRetentionPeriodThatIsNotAPositiveNumber:
+    """0, a negative number, None or a string means "keep", never "delete
+    everything", which is what a cutoff of now would select."""
+
+    @pytest.mark.parametrize("days", _NOT_A_PERIOD)
+    async def test_activity_is_kept(self, days):
+        with _Ancillary(activity_retention_days=days) as world:
+            await _run_cleanup()
+
+        # Chat entries still go with their conversations; nothing else is deleted.
+        assert all(isinstance(criteria[0], dict) for criteria in world.activity.deletes)
+        assert world.left() == {**_LEFT_AT_DEFAULTS, "activity": _EVERYTHING["activity"] - {"entry-c366"}}
+
+    @pytest.mark.parametrize("days", _NOT_A_PERIOD)
+    async def test_chats_are_kept(self, days):
+        with _Ancillary(chat_retention_days=days) as world:
+            await _run_cleanup()
+
+        assert world.chats.deletes == []
+        assert world.left() == {
+            **_LEFT_AT_DEFAULTS, "chats": _EVERYTHING["chats"],
+            "activity": _LEFT_AT_DEFAULTS["activity"] | {"entry-c366"},
+            "attachments": _EVERYTHING["attachments"],
+        }
+
+    @pytest.mark.parametrize("days", _NOT_A_PERIOD)
+    async def test_workflow_results_are_kept(self, days):
+        with _Ancillary(workflow_result_retention_days=days) as world:
+            await _run_cleanup()
+
+        assert world.workflow_results.deletes == []
+        assert world.left() == {
+            **_LEFT_AT_DEFAULTS, "workflow_results": _EVERYTHING["workflow_results"],
+        }
+
+    async def test_a_skipped_step_is_logged(self, caplog):
+        with caplog.at_level("INFO", logger="app.tasks.retention_tasks"), \
+             _Ancillary(activity_retention_days=0) as world:
+            await _run_cleanup()
+
+        assert world.left()["chats"] == _LEFT_AT_DEFAULTS["chats"]
+        assert caplog.text.count("Retention period for activity is 0, not a positive number of days") == 1
+
+    @pytest.mark.parametrize("days", _NOT_A_PERIOD)
+    async def test_documents_are_not_scheduled(self, days):
+        from app.models.document import SmartDocument
+
+        doc = _StrictDoc(SmartDocument, classification="unrestricted", created_at=_days_ago(4000))
+        documents = _FakeModel(SmartDocument, [doc])
+        config = _retention_config(policies={"unrestricted": {"retention_days": days}})
+
+        with patch("app.database.init_db", new_callable=AsyncMock), patch("app.config.Settings"), \
+             patch("app.models.system_config.SystemConfig") as MockConfig, \
+             patch("app.models.document.SmartDocument", new=documents):
+            MockConfig.get_config = AsyncMock(return_value=config)
+            from app.tasks.retention_tasks import _schedule_deletions
+            await _schedule_deletions()
+
+        doc.save.assert_not_awaited()
+        assert doc.scheduled_deletion_at is None
+
+
+class TestDocumentRetentionQueries:
+    """Which documents each document step picks. The existing tests return the
+    same documents whatever the query says."""
+
+    @staticmethod
+    def _doc(**values):
+        from app.models.document import SmartDocument
+
+        return _StrictDoc(SmartDocument, classification="unrestricted", **values)
+
+    @staticmethod
+    def _patched(docs):
+        from app.models.document import SmartDocument
+
+        documents = _FakeModel(SmartDocument, docs)
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch("app.database.init_db", new_callable=AsyncMock))
+        stack.enter_context(patch("app.config.Settings"))
+        config = stack.enter_context(patch("app.models.system_config.SystemConfig"))
+        config.get_config = AsyncMock(return_value=_retention_config())
+        stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
+        stack.enter_context(patch("os.path.exists", return_value=False))
+        stack.enter_context(
+            patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock))
+        return stack
+
+    async def test_only_documents_past_their_period_and_not_held_are_scheduled(self):
+        past = self._doc(created_at=_days_ago(31))
+        recent = self._doc(created_at=_days_ago(29))
+        held = self._doc(created_at=_days_ago(31), retention_hold=True)
+        deleted = self._doc(created_at=_days_ago(31), soft_deleted=True)
+        already = self._doc(created_at=_days_ago(31), scheduled_deletion_at=_days_ago(1))
+        other_class = _StrictDoc(past._model, classification="ferpa", created_at=_days_ago(4000))
+
+        with self._patched([past, recent, held, deleted, already, other_class]):
+            from app.tasks.retention_tasks import _schedule_deletions
+            await _schedule_deletions()
+
+        past.save.assert_awaited_once()
+        in_a_week = past.scheduled_deletion_at - datetime.datetime.now(tz=datetime.timezone.utc)
+        assert datetime.timedelta(days=6, hours=23) < in_a_week <= datetime.timedelta(days=7)
+        for doc in (recent, held, deleted, already, other_class):
+            doc.save.assert_not_awaited()
+
+    async def test_only_documents_due_and_not_held_are_soft_deleted(self):
+        due = self._doc(scheduled_deletion_at=_days_ago(1))
+        not_yet = self._doc(scheduled_deletion_at=_days_ago(-1))
+        held = self._doc(scheduled_deletion_at=_days_ago(1), retention_hold=True)
+        unscheduled = self._doc()
+
+        with self._patched([due, not_yet, held, unscheduled]):
+            from app.tasks.retention_tasks import _execute_soft_deletes
+            await _execute_soft_deletes()
+
+        assert due.soft_deleted is True
+        for doc in (not_yet, held, unscheduled):
+            doc.save.assert_not_awaited()
+            assert not doc.soft_deleted
+
+    async def test_a_document_on_hold_is_never_hard_deleted(self):
+        past_grace = self._doc(soft_deleted=True, soft_deleted_at=_days_ago(31), uuid="u1", user_id="p1")
+        in_grace = self._doc(soft_deleted=True, soft_deleted_at=_days_ago(29), uuid="u2", user_id="p1")
+        held = self._doc(soft_deleted=True, soft_deleted_at=_days_ago(400), retention_hold=True,
+                         uuid="u3", user_id="p1")
+        live = self._doc(soft_deleted_at=_days_ago(400), uuid="u4", user_id="p1")
+
+        with self._patched([past_grace, in_grace, held, live]):
+            from app.tasks.retention_tasks import _execute_hard_deletes
+            await _execute_hard_deletes()
+
+        past_grace.delete.assert_awaited_once()
+        for doc in (in_grace, held, live):
+            doc.delete.assert_not_awaited()
 
 
 class TestCleanupAncillaryStepIsolation:
-    @pytest.mark.asyncio
+    @staticmethod
+    def _failing(error):
+        return lambda criteria: error
+
     async def test_a_failing_step_does_not_stop_the_later_ones(self, caplog):
         """One step failing used to leave every later collection unpurged. The
         later steps now run; the failure is logged and the task still fails."""
-        with _AncillaryModels() as models:
-            models.activity.query.delete = AsyncMock(side_effect=RuntimeError("activity boom"))
+        with _Ancillary() as world:
+            world.activity.fail_delete = lambda criteria: (
+                None if isinstance(criteria[0], dict) else RuntimeError("activity boom"))
 
-            from app.tasks.retention_tasks import _cleanup_ancillary
             with caplog.at_level("ERROR", logger="app.tasks.retention_tasks"), \
                  pytest.raises(RuntimeError, match="Retention cleanup failed for: activity events$") as raised:
-                await _cleanup_ancillary()
+                await _run_cleanup()
 
         assert str(raised.value.__cause__) == "activity boom"
-        for model in models.purged[1:]:
-            model.query.delete.assert_awaited_once()
+        assert world.left() == {**_LEFT_AT_DEFAULTS, "activity": _EVERYTHING["activity"] - {"entry-c366"}}
         assert "Retention cleanup of old activity events failed" in caplog.text
         assert "activity boom" in caplog.text  # the traceback is logged
 
-    @pytest.mark.asyncio
     async def test_every_failed_step_is_named(self):
-        with _AncillaryModels() as models:
-            models.activity.query.delete = AsyncMock(side_effect=RuntimeError("first"))
-            models.workflow_results.query.delete = AsyncMock(side_effect=ValueError("second"))
+        with _Ancillary() as world:
+            world.activity.fail_delete = lambda criteria: (
+                None if isinstance(criteria[0], dict) else RuntimeError("first"))
+            world.workflow_results.fail_delete = self._failing(ValueError("second"))
 
-            from app.tasks.retention_tasks import _cleanup_ancillary
             with pytest.raises(RuntimeError, match="activity events, workflow results$") as raised:
-                await _cleanup_ancillary()
+                await _run_cleanup()
 
         assert str(raised.value.__cause__) == "first"
-        models.chats.query.delete.assert_awaited_once()
+        assert world.chats.ids() == _LEFT_AT_DEFAULTS["chats"]
 
-    @pytest.mark.asyncio
+    async def test_running_out_of_time_stops_the_task(self):
+        """Celery's soft time limit is not a failed step: the task stops there
+        and does not start the next step."""
+        from celery.exceptions import SoftTimeLimitExceeded
+
+        with _Ancillary() as world:
+            world.activity.fail_delete = self._failing(SoftTimeLimitExceeded())
+
+            with pytest.raises(SoftTimeLimitExceeded):
+                await _run_cleanup()
+
+        assert world.chats.deletes == [] and world.workflow_results.deletes == []
+        assert world.left() == _EVERYTHING
+
     async def test_chats_are_kept_when_their_attachments_could_not_be_deleted(self):
         """Attachments and their conversations are one step: if the attachments
         can't be deleted the conversations stay, so none is left unreachable.
         The steps after it still run."""
-        with _AncillaryModels() as models:
-            models.attachments.query.delete = AsyncMock(side_effect=RuntimeError("boom"))
+        with _Ancillary() as world:
+            world.attachments.fail_delete = self._failing(RuntimeError("boom"))
 
-            from app.tasks.retention_tasks import _cleanup_ancillary
             with pytest.raises(RuntimeError, match="Retention cleanup failed for: chat conversations$"):
-                await _cleanup_ancillary()
+                await _run_cleanup()
 
-        models.chats.query.delete.assert_not_awaited()
-        models.activity.query.delete.assert_awaited_once()
-        models.workflow_results.query.delete.assert_awaited_once()
+        assert world.chats.ids() == _EVERYTHING["chats"]
+        assert "entry-c366" in world.activity.ids()
+        assert world.workflow_results.ids() == {"wf-364"}
