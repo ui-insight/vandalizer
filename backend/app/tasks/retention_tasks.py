@@ -3,10 +3,30 @@
 import asyncio
 import datetime
 import logging
+import math
+
+from celery.exceptions import SoftTimeLimitExceeded
 
 from app.celery_app import celery
 
 logger = logging.getLogger(__name__)
+
+
+def _retention_cutoff(now: datetime.datetime, days: object, what: str) -> datetime.datetime | None:
+    """*now* minus *days*, or None when *days* is not a positive number.
+
+    A period of 0, a negative number, None or anything that is not a number
+    means "keep": the step is skipped. It never means "delete everything",
+    which is what ``now - 0 days`` would select (#1317).
+    """
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or not math.isfinite(days) or days <= 0:
+        logger.info("Retention period for %s is %r, not a positive number of days: keeping them", what, days)
+        return None
+    try:
+        return now - datetime.timedelta(days=days)
+    except OverflowError:
+        logger.info("Retention period for %s is %r, too long to compute: keeping them", what, days)
+        return None
 
 
 @celery.task(name="tasks.retention.schedule_deletions", bind=True)
@@ -41,10 +61,9 @@ async def _schedule_deletions():
 
     for classification, policy in policies.items():
         retention_days = policy.get("retention_days")
-        if not retention_days:
+        cutoff = _retention_cutoff(now, retention_days, f"{classification} documents")
+        if cutoff is None:
             continue
-
-        cutoff = now - datetime.timedelta(days=retention_days)
 
         docs = await SmartDocument.find(
             SmartDocument.classification == classification,
@@ -170,6 +189,38 @@ async def _execute_hard_deletes():
         logger.info("Hard-deleted %d documents", deleted_count)
 
 
+async def _delete_chat_activity(cutoff: datetime.datetime) -> int:
+    """Delete the chat-list entries of conversations created on or before *cutoff*.
+
+    A chat's entry in the chat list is an ActivityEvent of type "conversation"
+    whose ``conversation_id`` is the conversation's uuid. It is removed with
+    its conversation, on the chat period, not on the activity period.
+    """
+    from app.models.activity import ActivityEvent, ActivityType
+    from app.models.chat import ChatConversation
+
+    deleted = 0
+    uuids: list = []
+
+    async def _flush() -> None:
+        nonlocal deleted
+        result = await ActivityEvent.find(
+            {"type": ActivityType.CONVERSATION.value, "conversation_id": {"$in": list(uuids)}},
+        ).delete()
+        deleted += getattr(result, "deleted_count", 0) or 0
+        uuids.clear()
+
+    cursor = ChatConversation.get_motor_collection().find({"created_at": {"$lte": cutoff}}, {"uuid": 1})
+    async for raw in cursor:
+        if raw.get("uuid"):
+            uuids.append(raw["uuid"])
+        if len(uuids) >= 500:
+            await _flush()
+    if uuids:
+        await _flush()
+    return deleted
+
+
 @celery.task(name="tasks.retention.cleanup_ancillary", bind=True)
 def cleanup_ancillary_task(self):
     """Clean up old activity logs, chats, and workflow results."""
@@ -188,7 +239,7 @@ async def _cleanup_ancillary():
     await init_db(settings)
 
     from app.models.system_config import SystemConfig
-    from app.models.activity import ActivityEvent
+    from app.models.activity import ActivityEvent, ActivityType
     from app.models.chat import ChatConversation
     from app.models.workflow import WorkflowResult
 
@@ -200,45 +251,64 @@ async def _cleanup_ancillary():
 
     now = datetime.datetime.now(tz=datetime.timezone.utc)
 
-    activity_days = retention_config.get("activity_retention_days", 180)
-    activity_cutoff = now - datetime.timedelta(days=activity_days)
-    chat_days = retention_config.get("chat_retention_days", 365)
-    chat_cutoff = now - datetime.timedelta(days=chat_days)
-    wf_days = retention_config.get("workflow_result_retention_days", 365)
-    wf_cutoff = now - datetime.timedelta(days=wf_days)
+    # A period that is not a positive number of days gives no cutoff, and its
+    # step is skipped (see _retention_cutoff).
+    activity_cutoff = _retention_cutoff(
+        now, retention_config.get("activity_retention_days", 180), "activity",
+    )
+    # ChatConversation.created_at is written by datetime.now(): local time with
+    # no timezone, which MongoDB stores as given. The cutoff is put in the same
+    # terms, so a server whose clock is behind UTC does not delete
+    # conversations that many hours early.
+    chat_cutoff = _retention_cutoff(
+        now.astimezone().replace(tzinfo=None), retention_config.get("chat_retention_days", 365),
+        "chat conversations",
+    )
+    wf_cutoff = _retention_cutoff(
+        now, retention_config.get("workflow_result_retention_days", 365), "workflow results and knowledge-base queries",
+    )
 
     # Clean up old activity events. ActivityEvent's timestamp is started_at;
-    # it has no created_at (#1317).
-    async def _purge_activity() -> None:
+    # it has no created_at (#1317). A chat's own entry is left alone here: it
+    # is the row the chat list is built from and its started_at never moves,
+    # so it goes with its conversation in the next step, not on this period.
+    async def _purge_activity(cutoff: datetime.datetime) -> None:
         activity_result = await ActivityEvent.find(
-            ActivityEvent.started_at <= activity_cutoff,
+            ActivityEvent.started_at <= cutoff,
+            ActivityEvent.type != ActivityType.CONVERSATION.value,
         ).delete()
         if activity_result and activity_result.deleted_count:
             logger.info("Deleted %d old activity events", activity_result.deleted_count)
 
     # Clean up old chat conversations
-    async def _purge_chats() -> None:
+    async def _purge_chats(cutoff: datetime.datetime) -> None:
+        # Their chat-list entries before the conversations too: an entry is
+        # found through its conversation, so one left behind by a run that
+        # stopped after the conversations were gone could never be found again.
+        entries_deleted = await _delete_chat_activity(cutoff)
+        if entries_deleted:
+            logger.info("Deleted %d chat-list entries of old chat conversations", entries_deleted)
         chat_result = await ChatConversation.find(
-            ChatConversation.created_at <= chat_cutoff,
+            ChatConversation.created_at <= cutoff,
         ).delete()
         if chat_result and chat_result.deleted_count:
             logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
 
     # Clean up old workflow results
-    async def _purge_workflow_results() -> None:
+    async def _purge_workflow_results(cutoff: datetime.datetime) -> None:
         wf_result = await WorkflowResult.find(
-            WorkflowResult.start_time <= wf_cutoff,
+            WorkflowResult.start_time <= cutoff,
         ).delete()
         if wf_result and wf_result.deleted_count:
             logger.info("Deleted %d old workflow results", wf_result.deleted_count)
 
     # API knowledge-base queries keep the caller's context beside the answer,
     # like a workflow run keeps its inputs, so they expire on the same clock.
-    async def _purge_knowledge_queries() -> None:
+    async def _purge_knowledge_queries(cutoff: datetime.datetime) -> None:
         from app.models.knowledge_query import KnowledgeQuery
 
         kq_result = await KnowledgeQuery.find(
-            KnowledgeQuery.created_at <= wf_cutoff,
+            KnowledgeQuery.created_at <= cutoff,
         ).delete()
         if kq_result and kq_result.deleted_count:
             logger.info("Deleted %d old knowledge-base queries", kq_result.deleted_count)
@@ -247,16 +317,21 @@ async def _cleanup_ancillary():
     # first step used to stop every later purge (#1317). A failure is logged
     # with its traceback and the task still ends in error, so it is not hidden.
     steps = [
-        ("activity events", _purge_activity),
-        ("chat conversations", _purge_chats),
-        ("workflow results", _purge_workflow_results),
-        ("knowledge-base queries", _purge_knowledge_queries),
+        ("activity events", activity_cutoff, _purge_activity),
+        ("chat conversations", chat_cutoff, _purge_chats),
+        ("workflow results", wf_cutoff, _purge_workflow_results),
+        ("knowledge-base queries", wf_cutoff, _purge_knowledge_queries),
     ]
     failed = []
     first_error = None
-    for label, step in steps:
+    for label, cutoff, step in steps:
+        if cutoff is None:
+            continue
         try:
-            await step()
+            await step(cutoff)
+        except SoftTimeLimitExceeded:
+            # Out of time: stop here instead of starting the next step.
+            raise
         except Exception as exc:
             logger.exception("Retention cleanup of old %s failed", label)
             failed.append(label)
