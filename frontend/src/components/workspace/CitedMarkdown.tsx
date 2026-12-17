@@ -660,7 +660,14 @@ function CitationPopover({ citation, anchor, onClose, check }: {
             <X style={{ width: 14, height: 14 }} />
           </button>
         </div>
-        {unverified && (
+        {unverified && check?.reason === 'quote_not_verbatim' && (
+          <div role="note" style={UNVERIFIED_STYLE}>
+            <strong>Not an exact quote.</strong> The text the answer puts in quotation marks is not this
+            passage&rsquo;s wording{check.misquote ? <>: <q style={{ fontStyle: 'italic' }}>{check.misquote}</q></> : null}.
+            {' '}Read the passage below for the exact words before quoting or relying on it.
+          </div>
+        )}
+        {unverified && check?.reason !== 'quote_not_verbatim' && (
           <div role="note" style={UNVERIFIED_STYLE}>
             <strong>Not confirmed.</strong> This passage does not state the claim as written
             {because ? <>: {because}</> : check?.why ? <> ({check.why})</> : null}. Check the claim

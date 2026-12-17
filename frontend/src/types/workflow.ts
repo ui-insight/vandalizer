@@ -165,6 +165,9 @@ export interface ClaimCheck {
   reason?: string;
   /** The checker's few words on why the passage does not state it. */
   why?: string;
+  /** With reason `quote_not_verbatim`: the text the answer put in quotation
+   *  marks that is not in the cited passage word for word. */
+  misquote?: string;
   /** The excerpt that states a verified claim (verbatim from the passage). */
   quote?: string;
   source?: number;
