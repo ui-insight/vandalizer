@@ -9,7 +9,7 @@ import { useQueryClient, useQueries } from '@tanstack/react-query'
 import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
 import { useFollowCardResizes } from './announceResize'
-import { ChatInput } from './ChatInput'
+import { ChatInput, type DraftInsertion } from './ChatInput'
 import { AttachmentList } from './AttachmentList'
 import { ChatSkillDialog } from './ChatSkillDialog'
 import { SkillReviewDialog } from './SkillReviewDialog'
@@ -179,7 +179,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [showAttachKB, setShowAttachKB] = useState(false)
   const [showExistingFiles, setShowExistingFiles] = useState(false)
   const [skillDialog, setSkillDialog] = useState<'change' | 'inspect' | null>(null)
-  const [draftInsertion, setDraftInsertion] = useState<{ id: number; text: string }>()
+  const [draftInsertion, setDraftInsertion] = useState<DraftInsertion>()
+  const [hasDraft, setHasDraft] = useState(!!initialDraft?.trim())
   const [showContextDialog, setShowContextDialog] = useState(false)
   const [showContextNudge, setShowContextNudge] = useState(false)
   const contextNudgeShownRef = useRef(false)
@@ -1086,7 +1087,9 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         <ChatInput
           initialDraft={initialDraft}
           draftInsertion={draftInsertion}
-          onDraftChange={onDraftChange}
+          onDraftChange={text => { setHasDraft(!!text.trim()); onDraftChange?.(text) }}
+          documentCount={new Set([...selectedDocUuids, ...fileAttachments.map(file => file.id)]).size}
+          hasKnowledge={activeKBs.length > 0}
           onSend={async (msg) => {
             if (!isStreaming && sendTypedApproval(msg)) return
             if (isStreaming) await queueMessage(msg, selectedDocUuids, selectedModel || undefined, activeKBs.map(kb => kb.uuid), undefined, selectedFolderUuids, undefined, undefined, activeProjectUuid || undefined)
@@ -1186,8 +1189,9 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               workQueue={<HomeWorkQueue />}
               workspaceLabel={workspaceLabel}
               onOpenProjects={() => setWorkspaceMode('projects')}
-              onPrepareTask={prompt => {
-                setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt }))
+              hasDraft={hasDraft}
+              onPrepareTask={(prompt, source) => {
+                setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt, replace: true, source }))
                 focusChat()
               }}
             />

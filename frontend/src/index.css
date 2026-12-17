@@ -238,6 +238,10 @@ html {
 .chat-markdown h1 { font-size: 1.3em; }
 .chat-markdown h2 { font-size: 1.15em; }
 .chat-markdown h3 { font-size: 1.05em; }
+.chat-sources-toggle { font-size: var(--workspace-font-meta); font-weight: 600; padding: 6px; color: #235381; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.chat-markdown ul { list-style: disc; }
+.chat-markdown ol { list-style: decimal; }
+.chat-markdown li::marker { color: #52657a; font-weight: 600; }
 .chat-markdown ul, .chat-markdown ol { margin: 0.5em 0; padding-left: 1.5em; }
 .chat-markdown li { margin: 0.25em 0; }
 .chat-markdown code {
@@ -286,7 +290,11 @@ html {
   text-align: left;
   font-size: 0.9em;
 }
-.chat-markdown th { background: #f9fafb; font-weight: 600; }
+.chat-markdown th { color: #243750; background: #eaf0f6; font-weight: 650; }
+.chat-markdown tbody tr:nth-child(even) { background: #f7f9fb; }
+.chat-markdown td { font-variant-numeric: tabular-nums; line-height: 1.5; }
+.chat-markdown tbody tr:hover { background: #fffae9; }
+.chat-table-scroll:focus-visible { outline: 2px solid #28548c; outline-offset: 2px; }
 .chat-markdown hr { border: none; border-top: 1px solid #e5e7eb; margin: 1em 0; }
 
 /* ===== Management API docs modal ===== */

@@ -168,6 +168,7 @@ export function ChatMessage({
 }: Props) {
   const isUser = message.role === 'user'
   const [openCitation, setOpenCitation] = useState<number | null>(null)
+  const [showAllSources, setShowAllSources] = useState(false)
   const [showUnusedSources, setShowUnusedSources] = useState(false)
   // Citation whose Preview/Open chooser is showing (null = none).
   const [citationMenu, setCitationMenu] = useState<number | null>(null)
@@ -649,6 +650,10 @@ export function ChatMessage({
             // ticket). They stay one click away for anyone checking.
             const indexed = citations.map((c, i) => ({ c, i }))
             const used = collapseCitationChips(indexed.filter(({ c }) => isUsedCitation(c)))
+            // Keep warnings in view even when a long list of references is folded.
+            const firstSources = used.filter(({ c }, index) =>
+              index < 4 || c.grounding === 'not_found' || c.grounding === 'unchecked')
+            const hiddenCount = used.length - firstSources.length
             const unused = collapseCitationChips(indexed.filter(({ c }) => !isUsedCitation(c)))
             const renderChip = (c: Citation, i: number, muted: boolean) => {
                     const base = sourceLine(c)
@@ -767,7 +772,15 @@ export function ChatMessage({
                     <span style={{ fontSize: 'var(--workspace-font-meta)', color: '#6b7280', alignSelf: 'center', marginRight: 'var(--workspace-space-2)' }}>
                       Sources:
                     </span>
-                    {used.map(({ c, i }) => renderChip(c, i, false))}
+                    {(showAllSources ? used : firstSources).map(({ c, i }) => renderChip(c, i, false))}
+                    {hiddenCount > 0 && <button type="button" className="chat-sources-toggle"
+                      aria-expanded={showAllSources} onClick={() => {
+                        setShowAllSources(value => !value)
+                        setCitationMenu(null)
+                        setOpenCitation(null)
+                      }}>
+                      {showAllSources ? 'Show fewer sources' : `Show ${hiddenCount} more source${hiddenCount === 1 ? '' : 's'}`}
+                    </button>}
                   </div>
                 )}
                 {unused.length > 0 && (

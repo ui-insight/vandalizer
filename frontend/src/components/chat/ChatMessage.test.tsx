@@ -77,6 +77,21 @@ describe('ChatMessage source citations', () => {
     workspace.openDocumentUuid = null
   })
 
+  it('folds a long source trail while keeping unchecked citations visible', () => {
+    const message = messageWith({})
+    message.citations = Array.from({ length: 7 }, (_, i) => ({
+      ...messageWith({}).citations![0], document_id: String(i), chunk_id: String(i),
+      document_title: 'Document ' + i, grounding: i === 6 ? 'unchecked' : undefined,
+    }))
+    render(<ChatMessage message={message} />)
+    expect(screen.getByText(/Document 6.*not checked/)).toBeVisible()
+    expect(screen.queryByText(/Document 5/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more sources' }))
+    expect(screen.getByText(/Document 5/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer sources' }))
+    expect(screen.queryByText(/Document 5/)).toBeNull()
+  })
+
   it('offers Preview and Open when the cited document can be opened', () => {
     render(<ChatMessage message={messageWith({ document_uuid: 'doc-1' })} />)
 
