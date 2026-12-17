@@ -1034,6 +1034,14 @@ async def get_workflow_status(
         "current_step_name": result.current_step_name,
         "current_step_detail": result.current_step_detail,
         "current_step_preview": result.current_step_preview,
+        # Whether a long step is advancing (#1295): when it started, each of
+        # its tasks' state and model retries, the last time the worker wrote
+        # anything at all, and how many times the run has been picked up
+        # (more than 1 means the whole task was retried or redelivered).
+        "current_step_started_at": getattr(result, "current_step_started_at", None),
+        "step_progress": getattr(result, "step_progress", None),
+        "last_progress_at": getattr(result, "last_progress_at", None),
+        "delivery_attempts": getattr(result, "delivery_attempts", 0) or 0,
         "final_output": result.final_output,
         "steps_output": result.steps_output,
         "output_step_names": result.output_step_names,

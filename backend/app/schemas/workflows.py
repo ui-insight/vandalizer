@@ -115,6 +115,15 @@ class WorkflowStatusResponse(BaseModel):
     current_step_name: Optional[str] = None
     current_step_detail: Optional[str] = None
     current_step_preview: Optional[str] = None
+    # Progress inside the running step (#1295). ``step_progress`` lists each
+    # task of the step with its status (pending, running, completed, failed),
+    # start and finish times and model retries; ``last_progress_at`` is the
+    # last time the worker recorded anything for the run. A step whose tasks
+    # stay "running" while ``last_progress_at`` stops moving has stalled.
+    current_step_started_at: Optional[datetime.datetime] = None
+    step_progress: Optional[dict] = None
+    last_progress_at: Optional[datetime.datetime] = None
+    delivery_attempts: int = 0
     final_output: Optional[Any] = None
     steps_output: Optional[dict] = None
     output_step_names: list[str] = []

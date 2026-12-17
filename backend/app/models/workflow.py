@@ -207,6 +207,12 @@ class WorkflowResult(Document):
     current_step_name: Optional[str] = None
     current_step_detail: Optional[str] = None
     current_step_preview: Optional[str] = None
+    # When the step now running began, and where each of its tasks stands
+    # (see workflow_engine.StepProgress). A caller polling a long step reads
+    # these, with last_progress_at, to tell a step that is advancing from
+    # one that has stopped (#1295). None on runs recorded before they existed.
+    current_step_started_at: Optional[datetime.datetime] = None
+    step_progress: Optional[dict] = None
     trigger_type: Optional[str] = None
     is_passive: bool = False
     # The automation (stringified ObjectId) and trigger event that produced a

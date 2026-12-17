@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from bson import ObjectId
     from app.services.workflow_engine import Node, WorkflowEngine
 
+from celery.exceptions import SoftTimeLimitExceeded
 from pymongo.database import Database
 
 import logging
@@ -1083,7 +1084,8 @@ def _activity_owner(db: Database[dict], activity_id: str | ObjectId | None) -> s
         return None
 
 
-def _retry_if_transient(task: Task, exc: BaseException, what: str, workflow_id: str) -> None:
+def _retry_if_transient(task: Task, exc: BaseException, what: str, workflow_id: str,
+                        note: Callable[[str], None] | None = None) -> None:
     """Retry ``task`` for a transient failure that has attempts left.
 
     Must run *before* the run is marked failed. Both workflow tasks skip a run
@@ -1116,8 +1118,56 @@ def _retry_if_transient(task: Task, exc: BaseException, what: str, workflow_id: 
         "%s %s hit a transient error; retrying (attempt %d of %d): %s",
         what, workflow_id, retries + 2, (task.max_retries or 0) + 1, exc,
     )
-    raise task.retry(
-        exc=exc, countdown=llm_retry_countdown(retries) if llm else None,
+    countdown = llm_retry_countdown(retries) if llm else None
+    if note is not None:
+        # The run stays "running" through the wait; without this a poll shows
+        # a step that has simply stopped (#1295).
+        try:
+            wait = f" in {countdown} seconds" if countdown else ""
+            note(
+                f"A temporary error interrupted this step; retrying it{wait} "
+                f"(attempt {retries + 2} of {(task.max_retries or 0) + 1}): {str(exc)[:300]}"
+            )
+        except Exception:
+            logger.warning("Could not record the pending retry for %s %s", what, workflow_id, exc_info=True)
+    raise task.retry(exc=exc, countdown=countdown)
+
+
+def _fail_for_time_limit(db: Database[dict], workflow_result_id: str, activity_id: str | ObjectId | None) -> None:
+    """Fail a run that reached the task's soft time limit, saying so.
+
+    The limit used to surface as the bare text "SoftTimeLimitExceeded()", or
+    not at all: a step waiting on its tasks kept waiting until the hard limit
+    killed the worker a minute later, and the run sat at "running" until the
+    stale-run reaper found it two hours on (#1295).
+    """
+    from bson import ObjectId
+
+    doc = db.workflow_result.find_one(
+        {"_id": ObjectId(workflow_result_id)}, {"current_step_name": 1, "step_progress": 1},
+    ) or {}
+    minutes = int(celery_app.conf.task_soft_time_limit or 0) // 60
+    message = (
+        f"This run was stopped because it was still running after {minutes} minutes, "
+        "the most one run may take."
+    )
+    step = doc.get("current_step_name")
+    if step:
+        message += f' It was on the step "{step}"'
+        progress = doc.get("step_progress")
+        if isinstance(progress, dict) and progress.get("tasks_total"):
+            message += (
+                f", with {progress.get('tasks_completed', 0)} of "
+                f"{progress['tasks_total']} tasks finished"
+            )
+        message += "."
+    message += (
+        " Run it again; if it stops here again, give the step less to read or "
+        "split it into smaller steps."
+    )
+    _mark_workflow_failed(
+        db, workflow_result_id, activity_id, message,
+        error_payload={"code": "run_time_limit_exceeded", "limit_seconds": minutes * 60, "step": step},
     )
 
 
@@ -1618,8 +1668,17 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             error_payload={"code": _spend_block_code(e)},
         )
         return {"status": "error", "result_id": workflow_result_id}
+    except SoftTimeLimitExceeded:
+        logger.error(
+            "Workflow %s reached the run time limit (result %s)", workflow_id, workflow_result_id,
+        )
+        _fail_for_time_limit(db, workflow_result_id, activity_id)
+        return {"status": "error", "result_id": workflow_result_id}
     except Exception as e:
-        _retry_if_transient(self, e, "Workflow", workflow_id)
+        _retry_if_transient(
+            self, e, "Workflow", workflow_id,
+            note=lambda text: update_progress({"current_step_detail": text}),
+        )
         logger.error("Workflow execution failed for %s: %s", workflow_id, e)
         _mark_workflow_failed(db, workflow_result_id, activity_id, str(e))
         raise
@@ -2300,8 +2359,17 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             error_payload={"code": _spend_block_code(e)},
         )
         return {"status": "error", "result_id": workflow_result_id}
+    except SoftTimeLimitExceeded:
+        logger.error(
+            "Resumed workflow %s reached the run time limit (result %s)", workflow_id, workflow_result_id,
+        )
+        _fail_for_time_limit(db, workflow_result_id, str(_act["_id"]) if _act else None)
+        return {"status": "error", "result_id": workflow_result_id}
     except Exception as e:
-        _retry_if_transient(self, e, "Resumed workflow", workflow_id)
+        _retry_if_transient(
+            self, e, "Resumed workflow", workflow_id,
+            note=lambda text: update_progress({"current_step_detail": text}),
+        )
         logger.error("Workflow resume failed for %s: %s", workflow_id, e)
         _mark_workflow_failed(
             db, workflow_result_id,

@@ -5,7 +5,9 @@ Progress reporting uses pymongo directly for sync context.
 """
 
 import base64
+import copy
 import csv
+import datetime
 import graphlib
 import io
 import json
@@ -47,7 +49,7 @@ from app.services.kb_grounding import (
     retrieve_grounding,
     unmatched_citations,
 )
-from app.services.llm_service import create_chat_agent
+from app.services.llm_service import LLMCallDeadlineExceeded, create_chat_agent
 from app.services.metering import current_scope, metered_step, step_models
 from app.services import workflow_workspace_steps as _ws
 from app.services.workflow_diagnostics import inline_extraction_fields
@@ -892,11 +894,111 @@ class Node:
         return allowed_private_hosts(self._sys_cfg)
 
 
+def _task_label(task: "Node") -> str | None:
+    """A few words telling one task from its siblings: ten Prompt tasks in a
+    step are otherwise all named "Prompt". The name the task was given (an
+    imported workflow's tasks carry one), else how its prompt begins."""
+    data = getattr(task, "data", None)
+    if not isinstance(data, dict):
+        return None
+    for key in ("name", "prompt"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            first_line = value.strip().splitlines()[0].strip()
+            return first_line if len(first_line) <= 80 else first_line[:77] + "..."
+    return None
+
+
+class StepProgress:
+    """Where each task of the running step stands, for the status API.
+
+    A step used to report nothing between "Starting" and its output, so a
+    caller polling a ten-prompt step for half an hour could not tell tasks
+    that were finishing one by one from a step that had stopped (#1295). Each
+    change publishes the whole record; the lock keeps concurrent tasks from
+    publishing an older record over a newer one.
+    """
+
+    def __init__(self, step_name: str, tasks: list["Node"], max_parallel: int,
+                 publish: Callable[[dict], None] | None) -> None:
+        self._lock = threading.Lock()
+        self._publish = publish
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self._record: dict = {
+            "step_name": step_name,
+            "started_at": now,
+            "updated_at": now,
+            "max_parallel": max_parallel,
+            "tasks": [
+                {
+                    "index": i, "name": getattr(task, "name", None), "label": _task_label(task),
+                    "status": "pending", "started_at": None, "finished_at": None,
+                    "llm_retries": 0, "last_retry_at": None, "last_retry_error": None,
+                    "error": None,
+                }
+                for i, task in enumerate(tasks)
+            ],
+        }
+        self._change(None, {})
+
+    def _change(self, index: int | None, fields: dict) -> None:
+        with self._lock:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            tasks = self._record["tasks"]
+            if index is not None:
+                tasks[index].update(fields)
+            self._record["updated_at"] = now
+            self._record["tasks_total"] = len(tasks)
+            for status in ("pending", "running", "completed", "failed"):
+                self._record[f"tasks_{status}"] = sum(1 for t in tasks if t["status"] == status)
+            if self._publish is None:
+                return
+            try:
+                self._publish(copy.deepcopy(self._record))
+            except Exception:
+                # Reporting progress must never fail the step it reports on.
+                logger.warning("Could not publish step progress for %s", self._record["step_name"], exc_info=True)
+
+    def started(self, index: int) -> None:
+        self._change(index, {"status": "running", "started_at": datetime.datetime.now(datetime.timezone.utc)})
+
+    def finished(self, index: int, error: BaseException | None = None) -> None:
+        self._change(index, {
+            "status": "failed" if error is not None else "completed",
+            "finished_at": datetime.datetime.now(datetime.timezone.utc),
+            "error": str(error)[:500] if error is not None else None,
+        })
+
+    def retried(self, index: int, event: dict) -> None:
+        with self._lock:
+            retries = self._record["tasks"][index]["llm_retries"] + 1
+        self._change(index, {
+            "llm_retries": retries,
+            "last_retry_at": datetime.datetime.now(datetime.timezone.utc),
+            "last_retry_error": event.get("error"),
+        })
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return copy.deepcopy(self._record)
+
+
+def _step_parallelism() -> int:
+    """How many of a step's tasks run at once."""
+    from app.config import Settings
+
+    configured = Settings().workflow_step_max_parallel_tasks
+    return configured if configured > 0 else multiprocessing.cpu_count()
+
+
 class MultiTaskNode(Node):
     def __init__(self, name: str) -> None:
         super().__init__(name)
         self.tasks: list[Node] = []
-        self.max_workers = multiprocessing.cpu_count()
+        self.max_workers = _step_parallelism()
+        # Set by the engine for a real run; None for callers with nowhere to
+        # report (Test Step, the optimizer's trial runs).
+        self.progress_publisher: Callable[[dict], None] | None = None
 
     def add_task(self, task: Node) -> None:
         self.tasks.append(task)
@@ -919,6 +1021,20 @@ class MultiTaskNode(Node):
             result["warning"] = f"{existing} | {warning}" if existing else warning
         return result
 
+    def _run_tracked(self, index: int, task: Node, progress: StepProgress) -> dict:
+        """``process_task`` with its start, retries and end reported."""
+        from app.services.llm_service import observe_llm_retries
+
+        progress.started(index)
+        try:
+            with observe_llm_retries(lambda event: progress.retried(index, event)):
+                result = self.process_task(task)
+        except BaseException as exc:
+            progress.finished(index, exc)
+            raise
+        progress.finished(index)
+        return result
+
     def has_side_effects(self) -> bool:
         # Tasks run concurrently, so one may have finished its effect before a
         # sibling failed.
@@ -926,25 +1042,55 @@ class MultiTaskNode(Node):
 
     def process(self, inputs: dict) -> dict:
         import contextvars
+        from concurrent.futures import FIRST_EXCEPTION, wait
         from copy import deepcopy
+
+        from celery.exceptions import SoftTimeLimitExceeded
 
         for task in self.tasks:
             task.inputs = deepcopy(inputs)
+        progress = StepProgress(self.name, self.tasks, self.max_workers, self.progress_publisher)
         # Run each node within a copy of the current context so contextvars set
         # by the caller (notably the LLM metering scope) propagate into the
         # worker threads — ThreadPoolExecutor does not copy contextvars itself.
-        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+        executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
             task_futures = [
-                executor.submit(contextvars.copy_context().run, self.process_task, task)
-                for task in self.tasks
+                executor.submit(contextvars.copy_context().run, self._run_tracked, index, task, progress)
+                for index, task in enumerate(self.tasks)
             ]
-            # Collected in task order, not completion order. The step's combined
-            # output is a list built from these, and the editor now tells authors
-            # the tasks combine in the order they are listed — which was not true
-            # while `as_completed` let a two-task step emit [B, A] on one run and
-            # [A, B] on the next. `future.result()` still surfaces the first
-            # exception, just deterministically.
-            results = [future.result() for future in task_futures]
+            # Stop waiting at the first failure, not at the end of the list:
+            # the step has failed either way, and waiting in task order held
+            # the failure back behind every slower task ahead of it.
+            wait(task_futures, return_when=FIRST_EXCEPTION)
+        except SoftTimeLimitExceeded:
+            # The run is out of time. Do not wait for the tasks still calling
+            # a model: the hard limit follows within a minute and kills the
+            # worker before the task can record why the run stopped.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        except BaseException:
+            executor.shutdown(wait=True, cancel_futures=True)
+            raise
+        if any(f.done() and not f.cancelled() and f.exception() is not None for f in task_futures):
+            # Tasks still queued behind the pool must not start now (each
+            # could run for minutes on a result nobody will read); the ones
+            # already running are waited for, as before, so a retry of the
+            # step never overlaps its previous attempt.
+            executor.shutdown(wait=True, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
+        # Collected in task order, not completion order. The step's combined
+        # output is a list built from these, and the editor now tells authors
+        # the tasks combine in the order they are listed — which was not true
+        # while `as_completed` let a two-task step emit [B, A] on one run and
+        # [A, B] on the next. The first failed task in list order is the one
+        # raised, so which error a step reports is deterministic too.
+        for future in task_futures:
+            failure = None if future.cancelled() else future.exception()
+            if failure is not None:
+                raise failure
+        results = [future.result() for future in task_futures]
 
         collected = []
         task_step_name = self.name
@@ -3232,30 +3378,51 @@ class WorkflowEngine:
                     "current_step_name": node.name,
                     "current_step_detail": f"Starting {node.name}",
                 })
+                # A second write, not two more keys on the one above: the
+                # certification runtimes recognise a step's start by that
+                # event's exact shape.
+                workflow_result_updater({
+                    "current_step_started_at": datetime.datetime.now(datetime.timezone.utc),
+                    # The previous step's tasks; this step publishes its own.
+                    "step_progress": None,
+                })
+                if isinstance(node, MultiTaskNode):
+                    publish: Callable[[dict], None] = workflow_result_updater
+
+                    def publish_step_progress(record: dict) -> None:
+                        publish({"step_progress": record})
+
+                    node.progress_publisher = publish_step_progress
 
             # Every LLM call the step makes — its tasks' worker threads and a
             # fallback retry included — is metered against this step, so the
             # run records which model each step actually used.
             with metered_step(idx, node.name):
-                if idx == 0 and latest_output is None:
-                    output = _process_tagged(node, {})
-                else:
-                    step_inputs = {**(latest_output or {}), EARLIER_STEPS_KEY: list(earlier)}
-                    if isinstance(node, MultiTaskNode):
-                        for task in node.tasks:
-                            def report_progress(
-                                detail: str | None = None, preview: object = None,
-                                *, step: str = node.name,
-                            ) -> None:
-                                if workflow_result_updater:
-                                    workflow_result_updater({
-                                        "current_step_name": step,
-                                        "current_step_detail": detail,
-                                        "current_step_preview": preview,
-                                    })
+                try:
+                    if idx == 0 and latest_output is None:
+                        output = _process_tagged(node, {})
+                    else:
+                        step_inputs = {**(latest_output or {}), EARLIER_STEPS_KEY: list(earlier)}
+                        if isinstance(node, MultiTaskNode):
+                            for task in node.tasks:
+                                def report_progress(
+                                    detail: str | None = None, preview: object = None,
+                                    *, step: str = node.name,
+                                ) -> None:
+                                    if workflow_result_updater:
+                                        workflow_result_updater({
+                                            "current_step_name": step,
+                                            "current_step_detail": detail,
+                                            "current_step_preview": preview,
+                                        })
 
-                            task.progress_reporter = report_progress
-                    output = _process_tagged(node, step_inputs)
+                                task.progress_reporter = report_progress
+                        output = _process_tagged(node, step_inputs)
+                except LLMCallDeadlineExceeded as exc:
+                    # A model call that got no answer inside its whole retry
+                    # budget. Named for the step and not retried: the same
+                    # wait would only be spent again (#1295).
+                    raise WorkflowStepError(node.name, str(exc)) from exc
 
                 # Retry-on-empty / fallback-model. Optimizer-set hook: if the
                 # node's first task has ``_fallback_model`` and the output looks

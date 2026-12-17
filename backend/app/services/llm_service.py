@@ -6,6 +6,7 @@ import logging
 import random
 import weakref
 from email.utils import parsedate_to_datetime
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace as dataclass_replace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator, Optional, SupportsInt, SupportsIndex, Sequence
@@ -34,7 +35,7 @@ from pydantic_ai.tools import RunContext
 from app.services.chat_deps import AgenticChatDeps
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable
 
     from pydantic_ai.tools import ToolDefinition
 
@@ -754,6 +755,8 @@ _NON_RETRYABLE_INDICATORS = (
 
 def is_transient_llm_error(exc: Exception) -> bool:
     """True when retrying the identical request can plausibly succeed."""
+    if isinstance(exc, LLMCallDeadlineExceeded):
+        return False
     status = getattr(exc, "status_code", None)
     if status is not None:
         return status in _TRANSIENT_STATUS_CODES
@@ -769,6 +772,99 @@ def _retry_backoff_seconds(attempt: int) -> float:
     return float(min(0.5 * (2 ** (attempt - 1)), 32.0)) * (1.0 + random.random() * 0.25)
 
 
+class LLMCallDeadlineExceeded(Exception):
+    """One model call got no answer inside its total time budget.
+
+    Raised by :class:`RetryingModel` in place of the last attempt's error.
+    Deliberately a plain ``Exception``: not a ``TimeoutError`` (which the
+    Celery tasks auto-retry) and not transient to either classifier, because
+    the budget already covered every retry worth making — repeating the whole
+    sequence only multiplies the wait (#1295).
+    """
+
+    def __init__(self, model_name: str | None, deadline_seconds: float, attempts: int,
+                 request_timeout_seconds: float | None, last_error: str | None) -> None:
+        self.model_name = model_name
+        self.deadline_seconds = deadline_seconds
+        self.attempts = attempts
+        self.request_timeout_seconds = request_timeout_seconds
+        self.last_error = last_error
+        super().__init__(model_name, deadline_seconds, attempts, request_timeout_seconds, last_error)
+
+    def __str__(self) -> str:
+        model = f"The model ({self.model_name})" if self.model_name else "The model"
+        tries = f"{self.attempts} attempt{'s' if self.attempts != 1 else ''}"
+        text = f"{model} did not return a response within {int(self.deadline_seconds)} seconds ({tries}"
+        if self.last_error:
+            text += f"; last error: {self.last_error}"
+        text += "). The provider may be overloaded or unreachable"
+        if self.request_timeout_seconds:
+            text += (
+                f", or this step may need longer than the {int(self.request_timeout_seconds)}-second "
+                "limit on a single request to produce its output — an admin can raise the "
+                "model's request limit under System Config, or the step can be split "
+                "into smaller ones"
+            )
+        return text + "."
+
+
+def llm_call_deadline_seconds(model_settings: ModelSettings | None) -> float | None:
+    """Total seconds one non-streaming model call may take, retries and
+    backoff included; None when the budget is switched off.
+
+    Never shorter than the request's own limit, so a model an admin gave a
+    long ``request_timeout_seconds`` still gets one full attempt.
+    """
+    from app.config import Settings
+
+    budget = Settings().llm_call_deadline_seconds
+    if budget <= 0:
+        return None
+    request_timeout = (model_settings or {}).get("timeout")
+    if isinstance(request_timeout, (int, float)) and request_timeout > budget:
+        return float(request_timeout)
+    return float(budget)
+
+
+# A retry is invisible from outside the call: the run just looks idle. Callers
+# that report progress (a workflow step's tasks) register an observer here and
+# are told each time an attempt failed and another is coming. Same contextvar
+# pattern as the truncation sink below, for the same reason.
+_retry_observer: ContextVar[Optional[Callable[[dict], None]]] = ContextVar(
+    "llm_retry_observer", default=None
+)
+
+
+@contextmanager
+def observe_llm_retries(observer: Callable[[dict], None]) -> Iterator[None]:
+    """Call ``observer`` for every transient failure retried inside the block.
+
+    The event is ``{"attempt": int, "max_attempts": int, "error": str,
+    "retry_in_seconds": float}``, where ``attempt`` is the one that failed.
+    """
+    token = _retry_observer.set(observer)
+    try:
+        yield
+    finally:
+        _retry_observer.reset(token)
+
+
+def _notify_retry(attempt: int, error: Exception, delay: float) -> None:
+    observer = _retry_observer.get()
+    if observer is None:
+        return
+    try:
+        observer({
+            "attempt": attempt,
+            "max_attempts": MAX_TRANSIENT_LLM_RETRIES + 1,
+            "error": str(error)[:300],
+            "retry_in_seconds": round(delay, 1),
+        })
+    except Exception:
+        # Progress reporting must never break an LLM call.
+        pass
+
+
 class RetryingModel(WrapperModel):
     """Retries transient provider failures before any output was produced.
 
@@ -776,25 +872,52 @@ class RetryingModel(WrapperModel):
     raised while OPENING the stream — once entered, a mid-stream error means
     partial output may have been consumed and the caller's partial-turn
     handling owns it. CancelledError passes through untouched (BaseException).
+
+    ``request`` also holds the whole sequence to one time budget (see
+    :func:`llm_call_deadline_seconds`). Each attempt here is itself up to
+    three by the provider SDK, each allowed the full request limit, so five
+    attempts against a provider that never answers took 5 x 3 x 120s = 30
+    minutes to fail, and the workflow task then retried all of it (#1295).
     """
 
     async def request(self, messages: list[ModelMessage], model_settings: ModelSettings | None, model_request_parameters: ModelRequestParameters) -> ModelResponse:
         attempt = 0
-        while True:
-            try:
-                return await self.wrapped.request(
-                    messages, model_settings, model_request_parameters
-                )
-            except Exception as e:
-                if attempt >= MAX_TRANSIENT_LLM_RETRIES or not is_transient_llm_error(e):
-                    raise
-                attempt += 1
-                delay = _retry_backoff_seconds(attempt)
-                logger.warning(
-                    "Transient LLM failure, retrying in %.1fs (%d/%d): %s",
-                    delay, attempt, MAX_TRANSIENT_LLM_RETRIES, e,
-                )
-                await asyncio.sleep(delay)
+        last_error: Exception | None = None
+        deadline = llm_call_deadline_seconds(model_settings)
+        try:
+            async with asyncio.timeout(deadline) as budget:
+                while True:
+                    try:
+                        return await self.wrapped.request(
+                            messages, model_settings, model_request_parameters
+                        )
+                    except Exception as e:
+                        if attempt >= MAX_TRANSIENT_LLM_RETRIES or not is_transient_llm_error(e):
+                            raise
+                        attempt += 1
+                        last_error = e
+                        delay = _retry_backoff_seconds(attempt)
+                        logger.warning(
+                            "Transient LLM failure, retrying in %.1fs (%d/%d): %s",
+                            delay, attempt, MAX_TRANSIENT_LLM_RETRIES, e,
+                        )
+                        _notify_retry(attempt, e, delay)
+                        await asyncio.sleep(delay)
+        except TimeoutError:
+            # Only the budget's own expiry is rewritten; a TimeoutError the
+            # provider stack raised itself keeps its meaning.
+            if deadline is None or not budget.expired():
+                raise
+            request_timeout = (model_settings or {}).get("timeout")
+            logger.error(
+                "LLM call abandoned after %.0fs without a response (model=%s, attempts=%d, last error: %s)",
+                deadline, getattr(self, "model_name", None), attempt + 1, last_error,
+            )
+            raise LLMCallDeadlineExceeded(
+                getattr(self, "model_name", None), deadline, attempt + 1,
+                float(request_timeout) if isinstance(request_timeout, (int, float)) else None,
+                str(last_error)[:300] if last_error else None,
+            ) from last_error
 
     @asynccontextmanager
     async def request_stream(
