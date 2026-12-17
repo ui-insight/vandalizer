@@ -138,55 +138,6 @@ class TestExecuteSoftDeletes:
 
 class TestExecuteHardDeletes:
     @pytest.mark.asyncio
-    async def test_deletes_files_chromadb_and_db(self):
-        """Hard delete removes physical file, ChromaDB entries, and DB record."""
-        now = datetime.datetime.now(tz=datetime.timezone.utc)
-
-        doc = MagicMock()
-        doc.soft_deleted = True
-        doc.soft_deleted_at = now - datetime.timedelta(days=60)
-        doc.classification = "unrestricted"
-        doc.path = "/tmp/test-file.pdf"
-        doc.uuid = "doc-uuid-1"
-        doc.user_id = "uploader-1"
-        doc.retention_hold = False
-        doc.delete = AsyncMock()
-
-        mock_config = MagicMock()
-        mock_config.get_retention_config.return_value = {
-            "enabled": True,
-            "policies": {
-                "unrestricted": {"retention_days": 30, "soft_delete_grace_days": 30},
-            },
-        }
-
-        mock_find_query = MagicMock()
-        mock_find_query.to_list = AsyncMock(return_value=[doc])
-
-        with patch("app.database.init_db", new_callable=AsyncMock), \
-             patch("app.config.Settings") as MockSettings, \
-             patch("app.models.system_config.SystemConfig") as MockConfig, \
-             patch("app.models.document.SmartDocument") as MockDoc, \
-             patch("os.path.exists", return_value=True), \
-             patch("os.remove") as mock_remove, \
-             patch("app.services.document_manager.purge_chunks_for_documents",
-                   new_callable=AsyncMock) as purge:
-            MockSettings.return_value.chromadb_persist_dir = "/tmp/chroma"
-            MockConfig.get_config = AsyncMock(return_value=mock_config)
-            MockDoc.find = MagicMock(return_value=mock_find_query)
-            MockDoc.soft_deleted = _Field()
-            MockDoc.retention_hold = _Field()
-
-            from app.tasks.retention_tasks import _execute_hard_deletes
-            await _execute_hard_deletes()
-
-        mock_remove.assert_called_once_with("/tmp/test-file.pdf")
-        doc.delete.assert_awaited_once()
-        # Chunks are removed from the uploader's collection, by document_id
-        # (the old "documents" collection / document_uuid key matched nothing).
-        purge.assert_awaited_once_with([("doc-uuid-1", ("uploader-1",))])
-
-    @pytest.mark.asyncio
     async def test_disabled_config_returns_early(self):
         """When retention is disabled, no hard deletes are performed."""
         mock_config = MagicMock()
@@ -204,6 +155,7 @@ class TestExecuteHardDeletes:
             await _execute_hard_deletes()
 
         MockDoc.find.assert_not_called()
+        MockDoc.get_motor_collection.assert_not_called()
 
 
 class TestCleanupAncillary:
@@ -294,6 +246,8 @@ class TestCleanupAncillary:
 def _value(row, name):
     if isinstance(row, dict):
         return row.get(name, row.get("id")) if name == "_id" else row.get(name)
+    if name == "_id":
+        return id(row)
     return getattr(row, name)
 
 
@@ -309,9 +263,15 @@ def _raw_matches(row, key, cond):
         ((op, operand),) = cond.items()
         if op == "$lte":
             # MongoDB compares a date only with a date: a string, None or a
-            # missing field never matches.
-            return isinstance(value, datetime.datetime) and isinstance(operand, datetime.datetime) \
-                and value <= operand
+            # missing field never matches. It stores and returns dates as
+            # naive UTC, and sends an aware one as UTC: compared that way.
+            if not (isinstance(value, datetime.datetime) and isinstance(operand, datetime.datetime)):
+                return False
+            if value.tzinfo is None and operand.tzinfo is not None:
+                operand = operand.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            return value <= operand
+        if op == "$ne":
+            return value != operand
         if op in ("$in", "$nin"):
             # On a list field, $in matches when any element is in the operand.
             hit = any(v in operand for v in value) if isinstance(value, list) else value in operand
@@ -359,6 +319,7 @@ class _FakeModel:
         self.referenced: set[str] = set()
         self.deletes: list[tuple] = []  # the filter of every delete issued
         self.fail_delete = None  # callable(filter) -> exception to raise, or None
+        self.on_find_one = None  # callable(filter), run before find_one matches
 
     def _known(self, name):
         if name not in self._model.model_fields:
@@ -404,6 +365,27 @@ class _FakeModel:
 
         return _Query()
 
+    async def find_one(self, *criteria):
+        """The first matching row as a document; its ``delete`` removes the row."""
+        self._check_filter(criteria)
+        if self.on_find_one:
+            self.on_find_one(criteria)
+        for row in self.rows:
+            if _matches(row, criteria):
+                if not isinstance(row, dict):
+                    return row
+                values = {k: v for k, v in row.items() if k != "id"}
+                doc = _StrictDoc(self._model, **values)
+                model = self
+
+                async def delete(row=row):
+                    model.rows.remove(row)
+
+                object.__setattr__(doc, "delete", AsyncMock(side_effect=delete))
+                object.__setattr__(doc, "id", row["id"])
+                return doc
+        return None
+
     def get_motor_collection(self):
         model = self
 
@@ -421,7 +403,7 @@ class _FakeModel:
         def _raw(row, projection):
             """The document as MongoDB returns it: ``_id`` and the projected fields."""
             if not isinstance(row, dict):
-                return row
+                return {"_id": id(row), "uuid": row.uuid}
             doc = {"_id": row["id"], **row}
             if projection:
                 doc = {key: value for key, value in doc.items() if key == "_id" or projection.get(key)}
@@ -474,6 +456,22 @@ def _days_ago(days, *, local=False):
     is what ``ChatConversation.created_at`` holds."""
     now = datetime.datetime.now() if local else datetime.datetime.now(tz=datetime.timezone.utc)
     return now - datetime.timedelta(days=days)
+
+
+def _purge_patches(stack):
+    """Patch what ``file_service.purge_document`` reaches outside MongoDB
+    documents: storage, the audit log, ChromaDB and (v5) earlier readings."""
+    import importlib.util
+
+    storage = MagicMock()
+    storage.delete = AsyncMock()
+    stack.enter_context(patch("app.services.storage.get_storage", return_value=storage))
+    audit = stack.enter_context(patch("app.services.audit_service.log_event", new_callable=AsyncMock))
+    chunks = stack.enter_context(
+        patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock))
+    if importlib.util.find_spec("app.services.extraction_snapshots"):
+        stack.enter_context(patch("app.services.extraction_snapshots.discard", new_callable=AsyncMock))
+    return storage, audit, chunks
 
 
 class _Ancillary:
@@ -612,10 +610,9 @@ class TestRetentionQueryFields:
         )
         documents = _FakeModel(SmartDocument, [doc])
 
-        with _Ancillary() as world, \
-             patch("app.models.document.SmartDocument", new=documents), \
-             patch("os.path.exists", return_value=False), \
-             patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock):
+        with _Ancillary() as world, contextlib.ExitStack() as stack, \
+             patch("app.models.document.SmartDocument", new=documents):
+            _purge_patches(stack)
             from app.tasks import retention_tasks
 
             await retention_tasks._schedule_deletions()
@@ -625,7 +622,7 @@ class TestRetentionQueryFields:
 
         doc.delete.assert_awaited_once()  # the hard delete reached the document
         assert {"classification", "created_at", "soft_deleted", "retention_hold",
-                "scheduled_deletion_at"} <= documents.referenced
+                "scheduled_deletion_at", "soft_deleted_at"} <= documents.referenced
         assert world.activity.referenced == {"started_at", "type", "conversation_id"}
         assert world.chats.referenced == {"created_at", "updated_at", "uuid", "messages", "file_attachments",
                                           "url_attachments"}
@@ -845,9 +842,7 @@ class TestDocumentRetentionQueries:
         config = stack.enter_context(patch("app.models.system_config.SystemConfig"))
         config.get_config = AsyncMock(return_value=_retention_config())
         stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
-        stack.enter_context(patch("os.path.exists", return_value=False))
-        stack.enter_context(
-            patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock))
+        _purge_patches(stack)
         return stack
 
     async def test_only_documents_past_their_period_and_not_held_are_scheduled(self):
@@ -1233,3 +1228,126 @@ class TestListedIdsThatAreNotObjectIds:
 
         assert "c366" in world.chats.ids() and "entry-c366" in world.activity.ids()
         assert {"m366-1", "m366-2", "m366-3"} <= world.messages.ids()
+
+
+def _utc_naive(days):
+    """*days* ago as MongoDB returns a stored date: UTC, with no timezone."""
+    return (datetime.datetime.now(tz=datetime.timezone.utc) - datetime.timedelta(days=days)).replace(tzinfo=None)
+
+
+class TestHardDeleteOfTrashedDocuments:
+    """Soft-deleted documents past their classification's grace period are
+    hard-deleted. Rows hold what MongoDB returns: ``soft_deleted_at`` naive
+    UTC. Comparing that with an aware ``now`` in Python raised TypeError, so
+    nothing was ever hard-deleted (#1317)."""
+
+    @staticmethod
+    def _row(uuid, **values):
+        return {"id": uuid, "uuid": uuid, "user_id": "owner-1", "title": uuid, "path": f"files/{uuid}.pdf",
+                "classification": "unrestricted", "soft_deleted": True, **values}
+
+    async def _run(self, rows, **config):
+        from app.models.document import SmartDocument
+
+        documents = _FakeModel(SmartDocument, rows)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch("app.database.init_db", new_callable=AsyncMock))
+            stack.enter_context(patch("app.config.Settings"))
+            sysconf = stack.enter_context(patch("app.models.system_config.SystemConfig"))
+            sysconf.get_config = AsyncMock(return_value=_retention_config(**config))
+            stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
+            storage, audit, chunks = _purge_patches(stack)
+            self.storage, self.audit, self.chunks, self.documents = storage, audit, chunks, documents
+            from app.tasks.retention_tasks import _execute_hard_deletes
+            await _execute_hard_deletes()
+        return documents.ids()
+
+    async def test_past_grace_goes_within_grace_stays(self):
+        left = await self._run([
+            self._row("past", soft_deleted_at=_utc_naive(31)),
+            self._row("within", soft_deleted_at=_utc_naive(29)),
+        ])
+
+        assert left == {"within"}
+        # What deleting the file in the app removes: the stored file, the
+        # record, its chunks; and it is audited, as retention.
+        self.storage.delete.assert_awaited_once_with("files/past.pdf")
+        self.chunks.assert_awaited_once_with([("past", ("owner-1",))])
+        assert self.audit.call_args.kwargs["action"] == "document.retention_delete"
+        assert self.audit.call_args.kwargs["actor_type"] == "system"
+
+    async def test_restored_held_undated_and_unpoliced_documents_stay(self):
+        left = await self._run([
+            self._row("restored", soft_deleted=False, soft_deleted_at=_utc_naive(400)),
+            self._row("held", soft_deleted_at=_utc_naive(400), retention_hold=True),
+            self._row("no-date", soft_deleted_at=None),
+            self._row("string-date", soft_deleted_at="2020-01-01T00:00:00"),
+            self._row("re-deleted", soft_deleted_at=_utc_naive(1)),
+            self._row("no-policy", classification="secret", soft_deleted_at=_utc_naive(400)),
+        ])
+
+        assert left == {"restored", "held", "no-date", "string-date", "re-deleted", "no-policy"}
+
+    async def test_each_classification_uses_its_own_grace(self):
+        policies = {"unrestricted": {"soft_delete_grace_days": 30}, "ferpa": {"soft_delete_grace_days": 60}}
+        left = await self._run([
+            self._row("ferpa-45", classification="ferpa", soft_deleted_at=_utc_naive(45)),
+            self._row("ferpa-61", classification="ferpa", soft_deleted_at=_utc_naive(61)),
+            self._row("none-31", classification=None, soft_deleted_at=_utc_naive(31)),
+        ], policies=policies)
+
+        assert left == {"ferpa-45"}
+
+    @pytest.mark.parametrize("grace", _NOT_A_PERIOD)
+    async def test_a_grace_that_is_not_a_positive_number_keeps_them(self, grace):
+        left = await self._run([self._row("past", soft_deleted_at=_utc_naive(4000))],
+                               policies={"unrestricted": {"soft_delete_grace_days": grace}})
+
+        assert left == {"past"}
+
+    async def test_a_hold_put_on_after_the_query_keeps_the_document(self):
+        from app.models.document import SmartDocument
+
+        rows = [self._row("past", soft_deleted_at=_utc_naive(31))]
+        documents = _FakeModel(SmartDocument, rows)
+        documents.on_find_one = lambda criteria: rows[0].update(retention_hold=True)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch("app.database.init_db", new_callable=AsyncMock))
+            stack.enter_context(patch("app.config.Settings"))
+            sysconf = stack.enter_context(patch("app.models.system_config.SystemConfig"))
+            sysconf.get_config = AsyncMock(return_value=_retention_config())
+            stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
+            _purge_patches(stack)
+            from app.tasks.retention_tasks import _execute_hard_deletes
+            await _execute_hard_deletes()
+
+        assert documents.ids() == {"past"}
+
+    async def test_one_document_failing_does_not_stop_the_others(self):
+        from app.services import file_service
+
+        real = file_service.purge_document
+
+        async def purge(doc, *args, **kwargs):
+            if doc.uuid == "bad":
+                raise RuntimeError("storage down")
+            await real(doc, *args, **kwargs)
+
+        with patch.object(file_service, "purge_document", side_effect=purge), \
+             pytest.raises(RuntimeError, match="could not hard-delete 1 documents") as raised:
+            await self._run([
+                self._row("bad", soft_deleted_at=_utc_naive(31)),
+                self._row("good", soft_deleted_at=_utc_naive(31)),
+            ])
+
+        assert self.documents.ids() == {"bad"}
+        assert str(raised.value.__cause__) == "storage down"
+
+    async def test_running_out_of_time_stops_the_step(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+
+        from app.services import file_service
+
+        with patch.object(file_service, "purge_document", side_effect=SoftTimeLimitExceeded()), \
+             pytest.raises(SoftTimeLimitExceeded):
+            await self._run([self._row("past", soft_deleted_at=_utc_naive(31))])

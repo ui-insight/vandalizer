@@ -387,6 +387,26 @@ async def delete_document(
     if not doc:
         return False
 
+    # The document's chunks are in the uploader's collection (a team document
+    # may be deleted by someone else) and the deleter's.
+    await purge_document(doc, settings, actor_user_id=user.user_id, chunk_owners=(doc.user_id, user.user_id))
+    return True
+
+
+async def purge_document(
+    doc: SmartDocument,
+    settings: Settings,
+    *,
+    actor_user_id: str,
+    chunk_owners: tuple[str, ...],
+    actor_type: str = "user",
+    action: str = "document.delete",
+) -> None:
+    """Permanently delete *doc* and what it owns.
+
+    The one delete path: a user deleting a file and retention hard-deleting
+    one past its grace period both come here, so they remove the same things.
+    """
     # Delete the stored file (best-effort — don't block DB cleanup)
     relative_path = doc.downloadpath or doc.path
     if relative_path:
@@ -396,7 +416,7 @@ async def delete_document(
         try:
             await storage.delete(relative_path)
         except Exception:
-            logger.warning("Failed to delete file for document %s: %s", doc_uuid, relative_path)
+            logger.warning("Failed to delete file for document %s: %s", doc.uuid, relative_path)
 
     await doc.delete()
     # A deleted document's earlier text goes with it.
@@ -405,21 +425,19 @@ async def delete_document(
     await extraction_snapshots.discard(doc.uuid)
     await _unlink_version(doc)
     await audit_service.log_event(
-        action="document.delete",
-        actor_user_id=user.user_id,
+        action=action,
+        actor_user_id=actor_user_id,
+        actor_type=actor_type,
         resource_type="document",
         resource_id=doc.uuid,
         resource_name=doc.title,
         team_id=doc.team_id,
         detail={"folder": doc.folder},
     )
-    # Last, so a slow vector store can't hold up the bookkeeping above: the
-    # document's chunks, from the uploader's collection (a team document may
-    # be deleted by someone else) and the deleter's.
+    # Last, so a slow vector store can't hold up the bookkeeping above.
     from app.services.document_manager import purge_chunks_for_documents
 
-    await purge_chunks_for_documents([(doc.uuid, (doc.user_id, user.user_id))])
-    return True
+    await purge_chunks_for_documents([(doc.uuid, chunk_owners)])
 
 
 async def _unlink_version(doc: SmartDocument) -> None:
