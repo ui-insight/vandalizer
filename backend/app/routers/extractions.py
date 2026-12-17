@@ -9,6 +9,7 @@ from app.models.extraction_optimization_run import ExtractionOptimizationRun
 from app.schemas.extractions import ValidationPortability
 
 import asyncio
+import threading
 import datetime
 import json
 import re
@@ -1110,6 +1111,33 @@ EXTRACTION_NO_VALUES_ERROR = (
 )
 
 
+def _snapshot_warnings(document_warnings: list[dict], result_documents: list) -> list[dict]:
+    """The caveats stored with a run, for wherever its stored values are shown
+    again (History, the editor's timeout recovery).
+
+    The stored values are one map, every result merged into it. For a
+    spreadsheet read in parts whose rows came back as several results, that
+    map is not what the run returned, so its caveat says so there (#1280).
+    The live response is left as it is: it carries every result.
+    """
+    from app.services.spreadsheet_parts import READ_IN_PARTS_CODE
+
+    stored: list[dict] = []
+    for warning in document_warnings:
+        count = sum(1 for uuid in result_documents if uuid and uuid == warning.get("document_uuid"))
+        if READ_IN_PARTS_CODE in (warning.get("codes") or []) and count > 1:
+            warning = {
+                **warning,
+                "text": (
+                    f"{warning.get('text') or ''}. The run returned {count:,} results for this file; reopened "
+                    "here they are shown merged into one set (for each field, the last value found), so "
+                    "these are not the rows' values. Run the extraction again to see each result."
+                ).lstrip(". "),
+            }
+        stored.append(warning)
+    return stored
+
+
 def _entity_has_values(entity: object) -> bool:
     """Whether an extracted entity carries at least one real value.
 
@@ -1172,6 +1200,8 @@ async def run_recorded_extraction(
     combined_context: bool = False,
     tags: Optional[list[str]] = None,
     source_conversation_id: Optional[str] = None,
+    spreadsheet_call_budget: Optional[int] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> dict:
     """Run an extraction set and record it as a run in History.
 
@@ -1210,6 +1240,9 @@ async def run_recorded_extraction(
             # these; a wrong extracted deadline or dollar amount is the more
             # expensive place to stay quiet.
             document_warnings: list[dict] = []
+            # Which document each result came from. A document can yield no
+            # result or several, so position alone does not say.
+            result_documents: list = []
             results = await svc.run_extraction_sync(
                 search_set_uuid=ss.uuid,
                 document_uuids=document_uuids,
@@ -1219,6 +1252,9 @@ async def run_recorded_extraction(
                 combined_context=combined_context,
                 capture_sources=True,
                 document_warnings=document_warnings,
+                result_documents=result_documents,
+                spreadsheet_call_budget=spreadsheet_call_budget,
+                stop_event=stop_event,
             )
         # A run that produced no values at all extracted nothing; recording
         # it as completed gives History a green tick with nothing behind it.
@@ -1249,8 +1285,18 @@ async def run_recorded_extraction(
         merged_sources: dict = {}
         for entity, entity_sources in zip(results, sources):
             if isinstance(entity, dict):
-                normalized.update(entity)
-                merged_sources.update(entity_sources)
+                # A later result's empty never replaces an earlier result's
+                # value (it used to: `update` let a null from the last entity
+                # erase a value found in the first). A later *value* still
+                # wins, as before, and takes its source with it.
+                for key, value in entity.items():
+                    if key in normalized and value in (None, "", [], {}):
+                        continue
+                    normalized[key] = value
+                    if key in entity_sources:
+                        merged_sources[key] = entity_sources[key]
+                    else:
+                        merged_sources.pop(key, None)
         # Cross-field rules run on every run that has them, not only when
         # someone remembers to open the Validate tab. These are the checks that
         # catch a wrong number — a budget that doesn't add up, an end date
@@ -1306,7 +1352,8 @@ async def run_recorded_extraction(
                 # Stored with the values, for the same reason the cross-field
                 # verdict is: a run reopened from the rail without its caveats
                 # looks exactly like a run over documents read whole.
-                "document_warnings": document_warnings,
+                "document_warnings": _snapshot_warnings(document_warnings, result_documents),
+                "result_documents": result_documents,
                 "document_uuids": document_uuids,
                 "search_set_uuid": ss.uuid,
             },
@@ -1323,6 +1370,7 @@ async def run_recorded_extraction(
                 "cross_field": None,
                 "cross_field_sets": [],
                 "document_warnings": document_warnings,
+                "result_documents": result_documents,
                 "error": EXTRACTION_NO_VALUES_ERROR,
                 "activity_id": str(activity.id),
                 "models": summarize_model_usage(model_usage_rows(meter))["models"],
@@ -1338,6 +1386,9 @@ async def run_recorded_extraction(
             "cross_field": cross_field,
             "cross_field_sets": cross_field_sets,
             "document_warnings": document_warnings,
+            # Index-aligned with `results`: the uuid of the document each
+            # came from (null for a combined-context run).
+            "result_documents": result_documents,
             "activity_id": str(activity.id),
             # The models the run's calls used, for the results export.
             "models": summarize_model_usage(model_usage_rows(meter))["models"],

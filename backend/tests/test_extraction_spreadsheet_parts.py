@@ -202,9 +202,11 @@ class TestOversizedSheet:
         assert read["document_uuid"] == "d1"
         assert read["parts"] == len(model.prompts)
         assert read["rows"] == 601
-        assert read["sheets"] == [{"sheet": "Ledger", "rows": 601, "parts": len(model.prompts)}]
+        assert read["sheets"] == [{"sheet": "Ledger", "rows": 601, "parts": len(model.prompts), "tables": 1}]
+        assert read["shape"] == "rows"
         assert f"read in {len(model.prompts)} parts" in read["text"]
-        assert "Every row was read" in read["text"]
+        assert "Every row that holds a value was read" in read["text"]
+        assert "listed one after another in row order" in read["text"]
 
     def test_a_value_on_one_row_comes_back_as_one_result(self):
         text = ledger(600)

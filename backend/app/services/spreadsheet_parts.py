@@ -27,21 +27,35 @@ from app.services.context_budget import CUT_NOTE_PREFIX
 READ_IN_PARTS_CODE = "spreadsheet_read_in_parts"
 
 _SHEET_STATE = re.compile(r"_\(sheet is \w+\)_")
+_COMMENTS = "_Cell comments:_"
 _OTHER_TEXT_HEADING = "Notes outside the tables (hidden rows and columns, merged cells, cell comments, defined names):"
+#: How many sheet ranges a note or a message lists before "and N more".
+_LISTED = 3
+_NAME_CHARS = 60
 
 
 class SpreadsheetPlanError(ValueError):
     """The spreadsheet cannot be cut into parts that fit; the message says why."""
 
 
+def _clip(text: str, size: int = _NAME_CHARS) -> str:
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
+def _range(first: int, last: int) -> str:
+    return f"row {first:,}" if first == last else f"rows {first:,}–{last:,}"
+
+
 @dataclass
 class Segment:
-    """Consecutive rows of one sheet inside one part."""
+    """Consecutive rows of one table of one sheet inside one part."""
 
     sheet: str
     first_row: int  # position in the sheet as read, from 1
     last_row: int
     rows: int
+    #: Whether the block opens with header rows repeated from above it.
+    repeats_header: bool = False
     lines: list[str] = field(default_factory=list, repr=False)
 
 
@@ -52,13 +66,23 @@ class Part:
     tokens: int = 0
     text: str = ""
 
+    @property
+    def rows(self) -> int:
+        return sum(segment.rows for segment in self.segments)
+
     def covers(self) -> str:
-        """What this part holds, for a note or an error: sheet “A” rows 2–1,501."""
-        listed = [
-            f"sheet “{s.sheet}” row {s.first_row:,}" if s.first_row == s.last_row
-            else f"sheet “{s.sheet}” rows {s.first_row:,}–{s.last_row:,}"
-            for s in self.segments
-        ]
+        """What this part holds, for a note or a message: sheet “A” rows
+        2–1,501. Rows of one sheet that follow on are one range; a long list
+        is cut short, so the text stays a bounded size."""
+        ranges: list[list] = []
+        for s in self.segments:
+            if ranges and ranges[-1][0] == s.sheet and ranges[-1][2] + 1 == s.first_row:
+                ranges[-1][2] = s.last_row
+            else:
+                ranges.append([s.sheet, s.first_row, s.last_row])
+        listed = [f"sheet “{_clip(sheet)}” {_range(first, last)}" for sheet, first, last in ranges[:_LISTED]]
+        if len(ranges) > _LISTED:
+            listed.append(f"{len(ranges) - _LISTED:,} more")
         if self.other_lines:
             listed.append("the notes outside the tables")
         return ", ".join(listed)
@@ -70,6 +94,8 @@ class SheetPlan:
     rows: int  # every row read, header and title rows included
     header_row: int | None
     parts: int = 0
+    #: Tables stacked in the sheet, each read under its own header.
+    tables: int = 1
 
 
 @dataclass
@@ -79,6 +105,9 @@ class Plan:
     sheets: list[SheetPlan]
     #: The stored text was already cut before it got here (a chat attachment).
     truncated: bool = False
+    #: Rows the stored text holds that have no value in any cell ("nan",
+    #: "Unnamed: 3", empty): they are in no part.
+    blank_rows: int = 0
 
     @property
     def rows(self) -> int:
@@ -116,15 +145,32 @@ def _csv_lines(text: str, table: st.Table) -> list[str] | None:
     return lines
 
 
+def _is_row(line: str) -> bool:
+    return line.startswith("|") and line.endswith("|") and len(line) > 1
+
+
 def _other_lines(text: str) -> list[str]:
     """What the stored text holds besides table rows: the notes the reader
     writes under a sheet and the workbook's defined names. A heading is kept
-    only when something follows it."""
+    only when something follows it.
+
+    A cell comment is free text. The reader writes a sheet's comments in one
+    block that ends at a blank line, and ``spreadsheet_tables`` reads nothing
+    in that block as a row, so every line of it is kept here, one that looks
+    like a table row included.
+    """
     kept: list[str] = []
     heading: str | None = None
+    in_comments = False
     for raw in text.replace(st.TRUNCATION_MARKER, "").splitlines():
         line = raw.strip()
-        if not line or (line.startswith("|") and line.endswith("|") and len(line) > 1):
+        if in_comments:
+            if line:
+                kept.append(line)
+            else:
+                in_comments = False
+            continue
+        if not line or _is_row(line):
             continue
         if line.startswith("## "):
             heading = line
@@ -135,7 +181,61 @@ def _other_lines(text: str) -> list[str]:
             kept.append(heading)
             heading = None
         kept.append(line)
+        in_comments = line == _COMMENTS
     return kept
+
+
+def _stored_rows(text: str, extension: str, truncated: bool) -> int:
+    """How many rows the stored text holds, blank ones included."""
+    text = text.replace(st.TRUNCATION_MARKER, "")
+    if extension in ("csv", "tsv"):
+        rows = len(st._csv_rows(text.strip("\n"), extension)[0])
+        return max(0, rows - 1) if truncated else rows
+    return sum(len(section.rows) for section in st._pipe_sections(text))
+
+
+@dataclass
+class _Region:
+    """One table of a sheet: where its rows start and where its header is."""
+
+    start: int
+    header: int | None
+    header_rows: int
+
+
+def _regions(table: st.Table, document: str, extension: str) -> list[_Region]:
+    """The tables stacked in one sheet, top to bottom.
+
+    The reader drops blank rows, so a second table under the first looks like
+    more rows of it. ``spreadsheet_tables`` finds where it starts
+    (``Table.next_table``); each one is read under its own header here, not
+    under the first table's. A lower table whose header cannot be placed is an
+    error: rows under the wrong column names read as a complete, wrong answer.
+    """
+    rows = table.source
+    regions: list[_Region] = []
+    start = base = 0
+    current = table
+    while True:
+        header = None if current.header_row is None else base + current.header_row - 1
+        regions.append(_Region(start, header, current.header_rows if header is not None else 0))
+        if not current.next_table:
+            return regions
+        at = base + current.next_table[0] - 1
+        floor = regions[-1].start if header is None else header + regions[-1].header_rows
+        lower = st.build_table(document, table.sheet, rows[at:], extension=extension) if floor < at < len(rows) else None
+        if lower is None or lower.header_row != 1 or len(regions) >= 200:
+            raise SpreadsheetPlanError(
+                f"Sheet “{_clip(table.sheet)}” in {document or 'this spreadsheet'} holds more than one table, one "
+                f"under another, and the table that starts near row {at + 1:,} could not be read safely in parts: "
+                "its column names could not be placed. Nothing was extracted. Put each table on its own sheet, "
+                "or use a model with a context window large enough to read the sheet in one piece."
+            )
+        # A line holding one label, straight above the lower table, is its title.
+        begin = at
+        while begin - 1 >= floor and len([c for c in rows[begin - 1] if c.strip()]) == 1:
+            begin -= 1
+        start, base, current = begin, at, lower
 
 
 def plan_parts(
@@ -145,8 +245,11 @@ def plan_parts(
     document: str,
     budget_tokens: int,
     count: Callable[[str], int],
+    reserve_note: bool = False,
 ) -> Plan | None:
     """Cut a spreadsheet's stored text into parts of at most *budget_tokens*.
+    With ``reserve_note`` the budget also covers the note a caller puts at the
+    top of each part (``part_note``): room for its longest form is set aside.
 
     ``count`` gives the tokens of a piece of text for the model that will read
     it. Rows are counted one at a time, plus one for each line break, and
@@ -155,13 +258,16 @@ def plan_parts(
 
     Returns None when the text holds no table (nothing to cut by rows). Raises
     ``SpreadsheetPlanError`` when a single row with its header is larger than
-    the budget.
+    the budget, or a sheet's stacked tables cannot be told apart.
     """
     extension = (extension or "").lower().lstrip(".")
     tables = st.parse_tables(text, document=document, extension=extension)
     if not tables:
         return None
 
+    # Room for the note: its longest form for this workbook's sheet names.
+    if reserve_note:
+        budget_tokens -= note_tokens(document, [table.sheet for table in tables], count)
     parts: list[Part] = []
     current = Part()
     sheets: list[SheetPlan] = []
@@ -180,46 +286,65 @@ def plan_parts(
         heading = [f"## {table.sheet}"]
         if table.hidden:
             heading.append("_(sheet is hidden)_")
-        # The header as spreadsheet_tables found it: one row, or two when a
-        # group name sits over the column names. Rows above it (a title, a
-        # filter line) are ordinary rows and are read once, in the first part.
-        header_start = (table.header_row or 1) - 1
-        header = [] if table.header_row is None else written[header_start:header_start + table.header_rows]
         # A pipe table has a rule under its first row; a delimited file has none.
         separator = _separator(width) if raw is None else ""
         separator_tokens = count(separator) + 1 if separator else 0
-        leads: dict[int, tuple[list[str], int]] = {}
+        regions = _regions(table, document, extension)
+        starts = {region.start: number for number, region in enumerate(regions)}
+        leads: dict[tuple[int, int], tuple[list[str], int]] = {}
 
-        def lead_for(index: int) -> tuple[list[str], int]:
-            """What a part starting at row *index* opens with: the sheet's
-            name, and the header rows that sit above that row."""
-            above = min(max(index - header_start, 0), len(header))
-            if above not in leads:
-                lines = [*heading, *header[:above], *([separator] if above and separator else [])]
-                leads[above] = (lines, sum(count(line) + 1 for line in lines))
-            return leads[above]
+        def lead_for(number: int, index: int) -> tuple[list[str], int, bool]:
+            """What a block starting at row *index* of table *number* opens
+            with: the sheet's name, and the header rows of that table that sit
+            above the row. Rows above a header (a title, a filter line) are
+            ordinary rows, read once where they stand."""
+            region = regions[number]
+            above = 0 if region.header is None else min(max(index - region.header, 0), region.header_rows)
+            if (number, above) not in leads:
+                top = region.header or 0
+                header = written[top:top + above] if above else []
+                lines = [*heading, *header, *([separator] if above == region.header_rows and above and separator else [])]
+                leads[number, above] = (lines, sum(count(line) + 1 for line in lines))
+            return (*leads[number, above], above > 0)
 
-        plan = SheetPlan(sheet=table.sheet, rows=len(rows), header_row=table.header_row)
+        plan = SheetPlan(sheet=table.sheet, rows=len(rows), header_row=table.header_row, tables=len(regions))
         sheets.append(plan)
         segment: Segment | None = None
+        counted: Part | None = None
+        number = 0
         for index, line in enumerate(written):
             cost = count(line) + 1
-            # The separator sits under the sheet's first row, as in the stored text.
-            under = separator_tokens if index == 0 and len(rows) > 1 else 0
-            if segment is None or current.tokens + cost > budget_tokens:
-                lead, lead_cost = lead_for(index)
+            if index in starts and index:
+                # The next table of the sheet: its own block, under its own header.
+                number = starts[index]
+                segment = None
+            region = regions[number]
+            # The rule sits under the sheet's first row, as in the stored text,
+            # and under a lower table's header, which the stored text runs into
+            # the rows above it.
+            under = separator_tokens if (
+                (index == 0 and len(rows) > 1)
+                or (number and region.header is not None and index == region.header + region.header_rows - 1)
+            ) else 0
+            if segment is None or current.tokens + cost + under > budget_tokens:
+                lead, lead_cost, repeats = lead_for(number, index)
                 if segment is not None or current.tokens + lead_cost + cost + under > budget_tokens:
                     close()
                 if lead_cost + cost + under > budget_tokens:
                     raise SpreadsheetPlanError(
-                        f"Row {index + 1:,} of sheet “{table.sheet}” in {document or 'this spreadsheet'} is too "
-                        "large to read with the selected model, even on its own under the column names. "
+                        f"Row {index + 1:,} of sheet “{_clip(table.sheet)}” in {document or 'this spreadsheet'} is "
+                        "too large to read with the selected model, even on its own under the column names. "
                         "Nothing was extracted. Use a model with a larger context window, or shorten that row."
                     )
-                segment = Segment(sheet=table.sheet, first_row=index + 1, last_row=index + 1, rows=0, lines=list(lead))
+                segment = Segment(
+                    sheet=table.sheet, first_row=index + 1, last_row=index + 1, rows=0,
+                    repeats_header=repeats, lines=list(lead),
+                )
                 current.segments.append(segment)
                 current.tokens += lead_cost
-                plan.parts += 1
+                if counted is not current:
+                    counted = current
+                    plan.parts += 1
             segment.lines.append(line)
             segment.last_row = index + 1
             segment.rows += 1
@@ -254,7 +379,24 @@ def plan_parts(
         if part.other_lines:
             blocks.append("\n".join([_OTHER_TEXT_HEADING, *part.other_lines]))
         part.text = "\n\n".join(blocks)
-    return Plan(document=document, parts=parts, sheets=sheets, truncated=any(t.truncated for t in tables))
+    truncated = any(t.truncated for t in tables)
+    read = sum(len(t.source) for t in tables)
+    return Plan(
+        document=document, parts=parts, sheets=sheets, truncated=truncated,
+        blank_rows=max(0, _stored_rows(text, extension, truncated) - read),
+    )
+
+
+def _note(index: int, total: int, document: str, covers: str, repeats: bool) -> str:
+    name = f"the spreadsheet “{_clip(document, 80)}”" if document else "a spreadsheet"
+    return (
+        f"{CUT_NOTE_PREFIX}this is part {index + 1:,} of {total:,} of {name}, which is too large to read in "
+        f"one piece. This part holds {covers}. The other rows are read separately. "
+        + ("The column names are repeated at the top of a table so you can read the columns; they are not a "
+           "new row. " if repeats else "")
+        + "Report only values written in the rows below. Do not total, count, average or compare rows across the "
+        "sheet: the rest of it is not shown here. If a field is not in these rows, it is not found.]"
+    )
 
 
 def part_note(plan: Plan, index: int) -> str:
@@ -262,40 +404,88 @@ def part_note(plan: Plan, index: int) -> str:
     looking at a slice, which rows, and not to work out anything that needs
     the rows it cannot see."""
     part = plan.parts[index]
-    name = f"the spreadsheet “{plan.document}”" if plan.document else "a spreadsheet"
-    headers = {sheet.sheet: sheet.header_row for sheet in plan.sheets}
-    repeats = any(0 < (headers.get(segment.sheet) or 0) < segment.first_row for segment in part.segments)
-    return (
-        f"{CUT_NOTE_PREFIX}this is part {index + 1} of {len(plan.parts)} of {name}, which is too large to read in "
-        f"one piece. This part holds {part.covers()}. The other rows are read separately. "
-        + ("The column names are repeated at the top of each sheet so you can read the columns; they are not a "
-           "new row. " if repeats else "")
-        + "Report only values written in the rows below. Do not total, count, average or compare rows across the "
-        "sheet: the rest of it is not shown here. If a field is not in these rows, it is not found.]"
+    return _note(index, len(plan.parts), plan.document, part.covers(), any(s.repeats_header for s in part.segments))
+
+
+def note_tokens(document: str, sheets: list[str], count: Callable[[str], int]) -> int:
+    """The most a part's note can cost for a workbook with these sheets. The
+    note lists a bounded number of sheets with clipped names, so its longest
+    form (the costliest names, the widest row numbers) can be counted before
+    the parts exist."""
+    names = sorted({_clip(name) for name in sheets} or {""}, key=count, reverse=True)[:_LISTED]
+    names += [names[0]] * (_LISTED - len(names))
+    covers = ", ".join(
+        [f"sheet “{name}” rows 8,888,888–9,999,999" for name in names] + ["9,999 more", "the notes outside the tables"]
     )
+    return count(_note(8_888_887, 9_999_999, document, covers, True)) + 4
 
 
-def _range(first: int, last: int) -> str:
-    return f"row {first:,}" if first == last else f"rows {first:,}–{last:,}"
+def _quoted(value: object) -> str:
+    return f"“{_clip(str(value), 40)}”"
 
 
-def read_notice(plan: Plan, model_name: str) -> str:
-    """What the user is told about a spreadsheet read in parts."""
+def read_notice(
+    plan: Plan,
+    model_name: str,
+    *,
+    shape: str = "single",
+    conflicts: list[dict] | None = None,
+    silent: list[str] | None = None,
+) -> str:
+    """What the user is told about a spreadsheet read in parts.
+
+    ``shape`` is how the parts' results were put together: "single" (one
+    result for the document, each field from the part that held it) or "rows"
+    (every part's results, listed in row order). ``conflicts`` are fields the
+    parts gave different values for, ``[{"field", "found": [{"value",
+    "where"}]}]``; ``silent`` names the parts that returned nothing while
+    others returned results.
+    """
     listed = []
     for sheet in plan.sheets[:6]:
+        tables = f", {sheet.tables} tables one under another" if sheet.tables > 1 else ""
         listed.append(
-            f"sheet “{sheet.sheet}” ({_range(1, sheet.rows)}, in {sheet.parts} "
-            f"part{'s' if sheet.parts != 1 else ''})"
+            f"sheet “{_clip(sheet.sheet)}” ({_range(1, sheet.rows)}, in {sheet.parts} "
+            f"part{'s' if sheet.parts != 1 else ''}{tables})"
         )
     if len(plan.sheets) > 6:
         listed.append(f"{len(plan.sheets) - 6} more sheets")
     model = f" for {model_name}" if model_name else ""
+    skipped = (
+        f" ({plan.blank_rows:,} row{'s' if plan.blank_rows != 1 else ''} with no value in any cell "
+        f"{'were' if plan.blank_rows != 1 else 'was'} skipped)" if plan.blank_rows else ""
+    )
     text = (
         f"this spreadsheet is too large{model} to read in one piece, so it was read in {len(plan.parts)} parts: "
-        f"{', '.join(listed)}. Every row was read, but each part on its own: a value that depends on rows in "
-        "more than one part (a total, a count, a comparison across the sheet) was not calculated and may be "
-        "missing or come from one part only, and values found in different parts are listed as separate results"
+        f"{', '.join(listed)}. Every row that holds a value was read{skipped}, but each part on its own: a value "
+        "that depends on rows in more than one part (a total, a count, a comparison across the sheet) was not "
+        "calculated and may be missing"
     )
+    if shape == "rows":
+        text += ". The parts returned several results each, so their results are listed one after another in row order"
+        if silent:
+            shown = "; ".join(silent[:4]) + (f"; and {len(silent) - 4} more parts" if len(silent) > 4 else "")
+            text += (
+                f". No result came back for {shown}, while other parts returned results: those rows may hold "
+                "nothing to report, or may have been passed over, so check them"
+            )
+    else:
+        text += ". Each field's value is the one found in the part that held it"
+        if conflicts:
+            described = []
+            for conflict in conflicts[:5]:
+                found = conflict.get("found") or []
+                values = "; ".join(f"{_quoted(f.get('value'))} in {f.get('where')}" for f in found[:3])
+                more = f"; and {len(found) - 3} more" if len(found) > 3 else ""
+                described.append(f"{_quoted(conflict.get('field'))} ({values}{more})")
+            extra = f", and {len(conflicts) - 5} more fields" if len(conflicts) > 5 else ""
+            one = len(conflicts) == 1
+            text += (
+                f". The parts gave different values for {len(conflicts)} field{'' if one else 's'}, which "
+                f"{'is' if one else 'are'} left empty because no one value can be chosen: {', '.join(described)}{extra}. "
+                "No part returned more than one result, so the parts were read as one result for the whole file, "
+                "not one per row"
+            )
     if plan.truncated:
-        text += "; the stored text of this file had already been cut short, so rows past the cut were not read"
+        text += ". The stored text of this file had already been cut short, so rows past the cut were not read"
     return text

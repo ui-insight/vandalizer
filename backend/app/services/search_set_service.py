@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import logging
 import re
 import uuid as uuid_mod
@@ -680,15 +681,21 @@ def _flag_spreadsheet_read_in_parts(document_warnings: list[dict] | None, read: 
     text = str(read.get("text") or "")
     entry = next((w for w in document_warnings if w.get("document_uuid") == doc_uuid), None)
     if entry is None:
-        document_warnings.append({
+        entry = {
             "document_uuid": doc_uuid,
             "title": read.get("title") or doc_uuid,
             "codes": [READ_IN_PARTS_CODE],
             "text": text,
-        })
+        }
+        document_warnings.append(entry)
     elif READ_IN_PARTS_CODE not in entry["codes"]:
         entry["codes"].append(READ_IN_PARTS_CODE)
         entry["text"] = "; ".join(t for t in (entry.get("text"), text) if t)
+    # Fields the parts gave different values for, left empty in the result.
+    # Named apart from the sentence so a caller about to keep these values
+    # (a test case's expected values) can leave them out.
+    if read.get("conflict_fields"):
+        entry["conflict_fields"] = list(read["conflict_fields"])
 
 
 async def run_extraction_sync(
@@ -700,8 +707,21 @@ async def run_extraction_sync(
     combined_context: bool = False,
     capture_sources: bool = False,
     document_warnings: list[dict] | None = None,
+    result_documents: list | None = None,
+    spreadsheet_call_budget: int | None = None,
+    stop_event: "threading.Event | None" = None,
 ) -> list:
     """Run extraction synchronously via asyncio.to_thread.
+
+    ``result_documents``, when given, is filled with one entry per returned
+    entity: the uuid of the document it came from (None for a combined-context
+    run, whose one text is every document). A document can yield no entity or
+    several, so a caller must not pair result *i* with document *i*.
+
+    ``spreadsheet_call_budget`` and ``stop_event`` are for a caller that can
+    only wait so long (see ``ExtractionEngine``): a spreadsheet whose parts
+    would need more model calls than the budget is refused before any call,
+    and setting the event stops a run between documents and parts.
 
     With ``capture_sources``, each returned entity carries a
     ``SOURCE_KEY`` sidecar mapping field names to the verified verbatim
@@ -854,6 +874,8 @@ async def run_extraction_sync(
     field_metadata = await get_extraction_field_metadata(search_set_uuid)
 
     engine = ExtractionEngine(system_config_doc=sys_config_doc)
+    engine.spreadsheet_call_budget = spreadsheet_call_budget
+    engine.stop_event = stop_event
 
     # Run in thread to avoid blocking the event loop
     result = await asyncio.to_thread(
@@ -887,5 +909,10 @@ async def run_extraction_sync(
     # all of it: the run says so, and what that means for the values.
     for read in engine.spreadsheet_reads:
         _flag_spreadsheet_read_in_parts(document_warnings, read)
+
+    if result_documents is not None:
+        combined = combined_context and len(document_uuids) > 1
+        for idx in engine.result_doc_indices[:len(result)]:
+            result_documents.append(None if combined or idx >= len(document_uuids) else document_uuids[idx])
 
     return result

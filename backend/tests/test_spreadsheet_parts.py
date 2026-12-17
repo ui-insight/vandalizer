@@ -12,6 +12,7 @@ from app.services import spreadsheet_tables as st
 from app.services.spreadsheet_parts import (
     SpreadsheetPlanError,
     is_spreadsheet,
+    note_tokens,
     part_note,
     plan_parts,
     read_notice,
@@ -183,7 +184,8 @@ class TestWorkbook:
         assert f"read in {len(plan.parts)} parts" in notice
         assert "sheet “Ledger” (rows 1–121, in" in notice
         assert "sheet “Summary” (rows 1–3, in 1 part)" in notice
-        assert "Every row was read" in notice
+        assert "Every row that holds a value was read" in notice
+        assert "skipped" not in notice
         assert "a total, a count" in notice
 
     def test_the_note_on_a_part_says_which_rows_it_holds(self):
@@ -248,3 +250,187 @@ class TestLimits:
     ])
     def test_is_spreadsheet(self, extension, expected):
         assert is_spreadsheet(extension) is expected
+
+
+class TestStackedTables:
+    """A second table under the first, with the blank row between them gone:
+    its rows are read under its own header, never the first table's."""
+
+    VENDORS = ["| ID | Vendor | Amount |", "| --- | --- | --- |"] + [f"| {i} | Vendor {i} | {i}.50 |" for i in range(1, 400)]
+    STAFF = ["| Employee | Department | Salary |"] + [f"| Person {i} | Dept {i % 4} | {i * 1000} |" for i in range(1, 600)]
+    TEXT = "## Mixed\n" + "\n".join(VENDORS + STAFF)
+
+    def plan(self, budget=400):
+        return plan_parts(self.TEXT, extension="xlsx", document="mixed.xlsx", budget_tokens=budget, count=words)
+
+    def test_spreadsheet_tables_sees_the_second_table(self):
+        assert st.parse_tables(self.TEXT, extension="xlsx")[0].next_table[0] == 401
+
+    def test_every_row_is_under_the_header_of_its_own_table(self):
+        plan = self.plan()
+
+        assert plan.sheets[0].tables == 2
+        vendors = staff = 0
+        for part in plan.parts:
+            for segment in part.segments:
+                header = None
+                for line in segment.lines:
+                    if line in ("| ID | Vendor | Amount |", "| Employee | Department | Salary |"):
+                        header = line
+                    elif line.startswith("| Person "):
+                        assert header == "| Employee | Department | Salary |", segment.first_row
+                        staff += 1
+                    elif line.startswith("| ") and line[2].isdigit():
+                        assert header == "| ID | Vendor | Amount |", segment.first_row
+                        vendors += 1
+        assert (vendors, staff) == (399, 599)
+
+    def test_a_part_across_the_boundary_starts_the_second_table_under_its_header(self):
+        plan = self.plan()
+
+        [across] = [p for p in plan.parts if "| 399 | Vendor 399 | 399.50 |" in p.text]
+        assert [(s.first_row, s.last_row) for s in across.segments][1][0] == 401
+        second = "\n".join(across.segments[1].lines)
+        assert second.startswith("## Mixed\n| Employee | Department | Salary |\n| --- | --- | --- |\n| Person 1 |")
+        assert "| ID | Vendor | Amount |" not in second
+
+    def test_no_row_is_lost_or_repeated_across_the_tables(self):
+        plan = self.plan()
+
+        rows = [
+            line for part in plan.parts for segment in part.segments
+            for line in segment.lines[1:] if "---" not in line
+        ]
+        data = [line for line in rows if line.startswith("| Person ") or line[2].isdigit()]
+        assert data == self.VENDORS[2:] + self.STAFF[1:]
+        assert sum(s.rows for p in plan.parts for s in p.segments) == plan.rows == 1000
+        assert all(words(p.text) <= 400 for p in plan.parts)
+
+    def test_a_title_line_over_the_second_table_goes_with_it(self):
+        text = "## Mixed\n" + "\n".join(self.VENDORS + ["| Staff list |  |  |"] + self.STAFF)
+
+        plan = plan_parts(text, extension="xlsx", document="m.xlsx", budget_tokens=400, count=words)
+
+        [block] = [s for p in plan.parts for s in p.segments if "| Staff list |  |  |" in s.lines]
+        assert block.lines[:4] == [
+            "## Mixed", "| Staff list |  |  |", "| Employee | Department | Salary |", "| --- | --- | --- |",
+        ]
+
+    def test_three_tables(self):
+        cities = ["| Code | City | Pop |"] + [f"| C{i} | Town{i} | {i * 77} |" for i in range(1, 200)]
+        text = self.TEXT + "\n" + "\n".join(cities)
+
+        plan = plan_parts(text, extension="xlsx", document="m.xlsx", budget_tokens=400, count=words)
+
+        assert plan.sheets[0].tables == 3
+        for part in plan.parts:
+            for segment in part.segments:
+                if any(line.startswith("| C1") or line.startswith("| C9") for line in segment.lines):
+                    assert "| Code | City | Pop |" in segment.lines
+                    assert "| Employee | Department | Salary |" not in segment.lines
+        assert "3 tables one under another" in read_notice(plan, "m")
+
+    def test_a_second_table_whose_header_cannot_be_placed_is_refused(self, monkeypatch):
+        real = st.build_table
+
+        def unsure(document, sheet, rows, **kwargs):
+            table = real(document, sheet, rows, **kwargs)
+            if table is not None and rows and rows[0][0] == "Employee":
+                table.header_row = 2
+            return table
+
+        monkeypatch.setattr(st, "build_table", unsure)
+
+        with pytest.raises(SpreadsheetPlanError) as raised:
+            self.plan()
+
+        message = str(raised.value)
+        assert "holds more than one table" in message
+        assert "starts near row 401" in message
+        assert "Nothing was extracted" in message
+
+
+class TestNothingIsLeftOutUnsaid:
+    def test_a_comment_line_that_looks_like_a_row_is_kept_with_the_comments(self):
+        text = (
+            ledger(60)
+            + "\n\n_Cell comments:_\n- C7: compare with\n| old | value | 12 |\n- C9: fine\n\n"
+            + sheet("Other", ["A", "B"], [["x", "1"]])
+        )
+
+        plan = plan_parts(text, extension="xlsx", document="l.xlsx", budget_tokens=120, count=words)
+
+        joined = "\n".join(part.text for part in plan.parts)
+        assert joined.count("| old | value | 12 |") == 1
+        notes = joined.split("Notes outside the tables", 1)[1]
+        assert "- C7: compare with\n| old | value | 12 |\n- C9: fine" in notes
+        assert plan.blank_rows == 0
+
+    def test_rows_with_no_value_are_counted_and_the_notice_says_so(self):
+        rows = [[str(i), f"V{i}", f"{i}.50"] for i in range(1, 61)]
+        rows[10] = ["nan", "NaN", ""]
+        rows[20] = ["Unnamed: 0", "", "nan"]
+        text = sheet("Ledger", ["ID", "Vendor", "Amount"], rows)
+
+        plan = plan_parts(text, extension="xlsx", document="l.xlsx", budget_tokens=120, count=words)
+
+        assert plan.blank_rows == 2
+        assert plan.rows == 59
+        notice = read_notice(plan, "m")
+        assert "Every row that holds a value was read (2 rows with no value in any cell were skipped)" in notice
+
+    def test_blank_rows_of_a_csv_are_counted(self):
+        text = "ID,Vendor,Amount\n" + "\n".join(f"{i},V{i},{i}.50" for i in range(1, 61)) + "\n,,\n"
+
+        plan = plan_parts(text, extension="csv", document="v.csv", budget_tokens=90, count=words)
+
+        assert plan.blank_rows == 1
+        assert "(1 row with no value in any cell was skipped)" in read_notice(plan, "m")
+
+
+class TestTheNoteIsBounded:
+    def test_a_part_of_many_small_sheets_has_a_note_within_the_reserve(self):
+        workbook = "\n\n".join(
+            sheet(f"Quarterly reconciliation of departmental accounts number {i} " + "x" * 40, ["A", "B"], [["v", str(i)]])
+            for i in range(400)
+        )
+        plan = plan_parts(
+            workbook, extension="xlsx", document="workbook.xlsx", budget_tokens=4000, count=words, reserve_note=True,
+        )
+
+        reserve = note_tokens("workbook.xlsx", [s.sheet for s in plan.sheets], words)
+        assert max(len(part.segments) for part in plan.parts) > 50
+        for index, part in enumerate(plan.parts):
+            assert words(part_note(plan, index)) <= reserve
+            # The whole request text, note and rows, is inside the budget.
+            assert words(part_note(plan, index)) + words(part.text) <= 4000
+        assert "more" in part_note(plan, 0)
+
+    def test_a_long_file_name_is_clipped_in_the_note(self):
+        plan = plan_parts(ledger(60), extension="xlsx", document="n" * 500, budget_tokens=120, count=words)
+
+        assert len(part_note(plan, 0)) < 700
+
+
+class TestNoticeOutcome:
+    def plan(self):
+        return plan_parts(ledger(200), extension="xlsx", document="l.xlsx", budget_tokens=120, count=words)
+
+    def test_a_single_result_says_where_values_came_from(self):
+        assert "Each field's value is the one found in the part that held it" in read_notice(self.plan(), "m")
+
+    def test_conflicts_name_the_field_the_values_and_the_rows(self):
+        notice = read_notice(self.plan(), "m", conflicts=[{"field": "Vendor", "found": [
+            {"value": "Acme", "where": "sheet “Ledger” rows 1–9"},
+            {"value": "Globex", "where": "sheet “Ledger” rows 10–18"},
+        ]}])
+
+        assert "The parts gave different values for 1 field, which is left empty" in notice
+        assert "“Vendor” (“Acme” in sheet “Ledger” rows 1–9; “Globex” in sheet “Ledger” rows 10–18)" in notice
+
+    def test_row_results_say_so_and_name_parts_that_returned_nothing(self):
+        notice = read_notice(self.plan(), "m", shape="rows", silent=["sheet “Ledger” rows 10–18"])
+
+        assert "listed one after another in row order" in notice
+        assert "No result came back for sheet “Ledger” rows 10–18, while other parts returned results" in notice
+        assert "Each field's value" not in notice

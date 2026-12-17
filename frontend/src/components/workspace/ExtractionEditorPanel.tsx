@@ -63,6 +63,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { assertedTierNote } from '../../lib/qualityLabels'
 import { saveGeneratedFile, unappliedUploadMessage } from '../../lib/duplicateUpload'
+import { expectedValuesFromRun, labelResults, warningsFromSnapshot } from './extractionRunResults'
 
 marked.setOptions({ breaks: true, gfm: true })
 
@@ -228,8 +229,9 @@ export function ExtractionEditorPanel() {
     setLoading(true)
     setLoadError(null)
     const pending = consumeExtractionResults()
-    setResultSets(pending ? [pending.values] : [])
-    setResultSourceSets(pending ? [pending.sources ?? {}] : [])
+    const pendingValues = pending && Object.keys(pending.values).length > 0
+    setResultSets(pending && pendingValues ? [pending.values] : [])
+    setResultSourceSets(pending && pendingValues ? [pending.sources ?? {}] : [])
     setResultDocNames([])
     setResultModels([])
     setActiveResultIdx(0)
@@ -368,6 +370,16 @@ export function ExtractionEditorPanel() {
       // the backend is index-aligned with `results`.
       const sets: Record<string, string>[] = []
       const srcSets: ExtractionSourceMap[] = []
+      // Named by the document each result came from, not by position: a
+      // document can return no result or several (#1280).
+      const names = labelResults({
+        count: resp.results?.length ?? 0,
+        resultDocuments: resp.result_documents,
+        docUuids,
+        nameOf: uuid => selectedDocNames[uuid] ?? uuid,
+        combinedLabel: combinedContext && docUuids.length > 1 ? runDocNames[0] : null,
+      })
+      const setNames: string[] = []
       if (resp.results && resp.results.length > 0) {
         resp.results.forEach((entity, i) => {
           if (typeof entity === 'object' && entity !== null) {
@@ -377,6 +389,7 @@ export function ExtractionEditorPanel() {
             }
             sets.push(map)
             srcSets.push(resp.sources?.[i] ?? {})
+            setNames.push(names[i] ?? `Result ${i + 1}`)
           }
         })
       }
@@ -389,7 +402,7 @@ export function ExtractionEditorPanel() {
       }
       setResultSets(finalSets)
       setResultSourceSets(sets.length > 0 ? srcSets : [{}])
-      setResultDocNames(finalSets.map((_, i) => runDocNames[i] ?? `Result ${i + 1}`))
+      setResultDocNames(sets.length > 0 ? setNames : [runDocNames.length === 1 ? runDocNames[0] : 'Result 1'])
       setCrossFieldSets(resp.cross_field_sets ?? (resp.cross_field ? [resp.cross_field] : []))
       setDocumentWarnings(resp.document_warnings ?? [])
       setResultModels(resp.models ?? [])
@@ -411,6 +424,10 @@ export function ExtractionEditorPanel() {
           setCrossFieldSets(
             snap?.cross_field_sets ?? (snap?.cross_field ? [snap.cross_field] : []),
           )
+          // The caveats stored with the values come back with them: a run
+          // recovered this way is as likely as any to be a spreadsheet read
+          // in parts, since that is what takes long enough to time out.
+          setDocumentWarnings(warningsFromSnapshot(snap))
           // The history snapshot merges all documents into one value map, so
           // a multi-doc run recovers as a single combined result set.
           setResultDocNames([docUuids.length > 1 ? `Combined (${docUuids.length} docs)` : runDocNames[0] ?? 'Result 1'])
@@ -3225,6 +3242,32 @@ interface SourceLocal {
   expanded: boolean
 }
 
+/** "Fill from extraction" on a run that carries caveats (a spreadsheet read
+ * in parts, #1280): the caveats and the proposed values, and nothing saved
+ * until the user keeps them. */
+export function FillProposalNotice({ text, values, onKeep, onDiscard }: {
+  text: string
+  values: Record<string, string>
+  onKeep: () => void
+  onDiscard: () => void
+}) {
+  const entries = Object.entries(values)
+  return (
+    <div role="status" style={{ fontSize: 'var(--workspace-font-meta)', color: '#78350f', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 'var(--workspace-radius-small)', padding: 'var(--workspace-space-6) var(--workspace-space-8)', marginBottom: 'var(--workspace-space-6)' }}>
+      <p style={{ margin: 0 }}>{text}</p>
+      <p style={{ margin: 'var(--workspace-space-4) 0' }}>
+        Nothing has been saved yet. {entries.length > 0
+          ? `Proposed: ${entries.map(([k, v]) => `${k}: ${v}`).join('; ')}.`
+          : 'No field has a value to keep.'}
+      </p>
+      <div style={{ display: 'flex', gap: 'var(--workspace-space-6)' }}>
+        <button type="button" onClick={onKeep}>Keep these values</button>
+        <button type="button" onClick={onDiscard}>Discard</button>
+      </div>
+    </div>
+  )
+}
+
 function ValidateTab({
   searchSetUuid,
   itemTitle,
@@ -3277,6 +3320,9 @@ function ValidateTab({
   const [sourcesCollapsed, setSourcesCollapsed] = useState(false)
   const [fillingSourceId, setFillingSourceId] = useState<string | null>(null)
   const [fillError, setFillError] = useState<string | null>(null)
+  // A fill whose run carries caveats (a spreadsheet read in parts) waits
+  // here, unsaved, until the user has read them and keeps the values.
+  const [fillProposal, setFillProposal] = useState<{ sourceId: string; text: string; values: Record<string, string> } | null>(null)
   const fillAbortRef = useRef<AbortController | null>(null)
   const [downloadingResults, setDownloadingResults] = useState(false)
 
@@ -3425,6 +3471,15 @@ function ValidateTab({
     void testCaseSave.save(sourceId, { expected_values })
   }
 
+  const keepFilledValues = async (sourceId: string, newValues: Record<string, string>) => {
+    setFillProposal(null)
+    setSources(prev => prev.map(s => {
+      if (s.id !== sourceId) return s
+      return { ...s, expected_values: newValues, expanded: true }
+    }))
+    await testCaseSave.save(sourceId, { expected_values: newValues })
+  }
+
   const fillFromExtraction = async (src: SourceLocal) => {
     if (!src.document_uuid) return
     // Abort any previous in-flight request
@@ -3435,27 +3490,27 @@ function ValidateTab({
     const timeout = setTimeout(() => abort.abort(), 120_000)
     setFillingSourceId(src.id)
     setFillError(null)
+    setFillProposal(null)
     try {
       const resp = await runExtractionSync({
         search_set_uuid: searchSetUuid,
         document_uuids: [src.document_uuid],
       }, abort.signal)
-      if (!resp.results || resp.results.length === 0) {
-        setFillError('Extraction returned no results. Make sure the document has been processed.')
+      // Expected values are ground truth: the run's caveats are shown with
+      // them, and a field a spreadsheet's parts disagreed on is not kept.
+      const fill = expectedValuesFromRun(resp)
+      if (fill.error || !fill.values) {
+        setFillError(fill.error ?? 'Extraction returned no results. Make sure the document has been processed.')
         return
       }
-      const first = resp.results[0]
-      if (typeof first === 'object' && first !== null) {
-        const newValues: Record<string, string> = {}
-        for (const [k, v] of Object.entries(first as Record<string, unknown>)) {
-          newValues[k] = v === null ? 'N/A' : String(v)
-        }
-        setSources(prev => prev.map(s => {
-          if (s.id !== src.id) return s
-          return { ...s, expected_values: newValues, expanded: true }
-        }))
-        await testCaseSave.save(src.id, { expected_values: newValues })
+      if (fill.notice) {
+        // Not saved yet: the caveats are read first, and the user keeps the
+        // values or not (#1280).
+        setFillProposal({ sourceId: src.id, text: fill.notice, values: fill.values })
+        setSources(prev => prev.map(s => (s.id === src.id ? { ...s, expanded: true } : s)))
+        return
       }
+      await keepFilledValues(src.id, fill.values)
     } catch (e) {
       if (abort.signal.aborted) {
         setFillError('Extraction timed out. The LLM call may be too slow. Try a faster model.')
@@ -3821,6 +3876,14 @@ function ValidateTab({
                         <div role="alert" style={{ fontSize: 'var(--workspace-font-meta)', color: '#b91c1c', marginBottom: 'var(--workspace-space-6)' }}>
                           {fillError}
                         </div>
+                      )}
+                      {fillProposal && fillProposal.sourceId === src.id && !fillingSourceId && (
+                        <FillProposalNotice
+                          text={fillProposal.text}
+                          values={fillProposal.values}
+                          onKeep={() => void keepFilledValues(src.id, fillProposal.values)}
+                          onDiscard={() => setFillProposal(null)}
+                        />
                       )}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--workspace-space-6)' }}>
                         {items.map(item => (

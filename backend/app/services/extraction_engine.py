@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from pydantic_ai import Agent, BinaryContent, NativeOutput
 
 from app.models.system_config import DEFAULT_EXTRACTION_CONFIG, _deep_merge
-from app.services.context_budget import count_tokens, input_budget
+from app.services.context_budget import count_raw_tokens, count_tokens, input_budget
 from app.services.extraction_sources import (
     SOURCE_KEY,
     resolve_entity_sources,
@@ -235,16 +235,27 @@ class ExtractionError(RuntimeError):
 
 class SpreadsheetTooLargeError(ExtractionError):
     """A spreadsheet that does not fit the model and cannot be read in parts
-    within the limit on model calls. Raised before any call is made for it, so
-    the run fails with the reason instead of reporting on part of a table."""
+    within the limits. Raised before any call is made for it, so the run fails
+    with the reason instead of reporting on part of a table. The message is
+    written for the person who ran the extraction and says what to change."""
 
 
-#: Tokens set aside in each part for the note that says which rows it holds.
-_PART_NOTE_TOKENS = 400
+class SpreadsheetNeedsLongerRun(SpreadsheetTooLargeError):
+    """The read would take more model calls than this caller can wait for
+    (``ExtractionEngine.spreadsheet_call_budget``). Nothing was started."""
+
+
+class ExtractionStopped(ExtractionError):
+    """The caller gave up on the run (``ExtractionEngine.stop_event``)."""
+
+
 #: Parts of one spreadsheet read at once. The consensus pool is the same
 #: width, and with repetition on the parts run one at a time, so a document
 #: never has more than two model calls in flight.
 _PART_WORKERS = 2
+#: The fewest tokens of rows worth cutting a sheet for. Under this the
+#: instructions and fields have used the model's window, and the message says so.
+_MIN_PART_TOKENS = 200
 
 
 class ExtractionEngine:
@@ -275,6 +286,18 @@ class ExtractionEngine:
         # "document_uuid", "title", "parts", "rows", "sheets", "text"}``.
         # ``text`` is the sentence for the user. Callers surface these.
         self.spreadsheet_reads: list[dict] = []
+        # For each entity the last extract() call returned, the index (into
+        # doc_texts/doc_file_paths) of the document it came from. A document
+        # can yield no entity or several, so position in the result is not
+        # the document's position.
+        self.result_doc_indices: list[int] = []
+        # Set by a caller that can only wait so long (chat's tool): a
+        # spreadsheet whose parts would need more model calls than this is
+        # refused before any call, with SpreadsheetNeedsLongerRun.
+        self.spreadsheet_call_budget: int | None = None
+        # Set by a caller that may give up: checked before each document and
+        # each part, so an abandoned run stops spending.
+        self.stop_event: threading.Event | None = None
         self._usage_lock = threading.Lock()
 
     def _record_usage(self, result: UsageResult) -> None:
@@ -349,6 +372,7 @@ class ExtractionEngine:
         use_images = extraction_cfg.get("use_images", False)
         self.skipped_doc_indices = []
         self.spreadsheet_reads = []
+        self.result_doc_indices = []
 
         # Build metadata map
         meta_map: dict[str, dict] = {}
@@ -377,6 +401,10 @@ class ExtractionEngine:
                         doc_results = self._extract_text_document(
                             idx, texts[idx], doc_metadata, key_chunks, model, extraction_cfg,
                             use_repetition, meta_map, capture_sources,
+                            self._plan_all_spreadsheets(
+                                texts[idx:idx + 1], (doc_metadata or [])[idx:idx + 1], key_chunks,
+                                model, extraction_cfg, use_repetition, meta_map,
+                            ).get(0),
                         )
                     else:
                         # No file content AND no text fallback: this document
@@ -398,6 +426,7 @@ class ExtractionEngine:
                         (doc_metadata or []), idx, meta_map,
                     )
                 all_results.extend(doc_results)
+                self.result_doc_indices.extend([idx] * len(doc_results))
             return all_results
 
         # Text-based extraction (default path)
@@ -408,8 +437,17 @@ class ExtractionEngine:
             logger.warning("No document texts provided for extraction — returning empty results")
             return []
 
+        # Every spreadsheet is planned before any document is sent, so a
+        # file that cannot be read within the limits fails the run before
+        # the documents ahead of it have spent anything (#1280).
+        plans = self._plan_all_spreadsheets(
+            texts, doc_metadata if full_text is None else None, key_chunks, model,
+            extraction_cfg, use_repetition, meta_map,
+        )
+
         all_results = []
         for idx, doc_text in enumerate(texts):
+            self._check_not_stopped()
             if not (doc_text or "").strip():
                 # An empty text contributes zero entities and used to do so
                 # silently (and still spent a model call). Record and skip.
@@ -418,11 +456,12 @@ class ExtractionEngine:
                 continue
             doc_results = self._extract_text_document(
                 idx, doc_text, doc_metadata, key_chunks, model, extraction_cfg,
-                use_repetition, meta_map, capture_sources,
+                use_repetition, meta_map, capture_sources, plans.get(idx),
             )
             if doc_results and capture_sources:
                 self._resolve_sources(doc_results, doc_text, (doc_metadata or []), idx, meta_map)
             all_results.extend(doc_results)
+            self.result_doc_indices.extend([idx] * len(doc_results))
 
         return all_results
 
@@ -667,14 +706,12 @@ class ExtractionEngine:
     def _extract_text_document(
         self, idx: int, doc_text: str, doc_metadata: list[dict] | None,
         key_chunks: list[list[str]], model: str, cfg: dict, use_repetition: bool,
-        meta_map: dict[str, dict], capture_sources: bool,
+        meta_map: dict[str, dict], capture_sources: bool, plan: SpreadsheetPlan | None = None,
     ) -> list:
         """One document's text: sent whole, as it always was, unless it is a
-        spreadsheet that does not fit the model."""
+        spreadsheet that does not fit the model (*plan*, from
+        ``_plan_all_spreadsheets``)."""
         meta = doc_metadata[idx] if doc_metadata and idx < len(doc_metadata) else None
-        plan = None
-        if isinstance(meta, dict) and is_spreadsheet(meta.get("extension")):
-            plan = self._plan_spreadsheet_parts(doc_text, meta, key_chunks, model, cfg, use_repetition, meta_map)
         if plan is None:
             return self._extract_document(
                 doc_text, key_chunks, model, cfg, use_repetition, meta_map,
@@ -693,6 +730,52 @@ class ExtractionEngine:
         names = [two_pass.get(p, {}).get("model", "") or model for p in ("pass_1", "pass_2")]
         return list(dict.fromkeys(names))
 
+    @staticmethod
+    def _calls_per_part(key_chunks: list[list[str]], cfg: dict, use_repetition: bool) -> int:
+        """Model calls one part is planned to take: one per pass per field
+        chunk, and with repetition two replicates plus a third when they
+        disagree. A failed answer asked for again (the JSON fallback, a retry)
+        is not counted; the messages say so."""
+        passes = 1 if cfg.get("mode", "two_pass") == "one_pass" else 2
+        return max(1, len(key_chunks)) * passes * (3 if use_repetition else 1)
+
+    def _plan_all_spreadsheets(
+        self, texts: list[str], doc_metadata: list[dict] | None, key_chunks: list[list[str]],
+        model: str, cfg: dict, use_repetition: bool, meta_map: dict[str, dict],
+    ) -> dict[int, SpreadsheetPlan]:
+        """The parts plan of every spreadsheet among *texts* that does not
+        fit the model, by index. Raises before any model call when one cannot
+        be read within the limits, or when together they would take more
+        calls than this caller can wait for (``spreadsheet_call_budget``)."""
+        plans: dict[int, SpreadsheetPlan] = {}
+        for idx, doc_text in enumerate(texts):
+            meta = doc_metadata[idx] if doc_metadata and idx < len(doc_metadata) else None
+            if not (doc_text or "").strip() or not isinstance(meta, dict) or not is_spreadsheet(meta.get("extension")):
+                continue
+            plan = self._plan_spreadsheet_parts(doc_text, meta, key_chunks, model, cfg, use_repetition, meta_map)
+            if plan is not None:
+                plans[idx] = plan
+        if plans and self.spreadsheet_call_budget is not None:
+            per_part = self._calls_per_part(key_chunks, cfg, use_repetition)
+            parts = sum(len(plan.parts) for plan in plans.values())
+            total = parts * per_part
+            if total > self.spreadsheet_call_budget:
+                names = [str((doc_metadata or [])[idx].get("title") or "") or "a spreadsheet" for idx in plans]
+                named = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+                model_name = self._pass_models(cfg, model)[0] or "the selected model"
+                raise SpreadsheetNeedsLongerRun(
+                    f"{named} {'is' if len(names) == 1 else 'are'} too large for {model_name} to read in one "
+                    f"piece, and reading {'it' if len(names) == 1 else 'them'} in parts would take {parts:,} "
+                    f"parts and up to {total:,} model calls, more than can finish here. Nothing was read or "
+                    "extracted. Run this extraction from the extraction's own page or in a workflow, where it "
+                    "can take as long as it needs."
+                )
+        return plans
+
+    def _check_not_stopped(self) -> None:
+        if self.stop_event is not None and self.stop_event.is_set():
+            raise ExtractionStopped("The extraction was stopped before it finished; nothing from it is reported.")
+
     def _plan_spreadsheet_parts(
         self, doc_text: str, meta: dict, key_chunks: list[list[str]], model: str,
         cfg: dict, use_repetition: bool, meta_map: dict[str, dict],
@@ -701,67 +784,100 @@ class ExtractionEngine:
         request (or holds no table to cut by rows) and takes the usual path.
 
         Raises ``SpreadsheetTooLargeError`` before any model call when the
-        parts would need more calls than the per-sheet limit allows.
+        parts would need more calls than the limits allow, or cannot be made.
         """
         models = [(name, self._get_model_config(name) or None) for name in self._pass_models(cfg, model)]
+        one_pass = cfg.get("mode", "two_pass") == "one_pass"
+
+        def raw(text: str) -> int:
+            return max(count_raw_tokens(text, name, model_cfg) for name, model_cfg in models)
 
         def count(text: str) -> int:
             return max(count_tokens(text, name, model_cfg) for name, model_cfg in models)
 
         # What every request carries besides the document: the instructions,
-        # the field list (again in pass 2's draft, with values), and any
-        # reference passages. input_budget keeps its own slack for scaffolding.
+        # the field list, and any reference passages. A two-pass run sends the
+        # fields again in pass 2's draft, with their values. input_budget
+        # keeps its own slack for scaffolding.
         system_prompt = _resolve_prompt(cfg.get("prompt_variant", "default"), "text") + self._get_domain_supplement()
         fields = max((self._build_fields_prompt(chunk, meta_map) for chunk in key_chunks), key=len, default="")
-        overhead = count(system_prompt) + 3 * count(fields) + 300
-        if self._reference_context:
-            overhead += count(self._reference_block())
-        budget = min(input_budget(name, model_cfg) for name, model_cfg in models) - overhead
-        if count(doc_text) <= budget:
+        reference = self._reference_block() if self._reference_context else ""
+
+        def overhead(counter: Callable[[str], int]) -> int:
+            return counter(system_prompt) + (1 if one_pass else 3) * counter(fields) + counter(reference) + 300
+
+        window = min(input_budget(name, model_cfg) for name, model_cfg in models)
+        # Whether it fits is measured the way it always was when the sheet
+        # was simply sent: by the tokens themselves. The padded estimate
+        # (count_tokens errs high for a model whose tokenizer is not on disk)
+        # is for sizing parts, where erring high only makes a part smaller; used
+        # here it would cut up a sheet that has always gone through whole.
+        if raw(doc_text) + overhead(raw) <= window:
             return None
 
         title = str(meta.get("title") or "")
+        name = title or "This spreadsheet"
+        model_name = models[0][0] or "the selected model"
+        used = overhead(count)
+        budget = window - used
+        fields_message = (
+            f"{name} is too large to send to {model_name} whole, and could not be read in parts either: the "
+            f"instructions and the list of {sum(len(chunk) for chunk in key_chunks):,} fields take about {used:,} of "
+            f"the {window:,} tokens the model can read, which leaves no room for rows. Nothing was extracted. "
+            "Use fewer or shorter fields, split the fields into smaller groups (field chunking in the "
+            "extraction's settings), or choose a model with a larger context window."
+        )
+        if budget < _MIN_PART_TOKENS:
+            raise SpreadsheetTooLargeError(fields_message)
         try:
             plan = plan_parts(
                 doc_text, extension=str(meta.get("extension") or ""), document=title,
-                budget_tokens=budget - _PART_NOTE_TOKENS, count=count,
+                budget_tokens=budget, count=count, reserve_note=True,
             )
         except SpreadsheetPlanError as e:
-            raise SpreadsheetTooLargeError(str(e)) from e
+            # A row that does not fit a budget the fields have mostly used up
+            # is the fields' doing, not the row's.
+            raise SpreadsheetTooLargeError(fields_message if used > budget else str(e)) from e
         if plan is None:
             return None
 
         from app.config import Settings
 
-        limit = Settings().extraction_spreadsheet_max_calls_per_sheet
-        passes = 1 if cfg.get("mode", "two_pass") == "one_pass" else 2
-        # Repetition runs two replicates and a third when they disagree.
-        calls_per_part = len(key_chunks) * passes * (3 if use_repetition else 1)
+        settings = Settings()
+        calls_per_part = self._calls_per_part(key_chunks, cfg, use_repetition)
+        retries = " An answer that fails is asked for again, which can add calls."
+        advice = (
+            "Nothing was read or extracted. Remove the sheets, columns or rows the extraction does not need, "
+            "split the file into smaller files, or choose a model with a larger context window."
+        )
+        limit = settings.extraction_spreadsheet_max_calls_per_sheet
         for sheet in plan.sheets:
             calls = sheet.parts * calls_per_part
             if limit > 0 and calls > limit:
                 raise SpreadsheetTooLargeError(
-                    f"{title or 'This spreadsheet'} is too large to read with {models[0][0] or 'the selected model'}: "
-                    f"sheet “{sheet.sheet}” has {sheet.rows:,} rows, which would take {sheet.parts:,} parts and "
-                    f"up to {calls:,} model calls, and the limit is {limit:,} calls for one sheet. Nothing was "
-                    "read or extracted. Remove the columns or rows the extraction does not need, split the "
-                    "sheet into smaller files, or choose a model with a larger context window."
+                    f"{name} is too large to read with {model_name}: sheet “{sheet.sheet}” has {sheet.rows:,} "
+                    f"rows, which would take {sheet.parts:,} parts and up to {calls:,} model calls, and the limit "
+                    f"is {limit:,} calls for one sheet.{retries} {advice}"
                 )
+        total = len(plan.parts) * calls_per_part
+        limit = settings.extraction_spreadsheet_max_calls_per_document
+        if limit > 0 and total > limit:
+            raise SpreadsheetTooLargeError(
+                f"{name} is too large to read with {model_name}: its {len(plan.sheets):,} sheets hold "
+                f"{plan.rows:,} rows, which would take {len(plan.parts):,} parts and up to {total:,} model calls, "
+                f"and the limit is {limit:,} calls for one file.{retries} {advice}"
+            )
         return plan
 
     def _extract_spreadsheet_parts(
         self, plan: SpreadsheetPlan, idx: int, meta: dict, key_chunks: list[list[str]],
         model: str, cfg: dict, use_repetition: bool, meta_map: dict[str, dict], capture_sources: bool,
     ) -> list:
-        """Run the usual extraction on each part and list what the parts found.
+        """Run the usual extraction on each part and give back the document's
+        result (see ``_merge_part_results`` for what that is).
 
         Every part must succeed. A part that fails fails the document: values
         from the other parts would read as the whole sheet's answer.
-
-        The parts hold different rows, so their entities are listed one after
-        another in row order, none merged and none dropped: two parts that
-        each report a value for a field are two results, the same as two rows
-        would be. Only entities with no value at all are left out.
         """
         total = len(plan.parts)
         title = str(meta.get("title") or "") or "The spreadsheet"
@@ -771,6 +887,7 @@ class ExtractionEngine:
         )
 
         def run(index: int) -> list:
+            self._check_not_stopped()
             content = f"{part_note(plan, index)}\n\n{plan.parts[index].text}"
             try:
                 return self._extract_document(
@@ -796,20 +913,98 @@ class ExtractionEngine:
                     future.cancel()
                 raise
 
-        merged = [entity for result in results for entity in self._filter_empty_entities(result)]
-        if not merged:
-            # Nothing found anywhere: the shape one request gives for that.
-            merged = next((result for result in results if result), [])
+        keys = [key for chunk in key_chunks for key in chunk]
+        merged, shape, conflicts, silent = self._merge_part_results(plan, results, keys)
         self.spreadsheet_reads.append({
             "doc_index": idx,
             "document_uuid": meta.get("uuid"),
             "title": meta.get("title"),
             "parts": total,
             "rows": plan.rows,
-            "sheets": [{"sheet": s.sheet, "rows": s.rows, "parts": s.parts} for s in plan.sheets],
-            "text": read_notice(plan, model),
+            "blank_rows": plan.blank_rows,
+            "sheets": [
+                {"sheet": s.sheet, "rows": s.rows, "parts": s.parts, "tables": s.tables} for s in plan.sheets
+            ],
+            "shape": shape,
+            "conflicts": conflicts,
+            "conflict_fields": [c["field"] for c in conflicts],
+            "silent_parts": silent,
+            "text": read_notice(plan, model, shape=shape, conflicts=conflicts, silent=silent),
         })
         return merged
+
+    def _merge_part_results(
+        self, plan: SpreadsheetPlan, results: list[list], keys: list[str],
+    ) -> tuple[list, str, list[dict], list[str]]:
+        """The document's result from its parts' results:
+        ``(entities, shape, conflicts, silent parts)``.
+
+        Callers read one document's result the way they always have, without
+        knowing it was read in parts, so the parts are put together here.
+
+        The extraction has no setting that says whether a schema describes the
+        document (one entity: a sponsor, a total) or its rows (an entity per
+        row). The engine has only ever told the two apart by what the model
+        returned, and so does this:
+
+        * **No part returned more than one entity: one result ("single").**
+          Each field takes the one value found for it. The same value from
+          several parts (read from a header or title every part repeats) is
+          one value. Parts that give *different* values for a field leave it
+          empty, and the conflict is recorded with the values and the rows
+          they came from: choosing one would report a guess as the document's
+          answer. A value never gives way to another part's empty.
+        * **Some part returned several entities: the rows' results ("rows").**
+          Every part's entities, in row order, none merged and none dropped.
+          Two rows that read the same are two results. A part that returned
+          nothing while others returned results is named, not failed: its
+          rows may hold nothing to report.
+
+        A schema of row fields that a model answers with one entity per part
+        therefore comes back as conflicts, not as a partial list: the
+        conservative reading, and the notice says which values were found.
+        """
+        filled = [self._filter_empty_entities(result) for result in results]
+        if any(len(entities) > 1 for entities in filled):
+            silent = [
+                plan.parts[index].covers() for index, entities in enumerate(filled)
+                if not entities and plan.parts[index].rows
+            ]
+            return [entity for entities in filled for entity in entities], "rows", [], silent
+        if not any(filled):
+            # Nothing found anywhere: the shape one request gives for that.
+            return next((result for result in results if result), []), "single", [], []
+
+        found: dict[str, list[tuple[object, int, object]]] = {key: [] for key in keys}
+        for index, entities in enumerate(filled):
+            for entity in entities:
+                sidecar = entity.get(SOURCE_KEY) if isinstance(entity.get(SOURCE_KEY), dict) else {}
+                for key, value in entity.items():
+                    if key == SOURCE_KEY:
+                        continue
+                    seen = found.setdefault(key, [])
+                    if value in (None, "", [], {}):
+                        continue
+                    if not any(_same_value(value, other) for other, _part, _src in seen):
+                        seen.append((value, index, sidecar.get(key)))
+        merged: dict = {}
+        sources: dict = {}
+        conflicts: list[dict] = []
+        for key, seen in found.items():
+            if len(seen) == 1:
+                merged[key] = seen[0][0]
+                if seen[0][2]:
+                    sources[key] = seen[0][2]
+            else:
+                merged[key] = None
+                if seen:
+                    conflicts.append({
+                        "field": key,
+                        "found": [{"value": value, "where": plan.parts[part].covers()} for value, part, _src in seen],
+                    })
+        if sources:
+            merged[SOURCE_KEY] = sources
+        return [merged], "single", conflicts, []
 
     # ------------------------------------------------------------------
     # Dispatch layer (unified for text and multimodal)
