@@ -238,7 +238,6 @@ html {
 .chat-markdown h1 { font-size: 1.3em; }
 .chat-markdown h2 { font-size: 1.15em; }
 .chat-markdown h3 { font-size: 1.05em; }
-.chat-sources-toggle { font-size: var(--workspace-font-meta); font-weight: 600; padding: 6px; color: #235381; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .chat-markdown ul { list-style: disc; }
 .chat-markdown ol { list-style: decimal; }
 .chat-markdown li::marker { color: #52657a; font-weight: 600; }

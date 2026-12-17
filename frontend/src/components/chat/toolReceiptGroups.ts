@@ -1,0 +1,195 @@
+import type { StreamSegment, ToolCallInfo, ToolResultInfo } from '../../types/chat'
+import type { BrowserGroup } from './browserToolGroups'
+import { groupBrowserSegments } from './browserToolGroups'
+import { THINK_BLOCK_RE, THINK_TRAILING_RE } from './markdown'
+import { externalSource, getToolMeta, OPEN_SOURCE } from './toolActivity'
+import { kbPassages, listErrorEntry, toolResultFailed } from './ToolCallDisplay'
+
+export type GroupedSegment = StreamSegment | BrowserGroup
+
+/** Read-only lookup tools whose completed receipts are background research
+ *  behind an answer rather than primary deliverables or interactive cards. */
+const LOOKUP_TOOL_NAMES = new Set([
+  'search_knowledge_base',
+  'list_knowledge_bases',
+  'search_documents',
+  'list_documents',
+  'list_folders',
+  'get_document_text',
+  'search_attached_documents',
+  'analyze_documents',
+  'search_library',
+  'list_extraction_sets',
+  'list_workflows',
+  'list_skills',
+  'get_skill',
+  'list_projects',
+  'list_project_documents',
+  'list_project_inbox',
+  'list_test_cases',
+  'find_pages',
+  'get_html_artifact',
+  'compare_page_versions',
+  'find_page_templates',
+  'get_page_template',
+  'get_workflow_definition',
+  'get_award_snapshot',
+  'get_quality_info',
+  'get_app_help',
+  'get_catalog_evaluation',
+  'web_search',
+  'fetch_url',
+])
+
+const DOCUMENT_LOOKUP_TOOLS = new Set([
+  'search_documents',
+  'list_documents',
+  'list_folders',
+  'get_document_text',
+  'search_attached_documents',
+  'analyze_documents',
+])
+
+const WEB_LOOKUP_TOOLS = new Set(['web_search', 'fetch_url'])
+
+function isAwaitingConfirmation(result: ToolResultInfo): boolean {
+  const obj = (listErrorEntry(result.content) ?? result.content) as Record<string, unknown> | null | undefined
+  return Boolean(obj && typeof obj === 'object' && (obj.needs_confirmation === true || obj.still_waiting === true))
+}
+
+/** Whether a completed tool call is a background lookup that can collapse into
+ *  the turn's compact research-steps disclosure instead of stacking full cards. */
+export function isCompletedLookupReceipt(
+  call: ToolCallInfo,
+  result: ToolResultInfo | undefined,
+  recoveredIds: ReadonlySet<string>,
+): boolean {
+  if (!result) return false
+  const name = result.tool_name || call.tool_name
+  if (!LOOKUP_TOOL_NAMES.has(name) || name === OPEN_SOURCE) return false
+  // External MCP sources stay visible so the reader sees data left Vandalizer.
+  if (call.external_source || externalSource(result.content)) return false
+  if (isAwaitingConfirmation(result)) return false
+  if (result.quality) return false
+  const failed = toolResultFailed(name, result.content)
+  if (failed && !recoveredIds.has(call.tool_call_id)) return false
+  return true
+}
+
+export interface PartitionedSegments {
+  /** Answer text, queued user notes, active tools, approval cards, unrecovered errors. */
+  primary: GroupedSegment[]
+  /** Completed actionable/deliverable receipts (workflows, extractions, browser runs, external lookups, etc.). */
+  foregroundReceipts: GroupedSegment[]
+  /** Completed background lookup tool calls folded into a single compact disclosure. */
+  lookupReceipts: ToolCallInfo[]
+  /** Whether the message already contains visible assistant prose. */
+  hasText: boolean
+}
+
+/** Partition a turn's segments so the answer and its sources lead, completed
+ *  research lookups fold into one compact disclosure, and active/approval/error
+ *  cards stay directly visible without jumping above finished work mid-stream. */
+export function partitionMessageSegments(
+  segments: StreamSegment[],
+  resultMap: ReadonlyMap<string, ToolResultInfo>,
+  recoveredIds: ReadonlySet<string>,
+  suppressedConfirmCallIds: ReadonlyMap<string, string>,
+): PartitionedSegments {
+  const grouped = groupBrowserSegments(segments, resultMap)
+  const primary: GroupedSegment[] = []
+  const foregroundReceipts: GroupedSegment[] = []
+  const lookupReceipts: ToolCallInfo[] = []
+  let hasText = false
+
+  for (const seg of grouped) {
+    if (seg.kind === 'tool_result') continue
+    if (seg.kind === 'text') {
+      const visible = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
+      if (visible.trim()) hasText = true
+      primary.push(seg)
+      continue
+    }
+    if (seg.kind === 'queued_user') {
+      primary.push(seg)
+      continue
+    }
+    if (seg.kind === 'browser_group') {
+      const allCompleted = seg.calls.every(call => resultMap.has(call.tool_call_id))
+      if (allCompleted) foregroundReceipts.push(seg)
+      else primary.push(seg)
+      continue
+    }
+    if (seg.kind === 'tool_call') {
+      if (seg.call.tool_name === 'update_plan') continue
+      if (suppressedConfirmCallIds.has(seg.call.tool_call_id)) continue
+      const result = resultMap.get(seg.call.tool_call_id)
+      if (!result) {
+        primary.push(seg)
+        continue
+      }
+      if (isAwaitingConfirmation(result)) {
+        primary.push(seg)
+        continue
+      }
+      const name = result.tool_name || seg.call.tool_name
+      const failed = toolResultFailed(name, result.content)
+      if (failed && !recoveredIds.has(seg.call.tool_call_id)) {
+        primary.push(seg)
+        continue
+      }
+      if (isCompletedLookupReceipt(seg.call, result, recoveredIds)) {
+        lookupReceipts.push(seg.call)
+      } else {
+        foregroundReceipts.push(seg)
+      }
+    }
+  }
+
+  return { primary, foregroundReceipts, lookupReceipts, hasText }
+}
+
+/** Concise one-line summary for a collapsed group of completed lookup steps. */
+export function summarizeLookupReceipts(
+  calls: ToolCallInfo[],
+  resultMap: ReadonlyMap<string, ToolResultInfo>,
+): string {
+  const count = calls.length
+  if (count === 0) return ''
+
+  const names = calls.map(call => resultMap.get(call.tool_call_id)?.tool_name || call.tool_name)
+  const kbCalls = calls.filter((_call, index) => names[index] === 'search_knowledge_base')
+
+  if (kbCalls.length === count) {
+    const passages = kbCalls.reduce(
+      (sum, call) => sum + kbPassages(resultMap.get(call.tool_call_id)?.content).length,
+      0,
+    )
+    if (count === 1) {
+      return passages === 0
+        ? 'Searched knowledge base · no matching passages'
+        : `Searched knowledge base · ${passages} ${passages === 1 ? 'passage' : 'passages'}`
+    }
+    const passagePart = passages > 0 ? ` · ${passages} ${passages === 1 ? 'passage' : 'passages'}` : ''
+    return `Searched knowledge base · ${count} searches${passagePart}`
+  }
+
+  if (names.every(name => WEB_LOOKUP_TOOLS.has(name))) {
+    if (count === 1) return names[0] === 'web_search' ? 'Searched the web' : 'Read web page'
+    return `Web research · ${count} steps`
+  }
+
+  if (names.every(name => DOCUMENT_LOOKUP_TOOLS.has(name))) {
+    if (count === 1) return getToolMeta(names[0]).label
+    return `Checked documents · ${count} steps`
+  }
+
+  if (count === 1) {
+    return getToolMeta(names[0]).label
+  }
+
+  if (kbCalls.length > 0) {
+    return `Research steps · ${count} lookups (${kbCalls.length} knowledge base ${kbCalls.length === 1 ? 'search' : 'searches'})`
+  }
+  return `Research steps · ${count} lookups`
+}
