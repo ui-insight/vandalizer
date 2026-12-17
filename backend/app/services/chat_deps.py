@@ -172,6 +172,15 @@ class AgenticChatDeps:
     # The text of files attached to the chat (not library documents), for the
     # reply checks that compare an answer with its sources.
     attachment_texts: list[str] = field(default_factory=list)
+    # Their filenames, in the same order: query_table reads an attached
+    # spreadsheet by its filename, and only a spreadsheet's rows are recomputed.
+    attachment_names: list[str] = field(default_factory=list)
+    # Once-only flag for chat_table_claims.require_table_claims: a total, count
+    # or "highest/lowest" that the spreadsheet's rows contradict.
+    table_claims_retry_used: bool = False
+    # Spreadsheet tables parsed this turn (chat_table_tool), by document or
+    # attachment, so the tool and the reply check read each sheet once.
+    table_cache: dict = field(default_factory=dict)
     # Once-only flag for approval_claims.require_honest_completion: a reply
     # calling work saved/finished while this turn's approval cards wait.
     completion_claim_retry_used: bool = False

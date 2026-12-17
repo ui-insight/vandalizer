@@ -77,6 +77,8 @@ from app.services.chat_diagnostics import trace_chat_output
 from app.services.chat_budget_tables import reconcile_budget_tables
 from app.services.chat_source_claims import attachment_sources, ground_source_checks
 from app.services.chat_spreadsheet_figures import spreadsheet_figures_note
+from app.services.chat_table_claims import ranking_note
+from app.services.chat_table_tool import is_spreadsheet_document, is_spreadsheet_name, table_formulas
 from app.services.chat_browser_tools import relay_fields as browser_relay_fields
 from app.services.compliance_claims import relabel_presence_checks, superseded_threshold_note
 from app.services import kb_no_evidence
@@ -3230,6 +3232,7 @@ async def chat_stream(
             model_name=model_name,
             context_document_uuids=effective_doc_uuids,
             attachment_texts=[a.content for a in file_attachments if a.content],
+            attachment_names=[getattr(a, "filename", "") or "" for a in file_attachments if a.content],
             active_kb_uuid=active_kbs[0][0] if active_kbs else None,
             active_project_uuid=project_uuid,
             capabilities_off=capabilities_off,
@@ -3668,6 +3671,10 @@ async def chat_stream(
                         *(getattr(d, "raw_text", None) or "" for d in documents or []),
                         *(a.content or "" for a in file_attachments),
                     ])
+                    # Sent back once for naming the wrong row or category as
+                    # the highest or lowest of a spreadsheet column (#1290);
+                    # if it still does, say so under the reply.
+                    answer += ranking_note(answer, documents or [], file_attachments, deps=deps, user_message=message)
                 if not getattr(deps, "inbox_read", False) and credits_inbox(answer):
                     answer += "\n\n" + INBOX_REPLY_NOTE
                 threshold_note = superseded_threshold_note(answer)
@@ -3858,6 +3865,16 @@ async def chat_stream(
                 by_tool = calculation_formulas(unsupported, calculation_outputs) if calculation_outputs else {}
                 calculated_figures += [{"figure": f, "formula": formula} for f, formula in by_tool.items()]
                 unsupported = [f for f in unsupported if f not in by_tool]
+                # A total or average the table tool computed from a
+                # spreadsheet's rows is listed the same way, with what it
+                # covered ("sum of Amount over 412 rows (409 numbers)").
+                table_outputs = [t for name, t in named_outputs if name == "query_table"]
+                if table_outputs:
+                    by_table = table_formulas(
+                        without_refuted_figures(assistant_message), table_outputs,
+                        skip={c["figure"] for c in calculated_figures},
+                    )
+                    calculated_figures += [{"figure": f, "formula": formula} for f, formula in by_table.items()]
                 # An answer from a web search: its exact dates and figures
                 # must be on a page it read, not only in a search snippet.
                 unconfirmed_web = (
@@ -6253,6 +6270,14 @@ def _build_model_block(model_name: str, sys_config_doc: Optional[dict]) -> str:
     return "\n".join(lines)
 
 
+# Said where the spreadsheet is listed, so the routing does not depend on the
+# model recalling a rule from the system prompt (#1291).
+_SPREADSHEET_HINT = (
+    " — a spreadsheet: for any total, count, breakdown by category, ranking or highest/lowest "
+    "row, call query_table with {how} as document; never work those out by reading the cells"
+)
+
+
 def _build_open_documents_block(
     documents: list[SmartDocument],
     file_attachments: list | None = None,
@@ -6319,9 +6344,16 @@ def _build_open_documents_block(
                 'it reliably and point them to "Retry extraction" on the document.'
             )
         else:
-            lines.append(f'- Document: "{_display_title(doc, documents)}" (uuid: {doc.uuid})')
+            lines.append(
+                f'- Document: "{_display_title(doc, documents)}" (uuid: {doc.uuid})'
+                + (_SPREADSHEET_HINT.format(how="this uuid") if is_spreadsheet_document(doc) else "")
+            )
     for att in file_attachments:
-        lines.append(f'- Uploaded file: "{getattr(att, "filename", "file")}"')
+        name = getattr(att, "filename", "file")
+        lines.append(
+            f'- Uploaded file: "{name}"'
+            + (_SPREADSHEET_HINT.format(how="this filename") if is_spreadsheet_name(name) else "")
+        )
     for att in url_attachments:
         title = getattr(att, "title", None) or getattr(att, "url", "URL")
         url = getattr(att, "url", "")

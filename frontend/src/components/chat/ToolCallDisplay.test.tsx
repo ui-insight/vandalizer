@@ -471,3 +471,46 @@ describe('quality checks and listings', () => {
       .toBe('NOA Summary · not evaluated (author rating: excellent)')
   })
 })
+
+describe('figures computed from a spreadsheet', () => {
+  const table = (content: unknown) => ({ tool_name: 'query_table', tool_call_id: 'table', content, quality: null })
+
+  it('says what was totalled and shows what the total covers', () => {
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'aggregate', function: 'sum', column: 'Amount', result: '1,718,894.31', value: '1718894.31', rows: 412,
+      description: 'sum of Amount over 412 rows (409 numbers); 3 blank cells skipped; 1 total row left out so nothing is counted twice (row 416 “Grand Total”).',
+    })} />)
+    expect(screen.getByText('Sum of Amount over 412 rows (409 numbers): 1,718,894.31')).toBeVisible()
+    fireEvent.click(screen.getByText('Show the working'))
+    expect(screen.getByText(/3 blank cells skipped; 1 total row left out/)).toBeVisible()
+  })
+
+  it('lists each category with its rank, rows and result', () => {
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'aggregate', function: 'count', group_by: 'Category',
+      description: 'count of rows by Category over 412 rows in 2 groups.',
+      groups: [{ rank: 1, group: 'Service', result: '115', rows: 115 }, { rank: 2, group: 'Research', result: '83', rows: 83 }],
+    })} />)
+    expect(screen.getByText('Count of rows by Category over 412 rows in 2 groups')).toBeVisible()
+    fireEvent.click(screen.getByText('Show the working'))
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeVisible()
+    expect(screen.getByRole('rowheader', { name: 'Service' })).toBeVisible()
+    expect(screen.getByRole('rowheader', { name: 'Research' })).toBeVisible()
+  })
+
+  it('shows the top rows with their labels, and a sheet description without a working', () => {
+    const { unmount } = render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'sort', description: 'top 2 of 6 rows by Total, highest first.',
+      rows: [{ rank: 1, row: 2, values: { Unit: 'Biology', Total: '1204500' } }, { rank: 2, row: 3, values: { Unit: 'Chemistry', Total: '1198750' } }],
+    })} />)
+    fireEvent.click(screen.getByText('Show the working'))
+    expect(screen.getByRole('cell', { name: 'Biology' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: '1198750' })).toBeVisible()
+    unmount()
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'describe', sheets: [{ sheet: 'Productivity', columns: [] }],
+    })} />)
+    expect(screen.getByText('Read 1 sheet')).toBeVisible()
+    expect(screen.queryByText('Show the working')).toBeNull()
+  })
+})
