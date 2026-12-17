@@ -184,6 +184,9 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [showContextNudge, setShowContextNudge] = useState(false)
   const contextNudgeShownRef = useRef(false)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const streamingMessageRef = useRef<HTMLDivElement>(null)
+  const latestAssistantRef = useRef<HTMLDivElement>(null)
+  const awaitingLiveAnswer = useRef(false)
   const readingPosition = useRef(0)
   const restoringReadingPosition = useRef(false)
   // Docs dropped this session — shown as "processing…" until the docs poll
@@ -396,10 +399,55 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   useEffect(() => {
     if (conversationUuid !== prevConvoRef.current) {
       prevConvoRef.current = conversationUuid
+      awaitingLiveAnswer.current = false
       newestPin.release()
       setShowScrollDown(false)
     }
   }, [conversationUuid, newestPin])
+
+  const hasLiveAnswerText = isStreaming && (
+    streamingContent.trim().length > 0
+    || segments.some(seg => seg.kind === 'text' && seg.content.trim().length > 0)
+  )
+
+  // If the user scrolled down past the top of an in-progress reply while tools
+  // ran, the answer appears at the top of that reply above completed receipts.
+  // Bring the start of the answer into view once when it first lands — never
+  // if the reader scrolled UP to an earlier message (target below viewport).
+  useEffect(() => {
+    if (isStreaming && !hasLiveAnswerText) {
+      awaitingLiveAnswer.current = true
+      return
+    }
+    if (!awaitingLiveAnswer.current) return
+    const lastMsg = messages[messages.length - 1]
+    const committedAssistant = !isStreaming
+      && messages !== historyMessages.current
+      && lastMsg?.role === 'assistant'
+      && Boolean(
+        lastMsg.content?.trim()
+        || lastMsg.segments?.some(seg => seg.kind === 'text' && seg.content.trim().length > 0),
+      )
+    if (!hasLiveAnswerText && !committedAssistant) {
+      if (!isStreaming) awaitingLiveAnswer.current = false
+      return
+    }
+    awaitingLiveAnswer.current = false
+    const scroller = scrollContainerRef.current
+    const target = hasLiveAnswerText ? streamingMessageRef.current : latestAssistantRef.current
+    if (!scroller || !target || scroller.offsetParent === null) return
+    const scrollerRect = scroller.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    if (targetRect.top < scrollerRect.top) {
+      const top = Math.max(0, scroller.scrollTop + (targetRect.top - scrollerRect.top) - 12)
+      const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      if (typeof scroller.scrollTo === 'function') {
+        scroller.scrollTo({ top, left: 0, behavior: reduced ? 'instant' : 'smooth' })
+      } else {
+        scroller.scrollTop = top
+      }
+    }
+  }, [isStreaming, hasLiveAnswerText, messages])
 
   // Mirror the active conversation into workspace context so ActivityRail
   // can clear the chat when the user deletes the currently-open activity.
@@ -1421,7 +1469,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
                   </div>
                 )}
-                <div style={isExcluded ? { opacity: 0.5 } : undefined}>
+                <div
+                  ref={msg.role === 'assistant' && i === messages.length - 1 ? latestAssistantRef : undefined}
+                  style={isExcluded ? { opacity: 0.5 } : undefined}
+                >
                   <ApprovalQueueContext.Provider value={approvalQueue}>
                   <ChatMessage
                 artifactSource={{ conversation_uuid: conversationUuid ?? undefined, project_uuid: activeProjectUuid ?? undefined }}
@@ -1450,22 +1501,24 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         {/* Keep the same live message when thinking becomes text/tools, so
             expanded reasoning and its height survive the transition. */}
         {isStreaming && (thinkingContent || streamingContent || segments.length > 0) && (
-          <ChatMessage
-                artifactSource={{ conversation_uuid: conversationUuid ?? undefined, project_uuid: activeProjectUuid ?? undefined }}
-            message={{ role: 'assistant', content: streamingContent }}
-            exportNames={scopeNamesRef.current}
-            activity={activity}
-            compactionStatus={compactionStatus}
-            streamingThinking={thinkingContent || undefined}
-            thinkingDuration={thinkingDuration}
-            activeToolCalls={activeToolCalls}
-            toolResults={toolResults}
-            streamSegments={segments}
-            isStreaming
-          />
+          <div ref={streamingMessageRef}>
+            <ChatMessage
+                  artifactSource={{ conversation_uuid: conversationUuid ?? undefined, project_uuid: activeProjectUuid ?? undefined }}
+              message={{ role: 'assistant', content: streamingContent }}
+              exportNames={scopeNamesRef.current}
+              activity={activity}
+              compactionStatus={compactionStatus}
+              streamingThinking={thinkingContent || undefined}
+              thinkingDuration={thinkingDuration}
+              activeToolCalls={activeToolCalls}
+              toolResults={toolResults}
+              streamSegments={segments}
+              isStreaming
+            />
+          </div>
         )}
 
-        {isStreaming && !activeToolCalls?.length && (!thinkingContent || activity?.phase === 'writing' || isPagePreparation(activity)) && <ChatActivityIndicator activity={activity} names={scopeNamesRef.current} compactionStatus={compactionStatus} />}
+        {isStreaming && !activeToolCalls?.length && (!thinkingContent || activity?.phase === 'writing' || activity?.phase === 'checking' || isPagePreparation(activity)) && <ChatActivityIndicator activity={activity} names={scopeNamesRef.current} compactionStatus={compactionStatus} />}
 
         {/* Held message: queued while attached docs finish processing. Renders
             as the user's bubble with a waiting note; auto-sends when ready. */}
