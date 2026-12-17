@@ -3670,9 +3670,21 @@ async def chat_stream(
                     ])
                 if not getattr(deps, "inbox_read", False) and credits_inbox(answer):
                     answer += "\n\n" + INBOX_REPLY_NOTE
+                # A regulation quoted or described with no citation is not
+                # covered by any check below, which read cited claims only:
+                # the reader is told it was not compared with a source, and
+                # which built-in knowledge base holds the text (#1279). Read
+                # before the threshold note is added, which states a rule
+                # itself.
+                unsourced_note = _unsourced_regulation_note(
+                    answer, message, streamed_citations, kb_passages, streamed_tool_results,
+                    documents, file_attachments, active_kbs,
+                )
                 threshold_note = superseded_threshold_note(answer)
                 if threshold_note:
                     answer += "\n\n" + threshold_note
+                if unsourced_note:
+                    answer += "\n\n" + unsourced_note
                 if page_requested and announces_unfinished_action(answer) and not any(
                     result["tool_name"] in {"create_html_artifact", "revise_html_artifact"}
                     and isinstance(result["content"], dict) and result["content"].get("preview_id")
@@ -5732,6 +5744,42 @@ def _pop_ui_sidecars(result_content: object) -> tuple[Optional[dict], Optional[l
 
 
 CLAIM_CHECK_ENV = "CHAT_CLAIM_CHECK"
+
+
+def _unsourced_regulation_note(
+    answer: str,
+    question: str,
+    citations: list[dict],
+    kb_passages: dict[int, dict],
+    tool_results: list[dict],
+    documents: Optional[list],
+    file_attachments: Optional[list],
+    active_kbs: list[tuple[str, str]],
+) -> str:
+    """The note for a regulation ``answer`` quotes or describes without a
+    citation (``regulation_quotes``), read against everything the turn was
+    given; "" when there is none. Never raises: a turn's answer must not
+    depend on it."""
+    from app.services import regulation_quotes
+
+    try:
+        evidence: list[str] = []
+        for passage in [*(citations or []), *(kb_passages or {}).values()]:
+            if isinstance(passage, dict):
+                evidence += [
+                    str(passage.get(k) or "") for k in ("label", "document_title", "lead_in", "content", "content_preview")
+                ]
+        for r in tool_results or []:
+            content = r.get("content")
+            evidence.append(content if isinstance(content, str) else json.dumps(content, default=str))
+        evidence += [getattr(d, "raw_text", None) or "" for d in documents or []]
+        evidence += [getattr(a, "content", None) or "" for a in file_attachments or []]
+        return regulation_quotes.unsourced_regulation_note(
+            answer, evidence, question, consulted_titles=[title for _, title in active_kbs or []],
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Unsourced regulation check failed: %s", e)
+        return ""
 
 
 async def _check_cited_claims(

@@ -62,6 +62,48 @@ _TOPICS: list[tuple[str, re.Pattern[str]]] = [
 
 MAX_ROUTED = 2
 
+# The catalog's name for each built-in knowledge base (``display_name`` in
+# backend/seeds/knowledge_bases/), for a note written where the catalog is
+# not at hand.
+SEED_TITLES: dict[str, str] = {
+    "kb-2cfr200": "OMB Uniform Guidance (2 CFR 200)",
+    "kb-nsf-pappg": "NSF PAPPG Reference",
+    "kb-nih-gps": "NIH Grants Policy Statement",
+    "kb-fcoi": "Financial Conflict of Interest (FCOI)",
+    "kb-far": "Federal Acquisition Regulation (FAR)",
+    "kb-common-rule": "Human Subjects Protection (Common Rule)",
+    "kb-export-control": "Export Control (EAR)",
+    "kb-dod-research": "DOD Research Funding & DFARS",
+    "kb-doe-fa": "DOE Financial Assistance Rules",
+}
+
+_CFR_REFERENCE = re.compile(r"\b(\d{1,2})\s*C\.?\s?F\.?\s?R\.?\s*(?:(?:parts?|§§?|sections?)\s*)?(\d{1,4})", re.IGNORECASE)
+_CFR_PARTS: dict[tuple[int, int], str] = {
+    (2, 200): "kb-2cfr200", (2, 910): "kb-doe-fa", (45, 46): "kb-common-rule", (42, 50): "kb-fcoi",
+}
+
+
+def seed_for_reference(reference: str) -> str | None:
+    """The built-in knowledge base that holds the section ``reference``
+    names ("2 CFR 200.308", "§ 200.414(f)", "45 CFR 46.116", "FAR 52.215-2"),
+    or None. Stricter than ``_TOPICS``, which reads a question: "2 CFR 180"
+    is not the Uniform Guidance."""
+    cfr = _CFR_REFERENCE.search(reference or "")
+    if cfr:
+        title, part = int(cfr.group(1)), int(cfr.group(2))
+        if title == 48:
+            return "kb-far"
+        if title == 15 and 730 <= part <= 774:
+            return "kb-export-control"
+        return _CFR_PARTS.get((title, part))
+    if re.search(r"\bDFARS\b", reference or ""):
+        return "kb-dod-research"
+    if re.search(r"\bFAR\b", reference or ""):
+        return "kb-far"
+    if re.search(r"(?<![\d.])200\.\d{3}(?!\d)", reference or ""):
+        return "kb-2cfr200"
+    return None
+
 # The subrecipient-or-contractor question (2 CFR 200.331; consultants under
 # 200.459), in the words research offices use. Support ticket #1293:
 # "subaward versus vendor differences" was not sent to the Uniform Guidance.
