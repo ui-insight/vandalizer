@@ -200,39 +200,66 @@ async def _cleanup_ancillary():
 
     now = datetime.datetime.now(tz=datetime.timezone.utc)
 
-    # Clean up old activity events
     activity_days = retention_config.get("activity_retention_days", 180)
     activity_cutoff = now - datetime.timedelta(days=activity_days)
-    activity_result = await ActivityEvent.find(
-        ActivityEvent.created_at <= activity_cutoff,
-    ).delete()
-    if activity_result and activity_result.deleted_count:
-        logger.info("Deleted %d old activity events", activity_result.deleted_count)
-
-    # Clean up old chat conversations
     chat_days = retention_config.get("chat_retention_days", 365)
     chat_cutoff = now - datetime.timedelta(days=chat_days)
-    chat_result = await ChatConversation.find(
-        ChatConversation.created_at <= chat_cutoff,
-    ).delete()
-    if chat_result and chat_result.deleted_count:
-        logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
-
-    # Clean up old workflow results
     wf_days = retention_config.get("workflow_result_retention_days", 365)
     wf_cutoff = now - datetime.timedelta(days=wf_days)
-    wf_result = await WorkflowResult.find(
-        WorkflowResult.start_time <= wf_cutoff,
-    ).delete()
-    if wf_result and wf_result.deleted_count:
-        logger.info("Deleted %d old workflow results", wf_result.deleted_count)
+
+    # Clean up old activity events. ActivityEvent's timestamp is started_at;
+    # it has no created_at (#1317).
+    async def _purge_activity() -> None:
+        activity_result = await ActivityEvent.find(
+            ActivityEvent.started_at <= activity_cutoff,
+        ).delete()
+        if activity_result and activity_result.deleted_count:
+            logger.info("Deleted %d old activity events", activity_result.deleted_count)
+
+    # Clean up old chat conversations
+    async def _purge_chats() -> None:
+        chat_result = await ChatConversation.find(
+            ChatConversation.created_at <= chat_cutoff,
+        ).delete()
+        if chat_result and chat_result.deleted_count:
+            logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
+
+    # Clean up old workflow results
+    async def _purge_workflow_results() -> None:
+        wf_result = await WorkflowResult.find(
+            WorkflowResult.start_time <= wf_cutoff,
+        ).delete()
+        if wf_result and wf_result.deleted_count:
+            logger.info("Deleted %d old workflow results", wf_result.deleted_count)
 
     # API knowledge-base queries keep the caller's context beside the answer,
     # like a workflow run keeps its inputs, so they expire on the same clock.
-    from app.models.knowledge_query import KnowledgeQuery
+    async def _purge_knowledge_queries() -> None:
+        from app.models.knowledge_query import KnowledgeQuery
 
-    kq_result = await KnowledgeQuery.find(
-        KnowledgeQuery.created_at <= wf_cutoff,
-    ).delete()
-    if kq_result and kq_result.deleted_count:
-        logger.info("Deleted %d old knowledge-base queries", kq_result.deleted_count)
+        kq_result = await KnowledgeQuery.find(
+            KnowledgeQuery.created_at <= wf_cutoff,
+        ).delete()
+        if kq_result and kq_result.deleted_count:
+            logger.info("Deleted %d old knowledge-base queries", kq_result.deleted_count)
+
+    # Each step runs even if an earlier one failed: a wrong field name in the
+    # first step used to stop every later purge (#1317). A failure is logged
+    # with its traceback and the task still ends in error, so it is not hidden.
+    steps = [
+        ("activity events", _purge_activity),
+        ("chat conversations", _purge_chats),
+        ("workflow results", _purge_workflow_results),
+        ("knowledge-base queries", _purge_knowledge_queries),
+    ]
+    failed = []
+    first_error = None
+    for label, step in steps:
+        try:
+            await step()
+        except Exception as exc:
+            logger.exception("Retention cleanup of old %s failed", label)
+            failed.append(label)
+            first_error = first_error or exc
+    if failed:
+        raise RuntimeError("Retention cleanup failed for: " + ", ".join(failed)) from first_error
