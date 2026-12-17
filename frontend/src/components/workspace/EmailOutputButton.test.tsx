@@ -110,4 +110,28 @@ describe('email a workflow output', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Copy it, then paste it into an email')
   })
+
+  it('caps a workflow name used as the subject at 200 characters, and not the output\u2019s own subject', () => {
+    const { unmount } = render(<EmailOutputButton text="Body" subject={'W'.repeat(3000)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    unmount()
+    render(<EmailOutputButton text={`Subject: ${'S'.repeat(300)}\n\nBody`} subject="Award email" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(opened()).toEqual([`mailto:?subject=${'W'.repeat(200)}&body=Body`, `mailto:?subject=${'S'.repeat(300)}&body=Body`])
+  })
+
+  it('copies a long subject with the rest of the output instead of lifting it', async () => {
+    const text = `Subject: ${'word '.repeat(600).trim()}\n\nBody`
+    render(<EmailOutputButton text={text} subject="Award email" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    await screen.findByRole('status')
+    expect(writeText).toHaveBeenCalledWith(text)
+    expect(opened()).toEqual(['mailto:?subject=Award email'])
+  })
+
+  it('sends a JSON string result as written', () => {
+    render(<EmailOutputButton text={'{"subject": "x", "note": "a_b"}'} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(opened()).toEqual(['mailto:?body={"subject": "x", "note": "a_b"}'])
+  })
 })

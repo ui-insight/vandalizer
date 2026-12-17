@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emailDraftFromOutput } from './emailWorkflowOutput'
-import { mailtoUrl } from './emailChatReply'
+import { mailtoUrl, MAILTO_SAFE_LENGTH } from './emailChatReply'
 
 const whole = (text: string) => ({ subject: '', body: text })
 
@@ -81,4 +81,36 @@ describe('emailDraftFromOutput', () => {
   it('has no body for a blank result or one that is only a subject', () => {
     for (const text of ['', '  \n\n ', 'Subject: Only', 'Subject: Only\n\n']) expect(emailDraftFromOutput(text).body).toBe('')
   })
+
+  // Second review of #1324: "**" inside code is an operator, not bold.
+  it.each([
+    'Run:\n~~~\npower = base **exp** more\nf(**kwargs)\n~~~\nEnd',
+    'Notes\n```\nvalue = a **b** c\nstill code **x**',
+    'Example:\n\n    total = rate **years** n\n\nEnd',
+    'Example:\n\ttotal = rate **years** n',
+    'Call `f(**kwargs)` or `**opts**` or ` **x** ` here',
+    'Use ``a ` **b** ` c`` there',
+    '``` **notfence** text\nbody **b** here\n```',
+    '~~~\n```\n**a** b\n~~~~',
+  ])('keeps code exactly: %j', (text) => {
+    expect(emailDraftFromOutput(text)).toEqual(whole(text))
+  })
+
+  it('removes bold marks around code, not inside it', () => {
+    expect(emailDraftFromOutput('````\n```\ninner **x** here\n```\n````\nafter **y** z'))
+      .toEqual(whole('````\n```\ninner **x** here\n```\n````\nafter y z'))
+    expect(emailDraftFromOutput('~~~\n**in** it\n~~~\n**out** of it, `**code**` and **bold** again, one ` tick'))
+      .toEqual(whole('~~~\n**in** it\n~~~\nout of it, `**code**` and bold again, one ` tick'))
+    expect(emailDraftFromOutput('```` **bold** ```` then ```\n**still bold** here'))
+      .toEqual(whole('```` **bold** ```` then ```\nstill bold here'))
+  })
+
+  it('leaves a subject too long for an email link in the body', () => {
+    const long = `Subject: ${'word '.repeat(600).trim()}\n\nBody`
+    expect(emailDraftFromOutput(long)).toEqual(whole(long))
+    const fits = 'w'.repeat(MAILTO_SAFE_LENGTH - 'mailto:?subject='.length)
+    expect(emailDraftFromOutput(`Subject: ${fits}\n\nBody`)).toEqual({ subject: fits, body: 'Body' })
+    expect(emailDraftFromOutput(`Subject: ${fits}w\n\nBody`)).toEqual(whole(`Subject: ${fits}w\n\nBody`))
+  })
 })
+
