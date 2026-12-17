@@ -51,6 +51,7 @@ from app.services.spreadsheet_edits import SheetEdit
 logger = logging.getLogger(__name__)
 
 TOOL_NAME = "edit_spreadsheet"
+NO_ACCESS = "You do not have access to this document."
 MAX_CELLS_PREVIEWED = 20
 MAX_CELLS_LISTED = 100
 MAX_ATTENTION_SHOWN = 20
@@ -70,8 +71,15 @@ _ATTACHED_ONLY_HINT = (
 
 
 def _clipped(cells: list[dict], most: int) -> list[dict]:
-    return [{**cell, "before": str(cell.get("before", ""))[:_CELL_CHARS], "after": str(cell.get("after", ""))[:_CELL_CHARS]}
-            for cell in cells[:most]]
+    """The first *most* cells as the card holds them: a cut is marked ("… (N more
+    characters)") and flagged ``clipped``, so the card offers the full text."""
+    out = []
+    for cell in cells[:most]:
+        before, cut_before = se.clip_shown(str(cell.get("before", "")), _CELL_CHARS)
+        after, cut_after = se.clip_shown(str(cell.get("after", "")), _CELL_CHARS)
+        out.append({**cell, "before": before, "after": after,
+                    **({"clipped": True} if cut_before or cut_after or cell.get("clipped") else {})})
+    return out
 
 
 def _xlsx_name(title: str) -> str:
@@ -150,7 +158,7 @@ async def _resolve_document(context: Any, document: str | None, *, allow_superse
     if not _may_read(doc, deps) or getattr(doc, "soft_deleted", False) or not await access_control.get_authorized_document(
         doc.uuid, deps.user, team_access=deps.team_access,
     ):
-        return None, {"error": "You do not have access to this document."}
+        return None, {"error": NO_ACCESS}
     name = doc.title or doc.uuid
     extension = _document_extension(doc) if is_spreadsheet_document(doc) else ""
     if extension != "xlsx":
@@ -227,9 +235,53 @@ async def _expected_headers(context: Any, doc: Any) -> dict[str, list[str]]:
         return {}
 
 
+def _too_large(size: int) -> dict[str, Any]:
+    from app.services.chat_tools import _err
+
+    return _err(
+        f"This workbook is {size / (1024 * 1024):.1f} MB; chat edits workbooks up to "
+        f"{se.MAX_FILE_BYTES // (1024 * 1024)} MB.",
+        hint="Tell the user the file is too large for chat to edit. Nothing was changed.",
+    )
+
+
+async def _read_workbook(doc: Any) -> tuple[bytes | None, dict[str, Any] | None]:
+    """The stored workbook's bytes, or an error, never reading more than the limit.
+
+    Uploads may be far larger than chat edits (hundreds of MB): the size is
+    asked of the store first, so a large file is refused before it is read
+    into this process, let alone copied to the child.
+    """
+    from app.dependencies import get_settings
+    from app.services.chat_tools import _err
+    from app.services.storage import get_storage
+
+    storage = get_storage(get_settings())
+    path = str(doc.path or doc.downloadpath)
+    unreadable = _err(f"The stored file of “{doc.title or doc.uuid}” could not be read.",
+                      hint="Tell the user the file could not be opened for editing. Nothing was changed.")
+    try:
+        size = await storage.size(path) if hasattr(storage, "size") else None
+    except Exception:
+        logger.warning("edit_spreadsheet could not size the stored file of %s", doc.uuid, exc_info=True)
+        return None, unreadable
+    if size is not None and size > se.MAX_FILE_BYTES:
+        return None, _too_large(size)
+    try:
+        data = await storage.read(path)
+    except Exception:
+        logger.warning("edit_spreadsheet could not read the stored file of %s", doc.uuid, exc_info=True)
+        return None, unreadable
+    if len(data) > se.MAX_FILE_BYTES:
+        return None, _too_large(len(data))
+    return data, None
+
+
 async def _run_edit(data: bytes, operations: list[SheetEdit], sheet: str | None, header_row: int | None,
                     expected_headers: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """The edit, made in a child process. ``error`` in the answer means it was not made."""
+    if len(data) > se.MAX_FILE_BYTES:  # never copied to the child
+        return dict(_too_large(len(data)))
     return await worker.run({
         "task": "edit", "data": base64.b64encode(data).decode("ascii"),
         "operations": [op.model_dump(exclude_none=True) for op in operations],
@@ -387,9 +439,7 @@ async def _edit(
     context: RunContext[AgenticChatDeps], operations: list[SheetEdit], document: str | None, sheet: str | None,
     header_row: int | None, save_as: str, confirmed: bool,
 ) -> dict:
-    from app.dependencies import get_settings
     from app.services.chat_tools import _armed_stash, _confirm_gate, _err
-    from app.services.storage import get_storage
 
     if not operations:
         return _err("There are no operations to apply.", hint="Use any of: " + ", ".join(se.OPERATIONS) + ".")
@@ -401,12 +451,9 @@ async def _edit(
         return error or {"error": "The spreadsheet could not be found."}
     name = doc.title or doc.uuid
     destination = await _destination(context, doc, save_as)
-    try:
-        data = await get_storage(get_settings()).read(str(doc.path or doc.downloadpath))
-    except Exception:
-        logger.warning("edit_spreadsheet could not read the stored file of %s", doc.uuid, exc_info=True)
-        return _err(f"The stored file of “{name}” could not be read.",
-                    hint="Tell the user the file could not be opened for editing. Nothing was changed.")
+    data, error = await _read_workbook(doc)
+    if error is not None or data is None:
+        return error or _err(f"The stored file of “{name}” could not be read.")
     expected = await _expected_headers(context, doc) if header_row is None else {}
     result = await _run_edit(data, operations, sheet, header_row, expected)
     if result.get("error"):
@@ -429,8 +476,9 @@ async def _edit(
     described = _described(result, check, MAX_CELLS_PREVIEWED)
     changed = described["cells_changed"]
     cells_said = f"{changed:,} cell{'s' if changed != 1 else ''}"
-    edit_request = {"document_uuid": doc.uuid, "sheet": result["sheet"], "header_row": result["header_row"],
-                    "operations": key["operations"]}
+    edit_request: dict[str, Any] = {"document_uuid": doc.uuid, "sheet": result["sheet"],
+                                    "header_row": result["header_row"], "operations": key["operations"]}
+    edit_request["signature"] = sign_edit_request(context.deps.user_id, edit_request)
     header_said = f"Row {result['header_row']} of sheet “{result['sheet']}” is read as the header"
     preview = {
         "action": TOOL_NAME,
@@ -487,34 +535,74 @@ async def _edit(
     }
 
 
-async def edit_changes(user: Any, team_access: Any, document_uuid: str, operations: list[SheetEdit],
-                       sheet: str | None, header_row: int | None) -> dict[str, Any]:
+def _canonical(value: Any) -> Any:
+    """*value* as JSON round-trips it through the browser: 2.0 and 2 are one number."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _canonical(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    return value
+
+
+def sign_edit_request(user_id: str, request: dict[str, Any]) -> str:
+    """A signature binding an ``edit_request`` to the user whose preview made it.
+
+    The full list of an edit's cells (``edit_changes``) is made only for an
+    edit a preview of this user produced, never for operations sent by hand.
+    """
+    import hmac
+    import json
+
+    from app.dependencies import get_settings
+
+    secret = str(getattr(get_settings(), "jwt_secret_key", "") or "")
+    body = {key: request.get(key) for key in ("document_uuid", "sheet", "header_row", "operations")}
+    message = json.dumps({"user": user_id, "request": _canonical(body)}, sort_keys=True, separators=(",", ":"))
+    return hmac.new(f"sheet-edit-changes:{secret}".encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+async def edit_changes(user: Any, team_access: Any, request: dict[str, Any], signature: str) -> dict[str, Any]:
     """Every cell an edit changes, for the card's full list.
 
     The card holds the first cells only, so the chat's history stays small.
     This makes the same edit again on the same stored file, for the same
-    person under the same reading rules, and saves nothing. An older version
-    is allowed: after the save, the file the edit was made from is one.
+    person under the same reading rules, and saves nothing. Only an edit a
+    preview of this user produced is made (``sign_edit_request``). An older
+    version is allowed: after the save, the file the edit was made from is
+    one. A document that does not exist and one the user may not read get
+    the same answer.
     """
+    import hmac
+
+    from app.models.document import SmartDocument
+
+    if not hmac.compare_digest(sign_edit_request(user.user_id, request), str(signature or "")):
+        return {"error": "This is not an edit a preview of yours produced.", "status": 403}
+    try:
+        operations = [SheetEdit.model_validate(item) for item in request.get("operations") or []]
+    except ValueError:
+        return {"error": "These are not spreadsheet edits.", "status": 422}
+    if not operations or len(operations) > se.MAX_OPERATIONS:
+        return {"error": f"An edit has between 1 and {se.MAX_OPERATIONS} operations.", "status": 422}
+    document_uuid = str(request.get("document_uuid") or "")
+    if not document_uuid or await SmartDocument.find_one(SmartDocument.uuid == document_uuid) is None:
+        return {"error": NO_ACCESS, "status": 404}
     deps = SimpleNamespace(
         user=user, user_id=user.user_id, team_id=str(user.current_team) if getattr(user, "current_team", None) else None,
         team_access=team_access, context_document_uuids=[], attachment_names=[],
     )
-    from app.dependencies import get_settings
-    from app.services.storage import get_storage
-
-    if not operations or len(operations) > se.MAX_OPERATIONS:
-        return {"error": f"An edit has between 1 and {se.MAX_OPERATIONS} operations."}
     doc, error = await _resolve_document(SimpleNamespace(deps=deps), document_uuid, allow_superseded=True)
     if error is not None or doc is None:
-        return error or {"error": "The spreadsheet could not be found."}
-    try:
-        data = await get_storage(get_settings()).read(str(doc.path or doc.downloadpath))
-    except Exception:
-        return {"error": "The stored file could not be read."}
-    result = await _run_edit(data, operations, sheet, header_row)
+        message = str((error or {}).get("error") or NO_ACCESS)
+        return {"error": message, "status": 404 if message == NO_ACCESS else 422}
+    data, error = await _read_workbook(doc)
+    if error is not None or data is None:
+        return {"error": str((error or {}).get("error") or "The stored file could not be read."), "status": 422}
+    result = await _run_edit(data, operations, request.get("sheet"), request.get("header_row"))
     if result.get("error"):
-        return {"error": str(result["error"])}
+        return {"error": str(result["error"]), "status": 422}
     return {
         "sheet": result["sheet"], "header_row": result["header_row"], "total": len(result["cells"]),
         "cells": result["cells"], "attention": result.get("attention") or [],

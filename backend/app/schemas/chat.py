@@ -92,3 +92,5 @@ class SheetEditChangesRequest(BaseModel):
     operations: list[dict] = Field(min_length=1, max_length=20)
     sheet: Optional[str] = Field(default=None, max_length=200)
     header_row: Optional[int] = Field(default=None, ge=1, le=1_048_576)
+    # From the preview: the edit is listed only as a preview of this user produced it.
+    signature: str = Field(min_length=1, max_length=128)

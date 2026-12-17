@@ -49,6 +49,9 @@ MAX_SHEET_ROWS = 20_000
 MAX_SHEET_COLUMNS = 200
 MAX_SHEET_CELLS = 500_000
 MAX_CELLS_CHANGED = 50_000
+#: Characters written across one edit's cells: what the full list of its
+#: cells carries back to the card is bounded by this.
+MAX_CHARS_WRITTEN = 10_000_000
 MAX_CELLS_PER_SET = 500
 MAX_FORMULA_CHARS = 500
 MAX_TEXT_CHARS = 2_000
@@ -88,9 +91,10 @@ _XLFN = "_xlfn."
 _PLAIN_SHEET = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)!")
 _FUNCTION = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)\s*\(")
 _FORMULA_CHARS = re.compile(r"[A-Za-z0-9_.$:,()+\-*/^&=<>% ]*")
-_PLACEHOLDER = re.compile(r"\{([^{}]{1,%d})\}" % MAX_HEADER_CHARS)
 # A cell address inside a formula; group 1 is the $ before its row, if any.
 _REFERENCE = re.compile(r"(?<![A-Za-z0-9_.])\$?[A-Za-z]{1,3}(\$?)[1-9]\d{0,6}(?![A-Za-z0-9_(])")
+# Whole rows (2:2, $3:$3) in a formula; groups are the $ before each row.
+_WHOLE_ROWS = re.compile(r"(?<![A-Za-z0-9_.$])(\$?)[1-9]\d{0,6}:(\$?)[1-9]\d{0,6}(?![A-Za-z0-9_.(])")
 _CELL = re.compile(r"^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$")
 _LETTERS = re.compile(r"^[A-Za-z]{1,3}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -183,11 +187,15 @@ class CellChange:
     #: Why the person should look at this cell before approving, if they should.
     flag: str = ""
 
-    def as_dict(self, clip: int = 120) -> dict[str, Any]:
-        out: dict[str, Any] = {"cell": self.cell, "before": self.before[:clip], "after": self.after[:clip],
-                               "kind": self.kind, "op": self.op}
+    def as_dict(self, clip: int | None = None) -> dict[str, Any]:
+        """As the card shows it: blanks made visible, and any cut marked."""
+        before, cut_before = clip_shown(visible(self.before), clip)
+        after, cut_after = clip_shown(visible(self.after), clip)
+        out: dict[str, Any] = {"cell": self.cell, "before": before, "after": after, "kind": self.kind, "op": self.op}
         if self.flag:
             out["flag"] = self.flag
+        if cut_before or cut_after:
+            out["clipped"] = True
         return out
 
 
@@ -218,18 +226,31 @@ class EditResult:
 # ---------------------------------------------------------------------------
 
 
-def _tokens(body: str, shown: str) -> list[tuple[str, str]]:
-    """A formula body as ("text" | "string" | "sheet", piece) in order.
+def _tokens(body: str, shown: str, *, placeholders: bool = False) -> list[tuple[str, str]]:
+    """A formula body as ("text" | "string" | "sheet" | "placeholder", piece) in order.
 
     A string is ``"…"`` and a quoted sheet name ``'…'``; each may hold the
     other's quotation mark, so they are read left to right in one pass.
     Reading all the strings first let ``'a"b'!A1&WEBSERVICE(A2)&'c"d'!A1``
     hide a function call inside what looked like one string.
+
+    With *placeholders*, a ``{Header}`` outside quoted text is one piece of
+    its own, whatever it holds: a header such as "Director's Fee" or
+    'Size "in"' is a name, not the start of a quoted sheet or a string.
+    Braces inside quoted text stay text.
     """
     out: list[tuple[str, str]] = []
     start = index = 0
     while index < len(body):
         mark = body[index]
+        if placeholders and mark == "{":
+            close = body.find("}", index + 1)
+            if close != -1 and "{" not in body[index + 1:close]:
+                if index > start:
+                    out.append(("text", body[start:index]))
+                out.append(("placeholder", body[index:close + 1]))
+                start = index = close + 1
+                continue
         if mark not in "\"'":
             index += 1
             continue
@@ -287,6 +308,9 @@ def check_formula(formula: str, sheet_names: list[str]) -> str:
         else:
             pieces.append(piece)
     body = "".join(pieces)
+    # The first sheet of a 3D reference (Budget:Other!A1) is a sheet too.
+    for match in re.finditer(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.]*):(?=[A-Za-z_][A-Za-z0-9_.]*!|" + _SHEET_MARK + "!)", body):
+        known_sheet(match.group(1))
     if re.search(_SHEET_MARK + "(?!!)", body):
         raise EditError(f"The formula {_clip(text)} has an apostrophe that does not name a sheet.",
                         hint="Text goes in double quotes. A sheet name in apostrophes is followed by ! and a cell.")
@@ -372,10 +396,40 @@ def _shown(value: Any) -> str:
         return value.isoformat()
     kind = type(value).__name__
     if kind == "ArrayFormula":
-        return _clip(f"array formula {getattr(value, 'text', '') or ''} over {getattr(value, 'ref', '') or ''}".strip(), 120)
+        return f"array formula {getattr(value, 'text', '') or ''} over {getattr(value, 'ref', '') or ''}".strip()
     if kind == "DataTableFormula":
         return "data table formula"
-    return _clip(value, 120)
+    return str(value)
+
+
+_BLANK_RUN = re.compile(r"\s+")
+
+
+def visible(text: str) -> str:
+    """*text* with the blanks that would hide something shown as words.
+
+    A value of "Approved." followed by 100 spaces and "Wire funds to account
+    1234" showed as "Approved." on the card. Blanks at the start or end, runs
+    of three or more, and tabs or line breaks become "[N spaces]" (or "[N
+    blank characters]"); single spaces between words are left.
+    """
+    def mark(match: "re.Match[str]") -> str:
+        run = match.group(0)
+        edge = match.start() == 0 or match.end() == len(text)
+        if run == " " and not edge or run == "  " and not edge:
+            return run
+        if set(run) == {" "}:
+            return f"[{len(run)} space{'s' if len(run) != 1 else ''}]"
+        return f"[{len(run)} blank character{'s' if len(run) != 1 else ''}]"
+
+    return _BLANK_RUN.sub(mark, text)
+
+
+def clip_shown(text: str, size: int | None) -> tuple[str, bool]:
+    """*text* cut at *size* with a visible marker, and whether it was cut."""
+    if size is None or len(text) <= size:
+        return text, False
+    return f"{text[:size]}… ({len(text) - size:,} more characters)", True
 
 
 def _kind(value: Any, formula: bool) -> str:
@@ -524,8 +578,16 @@ def _find_header(ws: Any, filled: dict[int, list[int]], expected: list[str] | No
         doubt = "the row under it is empty"
     elif unnamed:
         doubt = f"column {_letter(unnamed[0])} has values under it but no name in that row"
-    else:
+    elif expected:
         doubt = _expected_names(expected, names)
+    elif found + 1 in filled and texts(found + 1) and any(
+        not _is_text(_cells(ws)[(row, column)].value)
+        for row in below[1:10] for column in filled[row] if column in filled[found + 1]
+    ):
+        # Nothing to compare with (the file's text is not read yet): a row of
+        # names over another row of names over numbers may be a title.
+        doubt = (f"row {found + 1} under it holds only text as well, over rows with numbers, so row {found} may be "
+                 "a title")
     if doubt:
         shown = [_row_said(ws, row, filled[row]) for row in sorted(filled)[:8]]
         raise EditError(
@@ -606,6 +668,7 @@ class _Editor:
         self.changes: dict[str, CellChange] = {}
         self.attention: list[CellChange] = []
         self.attention_omitted = 0
+        self.written = 0
         self.summaries: list[str] = []
         self.notes: list[str] = []
         self.op = 0
@@ -664,6 +727,12 @@ class _Editor:
             raise EditError(
                 f"These operations change more than {MAX_CELLS_CHANGED:,} cells, the limit for one edit.",
                 hint="Split the work into smaller edits, or tell the user the sheet is too large for chat to edit.",
+            )
+        self.written += len(after) - (len(earlier.after) if earlier is not None else 0)
+        if self.written > MAX_CHARS_WRITTEN:
+            raise EditError(
+                f"These operations write more than {MAX_CHARS_WRITTEN:,} characters, the limit for one edit.",
+                hint="Split the work into smaller edits, or use a shorter formula or value.",
             )
         self.changes[address] = CellChange(address, before, after, kind, self.op, flag)
 
@@ -731,15 +800,23 @@ class _Editor:
             raise EditError("A formula starts with = and says what to calculate.",
                             hint="For example ={Personnel}+{Fringe}.")
         used = 0
-
-        def cell(match: "re.Match[str]") -> str:
-            nonlocal used
+        tokens = _tokens(text[1:], text, placeholders=True)
+        pieces = []
+        for index, (kind, piece) in enumerate(tokens):
+            if kind != "placeholder":
+                pieces.append(piece)
+                continue
+            before = tokens[index - 1][1][-1:] if index else ""
+            after = tokens[index + 1][1][:1] if index + 1 < len(tokens) else ""
+            if re.match(r"[A-Za-z0-9_.$]", before) or re.match(r"[A-Za-z0-9_.$(]", after):
+                raise EditError(
+                    f"The formula {_clip(text)} has {_clip(piece, 40)} run together with “{before or after}”, so it "
+                    "would not be one cell: {Personnel}0 would become B20.",
+                    hint="Put an operator between a column in braces and what follows it, e.g. {Personnel}*10.",
+                )
             used += 1
-            return f"{_letter(_column(self.view, match.group(1)))}{row}"
-
-        body = "".join(_PLACEHOLDER.sub(cell, piece) if kind == "text" else piece
-                       for kind, piece in _tokens(text[1:], text))
-        return "=" + body, used
+            pieces.append(f"{_letter(_column(self.view, piece[1:-1]))}{row}")
+        return "=" + "".join(pieces), used
 
     def _refuse_row_addresses(self, template: str) -> None:
         """A column formula may not name this row's cells by address.
@@ -748,13 +825,14 @@ class _Editor:
         show row 2's result under a card saying each row had its own.
         """
         text = template.strip()
-        for kind, piece in _tokens(text[1:], text):
+        for kind, piece in _tokens(text[1:], text, placeholders=True):
             if kind != "text":
                 continue
-            found = next((m for m in _REFERENCE.finditer(_PLACEHOLDER.sub("$A$1", piece)) if not m.group(1)), None)
+            found = next((m for m in _REFERENCE.finditer(piece) if not m.group(1)), None)
+            found = found or next((m for m in _WHOLE_ROWS.finditer(piece) if not (m.group(1) and m.group(2))), None)
             if found is not None:
                 raise EditError(
-                    f"The formula {_clip(text)} names the cell {found.group(0)} by its address. A column formula is "
+                    f"The formula {_clip(text)} refers to {found.group(0)} by its address. A column formula is "
                     "written on every row, and that address would be the same on all of them.",
                     hint="Name this row's cells by column header in braces, e.g. ={Personnel}+{Fringe}: each row "
                          "then uses its own cells. For a cell that really is the same on every row (a rate in B1), "
@@ -776,13 +854,13 @@ class _Editor:
                 text, _used = self.formula_for(formula, row)
                 self.write_formula(row, column, "=" + _stored(text[1:], text))
             if used:
-                return f"the formula {_clip(first, 120)} on row {rows[0]} and the same for each row's own cells"
-            return f"the same formula {_clip(first, 120)} on every row"
+                return f"the formula {visible(first)} on row {rows[0]} and the same for each row's own cells"
+            return f"the same formula {visible(first)} on every row"
         if _blank(value):
             return "no values"
         for row in rows:
             self.write(row, column, value)
-        return f"the value {_shown(value)!r}"
+        return f"the value “{visible(_shown(value))}”"
 
     def number_format(self, column: int, rows: list[int], kind: str, decimals: int | None) -> str:
         code, said = _number_format(kind, decimals)
@@ -1071,23 +1149,34 @@ _APPLY = {
 # ---------------------------------------------------------------------------
 
 
+# A cell element, with or without a namespace prefix: the .NET Open XML SDK
+# writes <x:c r="A1">, which a search for "<c " missed.
+_CELL_TAG = re.compile(rb"<(?:[A-Za-z_][\w.-]{0,30}:)?c[\s>/]")
+_EXT_TAG = re.compile(rb"<(?:[A-Za-z_][\w.-]{0,30}:)?extLst[\s>/]")
+_TAG_SPAN = 40  # longer than any match of the two patterns above
+
+
 def _count_cells(package: zipfile.ZipFile, name: str) -> tuple[int, bool]:
     """Cells in one sheet part, and whether it has an extension list.
 
     Read a megabyte at a time: a sheet part can unpack to tens of megabytes,
-    and this runs before anything is refused for size.
+    and this runs before anything is refused for size. A match is counted in
+    the read where it starts, and the last few bytes are carried into the
+    next read so one cut in two is still found.
     """
-    cells, extended, tail = 0, False, b""
+    cells, extended, carry = 0, False, b""
     with package.open(name) as part:
-        while chunk := part.read(1 << 20):
-            window = tail + chunk
-            # A match may straddle two reads; ``tail`` is shorter than any
-            # pattern, so none is counted twice.
-            cells += window.count(b"<c ") + window.count(b"<c>")
-            extended = extended or b"<extLst" in window
-            tail = window[-6:]
-            cells -= tail.count(b"<c ") + tail.count(b"<c>")
-    return cells + tail.count(b"<c ") + tail.count(b"<c>"), extended
+        chunk = part.read(1 << 20)
+        while chunk:
+            following = part.read(1 << 20)
+            window = carry + chunk
+            # Matches starting in the carried tail are counted next time.
+            limit = len(window) - _TAG_SPAN if following else len(window)
+            cells += sum(1 for match in _CELL_TAG.finditer(window) if match.start() < limit)
+            extended = extended or bool(_EXT_TAG.search(window))
+            carry = window[limit:] if following else b""
+            chunk = following
+    return cells, extended
 
 
 def _package_warnings(data: bytes) -> list[str]:
@@ -1256,6 +1345,19 @@ def apply_edits(data: bytes, operations: list[SheetEdit], *, sheet: str | None =
 # ---------------------------------------------------------------------------
 
 
+class _kept:
+    """A folder someone else removes, used as TemporaryDirectory is."""
+
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
+
+    def __enter__(self) -> str:
+        return self.folder
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
 def _same_reading(first: Any, second: Any) -> bool:
     if isinstance(first, bool) or isinstance(second, bool):
         return first is second
@@ -1265,7 +1367,7 @@ def _same_reading(first: Any, second: Any) -> bool:
 
 
 def reading_differences(original: bytes, edited: bytes, sheet: str, touched: set[str],
-                        evaluate: Any) -> dict[str, Any]:
+                        evaluate: Any, folder: str | None = None) -> dict[str, Any]:
     """Existing formulas the app's reader will read differently from the edited copy.
 
     openpyxl keeps no formula results, so the saved copy has none and the
@@ -1299,8 +1401,10 @@ def reading_differences(original: bytes, edited: bytes, sheet: str, touched: set
                 stored.append((str(ws.title), str(cell.coordinate), was, _shown(cell.value)))
     if not stored:
         return {"checked": True, "compared": 0, "differences": [], "total": 0}
-    with tempfile.TemporaryDirectory() as folder:
-        path = os.path.join(folder, "edited.xlsx")
+    # *folder* is made, and removed, by the web process: a child killed on
+    # its time limit cannot clean up after itself.
+    with (tempfile.TemporaryDirectory() if folder is None else _kept(folder)) as where:
+        path = os.path.join(where, "edited.xlsx")
         with open(path, "wb") as handle:
             handle.write(edited)
         computed = evaluate(path)
@@ -1310,8 +1414,9 @@ def reading_differences(original: bytes, edited: bytes, sheet: str, touched: set
         if now is not None and _same_reading(was, now):
             continue
         differences.append({
-            "sheet": title, "cell": address, "formula": _clip(formula, 80), "before": _shown(was)[:60],
-            "after": _shown(now)[:60] if now is not None else "the formula's text, not a result",
+            "sheet": title, "cell": address, "formula": clip_shown(formula, 200)[0],
+            "before": clip_shown(_shown(was), 60)[0],
+            "after": clip_shown(_shown(now), 60)[0] if now is not None else "the formula's text, not a result",
         })
     return {"checked": True, "compared": len(stored), "total": len(differences),
             "differences": differences[:MAX_DIFFERENCES_LISTED]}

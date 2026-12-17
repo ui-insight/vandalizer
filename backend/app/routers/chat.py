@@ -20,7 +20,7 @@ from fastapi.responses import StreamingResponse
 from app.services.chat_stream_transport import with_heartbeats
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
-from app.rate_limit import limiter
+from app.rate_limit import limiter, session_key_func
 from app.models.activity import ActivityEvent, ActivityStatus, ActivityType
 from app.models.chat import (
     MAX_ATTACHMENT_TABLE_TEXT,
@@ -1123,7 +1123,7 @@ async def export_chat(
 
 
 @router.post("/sheet-edit/changes", response_model=None)
-@limiter.limit("20/minute")
+@limiter.limit("20/minute", key_func=session_key_func)
 async def sheet_edit_changes(
     request: Request,
     body: SheetEditChangesRequest,
@@ -1132,23 +1132,17 @@ async def sheet_edit_changes(
     """Every cell an ``edit_spreadsheet`` preview's edit changes (#1294).
 
     The approval card holds the first cells only, so the chat history stays
-    small; its full list comes from here. The edit is made again on the stored
-    file, for this user under the access rules chat uses, and nothing is saved.
+    small; its full list comes from here. Only an edit a preview of this user
+    produced is made (its ``signature``), again on the stored file, for this
+    user under the access rules chat uses, in the edit worker; nothing is
+    saved. A missing document and one the user may not read both answer 404.
     """
-    from pydantic import ValidationError
-
     from app.services.chat_sheet_edit_tool import edit_changes
-    from app.services.spreadsheet_edits import SheetEdit
 
-    try:
-        operations = [SheetEdit.model_validate(item) for item in body.operations]
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail="These are not spreadsheet edits.") from exc
     team_access = await access_control.get_team_access_context(user)
-    answer = await edit_changes(user, team_access, body.document_uuid, operations, body.sheet, body.header_row)
+    answer = await edit_changes(user, team_access, body.model_dump(exclude={"signature"}), body.signature)
     if answer.get("error"):
-        denied = answer["error"] == "You do not have access to this document."
-        raise HTTPException(status_code=404 if denied else 422, detail=str(answer["error"]))
+        raise HTTPException(status_code=int(answer.get("status") or 422), detail=str(answer["error"]))
     return answer
 
 

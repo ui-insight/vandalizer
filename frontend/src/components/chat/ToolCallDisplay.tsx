@@ -1261,7 +1261,7 @@ export function TableWorking({ content }: { content: Record<string, unknown> }) 
   )
 }
 
-interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string; op?: number; flag?: string }
+interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string; op?: number; flag?: string; clipped?: boolean }
 interface FormulaDifference { sheet?: string; cell?: string; formula?: string; before?: string; after?: string }
 
 const SHEET_CELLS_PER_PAGE = 100
@@ -1354,6 +1354,7 @@ export function SheetEditChanges({ content, done = false }: { content: Record<st
   const differences = Array.isArray(content.formula_differences) ? (content.formula_differences as FormulaDifference[]).filter(d => d && typeof d.cell === 'string') : []
   const differencesTotal = typeof content.formula_differences_total === 'number' ? content.formula_differences_total : differences.length
   const total = typeof content.cells_changed === 'number' ? content.cells_changed : cells.length
+  const clipped = [...cells, ...attention].some(cell => cell.clipped === true)
   const request = content.edit_request && typeof content.edit_request === 'object' ? content.edit_request as Record<string, unknown> : null
   const headerRow = typeof content.header_row === 'number' ? content.header_row : null
   const sheet = typeof content.sheet === 'string' ? content.sheet : ''
@@ -1399,10 +1400,9 @@ export function SheetEditChanges({ content, done = false }: { content: Record<st
         <details className="agent-calculation">
           <summary>{done ? 'Cells changed' : 'Cells that will change'} ({total.toLocaleString()})</summary>
           <SheetCellTable cells={cells} label={done ? 'Cells changed' : 'Cells that will change'} />
-          {total > cells.length && <>
-            <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>
-            {request && <AllSheetCells request={request} total={total} />}
-          </>}
+          {total > cells.length && <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>}
+          {clipped && <p>Some values are cut short here; the full list shows them in full.</p>}
+          {request && (total > cells.length || clipped) && <AllSheetCells request={request} total={total} />}
         </details>
       )}
     </div>

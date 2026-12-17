@@ -39,6 +39,10 @@ class StorageBackend(Protocol):
         """Return True if *relative_path* exists in the store."""
         ...
 
+    async def size(self, relative_path: str) -> int:
+        """The size in bytes of the object at *relative_path*, without reading it."""
+        ...
+
     def public_path(self, relative_path: str) -> str | None:
         """Return a local filesystem path for serving, or None for remote stores."""
         ...
@@ -75,6 +79,10 @@ class LocalStorage:
 
     async def exists(self, relative_path: str) -> bool:
         return await asyncio.to_thread(self._resolve(relative_path).exists)
+
+    async def size(self, relative_path: str) -> int:
+        stat = await asyncio.to_thread(self._resolve(relative_path).stat)
+        return int(stat.st_size)
 
     def public_path(self, relative_path: str) -> str | None:
         return str(self._resolve(relative_path))
@@ -142,6 +150,11 @@ class S3Storage:
                 return True
             except ClientError:
                 return False
+
+    async def size(self, relative_path: str) -> int:
+        async with self._session() as s3:
+            head = await s3.head_object(Bucket=self._bucket, Key=relative_path)
+            return int(head["ContentLength"])
 
     def public_path(self, relative_path: str) -> str | None:
         return None  # S3 objects are not on the local filesystem

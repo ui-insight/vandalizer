@@ -622,6 +622,16 @@ describe('editing a spreadsheet from chat', () => {
     expect(table).toHaveTextContent('Data!C2=SUMPRODUCT(--(B2:B3>5),B2:B3)300')
   })
 
+  it('offers the full list when a value on the card is cut short, even if every cell is shown', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, cells_changed: 1, edit_request: { document_uuid: 'doc-1', signature: 'sig' },
+      cells: [{ cell: 'A2', before: '', after: 'Approved by sponsor, as discussed… (40 more characters)', kind: 'value', clipped: true }],
+    })} onConfirm={vi.fn()} />)
+    fireEvent.click(screen.getByText('Cells that will change (1)'))
+    expect(screen.getByText('Some values are cut short here; the full list shows them in full.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Show all 1 cells' })).toBeVisible()
+  })
+
   it('lists every changed cell on request, a page at a time, from the edit the card shows', async () => {
     const request = { document_uuid: 'doc-1', sheet: 'Budget', header_row: 1, operations: [{ op: 'add_column', header: 'Total', formula: '={P}' }] }
     const all = Array.from({ length: 150 }, (_, index) => ({ cell: `E${index + 1}`, before: '', after: `=B${index + 1}`, kind: 'formula' }))

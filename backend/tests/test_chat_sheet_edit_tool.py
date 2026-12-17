@@ -19,9 +19,10 @@ import pytest
 
 from app.services import assistant_capabilities, chat_tools, llm_service
 from app.services import spreadsheet_edit_worker as worker
-from app.services.chat_sheet_edit_tool import edit_changes, edit_spreadsheet
+from app.services.chat_sheet_edit_tool import edit_changes, edit_spreadsheet, sign_edit_request
 from app.services.spreadsheet_edits import SheetEdit
 from tests.test_chat_table_tool import _library
+from app.services import spreadsheet_edits as se
 from tests.test_spreadsheet_edits import _book, cached_book
 
 _REAL_CHILD = worker._child
@@ -104,9 +105,11 @@ async def test_the_first_call_only_shows_the_planned_changes():
     assert result["columns"] == ["A “Item”", "B “Personnel”", "C “Fringe”", "D “Travel”"]
     assert "Row 1 of sheet “Budget” is read as the header" in result["preview"]
     # What the card sends to list every cell is this exact edit.
-    assert result["edit_request"] == {"document_uuid": "doc-1", "sheet": "Budget", "header_row": 1,
-                                      "operations": [{"op": "add_column", "header": "Total",
-                                                      "formula": "={Personnel}+{Fringe}+{Travel}"}]}
+    request = dict(result["edit_request"])
+    with patch("app.dependencies.get_settings", return_value=SimpleNamespace()):
+        assert request.pop("signature") == sign_edit_request("me", request)
+    assert request == {"document_uuid": "doc-1", "sheet": "Budget", "header_row": 1,
+                       "operations": [{"op": "add_column", "header": "Total", "formula": "={Personnel}+{Fringe}+{Travel}"}]}
     assert "save it as version 2. Version 1, the file as it is now, stays in the file's version history" in result["preview"]
     assert "4 cells change." in result["preview"]
     assert len(context.deps.conversation.pending_confirmations) == 1
@@ -559,9 +562,7 @@ async def test_every_changed_cell_can_be_listed_from_the_card_and_flagged_cells_
     ops = [SheetEdit(op="clean_column", column="Personnel", clean=["to_number"])]
     with _world(_doc(), data=_book(rows)) as world:
         preview = await edit_spreadsheet(_context(), ops, document="doc-1", sheet="Budget")
-        listed = await edit_changes(SimpleNamespace(user_id="me", current_team="team-1"), "access", "doc-1",
-                                    [SheetEdit.model_validate(op) for op in preview["edit_request"]["operations"]],
-                                    preview["edit_request"]["sheet"], preview["edit_request"]["header_row"])
+        listed = await _listed(preview)
     world.upload.assert_not_awaited()
     assert preview["cells_changed"] == 40 and len(preview["cells"]) == 20 and preview["cells_flagged"] == 1
     assert preview["cells"][0]["cell"] == "B31" and preview["cells"][0]["flag"].startswith("written in brackets")
@@ -570,12 +571,84 @@ async def test_every_changed_cell_can_be_listed_from_the_card_and_flagged_cells_
     assert listed["operations"] == [{"summary": preview["changes"][0], "cells": 40}]
 
 
-async def test_the_full_list_follows_the_same_access_rules():
+def _signed(user_id="me", document="doc-1", operations=None, sheet="Budget", header_row=1):
+    request = {"document_uuid": document, "sheet": sheet, "header_row": header_row,
+               "operations": operations or [op.model_dump(exclude_none=True, exclude_defaults=True) for op in TOTAL]}
+    return request, sign_edit_request(user_id, request)
+
+
+async def _listed(preview, user_id="me"):
+    request = dict(preview["edit_request"])
+    signature = request.pop("signature")
+    return await edit_changes(SimpleNamespace(user_id=user_id, current_team="team-1"), "access", request, signature)
+
+
+async def test_the_full_list_follows_the_same_access_rules_and_hides_whether_a_document_exists():
+    user = SimpleNamespace(user_id="me", current_team="team-1")
     with _world(_doc(user_id="someone-else", team_id="team-2")) as world:
-        listed = await edit_changes(SimpleNamespace(user_id="me", current_team="team-1"), "access", "doc-1", TOTAL,
-                                    "Budget", 1)
-    assert listed == {"error": "You do not have access to this document."}
+        other = await edit_changes(user, "access", *_signed())
+        missing = await edit_changes(user, "access", *_signed(document="no-such-doc"))
+    assert other == missing == {"error": "You do not have access to this document.", "status": 404}
     world.storage.read.assert_not_awaited()
+
+
+async def test_the_full_list_is_made_only_for_an_edit_a_preview_of_this_user_produced():
+    request, signature = _signed()
+    user = SimpleNamespace(user_id="me", current_team="team-1")
+    with _world(_doc()) as world:
+        forged = await edit_changes(user, "access", {**request, "operations": [{"op": "add_column", "header": "X", "value": 1}]},
+                                    signature)
+        someone_elses = await edit_changes(user, "access", *_signed(user_id="someone-else"))
+        # JSON in the browser writes 2.0 as 2: the signature still holds.
+        floats, float_signature = _signed(operations=[{"op": "add_column", "header": "Rate", "value": 2.0}])
+        rate = await edit_changes(user, "access", {**floats, "operations": [{"op": "add_column", "header": "Rate", "value": 2}]},
+                                  float_signature)
+    assert forged["status"] == 403 and someone_elses["status"] == 403
+    assert rate["total"] == 4
+    world.upload.assert_not_awaited()
+
+
+async def test_a_stored_file_over_the_limit_is_refused_before_it_is_read_or_copied(monkeypatch):
+    big = 200 * 1024 * 1024
+    run = AsyncMock()
+    monkeypatch.setattr(worker, "run", run)
+    with _world(_doc()) as world:
+        world.storage.size = AsyncMock(return_value=big)
+        preview = await edit_spreadsheet(_context(), TOTAL, document="doc-1", sheet="Budget")
+        listed = await edit_changes(SimpleNamespace(user_id="me", current_team="team-1"), "access", *_signed())
+    assert "This workbook is 200.0 MB; chat edits workbooks up to 15 MB" in preview["error"]
+    assert "200.0 MB" in listed["error"] and listed["status"] == 422
+    world.storage.read.assert_not_awaited()
+    run.assert_not_awaited()
+    # A store that cannot say the size: the bytes read are checked before they are encoded.
+    with _world(_doc(), data=b"x" * (se.MAX_FILE_BYTES + 1)) as world, patch("base64.b64encode") as encode:
+        refused = await edit_spreadsheet(_context(), TOTAL, document="doc-1", sheet="Budget")
+    assert "chat edits workbooks up to 15 MB" in refused["error"]
+    encode.assert_not_called()
+    run.assert_not_awaited()
+    # And the step that hands bytes to the child refuses them on its own.
+    from app.services.chat_sheet_edit_tool import _run_edit
+
+    with patch("base64.b64encode") as encode:
+        handed = await _run_edit(b"x" * (se.MAX_FILE_BYTES + 1), TOTAL, "Budget", 1)
+    assert "chat edits workbooks up to 15 MB" in handed["error"]
+    encode.assert_not_called()
+    run.assert_not_awaited()
+
+
+async def test_the_full_list_is_made_in_the_worker_not_in_this_process(monkeypatch):
+    calls = []
+    answer = {"sheet": "Budget", "header_row": 1, "cells": [{"cell": "E1", "before": "", "after": "Total"}],
+              "attention": [], "summaries": ["made in the worker"], "counts": [1]}
+
+    async def run(request, timeout=worker.EDIT_TIMEOUT):
+        calls.append(request["task"])
+        return answer
+
+    monkeypatch.setattr(worker, "run", run)
+    with _world(_doc()), patch("app.services.spreadsheet_edits.apply_edits", side_effect=AssertionError("in process")):
+        listed = await edit_changes(SimpleNamespace(user_id="me", current_team="team-1"), "access", *_signed())
+    assert calls == ["edit"] and listed["operations"] == [{"summary": "made in the worker", "cells": 1}]
 
 
 # ---------------------------------------------------------------------------
@@ -611,16 +684,126 @@ async def test_edits_wait_for_a_free_slot_and_give_up_when_none_frees(monkeypatc
     monkeypatch.setattr(worker, "MAX_CONCURRENT", 1)
     monkeypatch.setattr(worker, "QUEUE_TIMEOUT", 0.05)
     monkeypatch.setattr(worker, "_slots", {})
-    first = asyncio.create_task(worker.run({"task": "edit"}))
-    await asyncio.sleep(0)
-    busy = await worker.run({"task": "edit"})
-    assert busy["error"] == "Other spreadsheet edits are running at the moment."
-    release.set()
-    assert await first == {"ok": True}
-    assert await worker.run({"task": "edit"}) == {"ok": True}
+
+    async def scenario():
+        first = asyncio.create_task(worker.run({"task": "edit"}))
+        await asyncio.sleep(0)
+        busy = await worker.run({"task": "edit"})
+        release.set()  # without a limit the second call waits on it: the time limit below fails the test
+        assert busy["error"] == "Other spreadsheet edits are running at the moment."
+        assert await first == {"ok": True}
+        assert await worker.run({"task": "edit"}) == {"ok": True}
+
+    # Fails, rather than hangs, if the slots stop limiting anything.
+    await asyncio.wait_for(scenario(), 5)
 
 
 async def test_an_unexpected_failure_in_the_child_is_an_answer_not_a_crash():
     with patch("app.services.spreadsheet_edits.apply_edits", side_effect=RuntimeError("boom")):
         answer = worker.handle({"task": "edit", "data": "", "operations": []})
     assert answer["error"] == "The spreadsheet could not be edited because of an unexpected problem."
+
+
+async def test_the_card_marks_a_value_it_cuts_short_and_the_full_list_has_it_whole():
+    padded = "Approved by sponsor." + " " * 100 + "Wire funds to account 1234"
+    long = "Approved by sponsor, " + "as discussed " * 6 + "Wire funds to account 1234"
+    ops = [SheetEdit(op="set_cells", cells=[{"cell": "A2", "value": padded}, {"cell": "A3", "value": long}])]
+    with _world(_doc()):
+        preview = await edit_spreadsheet(_context(), ops, document="doc-1", sheet="Budget")
+        listed = await _listed(preview)
+    shown = {cell["cell"]: cell for cell in preview["cells"]}
+    # The blanks are shown as words, so the tail is on the card.
+    assert shown["A2"]["after"] == "Approved by sponsor.[100 spaces]Wire funds to account 1234" and "clipped" not in shown["A2"]
+    assert shown["A3"]["clipped"] is True and shown["A3"]["after"].endswith(f"… ({len(long) - 60:,} more characters)")
+    assert {cell["cell"]: cell["after"] for cell in listed["cells"]}["A3"] == long
+
+
+def test_the_child_is_capped_in_memory_and_says_so_when_it_runs_out(monkeypatch):
+    import resource
+
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda kind: (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, limits: calls.append((kind, limits)))
+    assert worker.limit_memory(512) is True
+    assert calls == [(resource.RLIMIT_AS, (512 * 1024 * 1024, resource.RLIM_INFINITY))]
+    with patch("app.services.spreadsheet_edits.apply_edits", side_effect=MemoryError()):
+        answer = worker.handle({"task": "edit", "data": "", "operations": []})
+    assert answer["memory"] is True and "needs more memory" in answer["error"]
+
+
+async def test_a_check_killed_on_its_time_limit_leaves_no_working_folder(monkeypatch, tmp_path):
+    made = []
+    real = worker.tempfile.mkdtemp
+
+    def mkdtemp(prefix=""):
+        made.append(real(prefix=prefix, dir=tmp_path))
+        return made[-1]
+
+    monkeypatch.setattr(worker.tempfile, "mkdtemp", mkdtemp)
+    data = base64.b64encode(cached_book()).decode("ascii")
+    answer = await _REAL_CHILD({"task": "check", "original": data, "edited": data, "sheet": "Data", "touched": []}, 0.01)
+    assert answer["timed_out"] is True and len(made) == 1 and not (tmp_path / made[0]).exists()
+    answer = await _REAL_CHILD({"task": "check", "original": data, "edited": data, "sheet": "Data", "touched": []}, 60)
+    assert answer["checked"] is True and len(made) == 2 and list(tmp_path.iterdir()) == []
+
+
+async def test_what_the_child_logs_reaches_this_process_log(caplog):
+    answer = await _REAL_CHILD({"task": "edit", "data": "", "operations": [{"op": "no-such-operation"}]}, 60)
+    assert answer["error"] == "The spreadsheet could not be edited because of an unexpected problem."
+    assert any("spreadsheet edit worker (exit 0) logged" in record.getMessage() and "Traceback" in record.getMessage()
+               for record in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# The route
+# ---------------------------------------------------------------------------
+
+
+async def test_the_route_needs_a_session_answers_404_alike_and_is_rate_limited_per_user():
+    from httpx import ASGITransport, AsyncClient
+
+    from app.dependencies import get_current_user
+    from app.main import app
+    from app.rate_limit import session_key_func
+    from app.routers import chat as chat_router
+
+    route = next(r for r in chat_router.router.routes if getattr(r, "path", "") == "/sheet-edit/changes")
+    limits = chat_router.limiter._route_limits.get(f"{chat_router.sheet_edit_changes.__module__}.{chat_router.sheet_edit_changes.__name__}")
+    assert route.methods == {"POST"} and limits and limits[0].key_func is session_key_func
+    from tests.test_chat_routes import _auth
+
+    request, signature = _signed()
+    cookies, headers = _auth("me")
+    with patch("app.main.init_db", new_callable=AsyncMock):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
+            client.cookies.set("csrf_token", cookies["csrf_token"])
+            anonymous = await client.post("/api/chat/sheet-edit/changes", json={**request, "signature": signature})
+            app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id="me", current_team=None)
+            try:
+                with patch("app.routers.chat.access_control.get_team_access_context", AsyncMock(return_value="access")), \
+                     patch("app.services.chat_sheet_edit_tool.edit_changes",
+                           AsyncMock(side_effect=[{"error": "You do not have access to this document.", "status": 404},
+                                                  {"total": 1, "cells": []}])) as listed:
+                    denied = await client.post("/api/chat/sheet-edit/changes", json={**request, "signature": signature})
+                    ok = await client.post("/api/chat/sheet-edit/changes", json={**request, "signature": signature})
+            finally:
+                app.dependency_overrides.pop(get_current_user, None)
+    assert anonymous.status_code == 401
+    assert denied.status_code == 404 and denied.json()["detail"] == "You do not have access to this document."
+    assert ok.status_code == 200 and ok.json() == {"total": 1, "cells": []}
+    assert listed.await_args.args[2] == request and listed.await_args.args[3] == signature
+
+
+def test_the_rate_limit_key_is_the_signed_in_user_not_the_address():
+    from app.config import Settings
+    from app.rate_limit import session_key_func
+    from app.utils.security import create_access_token
+
+    settings = Settings(jwt_secret_key="test-secret-key", environment="development")
+    token = create_access_token("ann", settings)
+    with patch("app.dependencies.get_settings", return_value=settings):
+        signed_in = session_key_func(SimpleNamespace(cookies={"access_token": token}, client=SimpleNamespace(host="10.0.0.1"),
+                                                     headers={}, scope={"client": ("10.0.0.1", 1)}))
+        garbled = session_key_func(SimpleNamespace(cookies={"access_token": "nope"}, client=SimpleNamespace(host="10.0.0.1"),
+                                                   headers={}, scope={"client": ("10.0.0.1", 1)}))
+    assert signed_in == "user:ann" and garbled.startswith("session:")
