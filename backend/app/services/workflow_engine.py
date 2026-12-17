@@ -999,8 +999,14 @@ class StepProgress:
             _count_tasks(self._record)
             if self._publish is None:
                 return
+            from celery.exceptions import SoftTimeLimitExceeded
+
             try:
                 self._publish(copy.deepcopy(self._record))
+            except SoftTimeLimitExceeded:
+                # The run's time limit can land while this write is in flight.
+                # It is an Exception, so name it here or it is logged and lost.
+                raise
             except Exception:
                 # Reporting progress must never fail the step it reports on.
                 logger.warning("Could not publish step progress for %s", self._record["step_name"], exc_info=True)

@@ -576,6 +576,21 @@ class TestStepProgress:
         node.progress_publisher = broken
         assert node.process({})["output"] == "one"
 
+    def test_the_time_limit_landing_on_a_progress_write_is_not_swallowed(self):
+        """The limit is an Exception. Logged as a failed progress write, the run
+        would carry on until the hard limit killed the worker with no reason."""
+        node, _ = _step([_Task("one")])
+        calls = []
+
+        def interrupted(record):
+            calls.append(record)
+            if len(calls) == 1:
+                raise SoftTimeLimitExceeded()
+
+        node.progress_publisher = interrupted
+        with pytest.raises(SoftTimeLimitExceeded):
+            node.process({})
+
     def test_reaching_the_time_limit_does_not_wait_for_running_tasks(self):
         """The hard limit follows the soft one by a minute; a step that kept
         waiting on its tasks was killed before the run could be failed."""
