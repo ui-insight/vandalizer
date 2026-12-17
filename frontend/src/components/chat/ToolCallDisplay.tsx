@@ -276,6 +276,21 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
       return { text: `${steps.length} calculation${steps.length === 1 ? '' : 's'}${failed ? `, ${failed} not computed` : ''}`, qualityHint: '' }
     }
 
+    case 'query_table': {
+      // What was computed and over which rows, in the tool's own words.
+      // A figure over part of a file must say so where it is read, not only
+      // inside the working.
+      const partial = obj.incomplete ? ' (incomplete: the file was cut, so some rows are missing)' : ''
+      if (obj.operation === 'describe') {
+        const sheets = Array.isArray(obj.sheets) ? obj.sheets.length : 0
+        return { text: `Read ${sheets} sheet${sheets === 1 ? '' : 's'}${partial}`, qualityHint: '' }
+      }
+      if (typeof obj.description !== 'string') break
+      const first = obj.description.split(';')[0].replace(/\.$/, '')
+      const value = typeof obj.result === 'string' ? `: ${obj.result}` : ''
+      return { text: `${first.charAt(0).toUpperCase()}${first.slice(1)}${value}${partial}`, qualityHint: '' }
+    }
+
     case 'find_pages': {
       const pages = Array.isArray(obj.items) ? obj.items as Array<Record<string, unknown>> : []
       if (pages.length === 0) return { text: 'No matching pages', qualityHint: '' }
@@ -1187,6 +1202,54 @@ export function CalculationSteps({ steps }: { steps: CalculationStep[] }) {
   )
 }
 
+interface TableGroup { rank?: number; group: string; result?: string | null; rows?: number }
+interface TableRow { rank?: number; row?: number; values?: Record<string, string> }
+
+/** The query_table tool's working: what was computed, over which rows, and
+ *  what was skipped or left out, so a total can be checked against the sheet. */
+export function TableWorking({ content }: { content: Record<string, unknown> }) {
+  const description = typeof content.description === 'string' ? content.description : ''
+  const groups = Array.isArray(content.groups) ? content.groups as TableGroup[] : []
+  const rows = Array.isArray(content.rows) ? content.rows as TableRow[] : []
+  const columns = rows.length ? Array.from(new Set(rows.flatMap(row => Object.keys(row.values ?? {})))) : []
+  const groupBy = typeof content.group_by === 'string' ? content.group_by : 'Group'
+  const text = [
+    description,
+    ...groups.map(group => `${group.group}: ${group.result ?? 'none'} (${group.rows ?? 0} rows)`),
+    ...rows.map(row => columns.map(column => row.values?.[column] ?? '').join('\t')),
+  ].filter(Boolean).join('\n')
+  if (!description) return null
+  return (
+    <details className="agent-calculation">
+      <summary>Show the working</summary>
+      <p>{description}</p>
+      {groups.length > 0 && (
+        <table>
+          <thead><tr><th scope="col">Rank</th><th scope="col">{groupBy}</th><th scope="col">Rows</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            {groups.map((group, index) => (
+              <tr key={`${group.group}-${index}`}>
+                <td>{group.rank}</td><th scope="row">{group.group}</th><td>{group.rows}</td><td>{group.result ?? 'none'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows.length > 0 && (
+        <table>
+          <thead><tr><th scope="col">Rank</th>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}><td>{row.rank}</td>{columns.map(column => <td key={column}>{row.values?.[column] ?? ''}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <CopyButton text={text} label="Copy the working" />
+    </details>
+  )
+}
+
 /** Render completed workflow output as structured content. */
 function WorkflowOutput({ content, sources = [] }: {
   content: Record<string, unknown>
@@ -1706,6 +1769,9 @@ export function ToolStatusLine({
       )}
       {result && name === 'calculate' && Array.isArray(obj?.steps) && (
         <CalculationSteps steps={obj.steps as CalculationStep[]} />
+      )}
+      {result && name === 'query_table' && !isError && obj && obj.operation !== 'describe' && (
+        <TableWorking content={obj} />
       )}
       {result && !workflowResultAlreadyShown && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
         <details className="agent-workflow-result"><summary>View workflow result</summary><WorkflowOutput content={obj} sources={result.sources} /></details>

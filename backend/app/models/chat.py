@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Optional
 
 from beanie import Document, PydanticObjectId
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.skills import SkillSnapshot
 from pydantic_ai.messages import (
     ModelMessage,
@@ -267,15 +267,49 @@ class ChatMessage(Document):
         return messages
 
 
+#: The most of a spreadsheet's text kept for ``FileAttachment.table_text``.
+MAX_ATTACHMENT_TABLE_TEXT = 2_000_000
+
+
 class FileAttachment(Document):
     filename: str
     file_type: Optional[str] = None
     content: str = ""
+    # A spreadsheet's whole extracted text when ``content`` was cut on upload
+    # (50,000 characters): ``query_table`` computes over this, so a total
+    # covers every row. Up to 2,000,000 characters, so it is never loaded with
+    # the attachment (``ChatConversation.get_file_attachments`` leaves it out)
+    # and never sent to the model or the browser: ``chat_table_tool`` reads it
+    # by id when a turn computes over the sheet.
+    table_text: Optional[str] = None
     created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
     user_id: str
 
     class Settings:
         name = "file_attachment"
+
+    def to_dict(self) -> dict:
+        return {
+            "id": str(self.id),
+            "filename": self.filename,
+            "file_type": self.file_type,
+            "content": self.content,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "user_id": self.user_id,
+        }
+
+
+class FileAttachmentView(BaseModel):
+    """A ``FileAttachment`` as chat reads it: every field but ``table_text``."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: PydanticObjectId = Field(alias="_id")
+    filename: str
+    file_type: Optional[str] = None
+    content: str = ""
+    created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
+    user_id: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -553,11 +587,17 @@ class ChatConversation(Document):
             result.extend(m.to_model_messages(cleared_tool_call_ids=cleared_ids))
         return result
 
-    async def get_file_attachments(self) -> list[FileAttachment]:
+    async def get_file_attachments(self) -> list["FileAttachmentView"]:
+        """This conversation's attached files, without ``table_text``.
+
+        Every chat turn and every history request reads these; a
+        spreadsheet's whole text (megabytes) is left in the database until
+        ``query_table`` needs it.
+        """
         if not self.file_attachments:
             return []
         return await FileAttachment.find(
-            {"_id": {"$in": self.file_attachments}}
+            {"_id": {"$in": self.file_attachments}}, projection_model=FileAttachmentView,
         ).to_list()
 
     async def get_url_attachments(self) -> list[UrlAttachment]:

@@ -1562,6 +1562,11 @@ def create_agentic_chat_agent(
         # the file, so only a check by row and year catches it.
         from app.services.chat_spreadsheet_figures import require_spreadsheet_figures
         agent.output_validator(within_retry_budget(unseen_draft_retry(require_spreadsheet_figures)))
+        # A total, a count per category or a "highest" that the sheet's rows
+        # contradict (#1290, #1291): every figure can be in the file and
+        # still be the wrong row's, so it is recomputed from the rows.
+        from app.services.chat_table_claims import require_table_claims
+        agent.output_validator(within_retry_budget(unseen_draft_retry(require_table_claims)))
         # "All steps completed / saved" while this reply's approval cards wait.
         from app.services.approval_claims import require_approved_action_ran, require_honest_completion
         agent.output_validator(within_retry_budget(unseen_draft_retry(require_honest_completion)))
@@ -1912,6 +1917,23 @@ AGENTIC_CHAT_SYSTEM_PROMPT = (
     "the result) and state conclusions from the tool's results and checks, e.g. 'Indirect "
     "for Y1–Y4 ($51k–$57k) matches the stated range; Y5 works out to $49k, below it.' "
     "Say calculated figures were calculated from the document.\n"
+    "- Anything computed over the rows of a spreadsheet (.xlsx, .xls, .csv): the total or "
+    "average of a column, how many rows or how many of each category, distinct counts, a "
+    "breakdown by category, a ranking, the highest or lowest row, the top N, how many rows "
+    "are over an amount → query_table, however the question is worded and without being asked "
+    "to calculate. It computes over the rows of the sheet itself, not over what you can see "
+    "of it, so it covers rows cut from your context; when its result says INCOMPLETE the "
+    "file itself was cut and the figure covers only the rows kept: say so. "
+    "Never count, add up or rank cells by reading them, and never copy a column into "
+    "calculate: you will skip or misread rows. If the sheet has no total row, compute the "
+    "total; \"there is no total in the document\" is never the answer to \"total this "
+    "column\". Call describe first if you are unsure of the column names. State the figures "
+    "as returned and pass on what the result's description says was assumed: the header row "
+    "used, rows left out as totals, cells skipped, hidden rows, rounding. If that reading of "
+    "the sheet looks wrong, adjust the call or tell the user rather than using the figure; "
+    "if it returns an error there is no figure, so do not work one out by eye. For "
+    "arithmetic on its results (a share of the total, a difference) pass them to "
+    "calculate.\n"
     "- User wants reporting deadlines or obligations added to a project → read the documents, "
     "then propose_obligations. For relative deadlines, pass the quoted timing rule and dated "
     "performance/budget periods with relative_deadline=true; let the server compute the dates. "
@@ -2784,7 +2806,9 @@ DOCUMENT_CHAT_RULES = (
     "column: read every year's cell separately, and never repeat one year's figure for "
     "another. State only rows, people, rates and items the table lists. Before sending "
     "a table of your own, check with the calculate tool that the figures you show add "
-    "up to the total you show.\n"
+    "up to the total you show. For a spreadsheet, anything computed over its rows (a "
+    "column total, a count, a breakdown by category, a ranking, which row is highest or "
+    "lowest) comes from query_table, never from reading the cells.\n"
     "- **When the sources don't address something** (a page limit, an eligibility rule, a waiver, a required form), say plainly that they don't state it and name what you checked. Never conclude from that silence that it is unlimited, allowed, not required, or prohibited: \"may be any length\" or \"does not require\" turns a gap into a rule the sponsor never gave. Recommend confirming with the sponsor or the governing guide instead.\n"
     "## Beyond these documents\n"
     "You also have tools to search the user's broader workspace — other documents, "

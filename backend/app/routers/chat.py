@@ -23,6 +23,7 @@ from app.dependencies import get_current_user, get_settings
 from app.rate_limit import limiter
 from app.models.activity import ActivityEvent, ActivityStatus, ActivityType
 from app.models.chat import (
+    MAX_ATTACHMENT_TABLE_TEXT,
     ChatConversation,
     ChatMessage,
     ChatRole,
@@ -30,6 +31,7 @@ from app.models.chat import (
     UrlAttachment,
 )
 from app.models.user import User
+from app.services.spreadsheet_tables import SPREADSHEET_EXTENSIONS
 from app.schemas.chat import (
     AddLinkRequest,
     BrowserResultRequest,
@@ -653,12 +655,22 @@ async def add_document(
             )
 
             max_content_length = 50000
+            table_text = None
             if len(content_text) > max_content_length:
+                if ext in SPREADSHEET_EXTENSIONS:
+                    # ``content`` keeps the first 50,000 characters (the model
+                    # is shown the first 10,000 of them); the table tool gets
+                    # the whole sheet, so a total or a count covers every row
+                    # and not only the rows that fit.
+                    table_text = content_text[:MAX_ATTACHMENT_TABLE_TEXT]
+                    if len(content_text) > MAX_ATTACHMENT_TABLE_TEXT:
+                        table_text += "\n\n[Content truncated...]"
                 content_text = content_text[:max_content_length] + "\n\n[Content truncated...]"
 
             file_attachment = FileAttachment(
                 filename=file.filename,
                 content=content_text,
+                table_text=table_text,
                 file_type=f".{ext}" if ext else "",
                 user_id=user_id,
             )
