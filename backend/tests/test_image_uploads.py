@@ -882,3 +882,148 @@ class TestChatCaveat:
             _doc(uuid="u4", title="unread.png", raw_text=""),
         ]
         assert image_document_titles(docs) == ["dashboard.png", "scan.JPG"]
+
+
+# ---------------------------------------------------------------------------
+# Costs the dimensions don't show (#1329 second review)
+# ---------------------------------------------------------------------------
+
+
+def _with_profile(*inflated_sizes: int) -> bytes:
+    """The chart PNG with one iCCP chunk per size, each inflating to that many bytes."""
+    profiles = b"".join(
+        _png_chunk(b"iCCP", b"icc\x00\x00" + zlib.compress(b"\x00" * size, 9))
+        for size in inflated_sizes
+    )
+    return PNG[:33] + profiles + PNG[33:]
+
+
+def _with_scans(count: int) -> bytes:
+    """The chart JPEG with ``count`` scans in all (the real one plus empty ones)."""
+    extra = b"\xff\xda\x00\x08\x01\x01\x00\x01\x3f\x00\x00" * (count - JPEG.count(b"\xff\xda"))
+    return JPEG[:-2] + extra + b"\xff\xd9"
+
+
+class TestColourProfileBomb:
+    def test_an_ordinary_profile_is_accepted(self):
+        data = _with_profile(3_000)
+        assert describe_image_problem(data, "png") is None
+        assert is_valid_file_content(data, "png")
+
+    def test_a_profile_at_the_cap_is_accepted(self):
+        assert describe_image_problem(_with_profile(fv.MAX_ICC_PROFILE_BYTES), "png") is None
+
+    def test_a_profile_that_inflates_past_the_cap_is_refused(self):
+        data = _with_profile(fv.MAX_ICC_PROFILE_BYTES + 1)
+        assert len(data) < 50_000  # the point: tiny file, huge profile
+        message = describe_image_problem(data, "png")
+        assert message is not None and "colour profile" in message
+        assert not is_valid_file_content(data, "png")
+
+    def test_the_check_inflates_no_more_than_the_cap(self):
+        """A 4 GB profile is judged from its first few megabytes."""
+        data = _with_profile(fv.MAX_ICC_PROFILE_BYTES + 1)
+        real = zlib.decompressobj
+        sizes: list[int] = []
+
+        class Spy:
+            def __init__(self):
+                self._d = real()
+
+            def decompress(self, stream, max_length=0):
+                sizes.append(max_length)
+                return self._d.decompress(stream, max_length)
+
+        with patch.object(fv.zlib, "decompressobj", Spy):
+            describe_image_problem(data, "png")
+        assert sizes == [fv.MAX_ICC_PROFILE_BYTES + 1]
+
+    def test_a_second_profile_is_refused_without_inflating_it(self):
+        assert describe_image_problem(_with_profile(100, 100), "png") is not None
+
+    def test_a_bad_crc_does_not_hide_the_profile(self):
+        """MuPDF ignores chunk CRCs, so the check must too."""
+        data = bytearray(_with_profile(fv.MAX_ICC_PROFILE_BYTES + 1))
+        crc_at = 33 + 8 + int.from_bytes(data[33:37], "big")
+        data[crc_at:crc_at + 4] = b"\x00\x00\x00\x00"
+        assert describe_image_problem(bytes(data), "png") is not None
+
+    def test_the_reader_refuses_it_before_mupdf_opens_it(self, tmp_path):
+        path = _write(tmp_path, _with_profile(fv.MAX_ICC_PROFILE_BYTES + 1), "profile.png")
+        with patch.object(pymupdf, "open") as opened, \
+             patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError, match="colour profile"):
+                dr.extract_text_from_file(path, "png")
+        opened.assert_not_called()
+        ocr.assert_not_called()
+
+
+class TestJpegScanBomb:
+    def test_the_limit_leaves_wide_room_over_real_files(self):
+        # Real progressive JPEGs have about 10 scans; a per-coefficient,
+        # per-channel progression has 192.
+        assert fv.MAX_JPEG_SCANS >= 192
+
+    def test_a_jpeg_at_the_limit_is_accepted(self):
+        data = _with_scans(fv.MAX_JPEG_SCANS)
+        assert fv._jpeg_scan_count(data) == fv.MAX_JPEG_SCANS
+        assert describe_image_problem(data, "jpg") is None
+
+    def test_a_jpeg_over_the_limit_is_refused(self):
+        data = _with_scans(fv.MAX_JPEG_SCANS + 1)
+        message = describe_image_problem(data, "jpg")
+        assert message is not None and f"{fv.MAX_JPEG_SCANS + 1} scans" in message
+        assert not is_valid_file_content(data, "jpg")
+
+    def test_fill_bytes_before_a_scan_do_not_hide_it(self):
+        data = JPEG[:-2] + b"\xff\xff\xff\xda\x00\x08\x01\x01\x00\x01\x3f\x00\x00" * fv.MAX_JPEG_SCANS + b"\xff\xd9"
+        assert describe_image_problem(data, "jpg") is not None
+
+    def test_stuffed_bytes_in_scan_data_are_not_counted(self):
+        assert fv._jpeg_scan_count(b"\xff\xd8\xff\xda\x00\x02\xff\x00\xda\xff\xd0\xda\xff\xd9") == 1
+
+    def test_the_reader_refuses_it_before_mupdf_opens_it(self, tmp_path):
+        path = _write(tmp_path, _with_scans(10_000), "scans.jpg")
+        with patch.object(pymupdf, "open") as opened, \
+             patch.object(dr, "ocr_extract_text_from_pdf") as ocr:
+            with pytest.raises(UnreadableFileError, match="scans"):
+                dr.extract_text_from_file(path, "jpg")
+        opened.assert_not_called()
+        ocr.assert_not_called()
+
+
+class TestChatAttachmentReadsOffTheEventLoop:
+    @pytest.mark.asyncio
+    async def test_add_document_reads_the_file_in_a_worker_thread(self):
+        """Decoding an image and waiting on OCR must not block the API's loop."""
+        import threading
+
+        from app.routers import chat as chat_router
+
+        loop_thread = threading.get_ident()
+        seen: list[int] = []
+
+        def fake_read(path, ext):
+            seen.append(threading.get_ident())
+            return "Total: 412"
+
+        upload = MagicMock()
+        upload.filename = "chart.png"
+        upload.read = AsyncMock(return_value=PNG)
+        conversation = MagicMock(uuid="conv", file_attachments=[])
+        conversation.insert = AsyncMock()
+        conversation.save = AsyncMock()
+        conversation.add_message = AsyncMock()
+        attachment = MagicMock(id="att")
+        attachment.insert = AsyncMock()
+        with patch.object(chat_router, "ChatConversation", return_value=conversation), \
+             patch.object(chat_router, "FileAttachment", return_value=attachment) as MockAttachment, \
+             patch.object(chat_router.activity_service, "activity_start", AsyncMock(return_value=MagicMock(id="act"))), \
+             patch("app.services.document_readers.extract_text_from_file", side_effect=fake_read):
+            result = await chat_router.add_document.__wrapped__(
+                request=MagicMock(), files=[upload], current_activity_id=None, user=_user(),
+            )
+        assert seen and seen[0] != loop_thread
+        assert result["success"] is True
+        content = MockAttachment.call_args.kwargs["content"]
+        assert content.startswith(f"[Note: {fv.IMAGE_TEXT_CAVEAT}]") and content.endswith("Total: 412")

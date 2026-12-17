@@ -1,5 +1,6 @@
 import io
 import zipfile
+import zlib
 from typing import NamedTuple
 
 # Pictures of text: charts, dashboard screenshots, scanned forms saved as
@@ -45,6 +46,25 @@ _IMAGE_FORMAT_NAMES = {"png": "PNG", "jpeg": "JPEG"}
 # 0xCC share the range and are other things (Huffman tables, a reserved
 # marker, arithmetic conditioning).
 _JPEG_FRAME_MARKERS = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+# The largest colour profile (PNG ``iCCP``) an image may carry once inflated.
+# MuPDF inflates the profile as soon as the file is opened, before any size
+# check of its own, and a few megabytes of zlib inflate a thousandfold: a
+# 4 MB file whose profile became 4 GB took 2.8 GB and 8 seconds just to open
+# (#1329 review). Real ICC profiles are kilobytes, the largest a few hundred.
+MAX_ICC_PROFILE_BYTES = 4_000_000
+# The most scans (SOS markers) a JPEG may hold. A progressive decoder walks
+# the whole image once per scan, so tens of thousands of tiny scans make a
+# small file take minutes (10,000 took 16 s at 25 megapixels). Ordinary
+# progressive JPEGs have about 10 (the most in 814 real files was 14,
+# counting embedded thumbnails), and even a progression that splits every
+# coefficient of every colour channel into a scan of its own has 192.
+MAX_JPEG_SCANS = 200
+UNSAFE_IMAGE_MESSAGE = (
+    "This image can't be read safely: {reason}. Save or export it again "
+    "(for example as a plain, non-progressive JPEG or a PNG without an "
+    "embedded colour profile) and upload the new copy."
+)
 
 MISMATCHED_CONTENT_MESSAGE = "File content does not match its extension."
 DAMAGED_IMAGE_MESSAGE = (
@@ -260,6 +280,78 @@ def describe_image_file_size_problem(size_bytes: int) -> str | None:
     return None
 
 
+def _png_profile_too_large(data: bytes) -> bool:
+    """True when a PNG has more than one colour profile, or one that inflates
+    past ``MAX_ICC_PROFILE_BYTES``.
+
+    Walks the chunks without checking CRCs (MuPDF does not either), and
+    inflates each profile here, never more than one byte past the cap, so the
+    check costs at most that much memory whatever the file claims.
+    """
+    i, n = len(_PNG_MAGIC), len(data)
+    profiles = 0
+    while i + 8 <= n:
+        length = int.from_bytes(data[i:i + 4], "big")
+        kind = data[i + 4:i + 8]
+        body = data[i + 8:i + 8 + length]
+        if kind == b"iCCP":
+            # The format allows one. A second is refused rather than
+            # inflated, so that a file of many small profiles cannot make
+            # this check itself the expensive part.
+            profiles += 1
+            if profiles > 1:
+                return True
+            # profile name (1-79 bytes), NUL, compression method, zlib stream
+            nul = body.find(b"\x00", 0, 80)
+            stream = body[nul + 2:] if nul >= 0 else body
+            try:
+                inflated = zlib.decompressobj().decompress(stream, MAX_ICC_PROFILE_BYTES + 1)
+            except zlib.error:
+                inflated = b""
+            if len(inflated) > MAX_ICC_PROFILE_BYTES:
+                return True
+        if kind == b"IEND":
+            break
+        # Every step moves forward by at least the 12-byte chunk frame, so
+        # the loop ends within len(data) / 12 steps.
+        i += 12 + length
+    return False
+
+
+def _jpeg_scan_count(data: bytes) -> int:
+    """Scans (SOS markers) in a JPEG, embedded thumbnails included.
+
+    Reliable without parsing the entropy-coded data: there a literal ``FF``
+    byte is always followed by a stuffed ``00`` (or is a restart marker,
+    ``D0``-``D7``), so ``FF DA`` only ever occurs as a marker, and fill bytes
+    before a marker (``FF FF DA``) still end in it.
+    """
+    return data.count(b"\xff\xda")
+
+
+def describe_image_content_problem(data: bytes) -> str | None:
+    """Why a PNG or JPEG would cost too much to open or decode, or None.
+
+    These are costs that the dimensions do not show and that the decoder pays
+    before, or regardless of, any size check: an inflating colour profile,
+    and a progressive JPEG with a great many scans.
+    """
+    fmt = _image_format(data)
+    if fmt == "png" and _png_profile_too_large(data):
+        return UNSAFE_IMAGE_MESSAGE.format(
+            reason=f"its embedded colour profile expands to more than "
+            f"{MAX_ICC_PROFILE_BYTES // 1_000_000} MB",
+        )
+    if fmt == "jpeg":
+        scans = _jpeg_scan_count(data)
+        if scans > MAX_JPEG_SCANS:
+            return UNSAFE_IMAGE_MESSAGE.format(
+                reason=f"it is stored in {scans:,} scans (at most "
+                f"{MAX_JPEG_SCANS} are read)",
+            )
+    return None
+
+
 def describe_image_problem(data: bytes, extension: str) -> str | None:
     """Why these bytes can't be taken as an image of this type, or None.
 
@@ -287,7 +379,7 @@ def describe_image_problem(data: bytes, extension: str) -> str | None:
     header = image_header(data)
     if header is None or header.width <= 0 or header.height <= 0:
         return DAMAGED_IMAGE_MESSAGE
-    return describe_image_size_problem(header)
+    return describe_image_size_problem(header) or describe_image_content_problem(data)
 
 
 def unreadable_text_message(extension: str) -> str:
