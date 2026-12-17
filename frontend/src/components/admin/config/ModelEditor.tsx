@@ -943,7 +943,7 @@ export function ModelEditor({
                           style={inputStyle}
                         />
                         <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
-                          Tokens reserved for the model&rsquo;s answer; also caps runaway reasoning. More output room means less input room. Blank = scaled to the context window.
+                          Tokens reserved for the model&rsquo;s answer; also caps runaway reasoning. More output room means less input room. Blank = a quarter of the context window, but never more than 8,192 — raise it for large-window models that write long answers.
                         </div>
                       </div>
                       <div>
