@@ -332,14 +332,92 @@ class TestCallersThatTreatAnOutageAsHandled:
             generate_activity_description_task(str(_fake_oid()), "conversation", [])
         assert [r.levelname for r in caplog.records] == ["WARNING"]
 
-    def test_auto_classification_handles_it_like_any_unreachable_model(self):
+    def test_auto_classification_skips_the_document_without_retrying(self, caplog):
+        """Three deliveries of a ten-minute budget is half an hour of a worker
+        slot for a label nobody is waiting on."""
+        import logging
+
         from app.tasks.classification_tasks import classify_document_task
 
         with patch("app.tasks.classification_tasks.run_task_async", side_effect=self._spent()), \
              patch.object(classify_document_task, "retry", side_effect=Retry()) as retry, \
-             patch.object(classify_document_task.request, "retries", classify_document_task.max_retries, create=True):
-            classify_document_task("doc-uuid")   # retries used up: skipped, not raised
+             patch.object(classify_document_task.request, "retries", 0, create=True), \
+             caplog.at_level(logging.WARNING, logger="app.tasks.classification_tasks"):
+            classify_document_task("doc-uuid")   # first delivery: skipped, not raised
         retry.assert_not_called()
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert "did not answer in time" in caplog.records[0].getMessage()
+
+    def test_auto_classification_still_retries_a_connection_blip(self):
+        from app.tasks.classification_tasks import classify_document_task
+
+        blip = ModelAPIError(model_name="m", message="Connection error.")
+        with patch("app.tasks.classification_tasks.run_task_async", side_effect=blip), \
+             patch.object(classify_document_task, "retry", side_effect=Retry()) as retry, \
+             patch.object(classify_document_task.request, "retries", 0, create=True), \
+             pytest.raises(Retry):
+            classify_document_task("doc-uuid")
+        retry.assert_called_once()
+
+    async def test_question_generation_makes_one_attempt_on_a_spent_budget(self, monkeypatch):
+        """Its own three attempts would hold the request for half an hour."""
+        from app.services import kb_question_generator as generator
+
+        async def instant(_):
+            return None
+
+        monkeypatch.setattr(generator.asyncio, "sleep", instant)
+        runs = {"spent": 0, "blip": 0}
+
+        class _Agent:
+            def __init__(self, key, error):
+                self.key, self.error = key, error
+
+            async def run(self, prompt):
+                runs[self.key] += 1
+                raise self.error
+
+        helper = generator.KBQuestionGenerator._run_agent_with_retries
+        owner = types.SimpleNamespace(
+            _TRANSIENT=generator.KBQuestionGenerator._TRANSIENT,
+            _MAX_LLM_ATTEMPTS=generator.KBQuestionGenerator._MAX_LLM_ATTEMPTS,
+        )
+        with pytest.raises(LLMCallDeadlineExceeded):
+            await helper(owner, _Agent("spent", self._spent()), "p")
+        with pytest.raises(ModelAPIError):
+            await helper(owner, _Agent("blip", ModelAPIError(model_name="m", message="Connection error.")), "p")
+        assert runs == {"spent": 1, "blip": 3}
+
+    def test_the_test_query_task_is_not_redelivered_for_a_spent_budget(self):
+        from app.tasks.kb_validation_tasks import generate_test_queries_task
+
+        def run(error):
+            with patch("app.tasks.kb_validation_tasks._run_async", side_effect=error), \
+                 patch("app.tasks.kb_validation_tasks._generate_test_queries_async", new=MagicMock()), \
+                 patch.object(generate_test_queries_task, "retry", side_effect=Retry()) as retry:
+                try:
+                    generate_test_queries_task("kb", "user")
+                except Retry:
+                    return "retried", retry
+                except type(error):
+                    return "raised", retry
+
+        outcome, retry = run(self._spent())
+        assert outcome == "raised"
+        retry.assert_not_called()
+        outcome, _ = run(ModelAPIError(model_name="m", message="Connection error."))
+        assert outcome == "retried"
+
+    def test_a_failed_generation_task_is_explained_whatever_the_backend_kept(self):
+        """The result backend may hand back the original type, or a generic
+        one carrying only the text; neither has to mention a timeout."""
+        from app.routers.knowledge import _generation_failure_message
+
+        spent = LLMCallDeadlineExceeded("m", 600.0, 1, 120.0, None, 4)   # time went to rate limits
+        assert "timed out" not in str(spent).lower() and "timeout" not in str(spent).lower()
+        for raw in (f"{type(spent).__name__}: {spent}", f"Exception: {spent}"):
+            assert "briefly unreachable" in _generation_failure_message(raw)
+        assert _generation_failure_message("ValueError: bad json") == "Question generation failed. Please try again."
 
 
 # ---------------------------------------------------------------------------
@@ -378,7 +456,7 @@ class TestStepProgress:
         assert first["tasks_total"] == 3 and first["tasks_pending"] == 3
         assert last["tasks_completed"] == 3 and last["tasks_running"] == 0
         assert [t["label"] for t in last["tasks"]] == ["Task 1", "Task 2", "Task 3"]
-        assert last["tasks_cancelled"] == 0 and last["tasks_abandoned"] == 0
+        assert last["tasks_canceled"] == 0 and last["tasks_abandoned"] == 0
         assert all(t["status"] == "completed" and t["started_at"] and t["finished_at"] for t in last["tasks"])
         assert last["step_name"] == "Parallel Extraction"
         assert isinstance(last["started_at"], datetime)
@@ -452,8 +530,8 @@ class TestStepProgress:
         assert queued.ran is False
         failed, waiting = records[-1]["tasks"]
         assert failed["status"] == "failed" and failed["error"] == "provider said no"
-        assert waiting["status"] == "cancelled" and waiting["finished_at"] is not None
-        assert records[-1]["tasks_cancelled"] == 1 and records[-1]["tasks_pending"] == 0
+        assert waiting["status"] == "canceled" and waiting["finished_at"] is not None
+        assert records[-1]["tasks_canceled"] == 1 and records[-1]["tasks_pending"] == 0
 
     def test_a_task_dequeued_after_a_failure_does_not_run(self):
         """The failing worker thread takes its next task from the queue as
@@ -477,7 +555,7 @@ class TestStepProgress:
             with pytest.raises(RuntimeError, match="provider said no"):
                 node.process({})
             assert [task.ran for task in siblings] == [False, False, False]
-            assert [t["status"] for t in records[-1]["tasks"]] == ["failed", "cancelled", "cancelled", "cancelled"]
+            assert [t["status"] for t in records[-1]["tasks"]] == ["failed", "canceled", "canceled", "canceled"]
 
     def test_the_first_failure_in_task_order_is_the_one_raised(self):
         def boom(text):
@@ -529,7 +607,7 @@ class TestStepProgress:
             with patch("concurrent.futures.wait", side_effect=SoftTimeLimitExceeded()), \
                  pytest.raises(SoftTimeLimitExceeded):
                 node.process({})
-            assert records[-1]["tasks"][1]["status"] == "cancelled"
+            assert records[-1]["tasks"][1]["status"] == "canceled"
         finally:
             release.set()
         assert queued.ran is False
@@ -544,8 +622,8 @@ class TestClosingARecord:
         from app.services.workflow_engine import close_step_progress
 
         closed = close_step_progress(self._record("completed", "failed", "running", "pending"))
-        assert [t["status"] for t in closed["tasks"]] == ["completed", "failed", "abandoned", "cancelled"]
-        assert closed["tasks_abandoned"] == 1 and closed["tasks_cancelled"] == 1
+        assert [t["status"] for t in closed["tasks"]] == ["completed", "failed", "abandoned", "canceled"]
+        assert closed["tasks_abandoned"] == 1 and closed["tasks_canceled"] == 1
         assert closed["tasks_running"] == 0 and closed["tasks_pending"] == 0
         assert closed["tasks"][2]["finished_at"] is not None and closed["tasks"][0]["finished_at"] is None
 
@@ -684,7 +762,7 @@ class TestTaskEndsAStalledRun:
         )
         _run_execute(db, SoftTimeLimitExceeded())
         closed = [s["step_progress"] for s in _sets(db) if isinstance(s.get("step_progress"), dict)]
-        assert [t["status"] for t in closed[-1]["tasks"]] == ["completed", "abandoned", "cancelled"]
+        assert [t["status"] for t in closed[-1]["tasks"]] == ["completed", "abandoned", "canceled"]
 
     def test_what_a_step_reports_is_not_written_to_a_run_that_has_ended(self):
         """A task still mid-call after the run was failed or canceled must not
@@ -725,6 +803,38 @@ class TestTaskEndsAStalledRun:
         assert "in 30 seconds (attempt 2 of 4)" in notes[0]
         assert "Connection error." in notes[0]
         assert [s for s in _sets(db) if s.get("status") == "error"] == []
+
+
+class TestCancelClosesTheCurrentTaskList:
+    async def test_it_closes_what_the_run_holds_after_the_flip_not_the_copy_loaded_before(self):
+        """The caller's copy can be seconds old (a batch loads every run
+        first). Closing that left tasks "running" on a canceled run, marked a
+        task that had since completed "abandoned", or put an earlier step's
+        list back over the current one."""
+        from app.services import workflow_service
+
+        stale = {"step_name": "Parallel Extraction", "tasks": [{"index": 0, "status": "running"}]}
+        current = {"step_name": "Consolidation", "tasks": [
+            {"index": 0, "status": "completed"}, {"index": 1, "status": "running"}, {"index": 2, "status": "pending"},
+        ]}
+        result = types.SimpleNamespace(
+            id=_fake_oid(), session_id="s1", status="running", error=None,
+            step_progress=stale, celery_task_id=None,
+        )
+        collection = MagicMock()
+        collection.update_one = AsyncMock(return_value=types.SimpleNamespace(matched_count=1))
+        collection.find_one = AsyncMock(return_value={"step_progress": current})
+        with patch.object(workflow_service, "WorkflowResult") as results, \
+             patch("app.models.activity.ActivityEvent.find_one", new=AsyncMock(return_value=None)):
+            results.get_motor_collection.return_value = collection
+            await workflow_service._cancel_result(result)
+
+        flip, close = collection.update_one.await_args_list[:2]
+        assert flip.args[1]["$set"]["status"] == "canceled"
+        collection.find_one.assert_awaited_once_with({"_id": result.id}, {"step_progress": 1})
+        written = close.args[1]["$set"]["step_progress"]
+        assert written["step_name"] == "Consolidation"
+        assert [t["status"] for t in written["tasks"]] == ["completed", "abandoned", "canceled"]
 
 
 # ---------------------------------------------------------------------------

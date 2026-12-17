@@ -777,6 +777,18 @@ def _retry_backoff_seconds(attempt: int) -> float:
     return float(min(0.5 * (2 ** (attempt - 1)), 32.0)) * (1.0 + random.random() * 0.25)
 
 
+#: Wording every spent-budget message contains. Kept stable: a caller that
+#: only has the text (a Celery result the backend could not rebuild into the
+#: original type) recognises the error by it.
+CALL_DEADLINE_MARKER = "did not return a response within"
+
+
+def is_call_deadline_text(text: str) -> bool:
+    """Whether ``text`` (an error's type name and message) is a spent call budget."""
+    lowered = text.lower()
+    return "llmcalldeadlineexceeded" in lowered or CALL_DEADLINE_MARKER in lowered
+
+
 def _seconds_text(seconds: float) -> str:
     return f"{seconds:g}"
 
@@ -811,7 +823,7 @@ class LLMCallDeadlineExceeded(ModelAPIError):
 
     def _describe(self, model_name: str | None) -> str:
         model = f"The model ({model_name})" if model_name else "The model"
-        text = f"{model} did not return a response within {_seconds_text(self.deadline_seconds)} seconds"
+        text = f"{model} {CALL_DEADLINE_MARKER} {_seconds_text(self.deadline_seconds)} seconds"
         # Only what was observed. One attempt here can be three by the
         # provider client, and time spent waiting out a rate limit is not an
         # attempt at all, so a bare "1 attempt" would mislead.

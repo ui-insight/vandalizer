@@ -41,6 +41,7 @@ def classify_document_task(self: Task, document_uuid: str, extraction_revision: 
     from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 
     from app.exceptions import TrialSpendBlockedError
+    from app.services.llm_service import LLMCallDeadlineExceeded
 
     transient_errors: tuple[type[BaseException], ...] = (ModelAPIError, *TRANSIENT_EXCEPTIONS)
     try:
@@ -56,6 +57,14 @@ def classify_document_task(self: Task, document_uuid: str, extraction_revision: 
             "Auto-classification skipped for %s — model returned HTTP %s "
             "(likely misconfigured model/API key); leaving unclassified: %s",
             document_uuid, getattr(exc, "status_code", "?"), exc,
+        )
+    except LLMCallDeadlineExceeded as exc:
+        # Also a ModelAPIError, but the call already spent its whole retry
+        # budget; retrying the task would hold a worker for it twice more.
+        logger.warning(
+            "Auto-classification skipped for %s — the model did not answer in "
+            "time; leaving unclassified: %s",
+            document_uuid, exc,
         )
     except transient_errors as exc:
         if self.request.retries < self.max_retries:

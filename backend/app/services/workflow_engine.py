@@ -909,9 +909,9 @@ def _task_label(task: "Node", index: int) -> str:
 
 
 # Every state a task can be recorded in. The last two are only ever written
-# when the step or the run ends without the task: ``cancelled`` never started,
+# when the step or the run ends without the task: ``canceled`` never started,
 # ``abandoned`` was still running and its result was not used.
-TASK_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "abandoned")
+TASK_STATUSES = ("pending", "running", "completed", "failed", "canceled", "abandoned")
 
 
 def _count_tasks(record: dict) -> None:
@@ -923,7 +923,7 @@ def _count_tasks(record: dict) -> None:
 
 def close_step_progress(record: object, now: datetime.datetime | None = None) -> dict | None:
     """``record`` as it should read once its run has ended, or None when
-    nothing changes. A task still ``pending`` becomes ``cancelled`` and one
+    nothing changes. A task still ``pending`` becomes ``canceled`` and one
     still ``running`` becomes ``abandoned``: left alone they would say a
     failed run is still working (#1295)."""
     if not isinstance(record, dict) or not isinstance(record.get("tasks"), list):
@@ -934,7 +934,7 @@ def close_step_progress(record: object, now: datetime.datetime | None = None) ->
     for task in closed["tasks"]:
         if not isinstance(task, dict):
             continue
-        ended = {"pending": "cancelled", "running": "abandoned"}.get(str(task.get("status")))
+        ended = {"pending": "canceled", "running": "abandoned"}.get(str(task.get("status")))
         if ended:
             task["status"] = ended
             task["finished_at"] = now
@@ -1028,10 +1028,10 @@ class StepProgress:
         })
 
     def cancel_unstarted(self) -> None:
-        """Mark every task that never started as ``cancelled``."""
+        """Mark every task that never started as ``canceled``."""
         self.stopped.set()
         self._change(
-            None, {"status": "cancelled", "finished_at": datetime.datetime.now(datetime.timezone.utc)},
+            None, {"status": "canceled", "finished_at": datetime.datetime.now(datetime.timezone.utc)},
             only_if="pending",
         )
 

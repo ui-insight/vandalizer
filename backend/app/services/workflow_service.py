@@ -1132,11 +1132,15 @@ async def _cancel_result(result: WorkflowResult) -> None:
     try:
         from app.services.workflow_engine import close_step_progress
 
-        closed = close_step_progress(getattr(result, "step_progress", None))
+        # Read after the flip, not from `result`: that copy was loaded before
+        # it (seconds before, for a batch), and the worker kept reporting in
+        # between. Once the run is canceled the worker's step reports are no
+        # longer written, so what is read here is final.
+        collection = WorkflowResult.get_motor_collection()
+        current = await collection.find_one({"_id": result.id}, {"step_progress": 1}) or {}
+        closed = close_step_progress(current.get("step_progress"))
         if closed is not None:
-            await WorkflowResult.get_motor_collection().update_one(
-                {"_id": result.id}, {"$set": {"step_progress": closed}},
-            )
+            await collection.update_one({"_id": result.id}, {"$set": {"step_progress": closed}})
     except Exception:
         logger.warning("Could not close step progress for session %s", result.session_id, exc_info=True)
 
