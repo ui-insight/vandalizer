@@ -135,15 +135,17 @@ async def test_retention_deletes_an_old_conversations_attachments_with_it(mongo_
     stray = FileAttachment(filename="unattached.xlsx", content="x", user_id="sheet-user")
     await stray.insert()
 
-    # The step of tasks.retention.cleanup_ancillary that runs just before it
-    # deletes the conversations themselves (tests/test_retention_tasks.py
-    # covers that order).
-    from app.tasks.retention_tasks import _delete_chat_attachments
+    # The chat step of tasks.retention.cleanup_ancillary: each batch's
+    # messages, attachments and list entries, then its conversations
+    # (tests/test_retention_tasks.py covers that order).
+    from app.tasks.retention_tasks import _purge_conversations
 
     cutoff = now - datetime.timedelta(days=365)
-    assert await _delete_chat_attachments(cutoff) == 1
-    assert await _delete_chat_attachments(cutoff) == 0
+    first = await _purge_conversations(cutoff)
+    assert first["file attachments"] == 1 and first["conversations"] == 1
+    assert await _purge_conversations(cutoff) == {}
 
+    assert await ChatConversation.find_one(ChatConversation.uuid == "old-conversation") is None
     assert await FileAttachment.get(old_file.id) is None
     # A conversation inside the retention window keeps its file; so does a file no old conversation lists.
     assert await ChatConversation.find_one(ChatConversation.uuid == "new-conversation") is not None
