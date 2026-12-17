@@ -111,6 +111,10 @@ def test_every_editor_label_the_lesson_names_is_in_the_workflow_editor():
     # The editor makes the same two claims on a step's Tasks and Output tabs.
     assert "they run at the same time" in editor
     assert re.search(r"collected <strong>in the order listed below</strong>\s+into a single list", editor)
+    # The aside on a task's own input quotes the task editor's Advanced option.
+    assert "**Advanced**" in content and re.search(r"\n\s+Advanced\n", editor)
+    option = "Give this task a different input from the rest of the step"
+    assert f"“{option}”" in content and option in editor
 
 
 class _Task(Node):
@@ -173,6 +177,13 @@ def test_the_next_step_starts_after_every_task_and_receives_the_list():
     assert order[-1] == "memo" and sorted(order[:2]) == ["a", "b"]
     assert steps[0]["output"] == ["a result", "b result"]
     assert final == "memo from ['a result', 'b result']"
+
+
+def test_a_one_task_step_passes_its_output_straight_through():
+    step = MultiTaskNode("Draft the memo")
+    step.add_task(_Task("C", lambda inputs: "the memo"))
+    assert step.process({"output": "the proposal"})["output"] == "the memo"
+    assert "passes that task’s output straight through, not as a list of one" in _lesson()["content"]
 
 
 def test_a_failed_task_fails_the_step_and_the_next_step_does_not_run():
