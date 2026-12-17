@@ -41,7 +41,7 @@ def _model_http_error(exc: BaseException) -> ModelHTTPError | None:
 
 def describe_extraction_failure(exc: BaseException) -> tuple[int, str]:
     """``(http_status, message)`` for a failed extraction run."""
-    from app.services.llm_service import is_endpoint_path_not_found
+    from app.services.llm_service import find_call_deadline, is_endpoint_path_not_found
     from app.tasks import is_transient_llm_error
 
     http_error = _model_http_error(exc)
@@ -75,7 +75,9 @@ def describe_extraction_failure(exc: BaseException) -> tuple[int, str]:
             "or pick a model with a larger context window."
         )
 
-    if is_transient_llm_error(exc) or "connection error" in lower:
+    # A call that spent its whole time budget is the same outage to the
+    # person waiting; it is only not worth retrying automatically.
+    if is_transient_llm_error(exc) or find_call_deadline(exc) is not None or "connection error" in lower:
         return 503, "The model service couldn't be reached. Wait a moment and run the extraction again."
 
     raw = text.strip()[:_RAW_SNIPPET] or type(exc).__name__

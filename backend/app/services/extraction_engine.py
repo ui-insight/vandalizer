@@ -147,9 +147,10 @@ def _log_llm_failure(message: str, exc: BaseException) -> None:
     extraction decides whether its failure is worth an error: the extraction
     task logs one, and a workflow does on its final retry.
     """
+    from app.services.llm_service import find_call_deadline
     from app.tasks import is_transient_llm_error
 
-    if is_transient_llm_error(exc):
+    if is_transient_llm_error(exc) or find_call_deadline(exc) is not None:
         logger.warning("%s (provider unreachable): %s", message, exc)
     else:
         logger.exception(message)
