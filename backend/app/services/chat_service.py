@@ -3693,7 +3693,13 @@ async def chat_stream(
                 # itself.
                 unsourced_note = await _unsourced_regulation_note(
                     answer, message,
-                    _texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
+                    [
+                        *_texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
+                        # A follow-up ("turn that into an email") reads
+                        # nothing itself: what an earlier answer of this
+                        # chat already sourced is not unsourced now.
+                        *_earlier_sourced_answers(previous_messages),
+                    ],
                     # A built-in knowledge base searched for this question
                     # that returned nothing is no longer in ``active_kbs``.
                     [*active_kbs, *((kb["uuid"], kb["title"]) for kb in auto_kbs)],
@@ -5811,6 +5817,22 @@ def _texts_read(
     for a in file_attachments or []:
         texts.append(getattr(a, "content", None) or "")
     return [t for t in texts if isinstance(t, str) and t]
+
+
+def _earlier_sourced_answers(history: Optional[list], max_turns: int = 12) -> list[str]:
+    """The recent answers of this chat that a follow-up may restate. An
+    answer that itself carried the unsourced-regulation note is left out:
+    restating it is still unsourced."""
+    from app.services import regulation_quotes
+
+    try:
+        return [
+            text for role, text in _recent_turns(history or [], max_turns=max_turns)
+            if role == "assistant" and regulation_quotes.NOTE_PREFIX not in text
+        ]
+    except Exception as e:  # noqa: BLE001 — the note is then decided on this turn alone
+        logger.warning("Reading earlier answers for the regulation note failed: %s", e)
+        return []
 
 
 def _strings_in(value: Any, limit: int = 5000) -> list[str]:

@@ -640,6 +640,27 @@ class TestChatNote:
             patch.setattr(builtin_kbs, "installed_titles", AsyncMock(return_value=titles))
             return asyncio.run(chat_service._unsourced_regulation_note(answer, "q", list(read), list(consulted), **kw))
 
+    def test_a_follow_up_restating_an_earlier_sourced_answer_gets_no_note(self):
+        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+        answer = "Hi Dr. Lee,\n\nUnder § 200.308, we must request prior approval before changing the scope."
+        assert self._note(answer).startswith(R.NOTE_PREFIX)
+
+        def history(earlier):
+            return [
+                ModelRequest(parts=[UserPromptPart(content="What does § 200.308 require?")]),
+                ModelResponse(parts=[TextPart(content=earlier)]),
+            ]
+
+        sourced = "§ 200.308 requires prior approval for a change in scope [1]."
+        assert self._note(answer, chat_service._earlier_sourced_answers(history(sourced))) == ""
+        # An earlier answer that was itself marked unsourced covers nothing,
+        # and neither does the user having named the section.
+        noted = sourced.replace(" [1]", "") + "\n\n" + R.NOTE_PREFIX + " this reply states what § 200.308 requires."
+        assert self._note(answer, chat_service._earlier_sourced_answers(history(noted))).startswith(R.NOTE_PREFIX)
+        assert chat_service._earlier_sourced_answers(None) == []
+        assert chat_service._earlier_sourced_answers([object()]) == []
+
     def test_everything_the_turn_read_counts_as_a_source(self):
         answer = "§ 200.403 requires costs to be necessary and reasonable."
         assert self._note(answer).startswith(R.NOTE_PREFIX)
