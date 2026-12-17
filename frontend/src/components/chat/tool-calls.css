@@ -17,6 +17,21 @@
 .agent-tool-card[data-tool-error=true] .agent-tool-summary { color:#a32d3d; }
 .agent-tool-evaluation { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid #edf0f4; }
 .agent-tool-copy { display:flex; justify-content:flex-end; margin-top:8px; }
+.agent-kb-passages, .agent-extraction-result, .agent-workflow-result { margin-top:8px; font-size:12.5px; color:#475569; }
+.agent-kb-passages > summary, .agent-extraction-result > summary, .agent-workflow-result > summary { cursor:pointer; font-weight:500; color:#334155; padding:4px 0; }
+.agent-kb-passages > summary:hover, .agent-extraction-result > summary:hover, .agent-workflow-result > summary:hover { color:#0f172a; }
+.agent-tool-group { margin:10px 0 4px; border:1px solid #dfe5ec; border-radius:10px; background:#fff; }
+.agent-tool-group > summary { display:flex; align-items:center; gap:8px; min-height:36px; padding:6px 12px; font-size:12.5px; font-weight:500; color:#475569; cursor:pointer; list-style:none; border-radius:10px; transition:background-color .15s, color .15s; }
+.agent-tool-group > summary::-webkit-details-marker { display:none; }
+.agent-tool-group > summary:hover { background:#f8fafc; color:#1e293b; }
+.agent-tool-group > summary:focus-visible { outline:2px solid #64748b; outline-offset:2px; }
+.agent-tool-group-icon { flex-shrink:0; color:#64748b; }
+.agent-tool-group-label { flex:1; min-width:0; overflow-wrap:anywhere; }
+.agent-tool-group-chevron { flex-shrink:0; color:#64748b; transition:transform .15s; }
+.agent-tool-group[open] > summary .agent-tool-group-chevron { transform:rotate(90deg); }
+.agent-tool-group-body { padding:2px 10px 10px; border-top:1px solid #edf0f4; }
+.agent-tool-group-body .agent-tool-card { margin:8px 0 0; }
+@media (prefers-reduced-motion:reduce) { .agent-tool-group > summary, .agent-tool-group-chevron { transition:none; } }
 .agent-quality-badge { border-radius:9px !important; padding:8px 10px !important; gap:12px !important; text-align:left; max-width:100%; }
 .agent-quality-score { display:flex; flex-direction:column; align-items:center; flex-shrink:0; font-size:15px; font-weight:700; padding-right:10px; border-right:1px solid currentColor; line-height:1.5; }
 .agent-quality-score small { font-size:11px; font-weight:500; }
