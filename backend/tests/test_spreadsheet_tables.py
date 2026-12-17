@@ -100,7 +100,7 @@ def test_total_of_amount_is_exact_and_says_what_it_covers(tmp_path, variant):
     if variant["grand_total"]:
         # The sheet's own total is reported, and not added to the rows it totals.
         assert result["sheet_total_row"]["matches_computed_sum"] is True
-        assert "1 total row left out so nothing is counted twice" in result["description"]
+        assert "1 row left out as total or summary rows so nothing is counted twice" in result["description"]
         assert "“Grand Total”" in result["description"]
     else:
         assert "sheet_total_row" not in result and "total row" not in result["description"]
@@ -133,7 +133,7 @@ def test_the_title_rows_above_the_header_are_reported_not_read_as_data(tmp_path)
     assert sheet["header_row"] == 3  # The blank row under the title is dropped by the reader.
     assert sheet["rows_above_header"] == ["Productivity Dashboard", "Filters: FY24, all colleges"]
     assert sheet["data_rows"] == 412
-    assert sheet["total_rows"] == [{"row": 416, "label": "Grand Total"}]
+    assert sheet["total_rows_left_out"] == [{"row": 416, "label": "Grand Total", "basis": "adds up"}]
     by_name = {c["name"]: c for c in sheet["columns"]}
     assert list(by_name) == ["Unit", "Category", "Amount", "Hours"]
     assert by_name["Amount"]["type"] == "number" and by_name["Amount"]["blank"] == 3
@@ -283,7 +283,7 @@ def test_multiple_sheets_are_chosen_by_name_or_by_the_column_asked_for(tmp_path)
     assert run_query(tables, "aggregate", function="sum", column="FTE")["sheet"] == "Staff"
     assert run_query(tables, "aggregate", function="sum", column="Amount", sheet="awards")["value"] == "350"
     ambiguous = run_query(tables, "aggregate", function="count")
-    assert "more than one sheet" in ambiguous["error"] and "“Awards”, “Staff”" in ambiguous["hint"]
+    assert "more than one table" in ambiguous["error"] and "“Awards”, “Staff”" in ambiguous["hint"]
     assert "No sheet named" in run_query(tables, "describe", sheet="Budget")["error"]
     assert [s["sheet"] for s in run_query(tables, "describe")["sheets"]] == ["Awards", "Staff"]
 
@@ -423,3 +423,346 @@ def test_a_legacy_xls_as_the_reader_writes_it_is_read_the_same_way():
     assert table.columns == ["Unit", "Category", "Amount"] and table.title_rows == ["Productivity Dashboard"]
     result = st.aggregate(table, "sum", "Amount")
     assert result["value"] == "14.5" and result["blank_cells"] == 1 and result["rows"] == 3
+
+
+# ---------------------------------------------------------------------------
+# How the sheet is read: every doubtful reading is said or refused (review of #1316)
+# ---------------------------------------------------------------------------
+
+
+def read(tmp_path, rows, *, sheets=None, after=None, name="book.xlsx") -> str:
+    """A workbook built from *rows*, as the real reader stores it."""
+    wb = openpyxl.Workbook()
+    for position, (title, sheet_rows) in enumerate((sheets or {"Sheet1": rows}).items()):
+        ws = wb.active if position == 0 else wb.create_sheet()
+        ws.title = title
+        for row in sheet_rows:
+            ws.append(list(row))
+    if after:
+        after(wb)
+    path = tmp_path / name
+    wb.save(path)
+    return extract_text_from_xlsx(str(path))
+
+
+def ask(text, operation="aggregate", extension="xlsx", **kwargs):
+    filters = [st.Filter(*f) for f in kwargs.pop("filters", [])]
+    return run_query(st.parse_tables(text, document="d", extension=extension), operation, filters=filters, **kwargs)
+
+
+def test_a_subtotal_labelled_in_the_second_column_is_not_summed_as_data(tmp_path):
+    """Tableau and pivot exports repeat the outer label: "Biology | Total | 150"."""
+    text = read(tmp_path, [
+        ["Dept", "Category", "Amount"],
+        ["Biology", "Salaries", 100], ["Biology", "Travel", 50], ["Biology", "Total", 150],
+        ["Chem", "Salaries", 200], ["Chem", "Travel", 25], ["Chem", "Total", 225],
+    ])
+    total = ask(text, function="sum", column="Amount")
+    assert total["value"] == "375" and total["rows"] == 4
+    assert "row 4 “Total”, row 7 “Total”" in total["description"]
+    assert "Tell the user these rows were left out" in total["description"]
+    # Neither subtotal is the sheet's total, so there is no "differs" alarm.
+    assert "sheet_total_row" not in total and "differs" not in total["description"]
+    assert ask(text, function="count")["value"] == "4"
+    by_dept = ask(text, function="sum", column="Amount", group_by="Dept")
+    assert {g["group"]: g["value"] for g in by_dept["groups"]} == {"Chem": "225", "Biology": "150"}
+
+
+@pytest.mark.parametrize("rows, total", [
+    ([["Year", "Item", "Amount"], [2023, "x", 1], [2024, "y", 2], [2024, "Total", 3]], "3"),
+    ([["ID", "Name", "Amount"], [1, "x", 1], [2, "y", 2], [None, "TOTAL", 3]], "3"),
+    ([["Dept", "Item", "Amount"], ["Bio", "x", 1], ["Bio", "y", 2], ["Bio Total", None, 3],
+      ["Chem", "x", 10], ["Subtotal", None, 10], ["Grand Total", None, 13]], "13"),
+    ([["Dept", "Item", "Amount"], ["Bio", "x", 1], [None, "y", 2], [None, "Total", 3],
+      ["Chem", "x", 10], [None, "Total", 10], ["Grand Total", None, 13]], "13"),
+    ([["Name", "Amount"], ["a", 1], ["b", 2], ["Average", 1.5], ["Count", 2], ["Mean", 1.5], ["Max", 2]], "3"),
+])
+def test_total_and_summary_rows_are_found_wherever_the_label_sits(tmp_path, rows, total):
+    result = ask(read(tmp_path, rows), function="sum", column="Amount")
+    assert result["value"] == total
+    assert "left out as total or summary rows" in result["description"]
+    assert "differs" not in result["description"]
+
+
+def test_a_grand_total_is_compared_with_the_sum_and_subtotals_are_not(tmp_path):
+    text = read(tmp_path, [
+        ["Dept", "Item", "Amount"], ["Bio", "x", 1], ["Bio", "y", 2], ["Bio Total", None, 3],
+        ["Chem", "x", 10], ["Chem", "y", 5], ["Chem Total", None, 15], ["Grand Total", None, 18],
+    ])
+    result = ask(text, function="sum", column="Amount")
+    assert result["value"] == "18"
+    assert result["sheet_total_row"] == {"row": 8, "label": "Grand Total", "value": "18", "matches_computed_sum": True}
+    assert "which matches" in result["description"] and "differs" not in result["description"]
+
+
+def test_a_vendor_or_category_named_total_is_data(tmp_path):
+    """“Totals Ltd” and a long-format “Total Compensation” category are rows
+    like any other: their numbers do not add up from the rows above."""
+    vendors = read(tmp_path, [["Vendor", "Amount"], ["Acme", 10], ["Totals Ltd", 25], ["Total Wine", 30], ["Beta", 40]])
+    total = ask(vendors, function="sum", column="Amount")
+    assert total["value"] == "105" and total["rows"] == 4
+    assert "COUNTED as data although the label reads like a total" in total["description"]
+    assert ask(vendors, function="sum", column="Amount", filters=[("Vendor", "=", "Totals Ltd")])["value"] == "25"
+    assert ask(vendors, function="max", column="Amount")["value"] == "40"
+
+    long_format = read(tmp_path, [["Category", "Person", "Amount"]]
+                       + [["Total Compensation", f"P{i}", 100] for i in range(5)]
+                       + [["Fringe", f"P{i}", 10] for i in range(5)])
+    counts = ask(long_format, function="count", group_by="Category")
+    assert {g["group"]: g["value"] for g in counts["groups"]} == {"Total Compensation": "5", "Fringe": "5"}
+    assert ask(long_format, function="sum", column="Amount")["value"] == "550"
+
+
+def test_a_row_left_out_on_its_label_alone_is_said_with_the_other_reading(tmp_path):
+    """“Total Wine” that happens to equal the rows above, and a “Total” whose
+    numbers do not add up: both readings are given, and the model is told to say which."""
+    coincidence = read(tmp_path, [["Vendor", "Amount"], ["Acme", 10], ["Totals Ltd", 20], ["Total Wine", 30], ["Beta", 40]])
+    result = ask(coincidence, function="sum", column="Amount")
+    assert result["value"] == "70" and result["if_total_rows_were_data"] == "100"
+    assert "if “Total Wine” is a real line and not a total, the sum is 100 instead" in result["description"]
+    named = ask(coincidence, function="sum", column="Amount", filters=[("Vendor", "=", "Total Wine")])
+    assert named["value"] == "30" and "included here because the filter names it" in named["description"]
+
+    unchecked = read(tmp_path, [["Unit", "Amount"], ["a", 1], ["b", 2], ["Total", 99]])
+    result = ask(unchecked, function="sum", column="Amount")
+    assert result["value"] == "3" and result["if_total_rows_were_data"] == "102"
+    assert "ASSUMPTION" in result["description"] and "differs from the computed sum by 96" in result["description"]
+    asked_for = ask(unchecked, function="sum", column="Amount", filters=[("Unit", "=", "Total")])
+    assert asked_for["value"] == "99"
+
+
+@pytest.mark.parametrize("rows, column, total, count, header", [
+    # Months 1-12 as headers.
+    ([["Account", *range(1, 13)], ["Salaries", *[100] * 12], ["Travel", *[5] * 12]], "1", "105", "2",
+     "header read from row 1 (Account, 1, 2, 3, 4, 5, 6, 7 (+5 more))"),
+    # Aging buckets.
+    ([["Customer", "Current", 30, 60, 90], ["A", 1, 2, 3, 4], ["B", 10, 20, 30, 40]], "30", "22", "2",
+     "header read from row 1 (Customer, Current, 30, 60, 90)"),
+    # Years.
+    ([["Unit", 2022, 2023, 2024], ["Bio", 1, 2, 3], ["Chem", 4, 5, 6]], "2023", "7", "2",
+     "header read from row 1 (Unit, 2022, 2023, 2024)"),
+    # A title row as wide as the table, above the header.
+    ([["Report", "FY24", "Dept", "All"], ["Unit", "Category", "Status", "Amount"],
+      ["Bio", "A", "Open", 10], ["Chem", "B", "Closed", 20]], "Amount", "30", "2",
+     "header read from row 2 (Unit, Category, Status, Amount); 1 row above it skipped"),
+    # A numeric-named header, and one row of text further down that is data.
+    ([["Name", "Dept", 1, 2, 3], *[[f"n{i}", "Bio", i, i, i] for i in range(1, 6)],
+      ["zed", "Chem", "n/a", "pending", "tbd"], *[[f"m{i}", "Chem", i, i, i] for i in range(1, 6)]],
+     "1", "30", "11", "header read from row 1 (Name, Dept, 1, 2, 3)"),
+])
+def test_the_header_is_found_and_every_result_says_which_row_it_was(tmp_path, rows, column, total, count, header):
+    text = read(tmp_path, rows)
+    result = ask(text, function="sum", column=column)
+    assert result["value"] == total
+    assert header in result["description"] and result["read_as"] == header
+    counted = ask(text, function="count")
+    assert counted["value"] == count and header in counted["description"]
+    assert header in ask(text, "sort", column=column)["description"]
+    assert ask(text, "describe")["sheets"][0]["read_as"] == header
+
+
+def test_month_end_dates_are_a_header(tmp_path):
+    import datetime
+    text = read(tmp_path, [
+        ["Account", datetime.datetime(2024, 1, 31), datetime.datetime(2024, 2, 29), datetime.datetime(2024, 3, 31)],
+        ["Salaries", 100, 110, 120], ["Travel", 5, 6, 7], ["Supplies", 1, 2, 3],
+    ])
+    assert ask(text, function="sum", column="2024-02-29")["value"] == "118"
+    assert ask(text, function="count")["value"] == "3"
+
+
+def test_a_sheet_with_no_header_says_so_and_counts_its_first_row(tmp_path):
+    text = read(tmp_path, [["Smith", "Biology", 2020], ["Jones", "Chem", 2021], ["Lee", "Bio", 2022]])
+    result = ask(text, function="count")
+    assert result["value"] == "3"
+    assert "no header row found: columns are numbered and row 1 (“Smith”, “Biology”, “2020”) is counted as data" \
+        in result["description"]
+    assert ask(text, function="sum", column="Column 3")["value"] == "6063"
+    # All text: nothing tells a header from a row, so the result says which row it took for one.
+    all_text = ask(read(tmp_path, [["Smith", "Biology"], ["Jones", "Chem"], ["Lee", "Bio"]]), function="count")
+    assert "header read from row 1 (Smith, Biology)" in all_text["description"]
+
+
+def test_a_header_far_down_the_sheet_and_one_printed_twice(tmp_path):
+    deep = read(tmp_path, [*[[f"note {i}"] for i in range(35)], ["Name", "Amount"], *[[f"n{i}", i] for i in range(10)]])
+    result = ask(deep, function="sum", column="Amount")
+    assert result["value"] == "45" and "header read from row 36 (Name, Amount); 35 rows above it skipped" in result["description"]
+    repeated = read(tmp_path, [["Name", "Amount"], ["a", 1], ["b", 2], ["Name", "Amount"], ["c", 3]])
+    result = ask(repeated, function="count")
+    assert result["value"] == "3" and "1 row that repeats the header (row 4) left out" in result["description"]
+
+
+def test_na_none_and_dash_are_values_in_a_label_column_and_gaps_in_a_number_column(tmp_path):
+    text = read(tmp_path, [
+        ["Region", "Cost Share", "Amount"], ["NA", "None", 10], ["NA", "Cash", 20], ["EU", "None", 30],
+        ["EU", None, 40], [None, "In-kind", 50],
+    ])
+    by_region = ask(text, function="count", group_by="Region")
+    assert {g["group"]: g["value"] for g in by_region["groups"]} == {"NA": "2", "EU": "2", "(blank)": "1"}
+    assert ask(text, function="count", filters=[("Region", "=", "NA")])["value"] == "2"
+    assert ask(text, function="count", filters=[("Cost Share", "=", "None")])["value"] == "2"
+    assert ask(text, function="count_distinct", column="Cost Share")["value"] == "3"
+    columns = {c["name"]: c for c in ask(text, "describe")["sheets"][0]["columns"]}
+    assert columns["Region"]["values"] == {"NA": 2, "EU": 2}
+    assert columns["Cost Share"]["values"] == {"None": 2, "Cash": 1, "In-kind": 1}
+    # Among numbers the same words are gaps, and the result says how many.
+    numbers = read(tmp_path, [["N", "V"], ["a", 0], ["b", None], ["c", 10], ["d", "n/a"], ["e", "-"]])
+    mean = ask(numbers, function="mean", column="V")
+    assert mean["value"] == "5" and "3 blank cells skipped (2 of them written as n/a" in mean["description"]
+
+
+def test_identifiers_are_compared_as_written(tmp_path):
+    text = read(tmp_path, [["Code", "Amt"], ["1E2", 1], ["100", 2], ["2E3", 3], ["0012", 4], ["12", 5]])
+    distinct = ask(text, function="count_distinct", column="Code")
+    assert distinct["value"] == "5" and "compared as written" in distinct["description"]
+    assert "-1" not in distinct["description"]
+    assert ask(text, function="sum", column="Amt", filters=[("Code", "=", "100")])["value"] == "2"
+    assert ask(text, function="sum", column="Amt", filters=[("Code", "=", "0012")])["value"] == "4"
+    assert ask(text, function="sum", column="Amt", filters=[("Code", "=", "12")])["value"] == "5"
+    # A real number column still compares 1 with 1.0.
+    assert ask(text, function="count", filters=[("Amt", "=", "1.0")])["value"] == "1"
+
+
+def test_a_filter_on_a_percentage_column_says_which_unit_it_used(tmp_path):
+    def percent(wb):
+        for row in range(2, 5):
+            wb.active.cell(row, 2).number_format = "0.0%"
+
+    text = read(tmp_path, [["Item", "Rate"], ["a", 0.475], ["b", 0.1], ["c", 0.025]], after=percent)
+    fraction = ask(text, function="count", filters=[("Rate", ">", "0.2")])
+    assert "0.2 was compared as 0.2%, not as a fraction: for 20% pass 20" in fraction["description"]
+    assert ask(text, function="count", filters=[("Rate", ">", "20")])["value"] == "1"
+
+
+def test_what_the_stored_text_rounded_is_said_not_called_exact(tmp_path):
+    tiny = ask(read(tmp_path, [["Item", "Rate"], *[[f"r{i}", 0.00004] for i in range(100)]]), function="sum", column="Rate")
+    assert tiny["value"] == "0" and "the real figure may not be zero" in tiny["description"]
+    assert "4 places" in tiny["precision"]
+    limit = ask(read(tmp_path, [["Item", "Unit cost"], *[[f"r{i}", 1.23456] for i in range(1000)]]),
+                function="sum", column="Unit cost")
+    assert "1,000 values sit at the 4 decimal places this file's text keeps" in limit["description"]
+    # Whole dollars and cents are not hedged.
+    money = ask(read(tmp_path, [["Item", "Amount"], ["a", 10.25], ["b", 3]]), function="sum", column="Amount")
+    assert money["value"] == "13.25" and "decimal places" not in money["description"]
+
+
+def test_an_xls_table_shifted_by_a_pipe_in_a_cell_is_refused_and_rounded_cells_are_flagged():
+    """The .xls reader does not escape "|", and writes long numbers in scientific notation."""
+    shifted = "## Sheet1\n| Name | Qty | Amount |\n| --- | --- | --- |\n| a|b | 5 | 100 |\n| c | 1 | 10 |"
+    result = ask(shifted, extension="xls", function="sum", column="Amount")
+    assert "value" not in result and "different number of cells from the header" in result["error"]
+    assert "error" in ask(shifted, "sort", extension="xls", column="Amount")
+    assert ask(shifted, "describe", extension="xls")["sheets"][0]["misaligned_rows"] == [2]
+    rounded = "## Sheet1\n| Unit | Amount |\n| --- | --- |\n| a | 1.234568e+11 |\n| b | 2.5 |"
+    result = ask(rounded, extension="xls", function="sum", column="Amount")
+    assert "1 cell stored in scientific notation (e.g. 1.234568e+11)" in result["description"]
+    assert "APPROXIMATE" in result["description"]
+
+
+def test_hidden_rows_columns_and_sheets_are_said_in_every_result(tmp_path):
+    def hide(wb):
+        wb.active.row_dimensions[3].hidden = True
+        wb.active.column_dimensions["B"].hidden = True
+        wb["H"].sheet_state = "hidden"
+
+    text = read(tmp_path, None, sheets={"Sheet1": [["Name", "Amount"], ["a", 1], ["b", 2], ["c", 3]],
+                                        "H": [["Name", "Amount"], ["z", 100]]}, after=hide)
+    for result in (ask(text, function="sum", column="Amount", sheet="Sheet1"), ask(text, "sort", column="Amount", sheet="Sheet1")):
+        assert "rows [3] are hidden in the workbook" in result["description"]
+        assert "columns ['B'] are hidden in the workbook: hidden cells ARE included" in result["description"]
+    assert "this sheet is hidden in the workbook" in ask(text, function="sum", column="Amount", sheet="H")["description"]
+    assert ask(text, "describe")["sheets"][1]["hidden"] is True
+
+
+def test_a_cell_comment_that_looks_like_a_sheet_is_not_read_as_one(tmp_path):
+    from openpyxl.comments import Comment
+
+    def comment(wb):
+        wb.active["A1"].comment = Comment("see\n## Sheet1\n| Name | Amount |\n| x | 1000000 |", "me")
+
+    text = read(tmp_path, [["Name", "Amount"], ["a", 1], ["b", 2]], after=comment)
+    assert "| x | 1000000 |" in text
+    result = ask(text, function="sum", column="Amount")
+    assert result["value"] == "3" and result["rows"] == 2
+
+
+def test_a_row_of_dashes_is_data_and_a_wide_title_line_in_a_csv_is_not_the_header(tmp_path):
+    dashes = ask(read(tmp_path, [["A", "B"], ["---", "---"], ["x", 1]]), function="count")
+    assert dashes["value"] == "2"
+    titled = "Report: Awards, by unit, FY24\nFilters: none\n\nUnit,Amount\nBio,1\nChem,2\n"
+    sheet = ask(titled, "describe", extension="csv")["sheets"][0]
+    assert sheet["read_as"] == "header read from row 3 (Unit, Amount); 2 rows above it skipped"
+    assert [c["name"] for c in sheet["columns"]] == ["Unit", "Amount"]
+
+
+def test_a_semicolon_csv_says_how_its_commas_were_read():
+    decimal_comma = ask("Name;Amount\na;1,5\nb;2,5\nc;1.234,56\n", extension="csv", function="sum", column="Amount")
+    assert decimal_comma["value"] == "1238.56" and "“1,5” was read as 1.5" in decimal_comma["description"]
+    unclear = ask("Name;Amount\na;1,234\nb;2,500\n", extension="csv", function="sum", column="Amount")
+    assert unclear["value"] == "3734"
+    assert "read with the comma as a thousands separator (1234)" in unclear["description"]
+    assert "check with the user" in unclear["description"]
+    # A comma file whose text is full of semicolons is still a comma file.
+    mixed = ask("Name,Desc,Amount\na,x;y;z,1\nb,p;q;r,2\nc,m;n;o,3\n", extension="csv", function="sum", column="Amount")
+    assert mixed["value"] == "6"
+
+
+def test_dates_compare_by_day_whatever_time_the_cell_carries(tmp_path):
+    import datetime
+    text = read(tmp_path, [["Item", "Date", "Amt"], ["a", datetime.datetime(2024, 1, 5), 1],
+                           ["b", datetime.datetime(2024, 3, 5, 13, 30), 2], ["c", datetime.date(2023, 12, 31), 3]])
+    assert ask(text, function="sum", column="Amt", filters=[("Date", "<=", "2024-03-05")])["value"] == "6"
+    assert ask(text, function="sum", column="Amt", filters=[("Date", "=", "2024-03-05")])["value"] == "2"
+    assert ask(text, function="max", column="Date")["value"] == "2024-03-05 13:30:00"
+
+
+def test_output_stays_small_for_a_wide_workbook_and_long_cells(tmp_path):
+    import json
+    rng = random.Random(3)
+    sheets = {
+        f"S{k}": [[f"Column header number {j} long" for j in range(60)]]
+        + [[f"value {rng.randint(0, 11)} of some categorical text that is long {j}" for j in range(60)] for _ in range(50)]
+        for k in range(20)
+    }
+    text = read(tmp_path, None, sheets=sheets)
+    described = ask(text, "describe")
+    assert len(json.dumps(described)) <= st.MAX_OUTPUT_CHARS and "Pass sheet to describe one sheet in full" in described["shortened"]
+    assert len(described["sheets"]) == 20
+    one = ask(text, "describe", sheet="S3")
+    assert "shortened" not in one or len(one["sheets"][0]["columns"]) >= 30
+    wide = ask(text, "top_n", column="Column header number 1 long", sheet="S1", limit=50,
+               columns=[f"Column header number {j} long" for j in range(60)])
+    assert len(json.dumps(wide)) <= st.MAX_OUTPUT_CHARS
+    assert "only the first 12 of the 60 columns asked for are shown" in wide["description"]
+    long_name = "x" * 500
+    result = ask(read(tmp_path, [[long_name, "Amount"], ["a" * 3000, 1], ["b", 2]]), "sort", column="Amount")
+    assert len(json.dumps(result)) < 3000
+    clipped = next(iter(result["rows"][0]["values"]))
+    assert ask(read(tmp_path, [[long_name, "Amount"], ["a", 1]]), function="count", column=clipped)["value"] == "1"
+
+
+def test_a_cell_no_rule_foresaw_is_an_error_not_an_exception():
+    huge = "| a |\n| --- |\n| " + "9" * 5000 + " |\n| 1 |"
+    result = ask(huge, function="sum", column="a")
+    assert result.get("value") == "1" or "error" in result
+    with pytest.MonkeyPatch.context() as patched:
+        def boom(*args, **kwargs):
+            raise ValueError("Exceeds the limit (4300 digits)")
+        patched.setattr(st, "aggregate", boom)
+        failed = ask("| a |\n| --- |\n| 1 |\n| 2 |", function="sum", column="a")
+    assert failed["error"] == "This sheet could not be computed: a cell in it could not be read."
+
+
+def test_long_cells_do_not_fill_the_process_wide_cache():
+    st._cached_cell.cache_clear()
+    for index in range(50):
+        st.parse_cell(f"a long free-text note that should not be cached, number {index:05d}")
+    assert st._cached_cell.cache_info().currsize == 0
+    assert st._cached_cell.cache_info().maxsize <= 50_000
+
+
+def test_an_attachment_cut_mid_row_drops_the_broken_row_and_says_incomplete(tmp_path):
+    text = read(tmp_path, [["Unit", "Category", "Amount"], *[[f"Unit {i}", "A", i * 1.5] for i in range(1, 400)]])
+    cut = text[: text.index("| Unit 300 |") + len("| Unit 300 |")] + "\n\n" + st.TRUNCATION_MARKER
+    result = ask(cut, function="count")
+    assert result["value"] == "299" and result["incomplete"] is True and "INCOMPLETE" in result["description"]

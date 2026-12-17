@@ -278,14 +278,17 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
 
     case 'query_table': {
       // What was computed and over which rows, in the tool's own words.
+      // A figure over part of a file must say so where it is read, not only
+      // inside the working.
+      const partial = obj.incomplete ? ' (incomplete: the file was cut, so some rows are missing)' : ''
       if (obj.operation === 'describe') {
         const sheets = Array.isArray(obj.sheets) ? obj.sheets.length : 0
-        return { text: `Read ${sheets} sheet${sheets === 1 ? '' : 's'}`, qualityHint: '' }
+        return { text: `Read ${sheets} sheet${sheets === 1 ? '' : 's'}${partial}`, qualityHint: '' }
       }
       if (typeof obj.description !== 'string') break
       const first = obj.description.split(';')[0].replace(/\.$/, '')
       const value = typeof obj.result === 'string' ? `: ${obj.result}` : ''
-      return { text: `${first.charAt(0).toUpperCase()}${first.slice(1)}${value}`, qualityHint: '' }
+      return { text: `${first.charAt(0).toUpperCase()}${first.slice(1)}${value}${partial}`, qualityHint: '' }
     }
 
     case 'find_pages': {

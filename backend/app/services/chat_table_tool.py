@@ -5,9 +5,11 @@ then a wrong total; counts for four categories and their ranking were wrong
 more often than right. ``calculate`` is exact but only over the cells the model
 copies into it, and nobody copies 400 cells reliably.
 
-This tool reads the sheet itself (``spreadsheet_tables``) and returns the exact
-figure with what it covered, so the model never needs the rows in its context:
-a dense sheet cut to fit can still be totalled.
+This tool reads the sheet itself (``spreadsheet_tables``) and returns the
+figure with what it covered and how the sheet was read, so the model never
+needs the rows in its context. A file attached to the chat reaches the model
+cut at 50,000 characters; the tool reads the whole of it when the upload kept
+the full text (``FileAttachment.table_text``) and says INCOMPLETE when not.
 
 It reads only what this chat may read: a library document the user or their
 team owns (the rule ``get_document_text`` applies), or a file attached to this
@@ -17,6 +19,8 @@ conversation.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
@@ -24,6 +28,8 @@ from pydantic_ai.tools import RunContext
 
 from app.services import spreadsheet_tables as st
 from app.services.chat_deps import AgenticChatDeps
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = "query_table"
 MAX_SHEETS_DESCRIBED = 20
@@ -58,7 +64,7 @@ def _document_extension(doc: Any) -> str:
     return extension if extension in st.SPREADSHEET_EXTENSIONS else _extension(getattr(doc, "title", "") or "")
 
 
-def _cache(deps: Any) -> dict[str, list[st.Table]]:
+def _cache(deps: Any) -> dict[str, Any]:
     cache = getattr(deps, "table_cache", None)
     if not isinstance(cache, dict):
         cache = {}
@@ -77,22 +83,37 @@ async def document_tables(deps: Any, doc: Any) -> list[st.Table]:
         cache[key] = await asyncio.to_thread(
             st.parse_tables, doc.raw_text or "", document=doc.title or doc.uuid, extension=_document_extension(doc),
         )
-    return cache[key]
+    tables: list[st.Table] = cache[key]
+    return tables
 
 
 async def attachment_tables(deps: Any) -> dict[str, list[st.Table]]:
-    """The tables of each spreadsheet attached to this conversation, by filename."""
+    """The tables of each spreadsheet attached to this conversation, by the
+    name the tool knows it under.
+
+    That is the filename; two attachments with one filename are told apart as
+    “budget.xlsx (attachment 1)” and “budget.xlsx (attachment 2)”, in the
+    order they were attached, so neither silently stands for the other.
+    """
     names = list(getattr(deps, "attachment_names", None) or [])
     texts = list(getattr(deps, "attachment_texts", None) or [])
+    full = list(getattr(deps, "attachment_table_texts", None) or [])
     cache = _cache(deps)
+    sheets = [(index, name) for index, name in enumerate(names[: len(texts)]) if is_spreadsheet_name(name)]
+    repeated = {st.norm(name) for _i, name in sheets if sum(1 for _j, other in sheets if st.norm(other) == st.norm(name)) > 1}
     out: dict[str, list[st.Table]] = {}
-    for index, (name, text) in enumerate(zip(names, texts)):
-        if not is_spreadsheet_name(name):
-            continue
+    copies: dict[str, int] = {}
+    for index, name in sheets:
+        label = name
+        if st.norm(name) in repeated:
+            copies[st.norm(name)] = copies.get(st.norm(name), 0) + 1
+            label = f"{name} (attachment {copies[st.norm(name)]})"
         key = f"attachment:{index}"
         if key not in cache:
-            cache[key] = await asyncio.to_thread(st.parse_tables, text, document=name, extension=_extension(name))
-        out[name] = cache[key]
+            # The whole sheet where the upload kept it; else what the model was given.
+            text = (full[index] if index < len(full) else None) or texts[index]
+            cache[key] = await asyncio.to_thread(st.parse_tables, text, document=label, extension=_extension(name))
+        out[label] = cache[key]
     return out
 
 
@@ -125,6 +146,13 @@ async def _resolve(context: RunContext[AgenticChatDeps], document: str | None) -
         by_name = [name for name in attached if st.norm(name) == st.norm(wanted)]
         if len(by_name) == 1:
             return attached[by_name[0]], None
+        copies = [name for name in attached if st.norm(name).startswith(st.norm(wanted) + " (attachment ")]
+        if copies:
+            return None, _err(
+                f"{len(copies)} files named “{wanted}” are attached to this chat.",
+                hint="Say which one: pass document as " + " or ".join(f"“{name}”" for name in copies[:5])
+                + ". If the user did not say which file they mean, ask.",
+            )
     context_uuids = list(dict.fromkeys(getattr(deps, "context_document_uuids", None) or []))
     doc = None
     if wanted:
@@ -134,7 +162,12 @@ async def _resolve(context: RunContext[AgenticChatDeps], document: str | None) -
             # documents attached to this conversation.
             docs = await SmartDocument.find({"uuid": {"$in": context_uuids[:MAX_DOCUMENTS]}}).to_list()
             titled = [d for d in docs if st.norm(d.title or "") == st.norm(wanted)]
-            doc = titled[0] if len(titled) == 1 else None
+            if len(titled) > 1:
+                return None, _err(
+                    f"{len(titled)} documents attached to this chat are titled “{wanted}”.",
+                    hint="Pass the uuid of the one meant: " + "; ".join(d.uuid for d in titled[:5]),
+                )
+            doc = titled[0] if titled else None
         if doc is None:
             return None, _err(
                 f"No spreadsheet “{wanted}” is attached to this chat or in the library under that uuid.",
@@ -170,20 +203,25 @@ async def _resolve(context: RunContext[AgenticChatDeps], document: str | None) -
     return await document_tables(deps, doc), None
 
 
-def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | set[str] = frozenset()) -> dict[str, str]:
+def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | set[str] = frozenset(),
+                   only: set[str] | frozenset[str] | None = None) -> dict[str, str]:
     """The dollar amounts and percentages in *answer* that a ``query_table``
     aggregate produced, each mapped to what was computed and over which rows.
 
     As with ``calculate`` (``kb_answer_grounding.calculation_formulas``), a
     figure the tool worked out is listed under the reply as calculated from
     the sources, with its working, allowing for the rounding it was written
-    with.
+    with. ``only`` limits this to figures the sources do not themselves
+    state: an amount quoted from a PDF that happens to equal a category's
+    sum was not calculated. A category's figure counts only on a line of the
+    reply that names the category, so an unrelated "$2.7M" is not labelled
+    as one department's total.
     """
     import json
 
     from app.services.kb_answer_grounding import _figure_value_and_unit, _money_values, _percent_values
 
-    computed: list[tuple[float, str]] = []
+    computed: list[tuple[float, str, str]] = []  # value, working, the group it belongs to ("" for a total)
     for text in outputs:
         try:
             parsed = json.loads(text)
@@ -196,9 +234,9 @@ def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | se
             continue  # A count is not a dollar amount.
         what = str(parsed.get("description") or "").split(";")[0].rstrip(".")
 
-        def add(value: Any, result: Any, working: str) -> None:
+        def add(value: Any, result: Any, working: str, group: str = "") -> None:
             try:
-                computed.append((float(str(value)), f"{working} = {result}"))
+                computed.append((float(str(value)), f"{working} = {result}", group))
             except ValueError:
                 pass
 
@@ -211,17 +249,22 @@ def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | se
             if isinstance(group, dict) and group.get("value") is not None:
                 add(group["value"], group.get("result"),
                     f"{function} of {parsed.get('column')} where {parsed.get('group_by')} = {group.get('group')} "
-                    f"({group.get('rows')} rows)")
+                    f"({group.get('rows')} rows)", st.norm(str(group.get("group") or "")))
     if not computed:
         return {}
     out: dict[str, str] = {}
+    lines = [st.norm(line) for line in answer.splitlines()]
     for label in [*_money_values(answer).values(), *_percent_values(answer).values()]:
         figure = _figure_value_and_unit(label)
-        if label in skip or figure is None:
+        if label in skip or figure is None or (only is not None and label not in only):
             continue
         value, unit = figure
         tolerance = 0 if value == 0 else unit / 2 + 1e-9
-        working = next((formula for candidate, formula in computed if abs(candidate - value) <= tolerance), None)
+        beside = [line for line in lines if st.norm(label) in line]
+        working = next((
+            formula for candidate, formula, group in computed
+            if abs(candidate - value) <= tolerance and (not group or any(group in line for line in beside))
+        ), None)
         if working is not None:
             out[label] = working
     return out
@@ -242,39 +285,70 @@ def run_query(
     include_total_rows: bool = False,
 ) -> dict[str, Any]:
     """One table operation as the tool returns it; errors as an envelope."""
-    operation = (operation or "").strip().lower()
-    filters = filters or []
     try:
-        if not tables:
-            raise st.TableError(
-                "No table could be read from this file.",
-                hint="It may hold only charts or be empty. Read it with get_document_text to see what it contains.",
-            )
-        if operation == "describe":
-            chosen = [st.pick_table(tables, sheet)] if sheet else tables[:MAX_SHEETS_DESCRIBED]
-            result = st.describe(chosen)
-            if not sheet and len(tables) > MAX_SHEETS_DESCRIBED:
-                result["sheets_omitted"] = [t.sheet for t in tables[MAX_SHEETS_DESCRIBED:]][:50]
-            return result
-        named = [column, group_by, *(f.column for f in filters), *(columns or [])]
-        table = st.pick_table(tables, sheet, named)
-        if operation == "aggregate":
-            if not function:
-                raise st.TableError("aggregate needs a function.", hint="Use one of: " + ", ".join(st.FUNCTIONS) + ".")
-            return st.aggregate(table, function, column, group_by=group_by, filters=filters,
-                                include_total_rows=include_total_rows, limit=limit, ascending=not descending)
-        if operation in ("sort", "top_n"):
-            if not column:
-                raise st.TableError("sort needs the column to order by.",
-                                    hint="Columns: " + ", ".join(table.columns[: st.MAX_COLUMNS_DESCRIBED]))
-            return st.sort_rows(table, column, descending=descending, limit=limit, filters=filters,
-                                columns=columns, include_total_rows=include_total_rows)
-        raise st.TableError(f"Unknown operation “{operation}”.", hint="Use describe, aggregate, sort or top_n.")
+        result = _run(tables, operation, sheet=sheet, column=column, function=function, group_by=group_by,
+                      filters=filters, descending=descending, limit=limit, columns=columns,
+                      include_total_rows=include_total_rows)
     except st.TableError as exc:
         error: dict[str, Any] = {"error": str(exc)}
         if exc.hint:
             error["hint"] = exc.hint
         return error
+    except Exception as exc:  # A cell no rule foresaw must not end the turn.
+        logger.warning("query_table failed: %s", exc, exc_info=True)
+        return {
+            "error": "This sheet could not be computed: a cell in it could not be read.",
+            "hint": "Tell the user the tool could not read this sheet. Do not total it by reading the cells.",
+        }
+    if len(json.dumps(result, ensure_ascii=False, default=str)) > st.MAX_OUTPUT_CHARS * 3 // 2:
+        return {
+            "error": "The result is too large to return.",
+            "hint": "Narrow the request: name one sheet, ask for fewer columns or a lower limit, or add filters.",
+        }
+    return result
+
+
+def _run(
+    tables: list[st.Table],
+    operation: str,
+    *,
+    sheet: str | None,
+    column: str | None,
+    function: str | None,
+    group_by: str | None,
+    filters: list[st.Filter] | None,
+    descending: bool,
+    limit: int | None,
+    columns: list[str] | None,
+    include_total_rows: bool,
+) -> dict[str, Any]:
+    operation = (operation or "").strip().lower()
+    filters = filters or []
+    if not tables:
+        raise st.TableError(
+            "No table could be read from this file.",
+            hint="It may hold only charts or be empty. Read it with get_document_text to see what it contains.",
+        )
+    if operation == "describe":
+        chosen = [st.pick_table(tables, sheet)] if sheet else tables[:MAX_SHEETS_DESCRIBED]
+        result = st.describe(chosen)
+        if not sheet and len(tables) > MAX_SHEETS_DESCRIBED:
+            result["sheets_omitted"] = [t.sheet[:40] for t in tables[MAX_SHEETS_DESCRIBED:]][:50]
+        return result
+    named = [column, group_by, *(f.column for f in filters), *(columns or [])]
+    table = st.pick_table(tables, sheet, named)
+    if operation == "aggregate":
+        if not function:
+            raise st.TableError("aggregate needs a function.", hint="Use one of: " + ", ".join(st.FUNCTIONS) + ".")
+        return st.aggregate(table, function, column, group_by=group_by, filters=filters,
+                            include_total_rows=include_total_rows, limit=limit, ascending=not descending)
+    if operation in ("sort", "top_n"):
+        if not column:
+            raise st.TableError("sort needs the column to order by.",
+                                hint="Columns: " + st._names(table.columns, 40))
+        return st.sort_rows(table, column, descending=descending, limit=limit, filters=filters,
+                            columns=columns, include_total_rows=include_total_rows)
+    raise st.TableError(f"Unknown operation “{operation[:20]}”.", hint="Use describe, aggregate, sort or top_n.")
 
 
 async def query_table(
@@ -291,7 +365,7 @@ async def query_table(
     columns: Optional[list[str]] = None,
     include_total_rows: bool = False,
 ) -> dict:
-    """Compute over every row of a spreadsheet (.xlsx, .xls, .csv), exactly.
+    """Compute over every row of a spreadsheet (.xlsx, .xls, .csv).
 
     Use it for EVERY total, count, distinct count, average, minimum or maximum
     of a column, every per-category breakdown, every ranking or top-N, and
@@ -302,20 +376,29 @@ async def query_table(
 
     Operations:
     - describe: each sheet's header row, columns with types and value counts,
-      row counts, and any "Total" rows. Call it first when you don't know the
-      exact column names.
+      row counts, and rows left out as totals. Call it first when you don't
+      know the exact column names.
     - aggregate: function (sum, count, count_distinct, mean, min, max) of
       column; with group_by, one result per value of that column, ranked.
       count without a column counts rows.
     - sort / top_n: the rows ordered by column (highest first unless
       descending is false), limit rows, each with its labels.
 
-    filters narrow the rows first, e.g. Status = Active, Amount >= 10000.
-    "Total" and "Subtotal" rows in the sheet are left out so nothing is
-    counted twice; each result says which. State the figures exactly as
-    returned, with what they cover from ``description`` (rows counted, blank
-    or non-numeric cells skipped). Use ``value`` (no separators) in calculate
-    for further arithmetic such as a share of the total.
+    filters narrow the rows first, e.g. Status = Active, Amount >= 10000. In a
+    percentage column pass the percentage (20 for 20%), not the fraction.
+
+    The arithmetic is done on the values as the file's text holds them (an
+    .xlsx decimal is kept to 4 places). Reading a sheet takes judgement, and
+    every result's ``description`` says what was assumed: the header row
+    used, rows skipped above it, rows left out as "Total"/"Subtotal"/"Average"
+    rows and whether their numbers confirmed that, cells skipped as blank or
+    not numbers, hidden rows, anything rounded or INCOMPLETE. State the figure
+    as returned AND pass on those caveats; if the description shows the sheet
+    was read wrongly (the header is not the header, a real category was left
+    out as a total), say so and adjust the call rather than using the figure.
+    An ``error`` means there is no figure: do not work one out by eye instead.
+    Use ``value`` (no separators) in calculate for further arithmetic such as
+    a share of the total.
 
     Args:
         context: The call context.

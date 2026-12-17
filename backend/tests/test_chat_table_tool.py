@@ -27,7 +27,8 @@ def _doc(uuid="doc-1", **overrides):
 
 def _context(**overrides):
     deps = dict(user_id="me", team_id="team-1", context_document_uuids=[], documents_read=[],
-                attachment_names=[], attachment_texts=[], system_config_doc=None, table_cache={})
+                attachment_names=[], attachment_texts=[], attachment_table_texts=[], system_config_doc=None,
+                table_cache={})
     return SimpleNamespace(deps=SimpleNamespace(**{**deps, **overrides}))
 
 
@@ -55,7 +56,7 @@ async def test_a_library_spreadsheet_the_user_may_read_is_totalled_and_recorded_
     with _library(_doc()):
         result = await query_table(context, "aggregate", document="doc-1", column="Amount", function="sum")
     assert result["value"] == "35.5" and result["document"] == "awards.xlsx"
-    assert "1 total row left out" in result["description"]
+    assert "1 row left out as total or summary rows" in result["description"]
     assert context.deps.documents_read == ["doc-1"]
 
 
@@ -239,7 +240,7 @@ async def test_tool_figures_put_against_the_wrong_category_are_sent_back():
     result, deps = await _turn(_turn_agent([swapped, right]), "Total Amount by category?")
     assert result.output == right and deps.table_claims_retry_used
     retry = next(p for m in result.all_messages() for p in m.parts if isinstance(p, RetryPromptPart))
-    assert "x, total Amount: the reply says $2,300; the spreadsheet gives 5,300.75 ($2,300 is y's)." in retry.content
+    assert "$2,300 is not a figure query_table returned for x" in retry.content and "5,300.75" in retry.content
 
 
 def test_a_figure_the_tool_computed_is_listed_with_what_it_covered():
@@ -258,3 +259,68 @@ def test_a_figure_the_tool_computed_is_listed_with_what_it_covered():
     }
     assert table_formulas("x is $2", [counted]) == {}  # A count is not a dollar amount.
     assert table_formulas(FROM_TOOL, ["not json"], skip=set()) == {}
+
+
+async def test_two_attachments_with_one_filename_are_told_apart_not_silently_merged():
+    """Two files named budget.xlsx: the tool must not answer from the last one."""
+    from app.services.chat_table_tool import turn_tables
+
+    first = "## S\n" + _pipe(["Unit", "Amount"], ["a", "1"])
+    second = "## S\n" + _pipe(["Unit", "Amount"], ["a", "1000"])
+    context = _context(attachment_names=["budget.xlsx", "budget.xlsx"], attachment_texts=[first, second])
+    with _library():
+        unnamed = await query_table(context, "aggregate", column="Amount", function="sum")
+        named = await query_table(context, "aggregate", document="budget.xlsx", column="Amount", function="sum")
+        one = await query_table(context, "aggregate", document="budget.xlsx (attachment 1)", column="Amount", function="sum")
+        two = await query_table(context, "aggregate", document="budget.xlsx (attachment 2)", column="Amount", function="sum")
+        tables = await turn_tables(context.deps)
+    assert "value" not in unnamed and "budget.xlsx (attachment 1)" in unnamed["hint"] and "budget.xlsx (attachment 2)" in unnamed["hint"]
+    assert "value" not in named and named["error"] == "2 files named “budget.xlsx” are attached to this chat."
+    assert "“budget.xlsx (attachment 1)” or “budget.xlsx (attachment 2)”" in named["hint"]
+    assert (one["value"], one["document"]) == ("1", "budget.xlsx (attachment 1)")
+    assert (two["value"], two["document"]) == ("1000", "budget.xlsx (attachment 2)")
+    assert [t.document for t in tables] == ["budget.xlsx (attachment 1)", "budget.xlsx (attachment 2)"]
+
+
+async def test_two_attached_library_documents_with_one_title_need_the_uuid():
+    context = _context(context_document_uuids=["d1", "d2"])
+    with _library(_doc(uuid="d1"), _doc(uuid="d2")):
+        result = await query_table(context, "aggregate", document="awards.xlsx", column="Amount", function="sum")
+    assert "value" not in result and "d1; d2" in result["hint"]
+
+
+async def test_the_whole_sheet_is_computed_when_the_upload_kept_it_though_the_model_got_a_cut_copy():
+    """A chat attachment reaches the model cut at 50,000 characters; the tool
+    reads the full text stored beside it, so the total covers every row."""
+    rows = [["Unit", "Amount"], *[[f"Unit {i}", str(i)] for i in range(1, 6001)]]
+    full = "## Data\n\n" + _pipe(*rows)
+    cut = full[:50000] + "\n\n[Content truncated...]"
+    whole = _context(attachment_names=["big.xlsx"], attachment_texts=[cut], attachment_table_texts=[full])
+    partial = _context(attachment_names=["big.xlsx"], attachment_texts=[cut], attachment_table_texts=[None])
+    with _library():
+        total = await query_table(whole, "aggregate", column="Amount", function="sum")
+        short = await query_table(partial, "aggregate", column="Amount", function="sum")
+    assert total["value"] == str(sum(range(1, 6001))) and total["rows"] == 6000 and "incomplete" not in total
+    assert short["incomplete"] is True and short["rows"] < 6000 and "INCOMPLETE" in short["description"]
+
+
+def test_an_upload_keeps_a_spreadsheets_whole_text_beside_the_cut_copy_and_never_returns_it():
+    import inspect
+
+    from app.models.chat import MAX_ATTACHMENT_TABLE_TEXT, FileAttachment
+    from app.routers import chat as chat_router
+
+    attachment = FileAttachment.model_construct(filename="big.xlsx", content="cut", table_text="whole", user_id="me",
+                                                created_at=None, file_type=".xlsx")
+    assert "table_text" not in attachment.to_dict() and "whole" not in str(attachment.to_dict())
+    source = inspect.getsource(chat_router)
+    assert "table_text = content_text[:MAX_ATTACHMENT_TABLE_TEXT]" in source and "if ext in SPREADSHEET_EXTENSIONS" in source
+    assert MAX_ATTACHMENT_TABLE_TEXT <= 4_000_000  # well inside one MongoDB document
+
+
+def test_the_prompt_does_not_promise_rows_the_tool_was_never_given():
+    prompt = llm_service.AGENTIC_SYSTEM_PROMPT if hasattr(llm_service, "AGENTIC_SYSTEM_PROMPT") else ""
+    source = prompt or open(llm_service.__file__).read()
+    assert "It reads every row of the sheet" not in source
+    assert "when its result says INCOMPLETE" in source
+    assert "exactly" not in (query_table.__doc__ or "").split("Operations:")[0]

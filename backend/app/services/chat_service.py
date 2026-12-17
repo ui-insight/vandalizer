@@ -3233,6 +3233,7 @@ async def chat_stream(
             context_document_uuids=effective_doc_uuids,
             attachment_texts=[a.content for a in file_attachments if a.content],
             attachment_names=[getattr(a, "filename", "") or "" for a in file_attachments if a.content],
+            attachment_table_texts=[getattr(a, "table_text", None) for a in file_attachments if a.content],
             active_kb_uuid=active_kbs[0][0] if active_kbs else None,
             active_project_uuid=project_uuid,
             capabilities_off=capabilities_off,
@@ -3674,7 +3675,14 @@ async def chat_stream(
                     # Sent back once for naming the wrong row or category as
                     # the highest or lowest of a spreadsheet column (#1290);
                     # if it still does, say so under the reply.
-                    answer += ranking_note(answer, documents or [], file_attachments, deps=deps, user_message=message)
+                    answer += ranking_note(
+                        answer, deps=deps, user_message=message,
+                        tool_outputs=[
+                            (r.get("tool_name") or "",
+                             r["content"] if isinstance(r["content"], str) else json.dumps(r["content"], default=str))
+                            for r in streamed_tool_results
+                        ],
+                    )
                 if not getattr(deps, "inbox_read", False) and credits_inbox(answer):
                     answer += "\n\n" + INBOX_REPLY_NOTE
                 threshold_note = superseded_threshold_note(answer)
@@ -3870,11 +3878,19 @@ async def chat_stream(
                 # covered ("sum of Amount over 412 rows (409 numbers)").
                 table_outputs = [t for name, t in named_outputs if name == "query_table"]
                 if table_outputs:
+                    # Only a figure the documents do not themselves state: one
+                    # quoted from a PDF that happens to equal a category's sum
+                    # was read, not calculated.
+                    read_figures = without_refuted_figures(assistant_message)
+                    not_in_documents, _ = check_figures(read_figures, "\n".join(workspace_sources) or " ")
                     by_table = table_formulas(
-                        without_refuted_figures(assistant_message), table_outputs,
-                        skip={c["figure"] for c in calculated_figures},
+                        read_figures, table_outputs,
+                        skip={c["figure"] for c in calculated_figures}, only=set(not_in_documents),
                     )
                     calculated_figures += [{"figure": f, "formula": formula} for f, formula in by_table.items()]
+                    # Worked out by the tool, so not also "may be general
+                    # knowledge": "$8.4M" after a sum of 8,384,678 is that sum, rounded.
+                    unsupported = [f for f in unsupported if f not in by_table]
                 # An answer from a web search: its exact dates and figures
                 # must be on a page it read, not only in a search snippet.
                 unconfirmed_web = (

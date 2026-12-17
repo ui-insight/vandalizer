@@ -513,4 +513,17 @@ describe('figures computed from a spreadsheet', () => {
     expect(screen.getByText('Read 1 sheet')).toBeVisible()
     expect(screen.queryByText('Show the working')).toBeNull()
   })
+
+  it('says a figure is incomplete without the working being opened', () => {
+    const { unmount } = render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'aggregate', function: 'sum', column: 'Amount', result: '2,974,554', value: '2974554', rows: 1991, incomplete: true,
+      description: 'sum of Amount over 1,991 rows (1,991 numbers); header read from row 1 (Unit, Amount); INCOMPLETE: this attachment was too long to keep whole.',
+    })} />)
+    expect(screen.getByText('Sum of Amount over 1,991 rows (1,991 numbers): 2,974,554 (incomplete: the file was cut, so some rows are missing)')).toBeVisible()
+    unmount()
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'table', args: {} }} result={table({
+      operation: 'describe', sheets: [{ sheet: 'A', columns: [], incomplete: true }], incomplete: 'INCOMPLETE: cut.',
+    })} />)
+    expect(screen.getByText('Read 1 sheet (incomplete: the file was cut, so some rows are missing)')).toBeVisible()
+  })
 })

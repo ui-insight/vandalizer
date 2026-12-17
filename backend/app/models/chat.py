@@ -267,10 +267,18 @@ class ChatMessage(Document):
         return messages
 
 
+#: The most of a spreadsheet's text kept for ``FileAttachment.table_text``.
+MAX_ATTACHMENT_TABLE_TEXT = 2_000_000
+
+
 class FileAttachment(Document):
     filename: str
     file_type: Optional[str] = None
     content: str = ""
+    # A spreadsheet's whole extracted text when ``content`` was cut to fit the
+    # model's context: ``query_table`` computes over this, so a total covers
+    # every row. Never sent to the model or to the browser (not in to_dict).
+    table_text: Optional[str] = None
     created_at: datetime.datetime = Field(default_factory=datetime.datetime.now)
     user_id: str
 
