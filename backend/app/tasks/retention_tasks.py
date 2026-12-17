@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import logging
 import math
+from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
 
@@ -189,36 +190,87 @@ async def _execute_hard_deletes():
         logger.info("Hard-deleted %d documents", deleted_count)
 
 
-async def _delete_chat_activity(cutoff: datetime.datetime) -> int:
-    """Delete the chat-list entries of conversations created on or before *cutoff*.
+#: Conversations purged per batch, and ids per ``$in`` in each delete.
+_PURGE_BATCH = 500
 
-    A chat's entry in the chat list is an ActivityEvent of type "conversation"
-    whose ``conversation_id`` is the conversation's uuid. It is removed with
-    its conversation, on the chat period, not on the activity period.
+
+def _chunks(ids: list, size: int = _PURGE_BATCH) -> list[list]:
+    return [ids[start:start + size] for start in range(0, len(ids), size)]
+
+
+async def _purge_conversation_batch(batch: list[dict]) -> dict[str, int]:
+    """Delete one batch of conversations and everything they own.
+
+    What goes is what deleting the chat in the app deletes
+    (``DELETE /api/chat/history/{uuid}`` and ``activity_service.delete_activity``):
+    the messages, file attachments and link attachments the conversation
+    lists, then the conversation, and with it its chat-list entry. Those
+    lists are the only link: a message or an attachment has no field naming
+    its conversation, and each is created for one conversation and listed by
+    it alone. Nothing a conversation only points to (library documents,
+    folders, knowledge bases, saved pages, feedback) is touched.
+
+    The children go first and the conversations last, by id, so a run that
+    stops midway leaves a conversation that is still past the cutoff and
+    still lists what is left of its children: the next run finishes it.
     """
     from app.models.activity import ActivityEvent, ActivityType
+    from app.models.chat import ChatConversation, ChatMessage, FileAttachment, UrlAttachment
+
+    counts = {"messages": 0, "file attachments": 0, "link attachments": 0, "chat-list entries": 0,
+              "conversations": 0}
+
+    async def _delete(model: Any, what: str, query: dict) -> None:
+        result = await model.find(query).delete()
+        counts[what] += getattr(result, "deleted_count", 0) or 0
+
+    owned = [
+        (ChatMessage, "messages", "messages"),
+        (FileAttachment, "file attachments", "file_attachments"),
+        (UrlAttachment, "link attachments", "url_attachments"),
+    ]
+    for model, what, field in owned:
+        ids = [child for raw in batch for child in (raw.get(field) or [])]
+        for chunk in _chunks(ids):
+            await _delete(model, what, {"_id": {"$in": chunk}})
+
+    # A chat's entry in the chat list is an ActivityEvent of type
+    # "conversation" whose conversation_id is the conversation's uuid. Matched
+    # on a non-empty uuid only: an empty one would select every chat entry
+    # that has no conversation_id.
+    uuids = [raw["uuid"] for raw in batch if raw.get("uuid")]
+    for chunk in _chunks(uuids):
+        await _delete(ActivityEvent, "chat-list entries",
+                      {"type": ActivityType.CONVERSATION.value, "conversation_id": {"$in": chunk}})
+
+    await _delete(ChatConversation, "conversations", {"_id": {"$in": [raw["_id"] for raw in batch]}})
+    return counts
+
+
+async def _purge_conversations(cutoff: datetime.datetime) -> dict[str, int]:
+    """Delete the conversations created on or before *cutoff*, with what they
+    own, :data:`_PURGE_BATCH` conversations at a time."""
     from app.models.chat import ChatConversation
 
-    deleted = 0
-    uuids: list = []
+    totals: dict[str, int] = {}
+    batch: list[dict] = []
 
     async def _flush() -> None:
-        nonlocal deleted
-        result = await ActivityEvent.find(
-            {"type": ActivityType.CONVERSATION.value, "conversation_id": {"$in": list(uuids)}},
-        ).delete()
-        deleted += getattr(result, "deleted_count", 0) or 0
-        uuids.clear()
+        for what, n in (await _purge_conversation_batch(batch)).items():
+            totals[what] = totals.get(what, 0) + n
+        batch.clear()
 
-    cursor = ChatConversation.get_motor_collection().find({"created_at": {"$lte": cutoff}}, {"uuid": 1})
+    cursor = ChatConversation.get_motor_collection().find(
+        {"created_at": {"$lte": cutoff}},
+        {"uuid": 1, "messages": 1, "file_attachments": 1, "url_attachments": 1},
+    )
     async for raw in cursor:
-        if raw.get("uuid"):
-            uuids.append(raw["uuid"])
-        if len(uuids) >= 500:
+        batch.append(raw)
+        if len(batch) >= _PURGE_BATCH:
             await _flush()
-    if uuids:
+    if batch:
         await _flush()
-    return deleted
+    return totals
 
 
 @celery.task(name="tasks.retention.cleanup_ancillary", bind=True)
@@ -240,7 +292,6 @@ async def _cleanup_ancillary():
 
     from app.models.system_config import SystemConfig
     from app.models.activity import ActivityEvent, ActivityType
-    from app.models.chat import ChatConversation
     from app.models.workflow import WorkflowResult
 
     config = await SystemConfig.get_config()
@@ -282,17 +333,12 @@ async def _cleanup_ancillary():
 
     # Clean up old chat conversations
     async def _purge_chats(cutoff: datetime.datetime) -> None:
-        # Their chat-list entries before the conversations too: an entry is
-        # found through its conversation, so one left behind by a run that
-        # stopped after the conversations were gone could never be found again.
-        entries_deleted = await _delete_chat_activity(cutoff)
-        if entries_deleted:
-            logger.info("Deleted %d chat-list entries of old chat conversations", entries_deleted)
-        chat_result = await ChatConversation.find(
-            ChatConversation.created_at <= cutoff,
-        ).delete()
-        if chat_result and chat_result.deleted_count:
-            logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
+        # With their messages, attachments and chat-list entries, in batches,
+        # each batch's conversations last (see _purge_conversation_batch).
+        counts = await _purge_conversations(cutoff)
+        for what, n in counts.items():
+            if n:
+                logger.info("Deleted %d %s of old chat conversations", n, what)
 
     # Clean up old workflow results
     async def _purge_workflow_results(cutoff: datetime.datetime) -> None:

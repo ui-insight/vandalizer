@@ -239,7 +239,10 @@ class TestCleanupAncillary:
             await _cleanup_ancillary()
 
         mock_activity_query.delete.assert_awaited_once()
-        mock_chat_query.delete.assert_awaited_once()
+        # Conversations are found by a cursor and deleted by id, batch by
+        # batch; this mock's cursor finds none (see TestChatPurge).
+        query, _ = MockChat.get_motor_collection.return_value.find.call_args.args
+        assert set(query) == {"created_at"}
         mock_wf_query.delete.assert_awaited_once()
         mock_kq_query.delete.assert_awaited_once()
 
@@ -279,7 +282,9 @@ class TestCleanupAncillary:
 
 
 def _value(row, name):
-    return row.get(name) if isinstance(row, dict) else getattr(row, name)
+    if isinstance(row, dict):
+        return row.get(name, row.get("id")) if name == "_id" else row.get(name)
+    return getattr(row, name)
 
 
 def _raw_matches(row, key, cond):
@@ -387,10 +392,19 @@ class _FakeModel:
                 for row in self._rows:
                     yield row
 
+        def _raw(row, projection):
+            """The document as MongoDB returns it: ``_id`` and the projected fields."""
+            if not isinstance(row, dict):
+                return row
+            doc = {"_id": row["id"], **row}
+            if projection:
+                doc = {key: value for key, value in doc.items() if key == "_id" or projection.get(key)}
+            return doc
+
         class _Collection:
             def find(self, query, projection=None):
                 model._check_filter([query, projection or {}])
-                return _Cursor([row for row in model.rows if _matches(row, [query])])
+                return _Cursor([_raw(row, projection) for row in model.rows if _matches(row, [query])])
 
         return _Collection()
 
@@ -442,9 +456,9 @@ class _Ancillary:
 
     def __init__(self, **config):
         from app.models.activity import ActivityEvent
-        from app.models.chat import ChatConversation
-        from app.models.workflow import WorkflowResult
+        from app.models.chat import ChatConversation, ChatMessage, FileAttachment, UrlAttachment
         from app.models.knowledge_query import KnowledgeQuery
+        from app.models.workflow import WorkflowResult
 
         self._config = config
 
@@ -466,9 +480,13 @@ class _Ancillary:
             {"id": "run-in-c366", "type": "workflow_run", "conversation_id": "c366", "started_at": _days_ago(90)},
         ])
         self.chats = _FakeModel(ChatConversation, [
-            {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True), "file_attachments": ["a3"]},
-            {"id": "c364", "uuid": "c364", "created_at": _days_ago(364, local=True), "file_attachments": []},
-            {"id": "c366", "uuid": "c366", "created_at": _days_ago(366, local=True), "file_attachments": ["a1", "a2"]},
+            {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True),
+             "messages": ["m181-1", "m181-2"], "file_attachments": ["a3"], "url_attachments": ["u181"]},
+            {"id": "c364", "uuid": "c364", "created_at": _days_ago(364, local=True),
+             "messages": ["m364-1"], "file_attachments": [], "url_attachments": []},
+            {"id": "c366", "uuid": "c366", "created_at": _days_ago(366, local=True),
+             "messages": ["m366-1", "m366-2", "m366-3"], "file_attachments": ["a1", "a2"],
+             "url_attachments": ["u366"]},
         ])
         self.workflow_results = _FakeModel(WorkflowResult, [
             {"id": "wf-366", "start_time": _days_ago(366)}, {"id": "wf-364", "start_time": _days_ago(364)},
@@ -476,6 +494,10 @@ class _Ancillary:
         self.knowledge_queries = _FakeModel(KnowledgeQuery, [
             {"id": "kq-366", "created_at": _days_ago(366)}, {"id": "kq-364", "created_at": _days_ago(364)},
         ])
+        self.attachments = _FakeModel(FileAttachment, [{"id": i} for i in ("a1", "a2", "a3")])
+        self.messages = _FakeModel(ChatMessage, [
+            {"id": i} for i in ("m181-1", "m181-2", "m364-1", "m366-1", "m366-2", "m366-3")])
+        self.links = _FakeModel(UrlAttachment, [{"id": i} for i in ("u181", "u366")])
         self._patches = [
             patch("app.database.init_db", new_callable=AsyncMock),
             patch("app.config.Settings"),
@@ -484,6 +506,9 @@ class _Ancillary:
             patch("app.models.chat.ChatConversation", new=self.chats),
             patch("app.models.workflow.WorkflowResult", new=self.workflow_results),
             patch("app.models.knowledge_query.KnowledgeQuery", new=self.knowledge_queries),
+            patch("app.models.chat.FileAttachment", new=self.attachments),
+            patch("app.models.chat.ChatMessage", new=self.messages),
+            patch("app.models.chat.UrlAttachment", new=self.links),
         ]
 
     def __enter__(self):
@@ -502,6 +527,9 @@ class _Ancillary:
             "chats": self.chats.ids(),
             "workflow_results": self.workflow_results.ids(),
             "knowledge_queries": self.knowledge_queries.ids(),
+            "attachments": self.attachments.ids(),
+            "messages": self.messages.ids(),
+            "links": self.links.ids(),
         }
 
 
@@ -512,6 +540,9 @@ _LEFT_AT_DEFAULTS = {
     "chats": {"c181", "c364"},
     "workflow_results": {"wf-364"},
     "knowledge_queries": {"kq-364"},
+    "attachments": {"a3"},
+    "messages": {"m181-1", "m181-2", "m364-1"},
+    "links": {"u181"},
 }
 _EVERYTHING = {
     "activity": {"entry-c181", "entry-c364", "entry-c366", "entry-orphan",
@@ -519,6 +550,9 @@ _EVERYTHING = {
     "chats": {"c181", "c364", "c366"},
     "workflow_results": {"wf-366", "wf-364"},
     "knowledge_queries": {"kq-366", "kq-364"},
+    "attachments": {"a1", "a2", "a3"},
+    "messages": {"m181-1", "m181-2", "m364-1", "m366-1", "m366-2", "m366-3"},
+    "links": {"u181", "u366"},
 }
 
 
@@ -575,7 +609,7 @@ class TestRetentionQueryFields:
         assert {"classification", "created_at", "soft_deleted", "retention_hold",
                 "scheduled_deletion_at"} <= documents.referenced
         assert world.activity.referenced == {"started_at", "type", "conversation_id"}
-        assert world.chats.referenced == {"created_at", "uuid"}
+        assert world.chats.referenced == {"created_at", "uuid", "messages", "file_attachments", "url_attachments"}
         assert world.workflow_results.referenced == {"start_time"}
         assert world.knowledge_queries.referenced == {"created_at"}
         assert world.left() == _LEFT_AT_DEFAULTS
@@ -731,6 +765,9 @@ class TestRetentionPeriodThatIsNotAPositiveNumber:
         assert world.left() == {
             **_LEFT_AT_DEFAULTS, "chats": _EVERYTHING["chats"],
             "activity": _LEFT_AT_DEFAULTS["activity"] | {"entry-c366"},
+            "attachments": _EVERYTHING["attachments"],
+            "messages": _EVERYTHING["messages"],
+            "links": _EVERYTHING["links"],
         }
 
     @pytest.mark.parametrize("days", _NOT_A_PERIOD)
@@ -892,3 +929,189 @@ class TestCleanupAncillaryStepIsolation:
 
         assert world.chats.deletes == [] and world.workflow_results.deletes == []
         assert world.left() == _EVERYTHING
+
+    async def test_chats_are_kept_when_their_attachments_could_not_be_deleted(self):
+        """Attachments and their conversations are one step: if the attachments
+        can't be deleted the conversations stay, so none is left unreachable.
+        The steps after it still run."""
+        with _Ancillary() as world:
+            world.attachments.fail_delete = self._failing(RuntimeError("boom"))
+
+            with pytest.raises(RuntimeError, match="Retention cleanup failed for: chat conversations$"):
+                await _run_cleanup()
+
+        assert world.chats.ids() == _EVERYTHING["chats"]
+        assert "entry-c366" in world.activity.ids()
+        assert world.workflow_results.ids() == {"wf-364"}
+
+
+class TestChatPurge:
+    """A purged chat takes what it owns: its messages, file attachments, link
+    attachments and chat-list entry, as deleting the chat in the app does."""
+
+    async def test_a_purged_chats_messages_and_attachments_go_with_it(self):
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        left = world.left()
+        assert "c366" not in left["chats"]
+        assert not {"m366-1", "m366-2", "m366-3"} & left["messages"]
+        assert not {"a1", "a2"} & left["attachments"] and "u366" not in left["links"]
+
+    async def test_a_kept_chats_messages_and_attachments_are_untouched(self):
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        left = world.left()
+        assert {"c181", "c364"} <= left["chats"]
+        assert {"m181-1", "m181-2", "m364-1"} == left["messages"]
+        assert left["attachments"] == {"a3"} and left["links"] == {"u181"}
+
+    def test_every_list_of_ids_on_a_conversation_is_accounted_for(self):
+        """A conversation lists what it owns by id. A new list added to the
+        model must be either purged with it or named here as not owned."""
+        from typing import get_args, get_origin
+
+        from beanie import PydanticObjectId
+
+        from app.models.chat import ChatConversation
+
+        id_lists = {
+            name for name, field in ChatConversation.model_fields.items()
+            if get_origin(field.annotation) is list and PydanticObjectId in get_args(field.annotation)
+        }
+        assert id_lists == {"messages", "file_attachments", "url_attachments"}
+
+    async def test_the_same_rows_as_deleting_the_chat_in_the_app(self):
+        """``DELETE /api/chat/history/{uuid}`` deletes the messages, file
+        attachments and link attachments the conversation lists, then the
+        conversation. Retention deletes the same rows (and the list entry)."""
+        from app.routers import chat as chat_router
+
+        with _Ancillary() as world:
+            conversation = MagicMock()
+            row = next(r for r in world.chats.rows if r["id"] == "c366")
+            conversation.messages, conversation.file_attachments = row["messages"], row["file_attachments"]
+            conversation.url_attachments, conversation.uuid, conversation.title = row["url_attachments"], "c366", "t"
+            conversation.team_id = None
+
+            async def delete_conversation():
+                world.chats.rows.remove(row)
+
+            conversation.delete = delete_conversation
+            finder = MagicMock()
+            finder.find_one = AsyncMock(return_value=conversation)
+            finder.uuid = finder.user_id = _Field()
+            with patch.object(chat_router, "ChatConversation", finder), \
+                 patch.object(chat_router, "ChatMessage", world.messages), \
+                 patch.object(chat_router, "FileAttachment", world.attachments), \
+                 patch.object(chat_router, "UrlAttachment", world.links), \
+                 patch.object(chat_router.audit_service, "log_event", new=AsyncMock()):
+                await chat_router.delete_chat_history("c366", user=MagicMock(user_id="u"))
+            by_the_app = world.left()
+
+        with _Ancillary() as world:
+            await _run_cleanup()
+            by_retention = world.left()
+
+        for collection in ("chats", "messages", "attachments", "links"):
+            assert by_the_app[collection] == by_retention[collection], collection
+
+    async def test_a_conversation_with_no_lists_is_still_purged(self):
+        with _Ancillary() as world:
+            world.chats.rows.append({"id": "bare", "uuid": "bare", "created_at": _days_ago(400, local=True)})
+            await _run_cleanup()
+
+        assert "bare" not in world.chats.ids()
+
+    @staticmethod
+    def _many(world, count):
+        """*count* conversations past the period, each owning one of each."""
+        for i in range(count):
+            world.chats.rows.append({
+                "id": f"old-{i}", "uuid": f"old-{i}", "created_at": _days_ago(400, local=True),
+                "messages": [f"old-m{i}"], "file_attachments": [f"old-a{i}"], "url_attachments": [f"old-u{i}"],
+            })
+            world.messages.rows.append({"id": f"old-m{i}"})
+            world.attachments.rows.append({"id": f"old-a{i}"})
+            world.links.rows.append({"id": f"old-u{i}"})
+            world.activity.rows.append({"id": f"entry-old-{i}", "type": "conversation",
+                                        "conversation_id": f"old-{i}", "started_at": _days_ago(400)})
+
+    async def test_conversations_are_purged_in_batches_of_500(self):
+        with _Ancillary() as world:
+            self._many(world, 501)
+            await _run_cleanup()
+
+        assert world.left() == _LEFT_AT_DEFAULTS
+        # c366 plus 501 more: two batches, 500 and 2, each deleted by id. The first
+        # batch lists 502 messages: two deletes, as no $in carries more than 500.
+        assert [len(criteria[0]["_id"]["$in"]) for criteria in world.chats.deletes] == [500, 2]
+        assert [len(criteria[0]["_id"]["$in"]) for criteria in world.messages.deletes] == [500, 2, 2]
+        assert set(world.chats.deletes[0][0]) == {"_id"}
+
+    async def test_a_batch_that_fails_keeps_its_conversations_and_the_later_ones(self):
+        """The second batch's messages can't be deleted: the first batch is
+        gone with everything it owned, the second keeps its conversations
+        and entries. No conversation is deleted with its messages kept."""
+        with _Ancillary() as world:
+            self._many(world, 501)
+            world.messages.fail_delete = lambda criteria: (
+                RuntimeError("boom") if "old-m500" in criteria[0]["_id"]["$in"] else None)
+            with pytest.raises(RuntimeError, match="Retention cleanup failed for: chat conversations$"):
+                await _run_cleanup()
+
+        chats = world.chats.ids()
+        assert {"old-499", "old-500"} <= chats and not {"c366", "old-0", "old-498"} & chats
+        listed = {m for row in world.chats.rows for m in row.get("messages") or []}
+        assert world.messages.ids() - listed == set()  # no message outlived its conversation
+        assert {"entry-old-499", "entry-old-500"} <= world.activity.ids()
+
+    async def test_a_run_stopped_before_the_conversations_were_deleted_is_finished_next_run(self):
+        """Children deleted, then the conversation delete fails: the
+        conversations stay, past the cutoff, and the next run deletes them."""
+        with _Ancillary() as world:
+            world.chats.fail_delete = lambda criteria: RuntimeError("boom")
+            with pytest.raises(RuntimeError, match="chat conversations$"):
+                await _run_cleanup()
+
+            assert "c366" in world.chats.ids()
+            assert not {"m366-1", "m366-2", "m366-3"} & world.messages.ids()
+            assert "entry-c366" not in world.activity.ids()
+
+            world.chats.fail_delete = None
+            await _run_cleanup()
+
+        assert world.left() == _LEFT_AT_DEFAULTS
+
+    async def test_messages_go_before_their_conversations(self):
+        with _Ancillary() as world:
+            world.messages.fail_delete = lambda criteria: RuntimeError("boom")
+            with pytest.raises(RuntimeError, match="chat conversations$"):
+                await _run_cleanup()
+
+        assert world.chats.ids() == _EVERYTHING["chats"]
+        assert world.messages.ids() == _EVERYTHING["messages"]
+        assert "entry-c366" in world.activity.ids()
+
+    async def test_link_attachments_go_before_their_conversations(self):
+        with _Ancillary() as world:
+            world.links.fail_delete = lambda criteria: RuntimeError("boom")
+            with pytest.raises(RuntimeError, match="chat conversations$"):
+                await _run_cleanup()
+
+        assert world.chats.ids() == _EVERYTHING["chats"]
+        assert world.links.ids() == _EVERYTHING["links"]
+
+    async def test_rows_no_conversation_lists_are_left_alone(self):
+        """No sweep for rows whose conversation is gone: a message or an
+        attachment does not name its conversation, so an unlisted row can't be
+        told from one being written."""
+        with _Ancillary() as world:
+            world.messages.rows.append({"id": "unlisted"})
+            world.attachments.rows.append({"id": "unlisted-a"})
+            world.links.rows.append({"id": "unlisted-u"})
+            await _run_cleanup()
+
+        assert "unlisted" in world.messages.ids()
+        assert "unlisted-a" in world.attachments.ids() and "unlisted-u" in world.links.ids()
