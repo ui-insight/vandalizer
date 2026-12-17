@@ -91,6 +91,13 @@ def test_both_versions_check_the_same_eleven_terms_against_the_offices_positions
     assert all(re.search(r"\[[^\]]+\]", line) for line in lines)
     assert "placeholders, not policy" in positions
     assert 'write "No office position on file"' in positions
+    # A line with several blanks: a filled-in sentence is not lost to a later bracket.
+    assert "Fill in or delete every bracket on a line you use." in positions
+    assert "A sentence that still contains a bracketed placeholder states nothing: ignore it, and apply the sentences on that line that have none." in positions
+    assert 'Ignore the "Other terms" line entirely while it is still a placeholder.' in positions
+    # Absent terms have one place to go, which is what the answer key expects.
+    assert 'does not address at all goes only under "Not found in the agreement", never in the table' in text
+    assert "when the agreement addresses the term and there is no office position on file for it" in text
 
 
 def test_the_skill_and_the_workflow_carry_the_same_positions_list():
@@ -186,6 +193,10 @@ def test_the_example_is_fictional_and_its_answer_key_matches_it():
         for phrase in phrases:
             assert phrase in sections[number], (number, phrase)
     assert "nine listed terms" in key and len(expected) == 9
+    # Where the key quotes a period or notice, it uses the agreement's own words.
+    for quoted in ("within ninety (90) days after Sponsor accepts the deliverable it covers",
+                   "ten (10) years after this Agreement ends", "five (5) days' written notice"):
+        assert quoted in key and quoted in text, quoted
     # The two terms the key marks as not found really are absent.
     assert "Not found in the agreement: insurance and audit rights" in key
     assert not re.search(r"insur|audit", text, re.I)
@@ -310,15 +321,86 @@ async def test_seeding_again_adds_no_second_skill_and_keeps_edited_instructions(
     refreshed_meta.assert_awaited_once()
 
 
+def _matches(raw: dict, query: dict) -> bool:
+    """Evaluate the seeder's filter the way MongoDB does for these operators:
+    a dotted path, equality, and ``$in`` (where None also matches a missing field)."""
+    for path, want in query.items():
+        value: object = raw
+        for part in path.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        allowed = want["$in"] if isinstance(want, dict) and "$in" in want else [want]
+        if value not in allowed:
+            return False
+    return True
+
+
+def _stored_sets(*rows):
+    """A SearchSet stand-in whose ``find_one`` filters stored documents. Each
+    row is the raw document; the object the seeder gets back always has a
+    ``user_id`` attribute, as a loaded Beanie document does."""
+    sets = _Docs()
+    loaded = []
+    for raw in rows:
+        loaded.append((raw, SimpleNamespace(
+            id=raw["_id"], uuid=f"uuid-{raw['_id']}", title=raw["title"], set_type="prompt",
+            verified=raw.get("verified", False), domain=None, user_id=raw.get("user_id"),
+            extraction_config=dict(raw["extraction_config"]), item_order=[], save=AsyncMock(),
+        )))
+
+    async def find_one(*args):
+        if len(args) != 1 or not isinstance(args[0], dict):
+            return None  # the legacy title match: none of these rows is a verified legacy template
+        return next((doc for raw, doc in loaded if _matches(raw, args[0])), None)
+
+    sets.model.find_one = AsyncMock(side_effect=find_one)
+    return sets, [doc for _, doc in loaded]
+
+
+SEEDED_CONFIG = {**SKILL["extraction_config"], "seed_id": "skill-agreement-pre-review"}
+
+
 @pytest.mark.asyncio
 async def test_an_offices_copy_of_a_catalog_set_is_never_taken_for_the_catalogs_own():
     """A copy keeps the seed id. Matching on the id alone could refresh the
     copy instead: retitle it, reset its "when to use" line and publish it."""
-    sets, items = _Docs(), _Docs()
-    await _seed_skill(sets, items)
+    copy_config = {**SEEDED_CONFIG, "when_to_use": "Our office's agreement intake."}
+    sets, (copy,) = _stored_sets(
+        {"_id": "copy", "title": "Our agreement pre-review", "user_id": "user-123", "extraction_config": copy_config},
+    )
+    items = _Docs()
+    result, *_ = await _seed_skill(sets, items)
     assert sets.model.find_one.await_args_list[0].args == ({
         "extraction_config.seed_id": "skill-agreement-pre-review", "user_id": {"$in": [None, "system"]},
     },)
+    # The copy is passed over and the catalog gets a row of its own.
+    assert result == "created"
+    (catalog_row,) = sets.made
+    assert catalog_row.extraction_config == SEEDED_CONFIG and not hasattr(catalog_row, "user_id")
+    assert len(items.made) == 1
+    assert copy.title == "Our agreement pre-review" and copy.verified is False
+    assert copy.extraction_config == copy_config
+    copy.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner", [{"user_id": None}, {}, {"user_id": "system"}], ids=["null", "missing", "system"])
+async def test_the_catalogs_own_row_is_matched_however_its_owner_was_stored(owner):
+    """Seeders have always created search sets with no user_id; a row with the
+    field null, absent or "system" is the catalog's and must not be duplicated."""
+    sets, (copy, catalog_row) = _stored_sets(
+        # Stored first, so a match on the seed id alone would return the copy.
+        {"_id": "copy", "title": "Mine", "user_id": "user-123", "extraction_config": SEEDED_CONFIG},
+        {"_id": "catalog", "title": SKILL["title"], "verified": True, "extraction_config": SEEDED_CONFIG, **owner},
+    )
+    item = SimpleNamespace(id="item-1", searchphrase=INSTRUCTIONS, save=AsyncMock(), delete=AsyncMock())
+    items = _Docs(items=[item])
+    result, _, refreshed_meta, _ = await _seed_skill(sets, items)
+    assert result == "updated"
+    assert sets.made == [] and items.made == []
+    assert refreshed_meta.await_args.args[:2] == ("search_set", "catalog")
+    assert copy.title == "Mine" and copy.verified is False
+    copy.save.assert_not_awaited()
+    catalog_row.save.assert_not_awaited()
 
 
 async def _seed_workflow(workflows, steps, tasks, sets, items):

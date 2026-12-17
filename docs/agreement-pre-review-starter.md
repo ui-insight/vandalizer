@@ -22,7 +22,7 @@ Both read a research agreement (sponsored research, CDA or NDA, data use, materi
 3. Replace each bracketed placeholder with your position, for example "we accept a sponsor review period of up to 60 days before publication". Delete the lines you don't use and add your own terms.
 4. Share your copy with your team.
 
-A line that still has a bracketed placeholder is treated as "no position on file", so you can fill the list in a few terms at a time.
+Fill in or delete every bracket on a line you use. Some lines have more than one blank, for example a number of days followed by a bracketed question. A sentence that still has a bracketed placeholder is ignored, and the filled-in sentences on the same line are applied, so a number you entered is not lost because a later bracket is still there. A term with nothing filled in is treated as "no position on file", so you can fill the list in a few terms at a time. The "Other terms" line is ignored until you replace its placeholder.
 
 The Skill and the workflow each carry their own copy of the list. If you use both, either keep the two lists the same, or keep your positions in a knowledge base (next section) so both read the same source.
 
@@ -85,7 +85,7 @@ To add yours, in your copy of the workflow:
 1. Add a step after **Find the agreement terms** and give it a **Knowledge Base Query** task.
 2. Pick your knowledge base.
 3. Enter one query per line, one for each term, for example `indemnification position and fallback language`.
-4. Set **Return** to **Previous output + passages**, so the extracted terms flow on with your passages added.
+4. In the drop-down under **Return**, choose **Previous output + passages: keep the prior step's output and append the passages**, so the extracted terms flow on with your passages added.
 
 The **Compare with your office's positions** step is already written to apply and cite knowledge base passages when its input has them.
 
