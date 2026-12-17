@@ -63,7 +63,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { assertedTierNote } from '../../lib/qualityLabels'
 import { saveGeneratedFile, unappliedUploadMessage } from '../../lib/duplicateUpload'
-import { expectedValuesFromRun, labelResults, warningsFromSnapshot } from './extractionRunResults'
+import { conflictFields, expectedValuesFromRun, labelResults, markConflicts, mergeExpectedValues, warningsFromSnapshot } from './extractionRunResults'
 
 marked.setOptions({ breaks: true, gfm: true })
 
@@ -230,7 +230,9 @@ export function ExtractionEditorPanel() {
     setLoadError(null)
     const pending = consumeExtractionResults()
     const pendingValues = pending && Object.keys(pending.values).length > 0
-    setResultSets(pending && pendingValues ? [pending.values] : [])
+    setResultSets(pending && pendingValues
+      ? [markConflicts(pending.values, conflictFields(pending.documentWarnings ?? [], null))]
+      : [])
     setResultSourceSets(pending && pendingValues ? [pending.sources ?? {}] : [])
     setResultDocNames([])
     setResultModels([])
@@ -387,7 +389,9 @@ export function ExtractionEditorPanel() {
             for (const [k, v] of Object.entries(entity as Record<string, unknown>)) {
               map[k] = v === null ? 'N/A' : String(v)
             }
-            sets.push(map)
+            // A field a spreadsheet's parts disagreed on reads as a
+            // conflict, not as "N/A".
+            sets.push(markConflicts(map, conflictFields(resp.document_warnings ?? [], resp.result_documents?.[i] ?? null)))
             srcSets.push(resp.sources?.[i] ?? {})
             setNames.push(names[i] ?? `Result ${i + 1}`)
           }
@@ -419,7 +423,7 @@ export function ExtractionEditorPanel() {
           for (const [k, v] of Object.entries(snap?.normalized ?? {})) {
             map[k] = v === null ? 'N/A' : String(v)
           }
-          setResultSets([map])
+          setResultSets([markConflicts(map, conflictFields(warningsFromSnapshot(snap), null))])
           setResultSourceSets([snap?.sources ?? {}])
           setCrossFieldSets(
             snap?.cross_field_sets ?? (snap?.cross_field ? [snap.cross_field] : []),
@@ -3471,8 +3475,10 @@ function ValidateTab({
     void testCaseSave.save(sourceId, { expected_values })
   }
 
-  const keepFilledValues = async (sourceId: string, newValues: Record<string, string>) => {
+  const keepFilledValues = async (sourceId: string, filled: Record<string, string>) => {
     setFillProposal(null)
+    // Over what the test case had: a field the fill left out keeps its value.
+    const newValues = mergeExpectedValues(sources.find(s => s.id === sourceId)?.expected_values, filled)
     setSources(prev => prev.map(s => {
       if (s.id !== sourceId) return s
       return { ...s, expected_values: newValues, expanded: true }

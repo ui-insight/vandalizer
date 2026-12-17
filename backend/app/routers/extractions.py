@@ -1585,11 +1585,15 @@ async def run_extraction_integrated(
         # partly there produces answers that look exactly like answers read
         # from all of it. An API caller has even less chance of noticing.
         document_warnings: list[dict] = []
+        # Which document each result came from: a spreadsheet read in parts
+        # can return several results, and a document none (#1280).
+        result_documents: list = []
         results = await svc.run_extraction_sync(
             search_set_uuid=search_set_uuid,
             document_uuids=all_doc_uuids,
             user_id=user.user_id,
             document_warnings=document_warnings,
+            result_documents=result_documents,
         )
         # The same all-null run /run-sync now fails. Reporting it "completed"
         # here just moves the confident set of "not found" answers onto the
@@ -1627,10 +1631,16 @@ async def run_extraction_integrated(
             "results": results,
             "documents": doc_diagnostics,
             "document_warnings": document_warnings,
+            "result_documents": result_documents,
             **({"error": EXTRACTION_NO_VALUES_ERROR} if no_values else {}),
         }
     except Exception as e:
         await activity_service.activity_finish(activity.id, ActivityStatus.FAILED, error=str(e))
+        from app.services.extraction_errors import spreadsheet_too_large_http
+
+        too_large = spreadsheet_too_large_http(e)
+        if too_large is not None:
+            raise too_large from e
         raise
     finally:
         if ephemeral and created_doc_uuids:

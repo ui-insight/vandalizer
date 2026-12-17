@@ -67,7 +67,11 @@ export interface ExpectedValuesFill {
 export function expectedValuesFromRun(resp: {
   results?: unknown[]
   document_warnings?: DocumentWarning[]
+  error?: string
 }): ExpectedValuesFill {
+  // The run says it produced no values (every field empty, or every field
+  // one a spreadsheet's parts disagreed on): there is nothing to propose.
+  if (resp.error) return { error: resp.error }
   const results = resp.results ?? []
   if (results.length === 0) {
     return { error: 'Extraction returned no results. Make sure the document has been processed.' }
@@ -94,4 +98,42 @@ export function expectedValuesFromRun(resp: {
     ? ` Not filled in, because the parts gave different values: ${[...conflicted].join(', ')}. Enter ${conflicted.size === 1 ? 'it' : 'them'} by hand.`
     : ''
   return { values, notice: `Check these values before relying on them: ${notice}.${left}` }
+}
+
+/** A test case's expected values after "Fill from extraction": the filled
+ * values over the ones it had. A field the fill left out (one a
+ * spreadsheet's parts disagreed on) keeps what was there, so a value typed by
+ * hand is never deleted by a fill that could not say what it should be. */
+export function mergeExpectedValues(
+  existing: Record<string, string> | undefined,
+  filled: Record<string, string>,
+): Record<string, string> {
+  return { ...(existing ?? {}), ...filled }
+}
+
+/** Shown in place of a value the parts of a spreadsheet disagreed on, in the
+ * results and in exports, so it is not read as "not found". */
+export const CONFLICT_MARKER = 'Conflicting values (see the note above)'
+
+/** Fields left empty because a spreadsheet's parts disagreed on them, from
+ * the run's caveats: those of one document, or of every document when the
+ * values shown are a merged view (`docUuid` null). */
+export function conflictFields(warnings: DocumentWarning[], docUuid: string | null): Set<string> {
+  return new Set(
+    warnings
+      .filter(w => docUuid === null || w.document_uuid === docUuid)
+      .flatMap(w => w.conflict_fields ?? []),
+  )
+}
+
+/** The display values with every conflicted field that came back empty
+ * marked as a conflict instead of showing as "N/A". */
+export function markConflicts(values: Record<string, string>, conflicted: Set<string>): Record<string, string> {
+  if (conflicted.size === 0) return values
+  const marked = { ...values }
+  for (const field of conflicted) {
+    const value = marked[field]
+    if (value === undefined || value === '' || value === 'N/A') marked[field] = CONFLICT_MARKER
+  }
+  return marked
 }

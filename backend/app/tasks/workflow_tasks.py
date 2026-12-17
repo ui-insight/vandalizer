@@ -567,6 +567,74 @@ def _document_context_groups(
     Extraction tasks does not need it to fit, and it is left out of that
     step's group. A step with any other kind of task still counts it.
     """
+    return [group for group, _ in _document_context_checks(steps_data, read_in_parts)]
+
+
+def _task_output_caps(step: dict) -> list[tuple[dict, int | None]]:
+    """``(task data, cap)`` for each task of a step; ``None`` for a task with no cap.
+
+    An uncapped task still reads its documents: its requests are built against
+    the model's own reserve, so it must stay in the reckoning beside its capped
+    siblings rather than drop out of it.
+    """
+    from app.services.context_budget import coerce_output_cap
+
+    caps: list[tuple[dict, int | None]] = []
+    for task in step.get("tasks", []) or []:
+        task_data = task.get("data", {}) or {}
+        caps.append((task_data, coerce_output_cap(task_data.get("max_output_tokens"))))
+    return caps
+
+
+def _workflow_documents_readers(steps_data: list[dict]) -> list[tuple[str, int | None]]:
+    """``(task name, output cap)`` for each task that reads the workflow documents.
+
+    ``None`` stands for a reader with no cap, which sends the model's own
+    reserve. A later step that reads only the previous step's output does not
+    count: its cap takes nothing from the room the documents need.
+    """
+    from app.services.workflow_engine import _resolve_input_sources, apply_step_input_config
+
+    readers: list[tuple[str, int | None]] = []
+    prev_step_name: str | None = None
+    for step in steps_data:
+        if step.get("name") != "Document":
+            step_data = step.get("data", {}) or {}
+            tasks = step.get("tasks", []) or []
+            for task, (task_data, cap) in zip(tasks, _task_output_caps(step)):
+                # On a copy: resolving a task's input must not rewrite the run's data.
+                resolved = apply_step_input_config(step_data, dict(task_data))
+                if "workflow_documents" in _resolve_input_sources(resolved, prev_step_name):
+                    readers.append(((task or {}).get("name") or "", cap))
+        prev_step_name = step.get("name")
+    return readers
+
+
+def _workflow_documents_caps(steps_data: list[dict]) -> list[int | None]:
+    """The output cap of each task that reads the workflow documents."""
+    return [cap for _, cap in _workflow_documents_readers(steps_data)]
+
+
+def _document_context_checks(
+    steps_data: list[dict], read_in_parts: set[str] | None = None,
+) -> list[tuple[set[str], list[int | None]]]:
+    """Each document group with the output caps of the tasks reading it.
+
+    A task's "Max output tokens" replaces the model's reserve in its requests,
+    so the documents must fit what is left after the *largest reserve* among
+    the tasks that read them: a capped task's cap, an uncapped task's model
+    reserve (``None`` in the list). An empty list means no task reads the
+    group, which is held to the model's reserve.
+
+    The trigger's documents on their own are held to the tasks that read the
+    workflow documents; a step's own documents to every task of that step.
+
+    ``read_in_parts`` are spreadsheets, which an Extraction task reads in
+    parts of rows when they do not fit (#1280). They are left out of the
+    trigger's group when every task reading the workflow documents is an
+    Extraction task, and out of a step's group when the step holds only
+    Extraction tasks. Any other reader still counts them.
+    """
     read_in_parts = read_in_parts or set()
     trigger_uuids: set[str] = set()
     for step in steps_data:
@@ -576,14 +644,16 @@ def _document_context_groups(
             if u:
                 trigger_uuids.add(u)
 
-    # The trigger's documents on their own stand for every step that attaches
-    # none: a spreadsheet may be left out only when all of those steps are
-    # Extraction steps.
-    working = [step for step in steps_data if step.get("name") != "Document"]
-    all_extraction = bool(working) and all(_extraction_only(step) for step in working)
-    alone = trigger_uuids - read_in_parts if all_extraction else set(trigger_uuids)
-    groups: list[set[str]] = [alone] if alone else []
-    for step in working:
+    readers = _workflow_documents_readers(steps_data)
+    alone = set(trigger_uuids)
+    if readers and all(name == "Extraction" for name, _ in readers):
+        alone -= read_in_parts
+    checks: list[tuple[set[str], list[int | None]]] = (
+        [(alone, [cap for _, cap in readers])] if alone else []
+    )
+    for step in steps_data:
+        if step.get("name") == "Document":
+            continue
         own: set[str] = set()
         for task in step.get("tasks", []) or []:
             sel = (task.get("data", {}) or {}).get("selected_document_uuid")
@@ -597,8 +667,8 @@ def _document_context_groups(
             if _extraction_only(step):
                 group -= read_in_parts
             if group:
-                groups.append(group)
-    return groups
+                checks.append((group, [cap for _, cap in _task_output_caps(step)]))
+    return checks
 
 
 def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dict]:
@@ -621,6 +691,27 @@ def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dic
     }
 
 
+def _binding_output_cap(
+    reader_caps: list[int | None], model: str | None, model_cfg: dict | None,
+) -> int | None:
+    """The reader cap that leaves a group the least room for its documents.
+
+    Each reader's request is built against its own reserve (its cap, or the
+    model's reserve when it has none), so the group must fit the smallest of
+    their input budgets. ``None`` keeps the model's reserve in force.
+    """
+    from app.services.context_budget import input_budget, task_output_cap
+
+    binding: int | None = None
+    smallest: int | None = None
+    for cap in dict.fromkeys(reader_caps or [None]):
+        with task_output_cap(cap):
+            budget = input_budget(model or "", model_cfg)
+        if smallest is None or budget < smallest:
+            binding, smallest = cap, budget
+    return binding
+
+
 def context_overflow_failure(
     db: Database[dict], steps_data: list[dict], model: str | None, sys_config: dict,
 ) -> tuple[str, dict] | None:
@@ -630,7 +721,7 @@ def context_overflow_failure(
     Shared by the interactive run and the automation run (passive_tasks), so
     both refuse an oversize run the same way before any model call is made.
     """
-    from app.services.context_budget import find_context_overflow
+    from app.services.context_budget import find_context_overflow, task_output_cap
 
     # Resolve the actual model config so context_window and
     # response_reserve_tokens overrides are honored.
@@ -642,20 +733,27 @@ def context_overflow_failure(
 
     from app.services.spreadsheet_parts import is_spreadsheet
 
-    every = _document_context_groups(steps_data)
-    token_counts = _document_token_counts(db, set().union(*every) if every else set())
+    every = _document_context_checks(steps_data)
+    token_counts = _document_token_counts(db, set().union(*(group for group, _ in every)) if every else set())
     spreadsheets = {u for u, d in token_counts.items() if is_spreadsheet(d.get("extension"))}
-    groups = _document_context_groups(steps_data, spreadsheets)
+    checks = _document_context_checks(steps_data, spreadsheets)
 
     # Score every group; report the worst. Groups are per-step, so docs that
     # never share a prompt are never summed together.
     overflow = None
-    for group in groups:
-        candidate = find_context_overflow(
-            documents=[token_counts[u] for u in sorted(group) if u in token_counts],
-            model_name=model or "",
-            model_config=model_cfg,
-        )
+    for group, reader_caps in checks:
+        output_cap = _binding_output_cap(reader_caps, model, model_cfg)
+        # Under the reserve of the group's most demanding reader, so the budget
+        # here is the one its requests are built against
+        # (resolve_response_reserve): a 64,000-token cap on a 128K model leaves
+        # room for far less document than the model's own reserve does, and an
+        # uncapped reader beside a small cap still sends the model's reserve.
+        with task_output_cap(output_cap):
+            candidate = find_context_overflow(
+                documents=[token_counts[u] for u in sorted(group) if u in token_counts],
+                model_name=model or "",
+                model_config=model_cfg,
+            )
         if candidate and (overflow is None or candidate.total_tokens > overflow.total_tokens):
             overflow = candidate
     if not overflow:
@@ -668,15 +766,16 @@ def context_overflow_failure(
     if overflow.kind == "single" and all(o.uuid in spreadsheets for o in docs):
         # A Knowledge Base is the wrong advice for a table: retrieval hands
         # the model rows without their headers and cannot total or look up
-        # across them (#1280). Reaching here means a step that is not an
-        # Extraction step would receive the whole file.
+        # across them (#1280). Reaching here means a
+        # task other than an Extraction task reads the file and would be
+        # sent all of it.
         error_msg = (
             f"{titles} is a spreadsheet too large for the selected model to read in one piece. "
-            "An Extraction step reads a spreadsheet this size in parts of rows, but this workflow "
-            "has a step of another kind that would be sent the whole file. Run the extraction on "
-            "its own (from the extraction, or in a workflow whose steps are all Extraction steps), "
-            "remove the sheets, rows or columns you don't need, or choose a model with a larger "
-            "context window."
+            "An Extraction task reads a spreadsheet this size in parts of rows, but in this workflow "
+            "a task of another kind (a Prompt, Formatter and so on) reads it too, and that task would "
+            "be sent the whole file. Have only Extraction tasks read the file (run the extraction on "
+            "its own, or give the other tasks the extraction's output instead), remove the sheets, "
+            "rows or columns you don't need, or choose a model with a larger context window."
         )
         return error_msg, {
             "code": "context_over_budget_spreadsheet",

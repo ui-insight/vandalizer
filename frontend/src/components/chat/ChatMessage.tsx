@@ -796,10 +796,11 @@ export function ChatMessage({
                       </span>
                     )
             }
-            const visibleUsed = showAllSources || used.length <= VISIBLE_SOURCES_LIMIT
-              ? used
-              : used.slice(0, VISIBLE_SOURCES_LIMIT)
-            const hiddenUsedCount = used.length - visibleUsed.length
+            // Keep warnings in view even when a long list of references is folded.
+            const foldedUsed = used.filter(({ c }, index) =>
+              index < VISIBLE_SOURCES_LIMIT || c.grounding === 'not_found' || c.grounding === 'unchecked')
+            const visibleUsed = showAllSources ? used : foldedUsed
+            const hiddenUsedCount = used.length - foldedUsed.length
             return (
               <div style={{ marginTop: 'var(--workspace-space-8)' }} ref={citationsRef}>
                 {used.length > 0 && (
@@ -808,11 +809,15 @@ export function ChatMessage({
                       Sources:
                     </span>
                     {visibleUsed.map(({ c, i }) => renderChip(c, i, false))}
-                    {used.length > VISIBLE_SOURCES_LIMIT && (
+                    {hiddenUsedCount > 0 && (
                       <button
                         type="button"
                         aria-expanded={showAllSources}
-                        onClick={() => setShowAllSources(v => !v)}
+                        onClick={() => {
+                          setShowAllSources(v => !v)
+                          setCitationMenu(null)
+                          setOpenCitation(null)
+                        }}
                         style={{
                           display: 'inline-flex', alignItems: 'center', gap: 2,
                           padding: "var(--workspace-space-6) var(--workspace-space-12)",
@@ -821,7 +826,7 @@ export function ChatMessage({
                           borderRadius: 'var(--workspace-radius-large)', cursor: 'pointer',
                         }}
                       >
-                        {showAllSources ? 'Show fewer' : `Show ${hiddenUsedCount} more`}
+                        {showAllSources ? 'Show fewer sources' : `Show ${hiddenUsedCount} more source${hiddenUsedCount === 1 ? '' : 's'}`}
                       </button>
                     )}
                   </div>

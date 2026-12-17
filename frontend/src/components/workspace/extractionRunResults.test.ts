@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { expectedValuesFromRun, labelResults, warningsFromSnapshot } from './extractionRunResults'
+import {
+  CONFLICT_MARKER, conflictFields, expectedValuesFromRun, labelResults, markConflicts, mergeExpectedValues, warningsFromSnapshot,
+} from './extractionRunResults'
 
 const names: Record<string, string> = { sheet: 'budget.xlsx', pdf: 'award.pdf' }
 const nameOf = (uuid: string) => names[uuid] ?? uuid
@@ -96,5 +98,41 @@ describe('expectedValuesFromRun (#1280)', () => {
 
   it('reports a run with no results', () => {
     expect(expectedValuesFromRun({ results: [] }).error).toMatch(/returned no results/)
+  })
+})
+
+describe('a run that says it produced no values', () => {
+  it('proposes nothing, even with a result whose every field the parts disagreed on', () => {
+    const fill = expectedValuesFromRun({
+      results: [{ Vendor: null }],
+      document_warnings: [inParts({ conflict_fields: ['Vendor'] })],
+      error: 'Extraction returned no values.',
+    })
+    expect(fill.values).toBeUndefined()
+    expect(fill.error).toBe('Extraction returned no values.')
+  })
+})
+
+describe('mergeExpectedValues', () => {
+  it('keeps a hand-entered value for a field the fill left out, and takes the filled ones', () => {
+    expect(mergeExpectedValues({ Vendor: 'Acme (typed)', Sponsor: 'old' }, { Sponsor: 'NSF' })).toEqual({
+      Vendor: 'Acme (typed)', Sponsor: 'NSF',
+    })
+  })
+  it('works for a test case with no values yet', () => {
+    expect(mergeExpectedValues(undefined, { Sponsor: 'NSF' })).toEqual({ Sponsor: 'NSF' })
+  })
+})
+
+describe('conflict markers (#1280)', () => {
+  const warnings = [inParts({ conflict_fields: ['Vendor'] }), { document_uuid: 'pdf', title: 'award.pdf', codes: ['x'], conflict_fields: ['Total'] }]
+  it('takes the conflicts of the result\'s own document, or of all for a merged view', () => {
+    expect([...conflictFields(warnings, 'sheet')]).toEqual(['Vendor'])
+    expect([...conflictFields(warnings, null)].sort()).toEqual(['Total', 'Vendor'])
+  })
+  it('marks an empty conflicted field instead of showing N/A, and leaves values alone', () => {
+    expect(markConflicts({ Vendor: 'N/A', Sponsor: 'N/A', Total: '5' }, new Set(['Vendor', 'Total']))).toEqual({
+      Vendor: CONFLICT_MARKER, Sponsor: 'N/A', Total: '5',
+    })
   })
 })

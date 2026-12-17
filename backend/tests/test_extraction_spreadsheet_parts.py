@@ -504,8 +504,13 @@ class TestWorkflowPreflight:
         assert message.startswith("package.pdf is too large to read inline")
         assert payload["suggested_action"] == "convert_to_kb"
 
-    def test_a_step_of_another_kind_is_refused_with_advice_for_a_spreadsheet(self):
-        message, payload = self.check([self.TRIGGER, self.EXTRACT, self.PROMPT], [self.SHEET])
+    def test_a_later_step_that_reads_only_the_extractions_output_is_let_through(self):
+        """The Prompt step after the extraction reads its output, not the file."""
+        assert self.check([self.TRIGGER, self.EXTRACT, self.PROMPT], [self.SHEET]) is None
+
+    def test_a_task_of_another_kind_reading_the_file_is_refused_with_advice_for_a_spreadsheet(self):
+        prompt = {**self.PROMPT, "data": {"input_sources": ["step_input", "workflow_documents"]}}
+        message, payload = self.check([self.TRIGGER, self.EXTRACT, prompt], [self.SHEET])
 
         assert message.startswith("ledger.xlsx is a spreadsheet too large for the selected model")
         assert "Knowledge Base" not in message

@@ -14,6 +14,7 @@ sentence the user can act on, naming the model. The raw text stays on the run.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
+    from fastapi import HTTPException
     from pydantic_ai.exceptions import ModelHTTPError
 
 from typing import Optional
@@ -51,6 +52,18 @@ def _spreadsheet_too_large(exc: BaseException) -> BaseException | None:
             return current
         current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return None
+
+
+def spreadsheet_too_large_http(exc: BaseException) -> HTTPException | None:
+    """A 422 with the whole message when *exc* is (or wraps) a
+    ``SpreadsheetTooLargeError``, for a route that otherwise re-raises
+    failures as they are; None for anything else."""
+    from fastapi import HTTPException
+
+    too_large = _spreadsheet_too_large(exc)
+    if too_large is None:
+        return None
+    return HTTPException(status_code=422, detail=str(too_large))
 
 
 def describe_extraction_failure(exc: BaseException) -> tuple[int, str]:

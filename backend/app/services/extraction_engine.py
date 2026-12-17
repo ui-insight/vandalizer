@@ -24,6 +24,7 @@ from app.models.system_config import DEFAULT_EXTRACTION_CONFIG, _deep_merge
 from app.services.context_budget import count_raw_tokens, count_tokens, input_budget
 from app.services.extraction_sources import (
     SOURCE_KEY,
+    _is_not_found,
     resolve_entity_sources,
     same_value as _same_value,
 )
@@ -39,6 +40,7 @@ from app.services.llm_service import (
     build_thinking_model_settings,
     create_chat_agent,
     get_agent_model,
+    truncation_attempt,
     use_native_structured_output,
 )
 
@@ -382,8 +384,16 @@ class ExtractionEngine:
         # Image-based extraction when enabled AND model is actually multimodal
         if use_images and doc_file_paths and self._model_is_multimodal(model):
             model_supports_pdf = self._model_supports_pdf(model)
+            # A spreadsheet is never sent as an image: it falls back to its
+            # text. Planned here, before any document is sent, as on the text
+            # path, so the limits and the run's call budget hold up front.
+            image_plans = self._plan_all_spreadsheets(
+                list(doc_texts or []), doc_metadata, key_chunks, model, extraction_cfg,
+                use_repetition, meta_map,
+            )
             all_results = []
             for idx, file_path in enumerate(doc_file_paths):
+                self._check_not_stopped()
                 content = self._load_file_content(file_path, model_supports_pdf)
                 if content is not None:
                     doc_results = self._extract_document(
@@ -400,11 +410,7 @@ class ExtractionEngine:
                         )
                         doc_results = self._extract_text_document(
                             idx, texts[idx], doc_metadata, key_chunks, model, extraction_cfg,
-                            use_repetition, meta_map, capture_sources,
-                            self._plan_all_spreadsheets(
-                                texts[idx:idx + 1], (doc_metadata or [])[idx:idx + 1], key_chunks,
-                                model, extraction_cfg, use_repetition, meta_map,
-                            ).get(0),
+                            use_repetition, meta_map, capture_sources, image_plans.get(idx),
                         )
                     else:
                         # No file content AND no text fallback: this document
@@ -440,9 +446,12 @@ class ExtractionEngine:
         # Every spreadsheet is planned before any document is sent, so a
         # file that cannot be read within the limits fails the run before
         # the documents ahead of it have spent anything (#1280).
+        # A single ``full_text`` with one metadata entry is one document (a
+        # workflow task's pinned document); with several entries it is not
+        # one spreadsheet's text, and is sent whole.
+        part_metadata = doc_metadata if full_text is None or len(doc_metadata or []) == 1 else None
         plans = self._plan_all_spreadsheets(
-            texts, doc_metadata if full_text is None else None, key_chunks, model,
-            extraction_cfg, use_repetition, meta_map,
+            texts, part_metadata, key_chunks, model, extraction_cfg, use_repetition, meta_map,
         )
 
         all_results = []
@@ -964,7 +973,22 @@ class ExtractionEngine:
         therefore comes back as conflicts, not as a partial list: the
         conservative reading, and the notice says which values were found.
         """
-        filled = [self._filter_empty_entities(result) for result in results]
+        # What counts as found: a missing-value word ("N/A", "Not found") or
+        # blank text is no value, so it neither makes a part look like it
+        # found something nor stands against another part's real value.
+        def has_value(value: object) -> bool:
+            if value in (None, [], {}):
+                return False
+            if isinstance(value, (list, dict)):
+                return True
+            return not _is_not_found(value)
+
+        def has_any(entity: object) -> bool:
+            return isinstance(entity, dict) and any(
+                has_value(v) for k, v in entity.items() if k != SOURCE_KEY
+            )
+
+        filled = [[e for e in result if has_any(e)] for result in results]
         if any(len(entities) > 1 for entities in filled):
             silent = [
                 plan.parts[index].covers() for index, entities in enumerate(filled)
@@ -983,7 +1007,7 @@ class ExtractionEngine:
                     if key == SOURCE_KEY:
                         continue
                     seen = found.setdefault(key, [])
-                    if value in (None, "", [], {}):
+                    if not has_value(value):
                         continue
                     if not any(_same_value(value, other) for other, _part, _src in seen):
                         seen.append((value, index, sidecar.get(key)))
@@ -1079,19 +1103,25 @@ class ExtractionEngine:
         # failing the document — the draft is a complete extraction, and
         # refinement is best-effort. A pass-1 failure above still propagates:
         # with no draft there is nothing honest to return.
+        # The pass is one truncation attempt: when it fails or comes back empty
+        # and the draft is returned instead, a pass-2 response cut off at the
+        # output cap is not in the result, and must not mark it truncated.
         try:
-            if p2_structured:
-                final = self._extract_structured(
-                    p2_content, keys, p2_model,
-                    thinking_override=p2_thinking,
-                    draft_hint=draft_hint,
-                    allow_fallback=False,
-                    meta_map=meta_map,
-                    prompt_variant=prompt_variant,
-                    capture_sources=p2_capture,
-                )
-            else:
-                final = self._extract_fallback_json(p2_content, keys, p2_model, thinking_override=p2_thinking, meta_map=meta_map, prompt_variant=prompt_variant, capture_sources=p2_capture)
+            with truncation_attempt() as refinement:
+                if p2_structured:
+                    final = self._extract_structured(
+                        p2_content, keys, p2_model,
+                        thinking_override=p2_thinking,
+                        draft_hint=draft_hint,
+                        allow_fallback=False,
+                        meta_map=meta_map,
+                        prompt_variant=prompt_variant,
+                        capture_sources=p2_capture,
+                    )
+                else:
+                    final = self._extract_fallback_json(p2_content, keys, p2_model, thinking_override=p2_thinking, meta_map=meta_map, prompt_variant=prompt_variant, capture_sources=p2_capture)
+                if not final and draft:
+                    refinement.discard()
         except ExtractionError as e:
             if not draft:
                 raise
@@ -1182,9 +1212,16 @@ class ExtractionEngine:
         # A minority of failed replicates degrades to voting among the
         # successes (logged); ALL replicates failing raises — a total failure
         # must never come back as an empty "nothing found" result.
+        # Each replicate runs in a copy of the caller's context: the workflow
+        # task's output cap, the truncation sink and the metering scope are all
+        # contextvars, and ThreadPoolExecutor does not carry them across. Without
+        # the copy, a replicate cut off at its cap went unreported.
+        # Each replicate is also its own truncation attempt (_run_replicate): a
+        # replicate that is cut off and fails takes no part in the vote, so it
+        # must not mark the voted result truncated.
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_1 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
-            future_2 = executor.submit(self._dispatch_extraction, content, keys, model_name, config, meta_map, capture_sources)
+            future_1 = executor.submit(contextvars.copy_context().run, self._run_replicate, content, keys, model_name, config, meta_map, capture_sources)
+            future_2 = executor.submit(contextvars.copy_context().run, self._run_replicate, content, keys, model_name, config, meta_map, capture_sources)
             results: list[list] = []
             errors: list[ExtractionError] = []
             for future in (future_1, future_2):
@@ -1210,7 +1247,7 @@ class ExtractionEngine:
                 return result_1 if result_1 else result_2
 
         try:
-            results.append(self._dispatch_extraction(content, keys, model_name, config, meta_map, capture_sources))
+            results.append(self._run_replicate(content, keys, model_name, config, meta_map, capture_sources))
         except ExtractionError as e:
             if len(results) < 2:
                 raise
@@ -1226,6 +1263,11 @@ class ExtractionEngine:
             if sidecar:
                 consensus[SOURCE_KEY] = sidecar
         return [consensus]
+
+    def _run_replicate(self, content: ExtractionContent, keys: list[str], model_name: str, config: dict, meta_map: dict[str, dict] | None = None, capture_sources: bool = False) -> list:
+        """One consensus replicate, its truncation events dropped if it fails."""
+        with truncation_attempt():
+            return self._dispatch_extraction(content, keys, model_name, config, meta_map, capture_sources)
 
     @staticmethod
     def _strip_sources(entity: dict) -> dict:
@@ -1581,7 +1623,16 @@ class ExtractionEngine:
                 retries={"tools": structured_retries, "output": structured_retries},
             )
 
-            result = agent.run_sync(prompt, model_settings=model_settings)
+            # The agent asks the model again when a response fails validation,
+            # so one run can hold a response cut off at the output cap followed
+            # by a complete one. Only the last response is the output: when it
+            # was not cut off, the earlier ones are not in the result. A run
+            # that raises drops its events too; the JSON fallback below then
+            # reports its own.
+            with truncation_attempt() as attempt:
+                result = agent.run_sync(prompt, model_settings=model_settings)
+                if getattr(getattr(result, "response", None), "finish_reason", None) != "length":
+                    attempt.discard()
             self._record_usage(result)
 
             if not hasattr(result, "output") or result.output is None:

@@ -462,7 +462,7 @@ def read_notice(
         "calculated and may be missing"
     )
     if shape == "rows":
-        text += ". The parts returned several results each, so their results are listed one after another in row order"
+        text += ". A part returned more than one result, so the results are read as one per row and listed one after another in row order"
         if silent:
             shown = "; ".join(silent[:4]) + (f"; and {len(silent) - 4} more parts" if len(silent) > 4 else "")
             text += (
