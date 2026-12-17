@@ -225,36 +225,61 @@ async def _cleanup_ancillary() -> None:
 
     now = datetime.datetime.now(tz=datetime.timezone.utc)
 
-    # Clean up old activity events
     activity_days = retention_config.get("activity_retention_days", 180)
     activity_cutoff = now - datetime.timedelta(days=activity_days)
-    activity_result = await ActivityEvent.find(
-        ActivityEvent.created_at <= activity_cutoff,
-    ).delete()
-    if activity_result and activity_result.deleted_count:
-        logger.info("Deleted %d old activity events", activity_result.deleted_count)
-
-    # Clean up old chat conversations
     chat_days = retention_config.get("chat_retention_days", 365)
     chat_cutoff = now - datetime.timedelta(days=chat_days)
-    # Their attached files first: a FileAttachment belongs to one conversation
-    # and holds the file's text (for a large spreadsheet, all of it), which
-    # must not outlive the conversation. Deleted before the conversations, so
-    # a run that stops between the two leaves nothing unreachable.
-    attachments_deleted = await _delete_chat_attachments(chat_cutoff)
-    if attachments_deleted:
-        logger.info("Deleted %d file attachments of old chat conversations", attachments_deleted)
-    chat_result = await ChatConversation.find(
-        ChatConversation.created_at <= chat_cutoff,
-    ).delete()
-    if chat_result and chat_result.deleted_count:
-        logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
-
-    # Clean up old workflow results
     wf_days = retention_config.get("workflow_result_retention_days", 365)
     wf_cutoff = now - datetime.timedelta(days=wf_days)
-    wf_result = await WorkflowResult.find(
-        WorkflowResult.start_time <= wf_cutoff,
-    ).delete()
-    if wf_result and wf_result.deleted_count:
-        logger.info("Deleted %d old workflow results", wf_result.deleted_count)
+
+    # Clean up old activity events. ActivityEvent's timestamp is started_at;
+    # it has no created_at (#1317).
+    async def _purge_activity() -> None:
+        activity_result = await ActivityEvent.find(
+            ActivityEvent.started_at <= activity_cutoff,
+        ).delete()
+        if activity_result and activity_result.deleted_count:
+            logger.info("Deleted %d old activity events", activity_result.deleted_count)
+
+    # Clean up old chat conversations
+    async def _purge_chats() -> None:
+        # Their attached files first: a FileAttachment belongs to one conversation
+        # and holds the file's text (for a large spreadsheet, all of it), which
+        # must not outlive the conversation. Deleted before the conversations, so
+        # a run that stops between the two leaves nothing unreachable.
+        attachments_deleted = await _delete_chat_attachments(chat_cutoff)
+        if attachments_deleted:
+            logger.info("Deleted %d file attachments of old chat conversations", attachments_deleted)
+        chat_result = await ChatConversation.find(
+            ChatConversation.created_at <= chat_cutoff,
+        ).delete()
+        if chat_result and chat_result.deleted_count:
+            logger.info("Deleted %d old chat conversations", chat_result.deleted_count)
+
+    # Clean up old workflow results
+    async def _purge_workflow_results() -> None:
+        wf_result = await WorkflowResult.find(
+            WorkflowResult.start_time <= wf_cutoff,
+        ).delete()
+        if wf_result and wf_result.deleted_count:
+            logger.info("Deleted %d old workflow results", wf_result.deleted_count)
+
+    # Each step runs even if an earlier one failed: a wrong field name in the
+    # first step used to stop every later purge (#1317). A failure is logged
+    # with its traceback and the task still ends in error, so it is not hidden.
+    steps = [
+        ("activity events", _purge_activity),
+        ("chat conversations", _purge_chats),
+        ("workflow results", _purge_workflow_results),
+    ]
+    failed: list[str] = []
+    first_error: Exception | None = None
+    for label, step in steps:
+        try:
+            await step()
+        except Exception as exc:
+            logger.exception("Retention cleanup of old %s failed", label)
+            failed.append(label)
+            first_error = first_error or exc
+    if failed:
+        raise RuntimeError("Retention cleanup failed for: " + ", ".join(failed)) from first_error
