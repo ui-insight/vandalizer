@@ -538,6 +538,9 @@ class _Ancillary:
             # test_a_chat_entry_with_no_conversation_is_left_alone.
             {"id": "entry-orphan", "type": "conversation", "conversation_id": None, "started_at": _days_ago(400)},
             run("workflow_run", 181), run("workflow_run", 179), run("search_set_run", 181),
+            # A run that carries a purged chat's conversation_id but is not
+            # that chat's list entry: it stays on the activity period.
+            {"id": "run-in-c366", "type": "workflow_run", "conversation_id": "c366", "started_at": _days_ago(90)},
         ])
         self.chats = _FakeModel(ChatConversation, [
             {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True), "file_attachments": ["a3"]},
@@ -580,14 +583,14 @@ class _Ancillary:
 # What is left after a run with the default periods (activity 180 days, chats
 # and workflow results 365).
 _LEFT_AT_DEFAULTS = {
-    "activity": {"entry-c181", "entry-c364", "entry-orphan", "workflow_run-179"},
+    "activity": {"entry-c181", "entry-c364", "entry-orphan", "workflow_run-179", "run-in-c366"},
     "chats": {"c181", "c364"},
     "workflow_results": {"wf-364"},
     "attachments": {"a3"},
 }
 _EVERYTHING = {
     "activity": {"entry-c181", "entry-c364", "entry-c366", "entry-orphan",
-                 "workflow_run-181", "workflow_run-179", "search_set_run-181"},
+                 "workflow_run-181", "workflow_run-179", "search_set_run-181", "run-in-c366"},
     "chats": {"c181", "c364", "c366"},
     "workflow_results": {"wf-366", "wf-364"},
     "attachments": {"a1", "a2", "a3"},
@@ -704,13 +707,37 @@ class TestCleanupAncillaryRules:
 
         assert "entry-orphan" in world.activity.ids()
 
+    async def test_only_a_chats_own_entry_goes_with_it(self):
+        """Other activity that names the conversation (not of type
+        "conversation") is not the chat's list entry and is not removed with it."""
+        with _Ancillary() as world:
+            await _run_cleanup()
+
+        assert "c366" not in world.chats.ids()
+        assert "run-in-c366" in world.activity.ids()
+
+    async def test_a_conversation_without_a_uuid_takes_no_entries_with_it(self):
+        """Matching entries on an empty uuid would select every chat entry that
+        has no conversation_id."""
+        with _Ancillary() as world:
+            world.chats.rows += [
+                {"id": "none-uuid", "uuid": None, "created_at": _days_ago(400, local=True), "file_attachments": []},
+                {"id": "empty-uuid", "uuid": "", "created_at": _days_ago(400, local=True), "file_attachments": []},
+            ]
+            world.activity.rows.append(
+                {"id": "entry-empty", "type": "conversation", "conversation_id": "", "started_at": _days_ago(400)})
+            await _run_cleanup()
+
+        assert not {"none-uuid", "empty-uuid"} & world.chats.ids()
+        assert {"entry-orphan", "entry-empty"} <= world.activity.ids()
+
     async def test_the_configured_periods_are_used(self):
         with _Ancillary(activity_retention_days=100, chat_retention_days=200,
                         workflow_result_retention_days=400) as world:
             await _run_cleanup()
 
         left = world.left()
-        assert left["activity"] == {"entry-c181", "entry-orphan"}
+        assert left["activity"] == {"entry-c181", "entry-orphan", "run-in-c366"}
         assert left["chats"] == {"c181"}
         assert left["workflow_results"] == {"wf-366", "wf-364"}
 
@@ -751,7 +778,8 @@ class TestCleanupAncillaryRules:
         assert world.chats.ids() == {"two-hours-short"}
 
 
-_NOT_A_PERIOD = [0, -1, None, "30", float("nan"), True]
+# The last one is a number of days too large to subtract from a date.
+_NOT_A_PERIOD = [0, -1, None, "30", float("nan"), True, 10**12]
 
 
 class TestRetentionPeriodThatIsNotAPositiveNumber:
