@@ -27,7 +27,7 @@
     "d3-transition": "^3.0.2",
     "dompurify": "^3.5.0",
     "focus-trap-react": "^12.0.4",
-    "lucide-react": "^1.77.0",
+    "lucide-react": "^1.91.0",
     "marked": "^18.4.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
