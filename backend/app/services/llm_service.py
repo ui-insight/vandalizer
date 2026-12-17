@@ -690,6 +690,49 @@ def capture_truncation() -> Iterator[list[dict]]:
         _truncation_sink.reset(token)
 
 
+class TruncationAttempt:
+    """The truncation events of one attempt; see :func:`truncation_attempt`."""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+        self.discarded = False
+
+    def discard(self) -> None:
+        """Drop this attempt's events: its output is not the one being returned."""
+        self.discarded = True
+
+
+@contextmanager
+def truncation_attempt() -> Iterator[TruncationAttempt]:
+    """Scope one attempt whose output the caller may throw away.
+
+    A task makes model calls whose output never reaches its result: an
+    extraction replicate that fails while the others carry the vote, a
+    refinement pass that fails and leaves the first pass's draft standing, a
+    structured response the model was asked to redo. A cut-off response among
+    those says nothing about the output the task returns, so it must not mark
+    that output truncated.
+
+    Events from calls inside the block reach the enclosing capture only when
+    the block finishes without raising and :meth:`TruncationAttempt.discard`
+    was not called. Outside any capture this does nothing.
+    """
+    outer = _truncation_sink.get()
+    attempt = TruncationAttempt()
+    if outer is None:
+        yield attempt
+        return
+    token = _truncation_sink.set(attempt.events)
+    try:
+        yield attempt
+    except BaseException:
+        _truncation_sink.reset(token)
+        raise
+    _truncation_sink.reset(token)
+    if not attempt.discarded:
+        outer.extend(attempt.events)
+
+
 def record_truncation(model_name: Optional[str], max_tokens: Optional[int]) -> None:
     """Report that a model response stopped at its output cap. Never raises."""
     logger.warning(
@@ -716,10 +759,11 @@ def describe_truncation(events: list[dict]) -> str:
     plural = "responses were" if len(events) > 1 else "response was"
     return (
         f"{TRUNCATION_WARNING_PREFIX}: the model {plural} stopped at its {limit} "
-        "before finishing. The result below is incomplete. To fit within the "
-        "limit, ask for a tighter output format (shorter answers, fewer fields, "
-        "no restated input), split this step into smaller steps, or run it per "
-        "document instead of across the whole set."
+        "before finishing. The result below is incomplete. In a workflow, raise "
+        "\"Max output tokens\" on the task in the task editor. To "
+        "fit within the limit instead, ask for a tighter output format (shorter "
+        "answers, fewer fields, no restated input), split this step into smaller "
+        "steps, or run it per document instead of across the whole set."
     )
 
 

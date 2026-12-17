@@ -422,6 +422,43 @@ def test_response_reserve_honors_per_model_override():
     assert resolve_response_reserve(128_000, {"response_reserve_tokens": "nope"}) == 8_192
 
 
+def test_task_output_cap_beats_the_model_reserve_and_the_default():
+    """A workflow task's "Max output tokens" governs its calls. A 1M-window
+    model defaulted to 8,192 because the default is capped there, so an
+    extraction with supporting quotes ran out mid-JSON with no task-level way
+    to give it room."""
+    from app.services.context_budget import resolve_response_reserve, task_output_cap
+
+    with task_output_cap(65_536):
+        assert resolve_response_reserve(1_000_000) == 65_536
+        assert resolve_response_reserve(1_000_000, {"response_reserve_tokens": 16_384}) == 65_536
+    # Lowering is allowed too.
+    with task_output_cap(2_048):
+        assert resolve_response_reserve(1_000_000) == 2_048
+    # Outside the block the model's own reserve is back.
+    assert resolve_response_reserve(1_000_000) == 8_192
+
+
+def test_task_output_cap_is_clamped_to_half_the_window():
+    """The reserve comes out of the input budget: a cap written for a large
+    model, run on a 32K one, must still leave room for the document."""
+    from app.services.context_budget import input_budget_for, resolve_response_reserve, task_output_cap
+
+    with task_output_cap(65_536):
+        assert resolve_response_reserve(32_000) == 16_000
+        assert input_budget_for("m", {"context_window": 32_000}) == 16_000
+
+
+def test_task_output_cap_ignores_unset_and_invalid_values():
+    from app.services.context_budget import resolve_response_reserve, task_output_cap
+
+    for value in (None, "", 0, -5, "lots", True):
+        with task_output_cap(value):
+            assert resolve_response_reserve(1_000_000) == 8_192
+    with task_output_cap("32768"):
+        assert resolve_response_reserve(1_000_000) == 32_768
+
+
 def test_find_oversize_documents_honors_reserve_override():
     from app.services.context_budget import find_oversize_documents
 
@@ -827,3 +864,14 @@ def test_an_unreadable_settings_object_still_falls_back_to_the_default(tmp_path,
     # Falls back to the default and finds it, rather than reading the failure
     # as an operator opt-out.
     assert cb.resolve_exact_tokenizer("Fake/Defaulted", {}) is not None
+
+
+def test_an_infinite_task_output_cap_is_no_cap():
+    """int(float("inf")) raises OverflowError, not ValueError. A stored value
+    that decodes to infinity must not fail the task that carries it."""
+    from app.services.context_budget import coerce_output_cap, resolve_response_reserve, task_output_cap
+
+    for value in (float("inf"), float("-inf"), float("nan")):
+        assert coerce_output_cap(value) is None
+        with task_output_cap(value):
+            assert resolve_response_reserve(1_000_000) == 8_192

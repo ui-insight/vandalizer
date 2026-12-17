@@ -5083,6 +5083,32 @@ function TaskEditModal({ task, step, selectedDocUuids, workflow, workflowId, onC
                     return <option key={m.name} value={m.name}>{label}</option>
                   })}
                 </select>
+                <label
+                  htmlFor="task-max-output-tokens"
+                  style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', margin: '12px 0 6px' }}
+                >
+                  Max output tokens <span style={{ fontWeight: 400, color: '#6b7280' }}>(optional)</span>
+                </label>
+                <input
+                  id="task-max-output-tokens"
+                  type="number"
+                  min={1}
+                  step={1024}
+                  value={typeof taskData.max_output_tokens === 'number' && taskData.max_output_tokens > 0 ? taskData.max_output_tokens : ''}
+                  onChange={e => {
+                    const v = parseInt(e.target.value, 10)
+                    setTaskData(prev => ({ ...prev, max_output_tokens: Number.isFinite(v) && v > 0 ? v : undefined }))
+                  }}
+                  placeholder="Model default"
+                  style={{
+                    width: 160, padding: '8px 12px', fontSize: 13, borderRadius: 6,
+                    border: '1px solid #d1d5db', boxSizing: 'border-box',
+                  }}
+                />
+                <p style={{ fontSize: 12, color: '#6b7280', margin: '6px 0 0' }}>
+                  How long this task’s answer may run. Raise it for long, structured output such as an extraction with supporting quotes.
+                  It comes out of the room left for input, and is capped at half the model’s context window. Blank uses the model’s setting.
+                </p>
               </div>
             )}
 
