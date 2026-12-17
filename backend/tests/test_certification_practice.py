@@ -68,6 +68,7 @@ LABELS = {
         "Due date": ("components/chat/RAInbox.tsx", "Due date"),
         "Source": ("components/chat/RAInbox.tsx", "Source (optional)"),
         "Exit project": ("components/chat/ProjectChatBadge.tsx", "Exit project"),
+        "Chat": ("components/workspace/UtilityBar.tsx", "label: 'Chat'"),
         "Build snapshot": ("components/projects/AwardSnapshotPanel.tsx", "'Build snapshot'"),
         "Award snapshot": ("components/projects/AwardSnapshotPanel.tsx", ">Award snapshot<"),
         "Delete": ("components/chat/RAInbox.tsx", "/> Delete"),
@@ -82,6 +83,7 @@ LABELS = {
         "Files": ("components/workspace/UtilityBar.tsx", "label: 'Files'"),
         "Pages": ("components/workspace/LeftPanel.tsx", "setFilesView('pages')"),
         "Advanced page options": ("pages/Artifacts.tsx", "Advanced page options"),
+        "Delete page": ("pages/Artifacts.tsx", "/>Delete page</button>"),
     },
     "scheduled_automation": {
         "Automations": ("components/workspace/UtilityBar.tsx", "label: 'Automations'"),
@@ -95,11 +97,16 @@ LABELS = {
         # Shown capitalised from the frequency list.
         "Weekly": ("components/workspace/ScheduleConfigFields.tsx", "['daily', 'weekly', 'monthly']"),
         "Runs on": ("components/workspace/ScheduleConfigFields.tsx", 'title="Runs on"'),
-        "A folder": ("components/workspace/ScheduleConfigFields.tsx", "A folder"),
+        "Specific documents": ("components/workspace/ScheduleConfigFields.tsx", "Specific documents"),
+        "Choose documents": ("components/workspace/ScheduleConfigFields.tsx", "'Choose documents'"),
+        # The picker's button counts what is ticked: "Add 1 Selected".
+        "Add 1 Selected": ("components/shared/DocumentPickerDialog.tsx", "`Add ${selected.size > 0 ? `${selected.size} ` : ''}Selected`"),
+        "Files": ("components/workspace/UtilityBar.tsx", "label: 'Files'"),
         "Run Workflow": ("components/workspace/AutomationCreationWizard.tsx", "label: 'Run Workflow'"),
         "Run Extraction": ("components/workspace/AutomationCreationWizard.tsx", "label: 'Run Extraction'"),
         "Sample library": ("components/workspace/ItemPickerModal.tsx", "label: 'Sample library'"),
         "Save paused": ("components/workspace/AutomationCreationWizard.tsx", "Save paused"),
+        "Create & enable": ("components/workspace/AutomationCreationWizard.tsx", "Create &amp; enable"),
         "Paused": ("components/workspace/automationList.ts", "label: 'Paused'"),
         "More": ("components/workspace/AutomationEditorPanel.tsx", ">More</summary>"),
         "Delete automation": ("components/workspace/AutomationEditorPanel.tsx", "<span>Delete automation</span>"),
@@ -122,6 +129,23 @@ def test_the_suggested_question_is_one_chat_sends_to_a_built_in_knowledge_base()
     question = re.search(r"“(.+)”", step).group(1)
     assert matching_seed_ids(question) == ["kb-2cfr200"]
     assert SEED_TITLES["kb-2cfr200"] in _challenge("regulation_question").summary
+
+
+def test_the_fallback_names_a_knowledge_base_the_check_counts():
+    # Only a verified built-in (one with a seed_id) counts, so the step names one.
+    challenge = _challenge("regulation_question")
+    assert f"open “{SEED_TITLES['kb-2cfr200']}”" in challenge.steps[5]
+    assert f"open {SEED_TITLES['kb-2cfr200']} from Knowledge" in inspect.getsource(practice._check_regulation_question)
+
+
+def test_a_passage_searched_but_not_used_is_stored_as_the_check_skips_it():
+    from app.services.chat_service import _mark_used_citations
+
+    citations = [{"ref": 1, "kb_uuid": "kb1"}, {"ref": 2, "kb_uuid": "kb1"}]
+    _mark_used_citations("The rate is 15 percent [S1].", citations)
+    assert [c["used"] for c in citations] == [True, False]
+    # The Sources list counts a citation as used unless it says otherwise.
+    assert "return c.used !== false" in (FRONTEND / "utils/snippetRefs.ts").read_text()
 
 
 def test_the_export_carries_source_references_as_the_page_challenge_says():
@@ -198,7 +222,8 @@ async def test_the_rule_question_check_looks_only_in_the_learners_recent_chats(m
     find.return_value.sort.assert_called_once_with("-updated_at")
     find.return_value.limit.assert_called_once_with(50)
     find_one.assert_awaited_once_with({
-        "_id": {"$in": ["m1", "m2", "m3"]}, "role": "assistant", "citations.kb_uuid": {"$in": ["kb1", "kb2"]},
+        "_id": {"$in": ["m1", "m2", "m3"]}, "role": "assistant",
+        "citations": {"$elemMatch": {"kb_uuid": {"$in": ["kb1", "kb2"]}, "used": {"$ne": False}}},
     })
     _assert_practice_only(result, "regulation_question", complete)
 

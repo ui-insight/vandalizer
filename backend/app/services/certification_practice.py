@@ -27,7 +27,9 @@ RECENT_CHATS = 50
 
 PRACTICE_NOTE = (
     "Practice is optional. It is not graded, gives no XP or stars, and does not count toward "
-    "any module or certificate. A check only looks at your own workspace and saves nothing."
+    "any module or certificate. A check only looks at your own workspace and saves nothing. "
+    "Try in the workspace closes this panel; open it again to run the check. What you make "
+    "for practice stays in your workspace until you delete it."
 )
 
 
@@ -63,10 +65,13 @@ CHALLENGES: tuple[PracticeChallenge, ...] = (
             "sentence it supports.",
             "Under the answer, read the **Sources:** list. A **Searched but not used** line, when there is "
             "one, lists passages chat found and left out.",
-            "If no note appears, open **Knowledge**, choose **Sample library**, open a knowledge base and "
-            "click **Open in Chat**. Ask your question in that chat.",
+            "If no note appears, open **Knowledge**, choose **Sample library**, open “OMB Uniform Guidance "
+            "(2 CFR 200)” and click **Open in Chat**. Ask your question in that chat.",
         ),
-        check_looks_for="One of your 50 most recent chats has an answer that cites a passage from a built-in knowledge base.",
+        check_looks_for=(
+            "One of your 50 most recent chats has an answer that cites a passage from a built-in "
+            "knowledge base. A passage listed under Searched but not used does not count."
+        ),
     ),
     PracticeChallenge(
         id="project_deadline",
@@ -76,17 +81,19 @@ CHALLENGES: tuple[PracticeChallenge, ...] = (
         summary=(
             "A project keeps one award's files, chats and deadlines together. Its **Due and needed** list "
             "holds deadlines chat found in the project's files, each with the passage it came from, and "
-            "deadlines you add by hand."
+            "deadlines you add by hand. The project you make here stays in your Projects list until you "
+            "delete it."
         ),
         steps=(
-            "Click **Projects** in the left bar, then **New project**. With no projects yet, the button "
-            "reads **Create a project**. Name it for a fictional award, such as “Maple Hollow soil study”, "
-            "and click **Create**. The project opens.",
+            "Click **Projects** in the left bar, then **New project** (with no projects yet, the empty list "
+            "also offers **Create a project**). Name it for a fictional award, such as "
+            "“Maple Hollow soil study”, and click **Create**. The project opens.",
             "Find **Due and needed** on the project’s chat start screen and click **Add deadline**.",
             "Enter a **Title** such as “Final technical report”, a **Due date**, and a **Source** such as "
             "“Award notice, section 4”. Click **Add deadline**.",
             "Read the new row. It says the deadline was added by hand and is not checked against a document.",
-            "Click **Exit project**. On Home, **Due and needed** lists what is due across all your projects.",
+            "Click **Exit project**. You are back on the Projects list. Click **Chat** in the left bar: the "
+            "new chat’s start screen shows **Due and needed** for all your projects, with your deadline in it.",
             "Optional: once a project holds its award documents, **Build snapshot** on the **Award snapshot** "
             "bar reads the key facts and shows the source of each. The button stays off until the project "
             "has documents.",
@@ -107,13 +114,14 @@ CHALLENGES: tuple[PracticeChallenge, ...] = (
             "Open a chat that has at least one answer. The chat from the rule question works well.",
             "In the chat box, open the **…** (More) menu and click **Export conversation**.",
             "Choose **Word (.docx)** and open the downloaded file. Find the source references under an answer.",
-            "Open **Export conversation** again and choose **Save transcript as page**. Then click "
-            "**Open saved page**.",
+            "Open **…** and **Export conversation** again and choose **Save transcript as page**. The menu "
+            "closes while the Page is saved. Open **…** once more and click **Open saved page**, under "
+            "Export conversation. If the link is not there, step 6 finds the Page.",
             "On the Page, try **Print / Save as PDF**. The Page is private to you until you share it.",
             "Find the Page again: open **Files** and switch to **Pages**.",
         ),
         check_looks_for="You have a Page saved from a chat transcript.",
-        clean_up="On the Page, open **Advanced page options** to delete it.",
+        clean_up="On the Page, open **Advanced page options** and click **Delete page**.",
     ),
     PracticeChallenge(
         id="scheduled_automation",
@@ -128,11 +136,13 @@ CHALLENGES: tuple[PracticeChallenge, ...] = (
             "Click **Automations** in the left bar, then **New**.",
             "**Name**: enter “Practice: weekly intake check”.",
             "**Trigger**: choose **Schedule**.",
-            "**Inputs**: choose **Weekly**, a day and a time. Under **Runs on**, choose **A folder** and "
-            "pick one of your folders.",
+            "**Inputs**: choose **Weekly**, a day and a time. Under **Runs on**, choose **Specific "
+            "documents**, click **Choose documents**, tick one document, such as a certification sample, and "
+            "click **Add 1 Selected**. With no documents yet, upload one in **Files** first.",
             "**Action**: choose **Run Workflow** or **Run Extraction**, open the picker and choose an item "
             "on its **Sample library** tab.",
-            "**Review & create**: read the summary, then click **Save paused**.",
+            "**Review & create**: read the summary, then click **Save paused**. **Create & enable** would "
+            "switch it on to run on its schedule; the check still passes and reminds you to pause it.",
             "Find the automation in the list. Its status reads **Paused**, so it will not run.",
         ),
         check_looks_for="You have an automation with a Schedule trigger.",
@@ -206,16 +216,22 @@ async def _check_regulation_question(user: User) -> tuple[bool, list[str]]:
     if not kb_uuids:
         return False, [NO_BUILTIN_KBS]
     message_ids = await _recent_message_ids(user.user_id)
+    # A citation chat searched but the answer left out is stored with
+    # ``used: False`` (chat_service._mark_used_citations) and shown under
+    # "Searched but not used"; one without the flag predates numbering and
+    # counts, as it does in the Sources list (snippetRefs.isUsedCitation).
     cited = await ChatMessage.find_one({
-        "_id": {"$in": message_ids}, "role": "assistant", "citations.kb_uuid": {"$in": kb_uuids},
+        "_id": {"$in": message_ids}, "role": "assistant",
+        "citations": {"$elemMatch": {"kb_uuid": {"$in": kb_uuids}, "used": {"$ne": False}}},
     }) if message_ids else None
     if cited is not None:
         return True, ["Found an answer in your chats that cites a built-in knowledge base. "
                       "Opening the passage and comparing it with the answer is the part only you can do."]
     return False, [
         "None of your recent chats has an answer that cites a built-in knowledge base yet.",
+        "A passage chat searched but left out of the answer, under Searched but not used, does not count.",
         "Ask the question in a new chat with nothing attached. If the answer has no numbered citations, "
-        "open a knowledge base from Knowledge, Sample library with Open in Chat and ask there.",
+        "open OMB Uniform Guidance (2 CFR 200) from Knowledge, Sample library with Open in Chat and ask there.",
     ]
 
 
