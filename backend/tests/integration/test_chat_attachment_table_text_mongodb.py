@@ -126,7 +126,7 @@ async def test_retention_deletes_an_old_conversations_attachments_with_it(mongo_
                                     file_type=".xlsx", user_id="sheet-user")
         await attachment.insert()
         chat = ChatConversation(title=uuid, uuid=uuid, user_id="sheet-user", file_attachments=[attachment.id],
-                                created_at=created_at)
+                                created_at=created_at, updated_at=created_at)
         await chat.insert()
         return chat, attachment
 

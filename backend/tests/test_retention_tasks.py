@@ -6,6 +6,7 @@ Verifies scheduling, soft-delete, hard-delete, and ancillary cleanup logic.
 import collections
 import contextlib
 import datetime
+import hashlib
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +14,22 @@ import pytest
 
 
 _Cmp = collections.namedtuple("_Cmp", "field op value")
+
+_LABELS: dict = {}
+
+
+def _oid(label):
+    """A fixed ObjectId for *label*: listed ids are ObjectIds, as the model
+    stores them. ``_FakeModel.ids()`` reports them by label."""
+    from bson import ObjectId
+
+    oid = ObjectId(hashlib.md5(label.encode()).hexdigest()[:24])
+    _LABELS[oid] = label
+    return oid
+
+
+def _oids(*labels):
+    return [_oid(label) for label in labels]
 
 
 class _Field:
@@ -236,7 +253,7 @@ class TestCleanupAncillary:
         # Conversations are found by a cursor and deleted by id, batch by
         # batch; this mock's cursor finds none (see TestChatPurge).
         query, _ = MockChat.get_motor_collection.return_value.find.call_args.args
-        assert set(query) == {"created_at"}
+        assert set(query) == {"$or"}
         mock_wf_query.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -281,6 +298,8 @@ def _value(row, name):
 
 
 def _raw_matches(row, key, cond):
+    if key == "$or":
+        return any(_raw_all(row, branch) for branch in cond)
     name, _, index = key.partition(".")
     value = _value(row, name)
     if index:  # {"file_attachments.0": {"$exists": True}}: a non-empty list
@@ -289,11 +308,23 @@ def _raw_matches(row, key, cond):
     if isinstance(cond, dict):
         ((op, operand),) = cond.items()
         if op == "$lte":
-            return value is not None and value <= operand
-        if op == "$in":
-            return value in operand
+            # MongoDB compares a date only with a date: a string, None or a
+            # missing field never matches.
+            return isinstance(value, datetime.datetime) and isinstance(operand, datetime.datetime) \
+                and value <= operand
+        if op in ("$in", "$nin"):
+            # On a list field, $in matches when any element is in the operand.
+            hit = any(v in operand for v in value) if isinstance(value, list) else value in operand
+            return hit if op == "$in" else not hit
+        if op == "$exists":
+            present = isinstance(row, dict) and (name in row or (name == "_id" and "id" in row))
+            return present == operand
         raise AssertionError(f"the fake does not evaluate {op}")
     return value == cond
+
+
+def _raw_all(row, criterion):
+    return all(_raw_matches(row, key, cond) for key, cond in criterion.items())
 
 
 def _matches(row, criteria):
@@ -311,7 +342,7 @@ def _matches(row, criteria):
                 if ok is NotImplemented:  # e.g. a naive datetime against an aware one
                     raise TypeError(f"can't compare {value!r} {criterion.op} {criterion.value!r}")
         elif isinstance(criterion, dict):
-            ok = all(_raw_matches(row, key, cond) for key, cond in criterion.items())
+            ok = _raw_all(row, criterion)
         else:
             raise AssertionError(f"not a query the fake understands: {criterion!r}")
         if not ok:
@@ -344,12 +375,14 @@ class _FakeModel:
         """Raw-dict filters name fields as keys ("file_attachments.0")."""
         for criterion in criteria:
             if isinstance(criterion, dict):
-                for key in criterion:
-                    if key != "_id" and not key.startswith("$"):
+                for key, cond in criterion.items():
+                    if key == "$or":
+                        self._check_filter(cond)
+                    elif key != "_id" and not key.startswith("$"):
                         self._known(key.split(".")[0])
 
     def ids(self):
-        return {row["id"] for row in self.rows}
+        return {_LABELS.get(row["id"], row["id"]) for row in self.rows}
 
     def find(self, *criteria):
         self._check_filter(criteria)
@@ -472,21 +505,21 @@ class _Ancillary:
             {"id": "run-in-c366", "type": "workflow_run", "conversation_id": "c366", "started_at": _days_ago(90)},
         ])
         self.chats = _FakeModel(ChatConversation, [
-            {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True),
-             "messages": ["m181-1", "m181-2"], "file_attachments": ["a3"], "url_attachments": ["u181"]},
-            {"id": "c364", "uuid": "c364", "created_at": _days_ago(364, local=True),
-             "messages": ["m364-1"], "file_attachments": [], "url_attachments": []},
-            {"id": "c366", "uuid": "c366", "created_at": _days_ago(366, local=True),
-             "messages": ["m366-1", "m366-2", "m366-3"], "file_attachments": ["a1", "a2"],
-             "url_attachments": ["u366"]},
+            {"id": "c181", "uuid": "c181", "created_at": _days_ago(181, local=True), "updated_at": _days_ago(181, local=True),
+             "messages": _oids("m181-1", "m181-2"), "file_attachments": _oids("a3"), "url_attachments": _oids("u181")},
+            {"id": "c364", "uuid": "c364", "created_at": _days_ago(364, local=True), "updated_at": _days_ago(364, local=True),
+             "messages": _oids("m364-1"), "file_attachments": [], "url_attachments": []},
+            {"id": "c366", "uuid": "c366", "created_at": _days_ago(366, local=True), "updated_at": _days_ago(366, local=True),
+             "messages": _oids("m366-1", "m366-2", "m366-3"), "file_attachments": _oids("a1", "a2"),
+             "url_attachments": _oids("u366")},
         ])
         self.workflow_results = _FakeModel(WorkflowResult, [
             {"id": "wf-366", "start_time": _days_ago(366)}, {"id": "wf-364", "start_time": _days_ago(364)},
         ])
-        self.attachments = _FakeModel(FileAttachment, [{"id": i} for i in ("a1", "a2", "a3")])
+        self.attachments = _FakeModel(FileAttachment, [{"id": i} for i in _oids("a1", "a2", "a3")])
         self.messages = _FakeModel(ChatMessage, [
-            {"id": i} for i in ("m181-1", "m181-2", "m364-1", "m366-1", "m366-2", "m366-3")])
-        self.links = _FakeModel(UrlAttachment, [{"id": i} for i in ("u181", "u366")])
+            {"id": i} for i in _oids("m181-1", "m181-2", "m364-1", "m366-1", "m366-2", "m366-3")])
+        self.links = _FakeModel(UrlAttachment, [{"id": i} for i in _oids("u181", "u366")])
         self._patches = [
             patch("app.database.init_db", new_callable=AsyncMock),
             patch("app.config.Settings"),
@@ -594,7 +627,8 @@ class TestRetentionQueryFields:
         assert {"classification", "created_at", "soft_deleted", "retention_hold",
                 "scheduled_deletion_at"} <= documents.referenced
         assert world.activity.referenced == {"started_at", "type", "conversation_id"}
-        assert world.chats.referenced == {"created_at", "uuid", "messages", "file_attachments", "url_attachments"}
+        assert world.chats.referenced == {"created_at", "updated_at", "uuid", "messages", "file_attachments",
+                                          "url_attachments"}
         assert world.workflow_results.referenced == {"start_time"}
         assert world.left() == _LEFT_AT_DEFAULTS
 
@@ -710,9 +744,9 @@ class TestCleanupAncillaryRules:
             with _Ancillary() as world:
                 world.chats.rows = [
                     {"id": "two-hours-short", "uuid": "short", "file_attachments": [],
-                     "created_at": local_now - datetime.timedelta(days=365) + datetime.timedelta(hours=2)},
+                     "updated_at": local_now - datetime.timedelta(days=365) + datetime.timedelta(hours=2)},
                     {"id": "two-hours-over", "uuid": "over", "file_attachments": [],
-                     "created_at": local_now - datetime.timedelta(days=365, hours=2)},
+                     "updated_at": local_now - datetime.timedelta(days=365, hours=2)},
                 ]
                 await _run_cleanup()
         finally:
@@ -1011,12 +1045,13 @@ class TestChatPurge:
         """*count* conversations past the period, each owning one of each."""
         for i in range(count):
             world.chats.rows.append({
-                "id": f"old-{i}", "uuid": f"old-{i}", "created_at": _days_ago(400, local=True),
-                "messages": [f"old-m{i}"], "file_attachments": [f"old-a{i}"], "url_attachments": [f"old-u{i}"],
+                "id": f"old-{i}", "uuid": f"old-{i}", "updated_at": _days_ago(400, local=True),
+                "messages": [_oid(f"old-m{i}")], "file_attachments": [_oid(f"old-a{i}")],
+                "url_attachments": [_oid(f"old-u{i}")],
             })
-            world.messages.rows.append({"id": f"old-m{i}"})
-            world.attachments.rows.append({"id": f"old-a{i}"})
-            world.links.rows.append({"id": f"old-u{i}"})
+            world.messages.rows.append({"id": _oid(f"old-m{i}")})
+            world.attachments.rows.append({"id": _oid(f"old-a{i}")})
+            world.links.rows.append({"id": _oid(f"old-u{i}")})
             world.activity.rows.append({"id": f"entry-old-{i}", "type": "conversation",
                                         "conversation_id": f"old-{i}", "started_at": _days_ago(400)})
 
@@ -1039,13 +1074,13 @@ class TestChatPurge:
         with _Ancillary() as world:
             self._many(world, 501)
             world.messages.fail_delete = lambda criteria: (
-                RuntimeError("boom") if "old-m500" in criteria[0]["_id"]["$in"] else None)
+                RuntimeError("boom") if _oid("old-m500") in criteria[0]["_id"]["$in"] else None)
             with pytest.raises(RuntimeError, match="Retention cleanup failed for: chat conversations$"):
                 await _run_cleanup()
 
         chats = world.chats.ids()
         assert {"old-499", "old-500"} <= chats and not {"c366", "old-0", "old-498"} & chats
-        listed = {m for row in world.chats.rows for m in row.get("messages") or []}
+        listed = {_LABELS[m] for row in world.chats.rows for m in row.get("messages") or []}
         assert world.messages.ids() - listed == set()  # no message outlived its conversation
         assert {"entry-old-499", "entry-old-500"} <= world.activity.ids()
 
@@ -1097,3 +1132,104 @@ class TestChatPurge:
 
         assert "unlisted" in world.messages.ids()
         assert "unlisted-a" in world.attachments.ids() and "unlisted-u" in world.links.ids()
+
+
+class TestChatPurgeByLastUse:
+    """A chat is purged a period after it was last used, not after it was
+    started: ``updated_at``, or ``created_at`` on a row without one."""
+
+    async def test_a_chat_started_long_ago_and_used_yesterday_is_kept(self):
+        with _Ancillary() as world:
+            world.chats.rows.append({"id": "active", "uuid": "active", "created_at": _days_ago(400, local=True),
+                                     "updated_at": _days_ago(1, local=True), "messages": _oids("m-active")})
+            world.messages.rows.append({"id": _oid("m-active")})
+            world.activity.rows.append({"id": "entry-active", "type": "conversation", "conversation_id": "active",
+                                        "started_at": _days_ago(400)})
+            await _run_cleanup()
+
+        assert "active" in world.chats.ids() and "m-active" in world.messages.ids()
+        assert "entry-active" in world.activity.ids()
+
+    async def test_no_updated_at_falls_back_to_created_at(self):
+        with _Ancillary() as world:
+            world.chats.rows += [
+                {"id": "old-no-use", "uuid": "old-no-use", "created_at": _days_ago(400, local=True),
+                 "messages": _oids("m-old-no-use")},
+                {"id": "new-no-use", "uuid": "new-no-use", "created_at": _days_ago(5, local=True)},
+            ]
+            world.messages.rows.append({"id": _oid("m-old-no-use")})
+            await _run_cleanup()
+
+        assert "old-no-use" not in world.chats.ids() and "m-old-no-use" not in world.messages.ids()
+        assert "new-no-use" in world.chats.ids()
+
+    async def test_a_chat_with_no_date_or_a_date_that_is_not_one_is_kept(self):
+        with _Ancillary() as world:
+            world.chats.rows += [
+                {"id": "no-dates", "uuid": "no-dates", "messages": _oids("m-no-dates")},
+                {"id": "null-use", "uuid": "null-use", "updated_at": None, "created_at": _days_ago(400, local=True)},
+                {"id": "string-use", "uuid": "string-use", "updated_at": "2020-01-01T00:00:00"},
+                {"id": "string-created", "uuid": "string-created", "created_at": "2020-01-01T00:00:00"},
+            ]
+            world.messages.rows.append({"id": _oid("m-no-dates")})
+            await _run_cleanup()
+
+        assert {"no-dates", "null-use", "string-use", "string-created"} <= world.chats.ids()
+        assert "m-no-dates" in world.messages.ids()
+
+    async def test_old_updated_at_wins_over_a_recent_created_at(self):
+        """``updated_at`` is the last use whenever it is there."""
+        with _Ancillary() as world:
+            world.chats.rows.append({"id": "odd", "uuid": "odd", "created_at": _days_ago(5, local=True),
+                                     "updated_at": _days_ago(400, local=True)})
+            await _run_cleanup()
+
+        assert "odd" not in world.chats.ids()
+
+
+class TestSharedIds:
+    """No write path shares an id between conversations; if one ever does,
+    the kept conversation keeps it."""
+
+    async def test_a_kept_conversation_keeps_a_message_it_shares_with_a_purged_one(self):
+        with _Ancillary() as world:
+            row = next(r for r in world.chats.rows if r["id"] == "c364")
+            row["messages"] = [*row["messages"], _oid("m366-1")]
+            row["file_attachments"] = [_oid("a1")]
+            row["url_attachments"] = [_oid("u366")]
+            await _run_cleanup()
+
+        assert "c366" not in world.chats.ids()
+        assert {"m366-1", "a1", "u366"} <= world.messages.ids() | world.attachments.ids() | world.links.ids()
+        assert not {"m366-2", "m366-3"} & world.messages.ids() and "a2" not in world.attachments.ids()
+
+    async def test_ids_shared_inside_one_batch_are_deleted(self):
+        """Both conversations are purged: the shared id goes."""
+        with _Ancillary() as world:
+            world.chats.rows.append({"id": "c400", "uuid": "c400", "updated_at": _days_ago(400, local=True),
+                                     "messages": _oids("m366-1")})
+            await _run_cleanup()
+
+        assert "m366-1" not in world.messages.ids()
+
+
+class TestListedIdsThatAreNotObjectIds:
+    async def test_hex_strings_are_deleted_as_object_ids(self):
+        """The app reads a listed hex string as an ObjectId and its delete
+        removes the row; so does retention. As given, it matches no _id."""
+        with _Ancillary() as world:
+            row = next(r for r in world.chats.rows if r["id"] == "c366")
+            row["messages"] = [str(m) for m in row["messages"]]
+            await _run_cleanup()
+
+        assert "c366" not in world.chats.ids()
+        assert not {"m366-1", "m366-2", "m366-3"} & world.messages.ids()
+
+    async def test_a_conversation_listing_an_id_that_is_not_one_is_kept(self):
+        with _Ancillary() as world:
+            row = next(r for r in world.chats.rows if r["id"] == "c366")
+            row["url_attachments"] = [*row["url_attachments"], "not-an-id"]
+            await _run_cleanup()
+
+        assert "c366" in world.chats.ids() and "entry-c366" in world.activity.ids()
+        assert {"m366-1", "m366-2", "m366-3"} <= world.messages.ids()

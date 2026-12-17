@@ -220,6 +220,10 @@ async def _purge_conversation_batch(batch: list[dict]) -> dict[str, int]:
     The children go first and the conversations last, by id, so a run that
     stops midway leaves a conversation that is still past the cutoff and
     still lists what is left of its children: the next run finishes it.
+
+    No write path shares an id between conversations, but on the side of
+    deleting less, an id that a conversation outside the batch also lists
+    is left alone.
     """
     from app.models.activity import ActivityEvent, ActivityType
     from app.models.chat import ChatConversation, ChatMessage, FileAttachment, UrlAttachment
@@ -231,6 +235,19 @@ async def _purge_conversation_batch(batch: list[dict]) -> dict[str, int]:
         result = await model.find(query).delete()
         counts[what] += getattr(result, "deleted_count", 0) or 0
 
+    batch_ids = [raw["_id"] for raw in batch]
+    conversations = ChatConversation.get_motor_collection()
+
+    async def _listed_elsewhere(field: str, ids: list) -> set:
+        """The *ids* that a conversation outside this batch also lists."""
+        shared: set = set()
+        for chunk in _chunks(ids):
+            async for other in conversations.find(
+                {field: {"$in": chunk}, "_id": {"$nin": batch_ids}}, {field: 1},
+            ):
+                shared.update(set(other.get(field) or []) & set(chunk))
+        return shared
+
     owned = [
         (ChatMessage, "messages", "messages"),
         (FileAttachment, "file attachments", "file_attachments"),
@@ -238,7 +255,10 @@ async def _purge_conversation_batch(batch: list[dict]) -> dict[str, int]:
     ]
     for model, what, field in owned:
         ids = [child for raw in batch for child in (raw.get(field) or [])]
-        for chunk in _chunks(ids):
+        shared = await _listed_elsewhere(field, ids) if ids else set()
+        if shared:
+            logger.warning("Retention kept %d %s that another conversation also lists", len(shared), what)
+        for chunk in _chunks([child for child in ids if child not in shared]):
             await _delete(model, what, {"_id": {"$in": chunk}})
 
     # A chat's entry in the chat list is an ActivityEvent of type
@@ -250,13 +270,56 @@ async def _purge_conversation_batch(batch: list[dict]) -> dict[str, int]:
         await _delete(ActivityEvent, "chat-list entries",
                       {"type": ActivityType.CONVERSATION.value, "conversation_id": {"$in": chunk}})
 
-    await _delete(ChatConversation, "conversations", {"_id": {"$in": [raw["_id"] for raw in batch]}})
+    await _delete(ChatConversation, "conversations", {"_id": {"$in": batch_ids}})
     return counts
 
 
+def _last_used_on_or_before(cutoff: datetime.datetime) -> dict:
+    """The conversations last used on or before *cutoff*.
+
+    Last use is ``updated_at``, which every turn and every attachment moves
+    (``ChatConversation.add_message``, the attach-file and attach-link
+    routes); a conversation started long ago and used yesterday is kept. A
+    row with no ``updated_at`` falls back to ``created_at``. A row with
+    neither, or with a value that is not a date (``$lte`` against a date
+    matches only dates), is kept.
+    """
+    return {"$or": [
+        {"updated_at": {"$lte": cutoff}},
+        {"updated_at": {"$exists": False}, "created_at": {"$lte": cutoff}},
+    ]}
+
+
+_OWNED_LISTS = ("messages", "file_attachments", "url_attachments")
+
+
+def _with_object_ids(raw: dict) -> dict | None:
+    """*raw* with its listed ids as ObjectIds, or None to keep the conversation.
+
+    The model stores ObjectIds; a row written otherwise may hold their hex
+    strings, which the app reads (and its delete removes) as ObjectIds, but
+    which match no ``_id`` as given. They are converted the same way. A
+    listed id that is neither is not understood, and the conversation is kept
+    rather than deleted with rows it may own.
+    """
+    from bson import ObjectId
+
+    fixed = dict(raw)
+    for field in _OWNED_LISTS:
+        ids = []
+        for child in raw.get(field) or []:
+            if isinstance(child, str) and ObjectId.is_valid(child):
+                child = ObjectId(child)
+            if not isinstance(child, ObjectId):
+                return None
+            ids.append(child)
+        fixed[field] = ids
+    return fixed
+
+
 async def _purge_conversations(cutoff: datetime.datetime) -> dict[str, int]:
-    """Delete the conversations created on or before *cutoff*, with what they
-    own, :data:`_PURGE_BATCH` conversations at a time."""
+    """Delete the conversations last used on or before *cutoff*, with what
+    they own, :data:`_PURGE_BATCH` conversations at a time."""
     from app.models.chat import ChatConversation
 
     totals: dict[str, int] = {}
@@ -268,11 +331,15 @@ async def _purge_conversations(cutoff: datetime.datetime) -> dict[str, int]:
         batch.clear()
 
     cursor = ChatConversation.get_motor_collection().find(
-        {"created_at": {"$lte": cutoff}},
+        _last_used_on_or_before(cutoff),
         {"uuid": 1, "messages": 1, "file_attachments": 1, "url_attachments": 1},
     )
     async for raw in cursor:
-        batch.append(raw)
+        fixed = _with_object_ids(raw)
+        if fixed is None:
+            logger.warning("Retention kept conversation %s: it lists an id that is not an ObjectId", raw.get("_id"))
+            continue
+        batch.append(fixed)
         if len(batch) >= _PURGE_BATCH:
             await _flush()
     if batch:
@@ -314,10 +381,10 @@ async def _cleanup_ancillary() -> None:
     activity_cutoff = _retention_cutoff(
         now, retention_config.get("activity_retention_days", 180), "activity",
     )
-    # ChatConversation.created_at is written by datetime.now(): local time with
-    # no timezone, which MongoDB stores as given. The cutoff is put in the same
-    # terms, so a server whose clock is behind UTC does not delete
-    # conversations that many hours early.
+    # ChatConversation.created_at and updated_at are written by datetime.now():
+    # local time with no timezone, which MongoDB stores as given. The cutoff is
+    # put in the same terms, so a server whose clock is behind UTC does not
+    # delete conversations that many hours early.
     chat_cutoff = _retention_cutoff(
         now.astimezone().replace(tzinfo=None), retention_config.get("chat_retention_days", 365),
         "chat conversations",
