@@ -19,6 +19,10 @@ export function initSentry() {
     // so frontend errors link to the backend request that caused them.
     tracePropagationTargets: [/^\/api\//],
     tracesSampleRate: import.meta.env.PROD ? 0.1 : 1.0,
+    // Sentry 11 collects user info by default, which makes Sentry infer and
+    // store each user's IP address from events and sessions. Keep the
+    // Sentry 10 behaviour: no user info, no IP addresses.
+    dataCollection: { userInfo: false },
     ignoreErrors: [
       // Internal Sentry rejection when the transport is torn down on page
       // unload — picked back up by Sentry's own unhandledrejection handler.
