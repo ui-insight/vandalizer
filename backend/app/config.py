@@ -280,8 +280,9 @@ class Settings(BaseSettings):
     # Total seconds one non-streaming LLM call may take across every retry and
     # backoff before it fails with a clear error. The limit above bounds a
     # single request; without this one, a provider that never answers was
-    # retried for 30 minutes per call (#1295). A model whose own request limit
-    # is longer gets that instead. 0 switches the budget off.
+    # retried for 30 minutes per call (#1295). Never less than twice the
+    # model's own request limit, so a model given a long one keeps room for a
+    # second attempt. 0 switches the budget off.
     llm_call_deadline_seconds: int = 600
 
     # How many of a workflow step's tasks run at once. 0 keeps the historical

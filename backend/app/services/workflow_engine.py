@@ -49,7 +49,7 @@ from app.services.kb_grounding import (
     retrieve_grounding,
     unmatched_citations,
 )
-from app.services.llm_service import LLMCallDeadlineExceeded, create_chat_agent
+from app.services.llm_service import create_chat_agent, find_call_deadline
 from app.services.metering import current_scope, metered_step, step_models
 from app.services import workflow_workspace_steps as _ws
 from app.services.workflow_diagnostics import inline_extraction_fields
@@ -894,19 +894,61 @@ class Node:
         return allowed_private_hosts(self._sys_cfg)
 
 
-def _task_label(task: "Node") -> str | None:
-    """A few words telling one task from its siblings: ten Prompt tasks in a
-    step are otherwise all named "Prompt". The name the task was given (an
-    imported workflow's tasks carry one), else how its prompt begins."""
+def _task_label(task: "Node", index: int) -> str:
+    """What tells one task from its siblings: ten Prompt tasks in a step are
+    otherwise all named "Prompt". The name the task was given (an imported
+    workflow's tasks carry one), else its position. Never its prompt: the
+    status is read by share-link and library callers who cannot open the
+    workflow's definition."""
     data = getattr(task, "data", None)
-    if not isinstance(data, dict):
+    name = data.get("name") if isinstance(data, dict) else None
+    if isinstance(name, str) and name.strip():
+        first_line = name.strip().splitlines()[0].strip()
+        return first_line if len(first_line) <= 80 else first_line[:77] + "..."
+    return f"Task {index + 1}"
+
+
+# Every state a task can be recorded in. The last two are only ever written
+# when the step or the run ends without the task: ``cancelled`` never started,
+# ``abandoned`` was still running and its result was not used.
+TASK_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "abandoned")
+
+
+def _count_tasks(record: dict) -> None:
+    tasks = record.get("tasks") or []
+    record["tasks_total"] = len(tasks)
+    for status in TASK_STATUSES:
+        record[f"tasks_{status}"] = sum(1 for t in tasks if isinstance(t, dict) and t.get("status") == status)
+
+
+def close_step_progress(record: object, now: datetime.datetime | None = None) -> dict | None:
+    """``record`` as it should read once its run has ended, or None when
+    nothing changes. A task still ``pending`` becomes ``cancelled`` and one
+    still ``running`` becomes ``abandoned``: left alone they would say a
+    failed run is still working (#1295)."""
+    if not isinstance(record, dict) or not isinstance(record.get("tasks"), list):
         return None
-    for key in ("name", "prompt"):
-        value = data.get(key)
-        if isinstance(value, str) and value.strip():
-            first_line = value.strip().splitlines()[0].strip()
-            return first_line if len(first_line) <= 80 else first_line[:77] + "..."
-    return None
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    closed = copy.deepcopy(record)
+    changed = False
+    for task in closed["tasks"]:
+        if not isinstance(task, dict):
+            continue
+        ended = {"pending": "cancelled", "running": "abandoned"}.get(str(task.get("status")))
+        if ended:
+            task["status"] = ended
+            task["finished_at"] = now
+            changed = True
+    if not changed:
+        return None
+    closed["updated_at"] = now
+    _count_tasks(closed)
+    return closed
+
+
+class _TaskNotRun(Exception):
+    """A task picked up after its step had already failed. Never raised to a
+    caller: the failure that stopped the step is."""
 
 
 class StepProgress:
@@ -923,6 +965,10 @@ class StepProgress:
                  publish: Callable[[dict], None] | None) -> None:
         self._lock = threading.Lock()
         self._publish = publish
+        # Set at the step's first failure, before anything slow: a worker
+        # thread takes its next task from the queue the moment the failing
+        # one returns, well before the waiting thread can cancel the queue.
+        self.stopped = threading.Event()
         now = datetime.datetime.now(datetime.timezone.utc)
         self._record: dict = {
             "step_name": step_name,
@@ -931,7 +977,7 @@ class StepProgress:
             "max_parallel": max_parallel,
             "tasks": [
                 {
-                    "index": i, "name": getattr(task, "name", None), "label": _task_label(task),
+                    "index": i, "name": getattr(task, "name", None), "label": _task_label(task, i),
                     "status": "pending", "started_at": None, "finished_at": None,
                     "llm_retries": 0, "last_retry_at": None, "last_retry_error": None,
                     "error": None,
@@ -941,16 +987,16 @@ class StepProgress:
         }
         self._change(None, {})
 
-    def _change(self, index: int | None, fields: dict) -> None:
+    def _change(self, index: int | None, fields: dict, only_if: str | None = None) -> None:
         with self._lock:
             now = datetime.datetime.now(datetime.timezone.utc)
             tasks = self._record["tasks"]
-            if index is not None:
-                tasks[index].update(fields)
+            targets = range(len(tasks)) if index is None else [index]
+            for i in targets:
+                if only_if is None or tasks[i]["status"] == only_if:
+                    tasks[i].update(fields)
             self._record["updated_at"] = now
-            self._record["tasks_total"] = len(tasks)
-            for status in ("pending", "running", "completed", "failed"):
-                self._record[f"tasks_{status}"] = sum(1 for t in tasks if t["status"] == status)
+            _count_tasks(self._record)
             if self._publish is None:
                 return
             try:
@@ -963,24 +1009,41 @@ class StepProgress:
         self._change(index, {"status": "running", "started_at": datetime.datetime.now(datetime.timezone.utc)})
 
     def finished(self, index: int, error: BaseException | None = None) -> None:
+        if error is not None:
+            self.stopped.set()
         self._change(index, {
             "status": "failed" if error is not None else "completed",
             "finished_at": datetime.datetime.now(datetime.timezone.utc),
-            "error": str(error)[:500] if error is not None else None,
+            "error": str(error)[:_PROGRESS_ERROR_MAX_CHARS] if error is not None else None,
         })
 
     def retried(self, index: int, event: dict) -> None:
         with self._lock:
             retries = self._record["tasks"][index]["llm_retries"] + 1
+        error = event.get("error")
         self._change(index, {
             "llm_retries": retries,
             "last_retry_at": datetime.datetime.now(datetime.timezone.utc),
-            "last_retry_error": event.get("error"),
+            "last_retry_error": str(error)[:_PROGRESS_ERROR_MAX_CHARS] if error else None,
         })
+
+    def cancel_unstarted(self) -> None:
+        """Mark every task that never started as ``cancelled``."""
+        self.stopped.set()
+        self._change(
+            None, {"status": "cancelled", "finished_at": datetime.datetime.now(datetime.timezone.utc)},
+            only_if="pending",
+        )
 
     def snapshot(self) -> dict:
         with self._lock:
             return copy.deepcopy(self._record)
+
+
+# Longest error text kept per task on the progress record. The final run error
+# is stored whole; this one is repeated per task and re-written on every
+# change, so it is capped (and the provider's text is not ours to vouch for).
+_PROGRESS_ERROR_MAX_CHARS = 300
 
 
 def _step_parallelism() -> int:
@@ -1025,6 +1088,9 @@ class MultiTaskNode(Node):
         """``process_task`` with its start, retries and end reported."""
         from app.services.llm_service import observe_llm_retries
 
+        if progress.stopped.is_set():
+            # Dequeued after a sibling failed (or the run ran out of time).
+            raise _TaskNotRun()
         progress.started(index)
         try:
             with observe_llm_retries(lambda event: progress.retried(index, event)):
@@ -1067,17 +1133,24 @@ class MultiTaskNode(Node):
             # The run is out of time. Do not wait for the tasks still calling
             # a model: the hard limit follows within a minute and kills the
             # worker before the task can record why the run stopped.
+            progress.stopped.set()
             executor.shutdown(wait=False, cancel_futures=True)
+            progress.cancel_unstarted()
             raise
         except BaseException:
+            progress.stopped.set()
             executor.shutdown(wait=True, cancel_futures=True)
+            progress.cancel_unstarted()
             raise
         if any(f.done() and not f.cancelled() and f.exception() is not None for f in task_futures):
             # Tasks still queued behind the pool must not start now (each
             # could run for minutes on a result nobody will read); the ones
             # already running are waited for, as before, so a retry of the
-            # step never overlaps its previous attempt.
+            # step never overlaps its previous attempt. `stopped` is what
+            # holds back a task a worker thread dequeues before this line.
+            progress.stopped.set()
             executor.shutdown(wait=True, cancel_futures=True)
+            progress.cancel_unstarted()
         else:
             executor.shutdown(wait=True)
         # Collected in task order, not completion order. The step's combined
@@ -1088,7 +1161,7 @@ class MultiTaskNode(Node):
         # raised, so which error a step reports is deterministic too.
         for future in task_futures:
             failure = None if future.cancelled() else future.exception()
-            if failure is not None:
+            if failure is not None and not isinstance(failure, _TaskNotRun):
                 raise failure
         results = [future.result() for future in task_futures]
 
@@ -3418,10 +3491,15 @@ class WorkflowEngine:
 
                                 task.progress_reporter = report_progress
                         output = _process_tagged(node, step_inputs)
-                except LLMCallDeadlineExceeded as exc:
+                except WorkflowStepError:
+                    raise
+                except Exception as exc:
                     # A model call that got no answer inside its whole retry
                     # budget. Named for the step and not retried: the same
-                    # wait would only be spent again (#1295).
+                    # wait would only be spent again (#1295). Looked for in
+                    # the cause chain, because the extraction engine wraps it.
+                    if find_call_deadline(exc) is None:
+                        raise
                     raise WorkflowStepError(node.name, str(exc)) from exc
 
                 # Retry-on-empty / fallback-model. Optimizer-set hook: if the

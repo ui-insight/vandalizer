@@ -110,8 +110,11 @@ class TestCallDeadline:
         assert 2 <= inner.calls < llm_service.MAX_TRANSIENT_LLM_RETRIES + 1
         message = str(raised.value)
         assert "last error: Request timed out." in message
+        assert f"{inner.calls} attempts" in message
         # Names the limit an admin can raise for a step that needs longer.
-        assert "120-second" in message
+        assert "limited to 120 seconds" in message
+        # Sub-second budgets used to print as "within 0 seconds".
+        assert "within 0.07 seconds" in message
         assert isinstance(raised.value.__cause__, ModelAPIError)
 
     async def test_a_call_inside_the_deadline_is_untouched(self, monkeypatch):
@@ -155,8 +158,12 @@ class TestCallDeadline:
         assert llm_call_deadline_seconds({"timeout": 120.0}) == 600.0
         assert llm_call_deadline_seconds(None) == 600.0
 
-    def test_a_longer_request_limit_still_gets_one_full_attempt(self):
-        assert llm_call_deadline_seconds({"timeout": 900.0}) == 900.0
+    def test_a_raised_request_limit_keeps_room_for_a_second_attempt(self):
+        """Raising the limit is the remedy the error recommends; a budget of
+        exactly one request would take the model's retries away for it."""
+        assert llm_call_deadline_seconds({"timeout": 900.0}) == 1800.0
+        assert llm_call_deadline_seconds({"timeout": 600.0}) == 1200.0
+        assert llm_call_deadline_seconds({"timeout": 250.0}) == 600.0
 
     def test_zero_switches_the_budget_off(self, monkeypatch):
         monkeypatch.setenv("LLM_CALL_DEADLINE_SECONDS", "0")
@@ -198,6 +205,143 @@ class TestCallDeadline:
         assert seen[0]["max_attempts"] == llm_service.MAX_TRANSIENT_LLM_RETRIES + 1
 
 
+class TestRateLimitWaitsAreVisible:
+    def _transport(self, statuses, monkeypatch):
+        import httpx
+
+        class _Wrapped(httpx.AsyncBaseTransport):
+            def __init__(self):
+                self.left = list(statuses)
+
+            async def handle_async_request(self, request):
+                return httpx.Response(self.left.pop(0), request=request)
+
+        async def instant(_):
+            return None
+
+        monkeypatch.setattr(llm_service.asyncio, "sleep", instant)
+        return llm_service.RateLimitRetryTransport(_Wrapped())
+
+    async def test_each_429_wait_reaches_the_observer(self, monkeypatch):
+        import httpx
+
+        transport = self._transport([429, 429, 200], monkeypatch)
+        seen: list[dict] = []
+        with observe_llm_retries(seen.append):
+            response = await transport.handle_async_request(httpx.Request("POST", "http://gateway/v1"))
+        assert response.status_code == 200
+        assert [event["kind"] for event in seen] == ["rate_limit", "rate_limit"]
+        assert "HTTP 429" in seen[0]["error"]
+        assert seen[0]["max_attempts"] == llm_service.RATE_LIMIT_MAX_ATTEMPTS
+
+    async def test_a_budget_spent_waiting_on_rate_limits_says_so(self, monkeypatch):
+        """Nothing failed at this layer, so "(1 attempt)" and advice about
+        the request limit would both point the wrong way."""
+        _deadline(monkeypatch, 0.05)
+
+        class _RateLimited:
+            model_name = "busy-model"
+
+            async def request(self, *args):
+                llm_service._notify_retry(1, "rate limited", 30, kind="rate_limit", max_attempts=6)
+                llm_service._notify_retry(2, "rate limited", 30, kind="rate_limit", max_attempts=6)
+                await asyncio.sleep(30)
+
+        with pytest.raises(LLMCallDeadlineExceeded) as raised:
+            await _wrap(_RateLimited()).request([], {"timeout": 120.0}, None)
+        message = str(raised.value)
+        assert raised.value.rate_limit_waits == 2
+        assert "rate limited (HTTP 429) 2 times" in message
+        assert "attempt" not in message and "120" not in message
+        assert "waiting for it" in message
+
+    async def test_a_call_that_just_never_answered_claims_nothing_more(self, monkeypatch):
+        _deadline(monkeypatch, 0.05)
+        with pytest.raises(LLMCallDeadlineExceeded) as raised:
+            await _wrap(_NeverAnswers()).request([], {"timeout": 120.0}, None)
+        assert str(raised.value) == (
+            "The model (slow-model) did not return a response within 0.05 seconds. "
+            "The provider may be overloaded or unreachable."
+        )
+
+
+class TestCallersThatTreatAnOutageAsHandled:
+    """Before the budget, a call that timed out raised ModelAPIError, and
+    several best-effort callers catch exactly that."""
+
+    def _spent(self):
+        return LLMCallDeadlineExceeded("m", 600.0, 3, 120.0, "Request timed out.", 1)
+
+    def test_it_is_a_model_api_error_but_not_a_status_error(self):
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        spent = self._spent()
+        assert isinstance(spent, ModelAPIError) and not isinstance(spent, ModelHTTPError)
+        assert spent.model_name == "m" and spent.message == str(spent)
+
+    def test_it_survives_the_result_backend_and_pickling(self):
+        import pickle
+
+        spent = self._spent()
+        for copy_ in (type(spent)(*spent.args), pickle.loads(pickle.dumps(spent))):
+            assert str(copy_) == str(spent)
+            assert copy_.rate_limit_waits == 1 and copy_.attempts == 3
+
+    def test_being_a_model_api_error_does_not_make_it_transient(self):
+        from app.tasks import TRANSIENT_EXCEPTIONS
+
+        spent = self._spent()
+        assert not task_is_transient(spent)
+        assert not llm_service.is_transient_llm_error(spent)
+        assert not isinstance(spent, TRANSIENT_EXCEPTIONS)
+        try:
+            raise ExtractionError(f"Extraction failed: {spent}") from spent
+        except ExtractionError as wrapped:
+            assert not task_is_transient(wrapped)
+            assert llm_service.find_call_deadline(wrapped) is spent
+        assert llm_service.find_call_deadline(ValueError("x")) is None
+
+    def test_an_extraction_reports_the_model_service_unreachable(self):
+        from app.services.extraction_errors import describe_extraction_failure
+
+        spent = self._spent()
+        try:
+            raise ExtractionError(f"Extraction failed: {spent}") from spent
+        except ExtractionError as wrapped:
+            status, message = describe_extraction_failure(wrapped)
+        assert status == 503 and "couldn't be reached" in message
+
+    def test_the_extraction_engine_logs_it_as_an_outage_not_a_bug(self, caplog):
+        import logging
+
+        from app.services.extraction_engine import _log_llm_failure
+
+        with caplog.at_level(logging.WARNING, logger="app.services.extraction_engine"):
+            _log_llm_failure("LLM extraction failed", self._spent())
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+    def test_title_generation_goes_untitled_without_an_error(self, caplog):
+        import logging
+
+        from app.tasks.activity_tasks import generate_activity_description_task
+
+        db = MagicMock()
+        db.activity_event.find_one.side_effect = self._spent()
+        with patch("app.tasks.activity_tasks._get_db", return_value=db), \
+             caplog.at_level(logging.WARNING, logger="app.tasks.activity_tasks"):
+            generate_activity_description_task(str(_fake_oid()), "conversation", [])
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+    def test_auto_classification_handles_it_like_any_unreachable_model(self):
+        from app.tasks.classification_tasks import classify_document_task
+
+        with patch("app.tasks.classification_tasks.run_task_async", side_effect=self._spent()), \
+             patch.object(classify_document_task, "retry", side_effect=Retry()) as retry, \
+             patch.object(classify_document_task.request, "retries", classify_document_task.max_retries, create=True):
+            classify_document_task("doc-uuid")   # retries used up: skipped, not raised
+        retry.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # A step reports each of its tasks
 # ---------------------------------------------------------------------------
@@ -233,20 +377,36 @@ class TestStepProgress:
         first, last = records[0], records[-1]
         assert first["tasks_total"] == 3 and first["tasks_pending"] == 3
         assert last["tasks_completed"] == 3 and last["tasks_running"] == 0
-        assert [t["label"] for t in last["tasks"]] == ["Find the deadline", "Find the budget cap", "Find the eligibility"]
+        assert [t["label"] for t in last["tasks"]] == ["Task 1", "Task 2", "Task 3"]
+        assert last["tasks_cancelled"] == 0 and last["tasks_abandoned"] == 0
         assert all(t["status"] == "completed" and t["started_at"] and t["finished_at"] for t in last["tasks"])
         assert last["step_name"] == "Parallel Extraction"
         assert isinstance(last["started_at"], datetime)
 
-    def test_a_task_is_labelled_by_its_name_when_it_has_one(self):
+    def test_a_task_is_labelled_by_its_name_and_never_by_its_prompt(self):
+        """The status is read by share-link and library callers who cannot
+        open the workflow; a prompt is the author's, not theirs."""
         named = _Task("You are extracting risk flags from a funding announcement.\nReturn JSON.")
         named.data["name"] = "extract-risk-flags"
-        unnamed = _Task("word " * 40)
+        unnamed = _Task("Secret scoring rubric: weight budget at 40%")
         node, records = _step([named, unnamed])
         node.process({})
         first, second = records[-1]["tasks"]
         assert first["label"] == "extract-risk-flags"
-        assert second["label"].endswith("...") and len(second["label"]) == 80
+        assert second["label"] == "Task 2"
+        assert "rubric" not in str(records) and "risk flags from" not in str(records)
+
+    def test_provider_error_text_on_a_task_is_capped(self):
+        def noisy():
+            llm_service._notify_retry(1, ModelAPIError(model_name="m", message="x" * 5000), 0.5)
+            raise RuntimeError("y" * 5000)
+
+        node, records = _step([_Task("one", action=noisy)])
+        with pytest.raises(RuntimeError):
+            node.process({})
+        task = records[-1]["tasks"][0]
+        assert len(task["last_retry_error"]) == 300
+        assert len(task["error"]) == 300
 
     def test_a_running_step_shows_which_tasks_are_done_running_and_waiting(self):
         release = threading.Event()
@@ -292,7 +452,32 @@ class TestStepProgress:
         assert queued.ran is False
         failed, waiting = records[-1]["tasks"]
         assert failed["status"] == "failed" and failed["error"] == "provider said no"
-        assert waiting["status"] == "pending"
+        assert waiting["status"] == "cancelled" and waiting["finished_at"] is not None
+        assert records[-1]["tasks_cancelled"] == 1 and records[-1]["tasks_pending"] == 0
+
+    def test_a_task_dequeued_after_a_failure_does_not_run(self):
+        """The failing worker thread takes its next task from the queue as
+        soon as it returns, before the waiting thread can cancel the queue.
+        With a publisher that does I/O that window was wide enough for one
+        more task to start on every failure."""
+        for _ in range(25):
+            def fail_later():
+                threading.Event().wait(0.005)
+                raise RuntimeError("provider said no")
+
+            siblings = [_Task(f"queued {n}") for n in range(3)]
+            node, records = _step([_Task("fails", action=fail_later), *siblings], max_workers=1)
+            collect = node.progress_publisher
+
+            def slow_publisher(record, collect=collect):
+                threading.Event().wait(0.002)   # a database write
+                collect(record)
+
+            node.progress_publisher = slow_publisher
+            with pytest.raises(RuntimeError, match="provider said no"):
+                node.process({})
+            assert [task.ran for task in siblings] == [False, False, False]
+            assert [t["status"] for t in records[-1]["tasks"]] == ["failed", "cancelled", "cancelled", "cancelled"]
 
     def test_the_first_failure_in_task_order_is_the_one_raised(self):
         def boom(text):
@@ -336,6 +521,41 @@ class TestStepProgress:
         finally:
             release.set()
 
+    def test_reaching_the_time_limit_cancels_the_tasks_not_yet_started(self):
+        release = threading.Event()
+        queued = _Task("queued")
+        node, records = _step([_Task("stuck", action=lambda: release.wait(20)), queued], max_workers=1)
+        try:
+            with patch("concurrent.futures.wait", side_effect=SoftTimeLimitExceeded()), \
+                 pytest.raises(SoftTimeLimitExceeded):
+                node.process({})
+            assert records[-1]["tasks"][1]["status"] == "cancelled"
+        finally:
+            release.set()
+        assert queued.ran is False
+
+
+class TestClosingARecord:
+    def _record(self, *statuses):
+        record = {"step_name": "S", "tasks": [{"index": i, "status": s, "finished_at": None} for i, s in enumerate(statuses)]}
+        return record
+
+    def test_tasks_left_open_get_a_terminal_status(self):
+        from app.services.workflow_engine import close_step_progress
+
+        closed = close_step_progress(self._record("completed", "failed", "running", "pending"))
+        assert [t["status"] for t in closed["tasks"]] == ["completed", "failed", "abandoned", "cancelled"]
+        assert closed["tasks_abandoned"] == 1 and closed["tasks_cancelled"] == 1
+        assert closed["tasks_running"] == 0 and closed["tasks_pending"] == 0
+        assert closed["tasks"][2]["finished_at"] is not None and closed["tasks"][0]["finished_at"] is None
+
+    def test_a_finished_record_and_a_missing_one_are_left_alone(self):
+        from app.services.workflow_engine import close_step_progress
+
+        assert close_step_progress(self._record("completed", "failed")) is None
+        assert close_step_progress(None) is None
+        assert close_step_progress({"tasks": "garbled"}) is None
+
 
 class TestEngineReportsTheStep:
     def _engine(self, task):
@@ -361,6 +581,25 @@ class TestEngineReportsTheStep:
         progress = [u["step_progress"] for u in updates if u.get("step_progress")]
         assert progress[-1]["step_name"] == "Consolidation"
         assert progress[-1]["tasks_completed"] == 1
+
+    def test_a_spent_budget_inside_an_extraction_fails_the_step_by_name_too(self):
+        """The extraction engine wraps what its model call raised."""
+        def stalled():
+            try:
+                raise LLMCallDeadlineExceeded("m", 600.0, 2, 120.0, "Request timed out.")
+            except LLMCallDeadlineExceeded as spent:
+                raise ExtractionError(f"Extraction failed: {spent}") from spent
+
+        with pytest.raises(WorkflowStepError) as raised:
+            self._engine(_Task("extract", action=stalled)).execute()
+        assert str(raised.value).startswith("Consolidation step failed: Extraction failed: The model (m) did not return")
+
+    def test_any_other_error_from_a_step_is_raised_unchanged(self):
+        def broken():
+            raise ExtractionError("Model returned unparseable output")
+
+        with pytest.raises(ExtractionError):
+            self._engine(_Task("extract", action=broken)).execute()
 
     def test_a_spent_call_budget_fails_the_step_by_name(self):
         def stalled():
@@ -435,6 +674,32 @@ class TestTaskEndsAStalledRun:
         assert "0 of 1 tasks finished" in message
         assert "SoftTimeLimitExceeded" not in message
         assert errors[0]["error_payload"]["code"] == "run_time_limit_exceeded"
+
+    def test_a_failed_run_does_not_leave_tasks_reading_running(self):
+        db = _db(
+            current_step_name="Parallel Extraction",
+            step_progress={"step_name": "Parallel Extraction", "tasks": [
+                {"index": 0, "status": "completed"}, {"index": 1, "status": "running"}, {"index": 2, "status": "pending"},
+            ]},
+        )
+        _run_execute(db, SoftTimeLimitExceeded())
+        closed = [s["step_progress"] for s in _sets(db) if isinstance(s.get("step_progress"), dict)]
+        assert [t["status"] for t in closed[-1]["tasks"]] == ["completed", "abandoned", "cancelled"]
+
+    def test_what_a_step_reports_is_not_written_to_a_run_that_has_ended(self):
+        """A task still mid-call after the run was failed or canceled must not
+        rewrite its step detail or task list, or look like a sign of life."""
+        from app.tasks.workflow_tasks import _make_progress_updater
+
+        db = MagicMock()
+        update = _make_progress_updater(db, str(_fake_oid()))
+        update({"step_progress": {"tasks": []}})
+        update({"current_step_name": "S", "current_step_detail": "late", "current_step_preview": None})
+        update({"steps_output.S": {"output": "x"}, "num_steps_completed": 1})
+        reports, detail, output = [c[0][0] for c in db.workflow_result.update_one.call_args_list]
+        for match in (reports, detail):
+            assert set(match["status"]["$nin"]) == {"completed", "error", "failed", "canceled"}
+        assert "status" not in output
 
     def test_a_spent_call_budget_is_not_retried(self):
         """Before, the timeout it chains to made the task retry the step three

@@ -1127,6 +1127,18 @@ async def _cancel_result(result: WorkflowResult) -> None:
         return
     result.status = "canceled"
     result.error = "Canceled by user"
+    # The revoke below kills the worker mid-step, so nothing there gets to say
+    # the step's tasks stopped; left alone they would read "running" (#1295).
+    try:
+        from app.services.workflow_engine import close_step_progress
+
+        closed = close_step_progress(getattr(result, "step_progress", None))
+        if closed is not None:
+            await WorkflowResult.get_motor_collection().update_one(
+                {"_id": result.id}, {"$set": {"step_progress": closed}},
+            )
+    except Exception:
+        logger.warning("Could not close step progress for session %s", result.session_id, exc_info=True)
 
     # Interrupt the worker. revoke(terminate=True) kills the prefork child
     # running this task id; if the task is still queued it is dropped before it

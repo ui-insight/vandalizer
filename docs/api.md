@@ -224,10 +224,12 @@ curl "https://vandalizer.example.edu/api/workflows/status?session_id=SESSION_ID"
 | `retrieved_sources` | Citations from every knowledge-base step that ran: `{document_id, document_title, page, sheet, chunk_id, score, content_preview}`. |
 | `workflow_name`, `document_title`, `start_time` | Labels for logging. |
 | `current_step_started_at` | When the step named by `current_step_name` began. |
-| `step_progress` | The tasks of the step now running — see below. `null` between steps and for runs from before this was recorded. |
+| `step_progress` | The tasks of the step now running — see below. Kept after the run ends, as the last step that ran left it. `null` for runs from before this was recorded. |
 | `last_progress_at` | The last time the worker recorded anything for the run. `null` until a worker picks it up. |
 | `delivery_attempts` | How many times a worker has picked the run up. More than 1 means the run was retried after a temporary error or redelivered after a worker restart; it resumes at the step it stopped on. |
 | `run_metadata` | What the run used and how it was configured — see below. `null` for runs from before this was recorded, and for a run no worker has picked up yet. |
+
+`current_step_started_at`, `last_progress_at` and every time inside `step_progress` are UTC. Like `start_time`, they are written without an offset (`2026-12-15T22:19:20.412000`), so read them as UTC rather than local time.
 
 ### `step_progress`
 
@@ -236,11 +238,22 @@ A step can run several tasks at once and takes as long as its slowest one. This 
 | Field | Description |
 |-------|-------------|
 | `step_name`, `started_at`, `updated_at` | The step, when it began, and when any of its tasks last changed. |
-| `tasks_total`, `tasks_pending`, `tasks_running`, `tasks_completed`, `tasks_failed` | Counts by state. |
+| `tasks_total`, `tasks_pending`, `tasks_running`, `tasks_completed`, `tasks_failed`, `tasks_cancelled`, `tasks_abandoned` | Counts by status. |
 | `max_parallel` | How many of the step's tasks the worker runs at once. Tasks beyond it stay `pending` until one finishes. |
-| `tasks[]` | One entry per task, in the order the step lists them: `index`, `name` (the task type), `label` (the task's own name, or how its prompt begins), `status` (`pending`, `running`, `completed`, `failed`), `started_at`, `finished_at`, `error`, and `llm_retries`, `last_retry_at`, `last_retry_error` for model calls that failed and were tried again. |
+| `tasks[]` | One entry per task, in the order the step lists them: `index`, `name` (the task type), `label` (the task's own name if it has one, otherwise `Task 1`, `Task 2`, …; never its prompt), `status`, `started_at`, `finished_at`, `error`, and `llm_retries`, `last_retry_at`, `last_retry_error`. `error` and `last_retry_error` are cut at 300 characters. |
 
-**Slow or stuck?** A run is advancing while `tasks_completed` rises or `last_progress_at` moves. A task that stays `running` with `llm_retries` rising is waiting on the model provider, and `last_retry_error` says what the provider answered. One model call is given up after 10 minutes by default, and a run after 60, so a run that has stopped reaches `error` with the reason rather than staying `running`. A run whose worker died is failed within about two hours of its last `last_progress_at`.
+| Task `status` | Meaning |
+|---------------|---------|
+| `pending` | Waiting for a free slot (`max_parallel`). |
+| `running` | Started and not finished. |
+| `completed` | Finished; its output is part of the step's. |
+| `failed` | Raised an error (`error`). The step fails. |
+| `cancelled` | Never started: another task of the step failed first, or the run ended. |
+| `abandoned` | Was running when the run ended (time limit, cancel, or a worker that died); its result was not used. |
+
+`llm_retries` counts model calls for the task that were tried again: a failed attempt of the whole call (a timeout, a connection error, a 5xx), and each wait on a rate limit (HTTP 429). `last_retry_error` is what the provider answered. The provider client's own two immediate retries are not counted, so a task can be slow with `llm_retries` at 0.
+
+**Slow or stuck?** A run is advancing while `tasks_completed` rises or `last_progress_at` moves. A task that stays `running` with `llm_retries` rising is waiting on the model provider, and `last_retry_error` says what the provider answered. One model call is given up after 10 minutes by default (or twice the model's own request limit, if that is longer), and a run after 60, so a run that has stopped reaches `error` with the reason rather than staying `running`. A run whose worker died is failed within about two hours of its last `last_progress_at`.
 
 ### `run_metadata`
 

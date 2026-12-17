@@ -15,6 +15,7 @@ from types import TracebackType
 import httpx
 from contextlib import asynccontextmanager, contextmanager
 from pydantic_ai.agent import Agent
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart
@@ -185,6 +186,10 @@ class RateLimitRetryTransport(httpx.AsyncBaseTransport):
             logger.warning(
                 "LLM gateway rate-limited (429) by %s — waiting %.1fs before attempt %d/%d",
                 request.url.host, wait, attempt + 1, self.max_attempts,
+            )
+            _notify_retry(
+                attempt, "The model provider is rate limiting requests (HTTP 429)", wait,
+                kind="rate_limit", max_attempts=self.max_attempts,
             )
             await asyncio.sleep(wait)
         raise AssertionError("unreachable")  # pragma: no cover
@@ -772,48 +777,94 @@ def _retry_backoff_seconds(attempt: int) -> float:
     return float(min(0.5 * (2 ** (attempt - 1)), 32.0)) * (1.0 + random.random() * 0.25)
 
 
-class LLMCallDeadlineExceeded(Exception):
+def _seconds_text(seconds: float) -> str:
+    return f"{seconds:g}"
+
+
+class LLMCallDeadlineExceeded(ModelAPIError):
     """One model call got no answer inside its total time budget.
 
-    Raised by :class:`RetryingModel` in place of the last attempt's error.
-    Deliberately a plain ``Exception``: not a ``TimeoutError`` (which the
-    Celery tasks auto-retry) and not transient to either classifier, because
-    the budget already covered every retry worth making — repeating the whole
-    sequence only multiplies the wait (#1295).
+    Raised by :class:`RetryingModel` in place of the last attempt's error. A
+    ``ModelAPIError``, which is what a timed-out call raised before the
+    budget existed: the callers that treat an unreachable provider as a
+    handled outage (title generation, auto-classification, the extraction
+    error text) keep doing so. Unlike its parent it is never *transient*:
+    both ``is_transient_llm_error`` functions say no before they look at the
+    type, because the budget already covered every retry worth making and
+    repeating the whole sequence only multiplies the wait (#1295).
     """
 
     def __init__(self, model_name: str | None, deadline_seconds: float, attempts: int,
-                 request_timeout_seconds: float | None, last_error: str | None) -> None:
-        self.model_name = model_name
+                 request_timeout_seconds: float | None, last_error: str | None,
+                 rate_limit_waits: int = 0) -> None:
         self.deadline_seconds = deadline_seconds
         self.attempts = attempts
         self.request_timeout_seconds = request_timeout_seconds
         self.last_error = last_error
-        super().__init__(model_name, deadline_seconds, attempts, request_timeout_seconds, last_error)
+        self.rate_limit_waits = rate_limit_waits
+        super().__init__(model_name or "", self._describe(model_name))
+        # Celery's JSON result backend rebuilds an exception as cls(*args).
+        self.args = (model_name, deadline_seconds, attempts, request_timeout_seconds, last_error, rate_limit_waits)
 
-    def __str__(self) -> str:
-        model = f"The model ({self.model_name})" if self.model_name else "The model"
-        tries = f"{self.attempts} attempt{'s' if self.attempts != 1 else ''}"
-        text = f"{model} did not return a response within {int(self.deadline_seconds)} seconds ({tries}"
-        if self.last_error:
-            text += f"; last error: {self.last_error}"
-        text += "). The provider may be overloaded or unreachable"
-        if self.request_timeout_seconds:
-            text += (
-                f", or this step may need longer than the {int(self.request_timeout_seconds)}-second "
-                "limit on a single request to produce its output — an admin can raise the "
-                "model's request limit under System Config, or the step can be split "
-                "into smaller ones"
+    def __reduce__(self) -> tuple[type, tuple[Any, ...]]:
+        return self.__class__, self.args
+
+    def _describe(self, model_name: str | None) -> str:
+        model = f"The model ({model_name})" if model_name else "The model"
+        text = f"{model} did not return a response within {_seconds_text(self.deadline_seconds)} seconds"
+        # Only what was observed. One attempt here can be three by the
+        # provider client, and time spent waiting out a rate limit is not an
+        # attempt at all, so a bare "1 attempt" would mislead.
+        details = []
+        if self.attempts > 1:
+            details.append(f"{self.attempts} attempts")
+        if self.rate_limit_waits:
+            details.append(
+                f"rate limited (HTTP 429) {self.rate_limit_waits} time{'s' if self.rate_limit_waits != 1 else ''}"
             )
-        return text + "."
+        if self.last_error:
+            details.append(f"last error: {self.last_error}")
+        if details:
+            text += f" ({'; '.join(details)})"
+        text += "."
+        timed_out = "timed out" in (self.last_error or "").lower() or "timeout" in (self.last_error or "").lower()
+        if timed_out and self.request_timeout_seconds:
+            text += (
+                f" Each request is limited to {_seconds_text(self.request_timeout_seconds)} seconds; "
+                "if this step needs longer than that to produce its output, an admin can raise "
+                "the model's request limit under System Config, or the step can be split into "
+                "smaller ones. Otherwise the provider may be overloaded."
+            )
+        elif self.rate_limit_waits:
+            text += (
+                " The provider was limiting how many requests it accepts, and the time went "
+                "to waiting for it. Run this again later, or run fewer things at once."
+            )
+        else:
+            text += " The provider may be overloaded or unreachable."
+        return text
+
+
+def find_call_deadline(exc: BaseException | None) -> LLMCallDeadlineExceeded | None:
+    """The spent call budget in ``exc``'s cause chain, if there is one. The
+    engines wrap it (``ExtractionError("Extraction failed: ...") from e``)."""
+    seen: set[int] = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, LLMCallDeadlineExceeded):
+            return current
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return None
 
 
 def llm_call_deadline_seconds(model_settings: ModelSettings | None) -> float | None:
     """Total seconds one non-streaming model call may take, retries and
     backoff included; None when the budget is switched off.
 
-    Never shorter than the request's own limit, so a model an admin gave a
-    long ``request_timeout_seconds`` still gets one full attempt.
+    Never less than twice the request's own limit: a model an admin gave a
+    long ``request_timeout_seconds`` (the remedy the error recommends) must
+    keep room for a second attempt, not be cut to exactly one.
     """
     from app.config import Settings
 
@@ -821,8 +872,8 @@ def llm_call_deadline_seconds(model_settings: ModelSettings | None) -> float | N
     if budget <= 0:
         return None
     request_timeout = (model_settings or {}).get("timeout")
-    if isinstance(request_timeout, (int, float)) and request_timeout > budget:
-        return float(request_timeout)
+    if isinstance(request_timeout, (int, float)) and 2 * request_timeout > budget:
+        return 2.0 * request_timeout
     return float(budget)
 
 
@@ -839,8 +890,11 @@ _retry_observer: ContextVar[Optional[Callable[[dict], None]]] = ContextVar(
 def observe_llm_retries(observer: Callable[[dict], None]) -> Iterator[None]:
     """Call ``observer`` for every transient failure retried inside the block.
 
-    The event is ``{"attempt": int, "max_attempts": int, "error": str,
-    "retry_in_seconds": float}``, where ``attempt`` is the one that failed.
+    The event is ``{"kind": "transient" | "rate_limit", "attempt": int,
+    "max_attempts": int, "error": str, "retry_in_seconds": float}``, where
+    ``attempt`` is the one that failed. ``rate_limit`` is a 429 the HTTP
+    transport is waiting out; ``transient`` is a failed attempt of the whole
+    call. The provider client's own two quick retries are not reported.
     """
     token = _retry_observer.set(observer)
     try:
@@ -849,15 +903,30 @@ def observe_llm_retries(observer: Callable[[dict], None]) -> Iterator[None]:
         _retry_observer.reset(token)
 
 
-def _notify_retry(attempt: int, error: Exception, delay: float) -> None:
+# Rate-limit waits happen in the HTTP transport, below RetryingModel, which
+# cannot see them. It opens a tally for the length of one call so the budget's
+# error can say where the time went.
+_rate_limit_tally: ContextVar[Optional[list[int]]] = ContextVar("llm_rate_limit_tally", default=None)
+
+#: Longest provider error text kept on a progress record.
+RETRY_ERROR_MAX_CHARS = 300
+
+
+def _notify_retry(attempt: int, error: Exception | str, delay: float, *,
+                  kind: str = "transient", max_attempts: int | None = None) -> None:
+    if kind == "rate_limit":
+        tally = _rate_limit_tally.get()
+        if tally is not None:
+            tally[0] += 1
     observer = _retry_observer.get()
     if observer is None:
         return
     try:
         observer({
+            "kind": kind,
             "attempt": attempt,
-            "max_attempts": MAX_TRANSIENT_LLM_RETRIES + 1,
-            "error": str(error)[:300],
+            "max_attempts": max_attempts or MAX_TRANSIENT_LLM_RETRIES + 1,
+            "error": str(error)[:RETRY_ERROR_MAX_CHARS],
             "retry_in_seconds": round(delay, 1),
         })
     except Exception:
@@ -882,11 +951,15 @@ class RetryingModel(WrapperModel):
 
     async def request(self, messages: list[ModelMessage], model_settings: ModelSettings | None, model_request_parameters: ModelRequestParameters) -> ModelResponse:
         attempt = 0
+        started = 0   # attempts begun, which a wait between two is not
         last_error: Exception | None = None
         deadline = llm_call_deadline_seconds(model_settings)
+        tally = [0]
+        tally_token = _rate_limit_tally.set(tally)
         try:
             async with asyncio.timeout(deadline) as budget:
                 while True:
+                    started += 1
                     try:
                         return await self.wrapped.request(
                             messages, model_settings, model_request_parameters
@@ -910,14 +983,18 @@ class RetryingModel(WrapperModel):
                 raise
             request_timeout = (model_settings or {}).get("timeout")
             logger.error(
-                "LLM call abandoned after %.0fs without a response (model=%s, attempts=%d, last error: %s)",
-                deadline, getattr(self, "model_name", None), attempt + 1, last_error,
+                "LLM call abandoned after %ss without a response (model=%s, attempts=%d, "
+                "rate-limit waits=%d, last error: %s)",
+                _seconds_text(deadline), getattr(self, "model_name", None), started, tally[0], last_error,
             )
             raise LLMCallDeadlineExceeded(
-                getattr(self, "model_name", None), deadline, attempt + 1,
+                getattr(self, "model_name", None), deadline, started,
                 float(request_timeout) if isinstance(request_timeout, (int, float)) else None,
-                str(last_error)[:300] if last_error else None,
+                str(last_error)[:RETRY_ERROR_MAX_CHARS] if last_error else None,
+                rate_limit_waits=tally[0],
             ) from last_error
+        finally:
+            _rate_limit_tally.reset(tally_token)
 
     @asynccontextmanager
     async def request_stream(

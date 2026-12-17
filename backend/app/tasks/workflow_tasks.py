@@ -699,6 +699,29 @@ def _accumulate_activity_usage(db: Database[dict], workflow_result_id: str, engi
         )
 
 
+# What a step reports about itself while it runs, as opposed to its output.
+_STEP_REPORT_FIELDS = frozenset({
+    "current_step_name", "current_step_detail", "current_step_preview",
+    "current_step_started_at", "step_progress",
+})
+_ENDED_STATUSES = ("completed", "error", "failed", "canceled")
+
+
+def close_run_step_progress(db: Database[dict], result_id: object) -> None:
+    """Close the task list of a run that has just ended without finishing its
+    step, so no task is left reading ``running`` or ``pending`` (#1295).
+    ``result_id`` is the WorkflowResult's ``_id``. Never raises."""
+    from app.services.workflow_engine import close_step_progress
+
+    try:
+        doc = db.workflow_result.find_one({"_id": result_id}, {"step_progress": 1}) or {}
+        closed = close_step_progress(doc.get("step_progress"))
+        if closed is not None:
+            db.workflow_result.update_one({"_id": result_id}, {"$set": {"step_progress": closed}})
+    except Exception:
+        logger.warning("Could not close step progress for run %s", result_id, exc_info=True)
+
+
 def _make_progress_updater(db: Database[dict], workflow_result_id: str) -> Callable[[dict], None]:
     """Build the engine's ``workflow_result_updater`` callback.
 
@@ -714,14 +737,18 @@ def _make_progress_updater(db: Database[dict], workflow_result_id: str) -> Calla
     def update_progress(updates: dict) -> None:
         set_ops = {k: _bson_safe(v) for k, v in updates.items()}
         if set_ops:
+            match: dict[str, object] = {"_id": ObjectId(workflow_result_id)}
+            if set(set_ops) <= _STEP_REPORT_FIELDS:
+                # A step's tasks can outlive the run (it was canceled, or hit
+                # its time limit, while they were mid-call). What they report
+                # afterwards must not rewrite a finished run's last words, or
+                # count as a sign of life. Step outputs are still written.
+                match["status"] = {"$nin": list(_ENDED_STATUSES)}
             # Heartbeat for tasks.activity.reap_stale_workflow_runs: a run
             # whose worker died stops writing this, which is how the reaper
             # tells a dead run from one that is merely slow.
             set_ops["last_progress_at"] = _dt.datetime.now(_dt.timezone.utc)
-            db.workflow_result.update_one(
-                {"_id": ObjectId(workflow_result_id)},
-                {"$set": set_ops},
-            )
+            db.workflow_result.update_one(match, {"$set": set_ops})
 
     return update_progress
 
@@ -1188,6 +1215,7 @@ def _mark_workflow_failed(
     db.workflow_result.update_one(
         {"_id": ObjectId(workflow_result_id)}, {"$set": update}
     )
+    close_run_step_progress(db, ObjectId(workflow_result_id))
     activity = None
     if activity_id:
         from datetime import datetime, timezone
@@ -1632,6 +1660,7 @@ def execute_workflow_task(self: Task, workflow_result_id: str, workflow_id: str,
             {"_id": ObjectId(workflow_result_id)},
             {"$set": {"status": "canceled", "error": "Canceled by user"}},
         )
+        close_run_step_progress(db, ObjectId(workflow_result_id))
         if activity_id:
             try:
                 from datetime import datetime, timezone
@@ -2346,6 +2375,7 @@ def resume_workflow_after_approval(self: Task, approval_uuid: str) -> dict | Non
             {"_id": ObjectId(workflow_result_id)},
             {"$set": {"status": "error", "error": str(e)}},
         )
+        close_run_step_progress(db, ObjectId(workflow_result_id))
         return {"status": "error", "result_id": workflow_result_id}
     except TrialSpendBlockedError as e:
         # Same between-steps budget stop as execute_workflow_task (#808).
