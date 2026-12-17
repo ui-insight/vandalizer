@@ -784,6 +784,9 @@ def reap_stale_workflow_runs_task(self: Task) -> None:
             if not flipped.modified_count:
                 continue
             reaped += 1
+            from app.tasks.workflow_tasks import close_run_step_progress
+
+            close_run_step_progress(db, run["_id"])
 
             # Bring the rail row into agreement. Matched by the result link
             # when the run got far enough to set it, by session otherwise.

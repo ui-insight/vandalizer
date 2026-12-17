@@ -2274,6 +2274,25 @@ async def generate_test_queries(
     }
 
 
+
+def _generation_failure_message(raw: str) -> str:
+    """What to tell the person whose question-generation task failed, from the
+    failure's type name and text (often all the result backend preserves)."""
+    from app.services.llm_service import is_call_deadline_text
+
+    lowered = raw.lower()
+    # The spent call budget is recognised by its type name or stable wording,
+    # not by happening to quote a provider error that says "timed out".
+    if is_call_deadline_text(raw) or any(
+        s in lowered for s in ("connection error", "modelapierror", "timed out", "timeout")
+    ):
+        return (
+            "The language model was briefly unreachable, so question generation "
+            "didn't finish. Please try again in a moment."
+        )
+    return "Question generation failed. Please try again."
+
+
 @router.get("/{uuid}/test-queries/generate/status", response_model=None)
 async def test_query_generation_status(
     uuid: str,
@@ -2322,15 +2341,7 @@ async def test_query_generation_status(
     logger.warning(
         "Test-query generation task %s failed for KB %s: %s", task_id, kb.uuid, raw,
     )
-    lowered = raw.lower()
-    if any(s in lowered for s in ("connection error", "modelapierror", "timed out", "timeout")):
-        message = (
-            "The language model was briefly unreachable, so question generation "
-            "didn't finish. Please try again in a moment."
-        )
-    else:
-        message = "Question generation failed. Please try again."
-    return {"status": "failed", "error": message}
+    return {"status": "failed", "error": _generation_failure_message(raw)}
 
 
 @router.patch("/{uuid}/test-queries/{query_uuid}", response_model=None)
