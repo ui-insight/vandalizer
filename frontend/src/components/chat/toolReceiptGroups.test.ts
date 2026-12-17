@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest'
+import type { StreamSegment, ToolCallInfo, ToolResultInfo } from '../../types/chat'
+import { isCompletedLookupReceipt, partitionMessageSegments, summarizeLookupReceipts } from './toolReceiptGroups'
+
+const kbCall = (id: string, query = 'cost principles'): ToolCallInfo => ({
+  tool_name: 'search_knowledge_base',
+  tool_call_id: id,
+  args: { query },
+})
+
+const kbResult = (id: string, count: number): ToolResultInfo => ({
+  tool_name: 'search_knowledge_base',
+  tool_call_id: id,
+  quality: null,
+  content: count === 0
+    ? [{ no_results: true, note: 'No content matched.' }]
+    : Array.from({ length: count }, (_, i) => ({ content: `Passage ${i + 1}`, source_name: 'Subpart E' })),
+})
+
+describe('toolReceiptGroups', () => {
+  it('folds completed KB searches into lookupReceipts and summarizes counts', () => {
+    const calls = [kbCall('s1', 'proposals'), kbCall('s2', 'deadlines'), kbCall('s3', 'retention')]
+    const results = [kbResult('s1', 8), kbResult('s2', 4), kbResult('s3', 0)]
+    const segments: StreamSegment[] = [
+      ...calls.flatMap((call, i) => [
+        { kind: 'tool_call' as const, call },
+        { kind: 'tool_result' as const, result: results[i] },
+      ]),
+      { kind: 'text', content: 'Here are ten FAQs.' },
+    ]
+    const resultMap = new Map(results.map(r => [r.tool_call_id, r]))
+    const partitioned = partitionMessageSegments(segments, resultMap, new Set(), new Map())
+
+    expect(partitioned.hasText).toBe(true)
+    expect(partitioned.primary).toEqual([{ kind: 'text', content: 'Here are ten FAQs.' }])
+    expect(partitioned.foregroundReceipts).toEqual([])
+    expect(partitioned.lookupReceipts).toEqual(calls)
+    expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap))
+      .toBe('Searched knowledge base · 3 searches · 12 passages')
+  })
+
+  it('keeps unrecovered failed lookups in primary while folding recovered ones', () => {
+    const failedCall = kbCall('bad', 'x')
+    const recoveredCall = kbCall('retried', 'y')
+    const okCall = kbCall('ok', 'z')
+    const failedResult: ToolResultInfo = { tool_name: 'search_knowledge_base', tool_call_id: 'bad', quality: null, content: [{ error: 'KB unavailable' }] }
+    const recoveredResult: ToolResultInfo = { tool_name: 'search_knowledge_base', tool_call_id: 'retried', quality: null, content: [{ error: 'Transient error' }] }
+    const okResult = kbResult('ok', 2)
+    const segments: StreamSegment[] = [
+      { kind: 'tool_call', call: failedCall },
+      { kind: 'tool_call', call: recoveredCall },
+      { kind: 'tool_call', call: okCall },
+    ]
+    const resultMap = new Map([
+      ['bad', failedResult],
+      ['retried', recoveredResult],
+      ['ok', okResult],
+    ])
+    const partitioned = partitionMessageSegments(segments, resultMap, new Set(['retried']), new Map())
+
+    expect(partitioned.primary.map(s => (s.kind === 'tool_call' ? s.call.tool_call_id : s.kind))).toEqual(['bad'])
+    expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['retried', 'ok'])
+  })
+
+  it('never hides external MCP source lookups, confirmations, or deliverables in lookupReceipts', () => {
+    const externalCall: ToolCallInfo = { tool_name: 'search_knowledge_base', tool_call_id: 'ext', args: {}, external_source: 'eCFR' }
+    const externalResult: ToolResultInfo = { tool_name: 'search_knowledge_base', tool_call_id: 'ext', quality: null, content: { source: 'eCFR (external source)', result: 'ok' } }
+    const extractionCall: ToolCallInfo = { tool_name: 'run_extraction', tool_call_id: 'ex1', args: {} }
+    const extractionResult: ToolResultInfo = { tool_name: 'run_extraction', tool_call_id: 'ex1', quality: null, content: { entities: [] } }
+    const confirmCall: ToolCallInfo = { tool_name: 'save_to_folder', tool_call_id: 'cf1', args: {} }
+    const confirmResult: ToolResultInfo = { tool_name: 'save_to_folder', tool_call_id: 'cf1', quality: null, content: { needs_confirmation: true } }
+
+    expect(isCompletedLookupReceipt(externalCall, externalResult, new Set())).toBe(false)
+    expect(isCompletedLookupReceipt(extractionCall, extractionResult, new Set())).toBe(false)
+    expect(isCompletedLookupReceipt(confirmCall, confirmResult, new Set())).toBe(false)
+
+    const resultMap = new Map([
+      ['ext', externalResult],
+      ['ex1', extractionResult],
+      ['cf1', confirmResult],
+    ])
+    const partitioned = partitionMessageSegments(
+      [
+        { kind: 'tool_call', call: externalCall },
+        { kind: 'tool_call', call: extractionCall },
+        { kind: 'tool_call', call: confirmCall },
+      ],
+      resultMap,
+      new Set(),
+      new Map(),
+    )
+    expect(partitioned.lookupReceipts).toEqual([])
+    expect(partitioned.primary.map(s => (s.kind === 'tool_call' ? s.call.tool_call_id : s.kind))).toEqual(['cf1'])
+    expect(partitioned.foregroundReceipts.map(s => (s.kind === 'tool_call' ? s.call.tool_call_id : s.kind))).toEqual(['ext', 'ex1'])
+  })
+
+  it('keeps an active browser run together in primary and moves a completed one to foregroundReceipts', () => {
+    const openCall: ToolCallInfo = { tool_name: 'browser_open', tool_call_id: 'b1', args: { url: 'https://nsf.gov' } }
+    const readCall: ToolCallInfo = { tool_name: 'browser_read', tool_call_id: 'b2', args: {} }
+    const openResult: ToolResultInfo = { tool_name: 'browser_open', tool_call_id: 'b1', quality: null, content: { ok: true } }
+    const readResult: ToolResultInfo = { tool_name: 'browser_read', tool_call_id: 'b2', quality: null, content: { ok: true } }
+    const segments: StreamSegment[] = [
+      { kind: 'tool_call', call: openCall },
+      { kind: 'tool_result', result: openResult },
+      { kind: 'tool_call', call: readCall },
+    ]
+    const activePartition = partitionMessageSegments(segments, new Map([['b1', openResult]]), new Set(), new Map())
+    expect(activePartition.primary).toHaveLength(1)
+    expect(activePartition.primary[0].kind).toBe('browser_group')
+    expect(activePartition.foregroundReceipts).toEqual([])
+
+    const donePartition = partitionMessageSegments(
+      [...segments, { kind: 'tool_result', result: readResult }],
+      new Map([['b1', openResult], ['b2', readResult]]),
+      new Set(),
+      new Map(),
+    )
+    expect(donePartition.primary).toEqual([])
+    expect(donePartition.foregroundReceipts).toHaveLength(1)
+    expect(donePartition.foregroundReceipts[0].kind).toBe('browser_group')
+  })
+
+  it('does not treat think-only text segments as visible answer text', () => {
+    const partitioned = partitionMessageSegments(
+      [{ kind: 'text', content: '<think>planning searches</think>' }],
+      new Map(),
+      new Set(),
+      new Map(),
+    )
+    expect(partitioned.hasText).toBe(false)
+  })
+
+  it('formats natural summaries for single, mixed, document, and web lookups', () => {
+    const oneKb = kbCall('k1')
+    expect(summarizeLookupReceipts([oneKb], new Map([['k1', kbResult('k1', 5)]]))).toBe('Searched knowledge base · 5 passages')
+    expect(summarizeLookupReceipts([oneKb], new Map([['k1', kbResult('k1', 0)]]))).toBe('Searched knowledge base · no matching passages')
+
+    const listKb: ToolCallInfo = { tool_name: 'list_knowledge_bases', tool_call_id: 'l1', args: {} }
+    expect(summarizeLookupReceipts(
+      [listKb, oneKb],
+      new Map([['l1', { tool_name: 'list_knowledge_bases', tool_call_id: 'l1', quality: null, content: {} }], ['k1', kbResult('k1', 4)]]),
+    )).toBe('Research steps · 2 lookups (1 knowledge base search)')
+
+    const web1: ToolCallInfo = { tool_name: 'web_search', tool_call_id: 'w1', args: {} }
+    const web2: ToolCallInfo = { tool_name: 'fetch_url', tool_call_id: 'w2', args: {} }
+    expect(summarizeLookupReceipts([web1, web2], new Map())).toBe('Web research · 2 steps')
+
+    const doc1: ToolCallInfo = { tool_name: 'search_documents', tool_call_id: 'd1', args: {} }
+    const doc2: ToolCallInfo = { tool_name: 'get_document_text', tool_call_id: 'd2', args: {} }
+    expect(summarizeLookupReceipts([doc1, doc2], new Map())).toBe('Checked documents · 2 steps')
+  })
+})
