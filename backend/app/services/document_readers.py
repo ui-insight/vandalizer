@@ -9,7 +9,7 @@ import io
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, time
 from typing import Any, NoReturn
 
@@ -740,6 +740,18 @@ def describe_damaged_workbook(source) -> str | None:
     return None
 
 
+def _xlsx_worksheet_pairs(wb_values: Any, wb_formulas: Any) -> Iterator[tuple[str, Any, Any]]:
+    """Yield ``(name, values_sheet, formulas_sheet)`` for each cell-bearing sheet.
+
+    A workbook's ``sheetnames`` also lists chartsheets (a tab that is only a
+    chart). Those have no cells and none of the worksheet API, so treating
+    every name as a worksheet failed the whole workbook with "'Chartsheet'
+    object has no attribute 'max_row'". ``worksheets`` leaves them out.
+    """
+    for ws_v in wb_values.worksheets:
+        yield ws_v.title, ws_v, wb_formulas[ws_v.title]
+
+
 def _xlsx_has_uncached_formulas(wb_values: Any, wb_formulas: Any) -> bool:
     """True when any formula cell has no cached value, so the engine must run.
 
@@ -748,9 +760,7 @@ def _xlsx_has_uncached_formulas(wb_values: Any, wb_formulas: Any) -> bool:
     sheet, so reading ``max_column`` once per row made this scan quadratic in
     sheet size (a 4,000 x 30 sheet took a minute, 20,000 rows never finished).
     """
-    for sheet_name in wb_values.sheetnames:
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
+    for _sheet_name, ws_v, ws_f in _xlsx_worksheet_pairs(wb_values, wb_formulas):
         max_row = ws_v.max_row or 0
         max_col = ws_v.max_column or 0
         for r in range(1, max_row + 1):
@@ -815,10 +825,7 @@ def extract_text_from_xlsx(xlsx_path: str) -> str:
 
     out: list[str] = []
 
-    for sheet_name in wb_values.sheetnames:
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
-
+    for sheet_name, ws_v, ws_f in _xlsx_worksheet_pairs(wb_values, wb_formulas):
         max_row = ws_v.max_row or 0
         max_col = ws_v.max_column or 0
         if max_row == 0 or max_col == 0:
@@ -955,10 +962,7 @@ def extract_sheet_json_from_xlsx(xlsx_path: str) -> dict:
     computed = _evaluate_xlsx_formulas(xlsx_path) if needs_eval else {}
 
     sheets: list[dict] = []
-    for sheet_name in wb_values.sheetnames:
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
-
+    for sheet_name, ws_v, ws_f in _xlsx_worksheet_pairs(wb_values, wb_formulas):
         max_row = ws_v.max_row or 0
         max_col = ws_v.max_column or 0
         if max_row == 0 or max_col == 0:
