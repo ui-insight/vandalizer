@@ -55,10 +55,23 @@ describe('knowledge base search results', () => {
   })
 
   it('shows a search that matched nothing as no passages, not one', () => {
-    render(<ToolStatusLine call={call} result={searched([{ no_results: true, note: 'No content matched this query.' }])} />)
+    const { container } = render(<ToolStatusLine call={call} result={searched([{ no_results: true, note: 'No content matched this query.' }])} />)
     expect(screen.getByText('No matching passages')).toBeInTheDocument()
     expect(screen.queryByText(/relevant passage/)).toBeNull()
     expect(screen.getByRole('status')).not.toHaveTextContent('Failed')
+    expect(container.querySelector('details.agent-kb-passages')).toBeNull()
+  })
+
+  it('keeps retrieved passages collapsed until requested', () => {
+    render(<ToolStatusLine call={call} result={searched([
+      { content: 'Equipment means tangible personal property…', source_name: '2 CFR 200.1', page: 3 },
+      { content: 'MTDC excludes equipment…', source_name: '2 CFR 200.1', page: 4 },
+    ])} />)
+    expect(screen.getByText('Found 2 relevant passages')).toBeInTheDocument()
+    const details = screen.getByText('View retrieved passages').closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(screen.getByText('View retrieved passages'))
+    expect(details.open).toBe(true)
   })
 
   it('still counts real passages', () => {
