@@ -91,8 +91,10 @@ def seed_for_reference(reference: str) -> str | None:
     cfr = _CFR_REFERENCE.search(reference or "")
     if cfr:
         title, part = int(cfr.group(1)), int(cfr.group(2))
+        # Title 48: the FAR is chapter 1 (parts 1-53), the DFARS chapter 2
+        # (parts 200-299); other agencies' supplements are in neither.
         if title == 48:
-            return "kb-far"
+            return "kb-far" if 1 <= part <= 53 else "kb-dod-research" if 200 <= part <= 299 else None
         if title == 15 and 730 <= part <= 774:
             return "kb-export-control"
         return _CFR_PARTS.get((title, part))
@@ -477,6 +479,13 @@ async def builtin_kbs() -> list[Any]:
         {"verified": True, "resource_config.seed_id": {"$exists": True, "$ne": None}},
     ).to_list()
     return [kb for kb in found if _searchable(kb)]
+
+
+async def installed_titles() -> dict[str, str]:
+    """Seed id → title of every searchable built-in knowledge base here:
+    the ones a note may tell the reader to attach."""
+    found = sorted(await builtin_kbs(), key=lambda kb: getattr(kb, "user_id", None) == "system")
+    return {seed: kb.title for kb in found if (seed := (kb.resource_config or {}).get("seed_id")) and kb.title}
 
 
 async def route(message: str, *, with_documents: bool = False) -> list[Any]:

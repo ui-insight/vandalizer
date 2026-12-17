@@ -28,11 +28,13 @@ passages it cites — and only those:
    workflow gate excuses any sentence that states a limit.
 
 Before any of that, text a claim puts in quotation marks and credits to
-the passage it cites must be in that passage word for word
+the regulation must be in the passage it cites word for word
 (``regulation_quotes.misquote``, #1279): the checker may accept a claim
 that restates its passage, and a reader takes quotation marks after
 "§ 200.308 states:" to be the regulation's own words. A claim that fails
-is ``unverified`` (``quote_not_verbatim``) without a model call.
+is ``unverified`` (``quote_not_verbatim``) without a model call. Only a
+quote the sentence itself credits to the regulation is compared, and one
+found in anything else the turn read is left alone.
 
 A claim that passes is ``verified`` with its excerpt; one that fails is
 ``unverified`` with the reason, and the UI marks its chip so. Nothing here
@@ -48,7 +50,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Optional, cast
+from typing import Any, Awaitable, Callable, Iterable, Optional, cast
 
 from app.services import output_sourcing as osrc
 from app.services import regulation_quotes
@@ -104,8 +106,6 @@ CHECK_INSTRUCTIONS = (
 
 _BRACKET_RE = re.compile(r"\[([^\[\]\n]{3,400})\](?!\()")
 _TRAILING_RE = re.compile(r"[\s.,;:!?*_)]*")
-# The run of citations right after a statement.
-_TRAILING_CITES_RE = re.compile(r"(?:[\s.,;:!?*_)]*\[[^\[\]\n]{3,400}\](?!\())*")
 # Advice: "should", "encouraged", "recommended" — whatever figures it has.
 _ADVISED_ONLY_RE = re.compile(r"\bshould\b|\bencourag(?:e|es|ed|ing)\b|\brecommend(?:s|ed)?\b", re.I)
 _STRONG_RE = re.compile(r"\b(?:must|shall|required|requires?|mandatory)\b", re.I)
@@ -479,39 +479,32 @@ def _full_text(source: dict) -> list[str]:
     return [str(source.get(k) or "") for k in ("content", "content_preview", "lead_in", "label", "document_title")]
 
 
-def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], question: str) -> None:
-    """Mark each claim whose quoted text is not its cited passages' own
-    words ``unverified``; the others are left for the checker."""
+def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: Iterable[str]) -> None:
+    """Mark each claim ``unverified`` that credits a quote to the regulation
+    which is not its cited passages' own words, nor in anything else the
+    turn read (``read``: the attached documents and the like; every passage
+    of ``sources`` counts too). The others are left for the checker."""
     quotes = regulation_quotes.quote_spans(answer)
     if not quotes:
         return
+    # Folded once each, and only when a quote has to be looked for.
+    by_source: dict[int, regulation_quotes.Texts] = {}
+    everything = regulation_quotes.Texts([*(t for s in sources if s for t in _full_text(s)), *read])
     for c in claims:
         st = c.statement
         if st.start is None or st.end is None:
             continue
-        # A citation this claim carries that names no passage here (an
-        # attached document's page): the quote may be that source's.
+        # What this citation closes: back to the citation before it on the line.
         line_start = answer.rfind("\n", 0, st.start) + 1
-        line_end = answer.find("\n", st.end)
-        line = regulation_quotes.without_quotes(
-            answer[line_start:len(answer) if line_end == -1 else line_end], quotes, line_start,
+        lead = regulation_quotes.without_quotes(answer[line_start:st.start], quotes, line_start)
+        earlier = [m.end() for m in _BRACKET_RE.finditer(lead)]
+        key = hash(tuple(c.sources))
+        if key not in by_source:
+            by_source[key] = regulation_quotes.Texts(t for i in c.sources for t in _full_text(sources[i]))
+        wrong = regulation_quotes.misquote(
+            answer, st.start, st.end, by_source[key], quotes=quotes,
+            lead_from=line_start + (earlier[-1] if earlier else 0), read=everything,
         )
-        at = st.start - line_start
-        after = _TRAILING_CITES_RE.match(line, st.end - line_start)
-        assert after is not None             # matches nothing, so always
-        named = len(_BRACKET_RE.findall(line[at:after.end()]))
-        # What this citation closes: back to the citation before it.
-        earlier = [m.end() for m in _BRACKET_RE.finditer(line, 0, at)]
-        try:
-            wrong = regulation_quotes.misquote(
-                answer, st.start, st.end, [t for i in c.sources for t in _full_text(sources[i])], question,
-                other_sources=named > len(c.citations), quotes=quotes,
-                lead_from=line_start + (earlier[-1] if earlier else 0),
-                read=[t for s in sources if s for t in _full_text(s)],
-            )
-        except Exception as e:  # noqa: BLE001 — a gate that cannot run settles nothing
-            logger.warning("Chat quote check failed: %s", e)
-            continue
         if wrong:
             c.result = {"status": "unverified", "reason": "quote_not_verbatim", "source": c.sources[0],
                         "misquote": wrong[:300]}
@@ -531,10 +524,12 @@ def _record(c: Claim) -> dict:
 
 
 async def check_claims(answer: str, sources: list[dict], question: str, ask: Ask,
-                       *, timeout: float = TIMEOUT_SECONDS) -> Optional[dict]:
+                       *, timeout: float = TIMEOUT_SECONDS, read: Iterable[str] = ()) -> Optional[dict]:
     """The check of every cited claim in ``answer``, or None when it cites
     no retrieved passage. ``sources`` is the turn's citation list (each
-    with ``label`` and ``content``); ``cites`` in a result indexes it."""
+    with ``label`` and ``content``); ``cites`` in a result indexes it.
+    ``read``: the text of whatever else the turn read (attached documents,
+    chat attachments), where a quote may be from."""
     claims = cited_claims(answer, sources)
     if not claims:
         return None
@@ -543,7 +538,17 @@ async def check_claims(answer: str, sources: list[dict], question: str, ask: Ask
         c.result = {"status": "unchecked", "reason": "too_many_claims"}
     # Quoted text first, in code: it needs no model call and holds for every
     # claim, however many there are and whether or not the checker answers.
-    _check_quotes(answer, claims, sources, question)
+    # Off the event loop (an attached document can be a megabyte to fold),
+    # and a failure leaves every claim to the checker.
+    try:
+        await asyncio.to_thread(_check_quotes, answer, claims, sources, list(read))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Chat quote check failed: %s", e)
+        for c in claims:
+            if c.result.get("reason") == "quote_not_verbatim":
+                c.result = {}
+        for c in skipped:
+            c.result = {"status": "unchecked", "reason": "too_many_claims"}
     to_ask = [c for c in checked if c.result.get("reason") != "quote_not_verbatim"]
     try:
         await asyncio.wait_for(

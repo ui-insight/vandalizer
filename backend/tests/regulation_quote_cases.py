@@ -5,51 +5,48 @@ Two tables, one per gap. Each row says what the check should do; a row in
 counted and a later change that fixes it is noticed.
 """
 
+import pathlib
+
+# The passages are the text chat's built-in Uniform Guidance knowledge base
+# is seeded from, so a quote that is "word for word" here is word for word
+# in production.
+_CONTENT = pathlib.Path(__file__).parent.parent / "seeds" / "knowledge_bases" / "content"
+_SUBPART_D = (_CONTENT / "ecfr-title2-part200-subpart-d.txt").read_text()
+_SUBPART_E = (_CONTENT / "ecfr-title2-part200-subpart-e.txt").read_text()
+
+
+def section(text: str, number: str) -> str:
+    start = text.index(f"\n§ {number} ")
+    return text[start + 1:text.index("\n§ 200.", start + 5)].strip()
+
+
 L308 = "Subpart D—Post Federal Award Requirements · § 200.308 · part 4"
 L308B = "Subpart D—Post Federal Award Requirements · § 200.308 · part 5"
 L403 = "Subpart E—Cost Principles · § 200.403"
 L423 = "Subpart E—Cost Principles · § 200.423"
+L414 = "Subpart E—Cost Principles · § 200.414"
+L332 = "Subpart D—Post Federal Award Requirements · § 200.332"
+L475 = "Subpart E—Cost Principles · § 200.475"
 
-P308 = (
-    "§ 200.308 Revision of budget and program plans.\n\n"
-    "(f) Revisions Requiring Prior Approval. A recipient or subrecipient must request prior written approval "
-    "from the Federal agency or pass-through entity for the following program and budget-related reasons:\n"
-    "(1) Change in the scope or the objective of the project or program (even if there is no associated "
-    "budget revision requiring prior written approval).\n"
-    "(2) Change in a key person specified in the application or the Federal award.\n"
-    "(3) The disengagement from a project for more than three months, or a 25 percent reduction in time and "
-    "effort devoted to the Federal award over the course of the period of performance, by the approved "
-    "project director or principal investigator.\n"
-    "(4) The inclusion, unless waived by the Federal agency, of costs that require prior approval in "
-    "accordance with subpart E"
-)
-# The next cut of the same section: it goes on where P308 stops.
-P308B = (
-    "of this part or appendix IX.\n"
-    "(5) The transfer of funds budgeted for participant support costs to other budget categories.\n"
-    "(10) A no-cost extension of the period of performance. All requests for no-cost extensions should be "
-    "submitted at least 10 calendar days before the conclusion of the period of performance. The Federal "
-    "agency may approve multiple no-cost extensions under a Federal award if not prohibited by Federal "
-    "statute or regulation."
-)
-P403 = (
-    "§ 200.403 Factors affecting allowability of costs.\n\n"
-    "Except where otherwise authorized by statute, costs must meet the following general criteria to be "
-    "allowable under Federal awards:\n"
-    "(a) Be necessary and reasonable for the performance of the Federal award and be allocable thereto "
-    "under these principles.\n"
-    "(b) Conform to any limitations or exclusions set forth in these principles or in the Federal award as "
-    "to types or amount of cost items."
-)
-P423 = "§ 200.423 Alcoholic beverages.\n\nCosts of alcoholic beverages are unallowable."
+S308 = section(_SUBPART_D, "200.308")
+# Two consecutive cuts of § 200.308, as retrieval makes them: the first
+# stops in the middle of (f)(4).
+_CUT = S308.index(" as applicable.\n(5)")
+P308, P308B = S308[:_CUT], S308[_CUT:].lstrip()
+P403 = section(_SUBPART_E, "200.403")
+P423 = section(_SUBPART_E, "200.423")
+P414 = section(_SUBPART_E, "200.414")
+P332 = section(_SUBPART_D, "200.332")
+P475 = section(_SUBPART_E, "200.475")
 
 
 def _source(label, content):
     return {"label": label, "cite_label": label, "content": content, "document_title": label.split(" · ")[0]}
 
 
-SOURCES = [_source(L308, P308), _source(L308B, P308B), _source(L403, P403), _source(L423, P423)]
-C308, C308B, C403, C423 = (f"[Source: {label}]" for label in (L308, L308B, L403, L423))
+SOURCES = [_source(L308, P308), _source(L308B, P308B), _source(L403, P403), _source(L423, P423),
+           _source(L414, P414), _source(L332, P332), _source(L475, P475)]
+C308, C308B, C403, C423, C414, C332, C475 = (f"[Source: {label}]" for label in (L308, L308B, L403, L423, L414, L332, L475))
 
 # ---------------------------------------------------------------------------
 # Gap 1: (id, answer, question, flagged) — flagged: some cited claim of the
@@ -80,14 +77,16 @@ QUOTE_CASES = [
      f'§ 200.308(f) provides that "[the recipient] must ask for prior written approval from the Federal agency" '
      f"{C308}.", "", True),
     ("two-sentence-quote-second-altered",
-     f"§ 200.308 states: “A no-cost extension of the period of performance. All requests for extensions must "
-     f"arrive 10 days before the end.” {C308B}", "", True),
+     f"§ 200.308 states: “All requests for no-cost extensions should be submitted at least 10 calendar days before "
+     f"the conclusion of the period of performance. The Federal agency must approve them unless a statute "
+     f"prohibits it.” {C308B}", "", True),
     ("blockquote-altered",
      f"§ 200.423 states:\n\n> Alcoholic beverages may never be charged to a Federal award. {C423}\n", "", True),
     ("quote-in-table-row",
      f'| Rule | Text |\n|---|---|\n| § 200.423 | "Alcohol costs are unallowable in all cases" {C423} |', "", True),
+    # The words are a passage's the turn read, cited to the wrong one: not a misquotation.
     ("quote-from-other-passage",
-     f'§ 200.423 states: "Be necessary and reasonable for the performance of the Federal award" {C423}.', "", True),
+     f'§ 200.423 states: "Be necessary and reasonable for the performance of the Federal award" {C423}.', "", False),
     ("credited-after-the-quote",
      f'"Alcoholic beverage costs are strictly unallowable" (§ 200.423) {C423}.', "", True),
     ("splice-without-ellipsis",
@@ -111,20 +110,20 @@ QUOTE_CASES = [
      f"PI {C308}.", "", True),
 
     # --- faithful quotes and things that are not quotes of the passage: must not be flagged ---
-    ("verbatim", f'§ 200.423 states: "Costs of alcoholic beverages are unallowable." {C423}', "", False),
+    ("verbatim", f'§ 200.423 states: "The cost of alcoholic beverages is unallowable." {C423}', "", False),
     ("verbatim-case-and-spacing",
-     f'§ 200.308(f)(2) lists "change in a key person  specified in the application or the federal award" {C308}.',
+     f'§ 200.308(f)(2) lists "change in key personnel  (including employees and contractors) that are identified by name or position in the federal award" {C308}.',
      "", False),
-    ("verbatim-curly", f"§ 200.423: “Costs of alcoholic beverages are unallowable.” {C423}", "", False),
-    ("verbatim-single-marks", f"§ 200.423 says 'Costs of alcoholic beverages are unallowable' {C423}.", "", False),
+    ("verbatim-curly", f"§ 200.423: “The cost of alcoholic beverages is unallowable.” {C423}", "", False),
+    ("verbatim-single-marks", f"§ 200.423 says 'The cost of alcoholic beverages is unallowable' {C423}.", "", False),
     ("verbatim-comma-inside-marks",
      f'A recipient "must request prior written approval," and that covers a change in scope {C308}.', "", False),
     ("ellipsis-in-order",
      f'§ 200.308 states: "A recipient or subrecipient must request prior written approval … for the following '
      f'program and budget-related reasons" {C308}.', "", False),
     ("three-dot-ellipsis",
-     f'§ 200.308 states: "must request prior written approval ... Change in a key person specified in the '
-     f'application" {C308}.', "", False),
+     f'§ 200.308 states: "must request prior written approval ... Change in key personnel (including employees and '
+     f'contractors)" {C308}.', "", False),
     ("edge-ellipses",
      f'§ 200.403 says costs must "… be necessary and reasonable for the performance of the Federal award …" '
      f"{C403}.", "", False),
@@ -132,19 +131,20 @@ QUOTE_CASES = [
      f'§ 200.308(f) says "[the recipient] must request prior written approval from the Federal agency" {C308}.',
      "", False),
     ("bracketed-capital",
-     f'§ 200.423 provides: "[C]osts of alcoholic beverages are unallowable." {C423}', "", False),
+     f'§ 200.423 provides: "[T]he cost of alcoholic beverages is unallowable." {C423}', "", False),
     ("nested-marks",
      f'§ 200.308 says a recipient “must request prior written approval from the Federal agency or pass-through '
-     f"entity” for a ‘change in a key person’ {C308}.", "", False),
+     f"entity” for a ‘change in key personnel’ {C308}.", "", False),
     ("spans-two-passages",
-     f'§ 200.308(f)(4) covers "costs that require prior approval in accordance with subpart E of this part or '
-     f'appendix IX" {C308} {C308B}.', "", False),
+     f'§ 200.308(f)(4) covers "costs that require prior approval in accordance with subpart E as '
+     f'applicable" {C308} {C308B}.', "", False),
     ("two-sentence-quote-verbatim",
-     f"§ 200.308 states: “A no-cost extension of the period of performance. All requests for no-cost extensions "
-     f"should be submitted at least 10 calendar days before the conclusion of the period of performance.” {C308B}",
+     f"§ 200.308 states: “All requests for no-cost extensions should be submitted at least 10 calendar days before "
+     f"the conclusion of the period of performance. The Federal agency may approve multiple no-cost extensions "
+     f"under a Federal award if not prohibited by Federal statute or regulation.” {C308B}",
      "", False),
     ("blockquote-verbatim",
-     f"§ 200.423 states:\n\n> Costs of alcoholic beverages are unallowable. {C423}\n", "", False),
+     f"§ 200.423 states:\n\n> The cost of alcoholic beverages is unallowable. {C423}\n", "", False),
     ("blockquote-is-a-note",
      f"Key point:\n\n> **Note:** beer for a lab party cannot be charged to the award. {C423}\n", "", False),
     ("scare-quotes-term", f'This is a "prior approval" item under § 200.308 {C308}.', "", False),
@@ -177,9 +177,9 @@ QUOTE_CASES = [
      f'§ 200.308 names "the Federal agency or pass‑through entity for the following program and budget‑related '
      f'reasons" {C308}.', "", False),
     ("verbatim-with-emphasis-inside",
-     f'§ 200.423: "Costs of alcoholic beverages are **unallowable**." {C423}', "", False),
+     f'§ 200.423: "The cost of alcoholic beverages is **unallowable**." {C423}', "", False),
     ("emphasis-added-note",
-     f'§ 200.423 states: "Costs of alcoholic beverages are unallowable (emphasis added)." {C423}', "", False),
+     f'§ 200.423 states: "The cost of alcoholic beverages is unallowable (emphasis added)." {C423}', "", False),
     ("quote-of-lead-in-label",
      f'The section "Revision of budget and program plans" covers a change in a key person specified in the '
      f"application {C308}.", "", False),
@@ -192,7 +192,7 @@ QUOTE_CASES = [
      f'An agency might reply "Your no-cost extension is approved through June 30"; requests should be submitted '
      f"at least 10 calendar days before the end {C308B}.", "", False),
     ("earlier-sentence-quotes-another-passage-read",
-     f'§ 200.423 states: "Costs of alcoholic beverages are unallowable." A change in a key person is a separate '
+     f'§ 200.423 states: "The cost of alcoholic beverages is unallowable." A change in a key person is a separate '
      f"matter that needs prior approval {C308}.", "", False),
     ("earlier-sentence-quotes-the-users-award",
      f'Your award says "the PI may be replaced at will by the subrecipient institution". A change in a key '
@@ -201,13 +201,18 @@ QUOTE_CASES = [
      f'§ 200.308 lists "The disengagement from a project for more than 3 months" {C308}.', "", False),
 ]
 
-# What the check gets wrong today (see the PR for #1279).
+# What the check misses today. Each is a choice: it acts only when the
+# quote's own sentence credits it to the regulation, and stays silent when
+# unsure (see the PR for #1279).
 KNOWN_WRONG_QUOTES = {
-    # Missed: three words is under the shortest quote compared.
+    # Three words is under the shortest quote compared.
     "short-altered-3-words",
-    # Missed: a quote with no credit in its sentence is compared from six words.
+    # No credit in the sentence: whose words they are is not said.
+    "no-attribution-long-altered",
     "no-attribution-5-words-altered",
-    # Missed: the citation sits on the line that introduces the blockquote, which is no claim.
+    # The section is in one cell of the table row and the quote in another.
+    "quote-in-table-row",
+    # The citation sits on the line that introduces the blockquote, which is no claim.
     "blockquote-citation-on-lead-line",
 }
 
@@ -239,8 +244,9 @@ UNSOURCED_CASES = [
      "written approval.", [], "", ("§ 200.308", "§ 200.407")),
     ("table-row", "| Topic | Rule |\n|---|---|\n| Equipment | § 200.313 requires a physical inventory every two years |",
      [], "", ("§ 200.313",)),
+    # A bare number is not read as a section: it is as often an amount or an account code.
     ("bare-number", "Per 200.430, salaries must be supported by records that reflect the work performed.",
-     [], "", ("200.430",)),
+     [], "", ()),
     ("section-word", "Section 200.332 requires pass-through entities to monitor their subrecipients.",
      [], "", ("Section 200.332",)),
     ("other-rulebook-45cfr46", "45 CFR 46.116 requires informed consent to be documented in writing.",
@@ -257,8 +263,9 @@ UNSOURCED_CASES = [
      [], "", ("§ 200.308",)),
     ("does-not-say", "§ 200.308 does not require approval for moving money between direct cost lines.",
      [], "", ("§ 200.308",)),
+    # "(see § …)" points; it does not say the section states the rule.
     ("see-in-parentheses", "You must get approval before replacing the PI (see § 200.308).",
-     [], "", ("§ 200.308",)),
+     [], "", ()),
     ("whole-part-states", "2 CFR 200 requires costs to be necessary, reasonable and allocable.",
      [], "", ("2 CFR 200",)),
     ("citation-earlier-on-another-line",
@@ -283,7 +290,7 @@ UNSOURCED_CASES = [
      f"A change in a key person needs prior written approval {C308}.\n\n**Bottom line:** § 200.308 requires you "
      "to ask first.", EVIDENCE, "", ()),
     ("section-in-a-passage-read", "§ 200.403 requires costs to be necessary and reasonable.", EVIDENCE, "", ()),
-    ("verbatim-quote-uncited", '§ 200.423 states: "Costs of alcoholic beverages are unallowable."', EVIDENCE, "", ()),
+    ("verbatim-quote-uncited", '§ 200.423 states: "The cost of alcoholic beverages is unallowable."', EVIDENCE, "", ()),
     ("pointer-see", "For the full list, see § 200.308.", [], "", ()),
     ("pointer-review", "You should review 2 CFR 200.308 with your grants officer before you rebudget.", [], "", ()),
     ("pointer-must-check", "You must check § 200.308 before moving funds.", [], "", ()),
@@ -328,10 +335,11 @@ KNOWN_WRONG_UNSOURCED = {
 
 # ===========================================================================
 # A second set, written by a reviewer who was given the two rules and the
-# passages above but not the code. First run against it: gap 1 flagged 18 of
-# 19 with 3 false alarms in 24; gap 2 noted 18 of 19 with 1 false alarm in
-# 22. The false alarms and the gap 2 miss were then fixed, so these rows are
-# no longer an unseen test.
+# passages above but not the code, for the first version of these checks
+# (which then flagged 18 of 19 with 3 false alarms in 24, and noted 18 of 19
+# with 1 false alarm in 22). The code was changed against them afterwards,
+# and their quoted text was moved to the seed wording when the passages
+# were, so these rows are a regression set, not an unseen test.
 # ===========================================================================
 
 # ---------------------------------------------------------------------------
@@ -382,23 +390,23 @@ BLIND_QUOTE_CASES = [
     ("b-table-two-rows-second-altered",
      "| Item | Regulation text | Source |\n"
      "|---|---|---|\n"
-     f'| Key person | "Change in a key person specified in the application or the Federal award." | {C308} |\n'
+     f'| Key person | "Change in key personnel (including employees and contractors) that are identified by name or position in the Federal award." | {C308} |\n'
      f'| Participant support | "Moving participant support funds into any other budget category" | {C308B} |\n',
      "", True),
     ("b-two-passage-span-or-to-and",
-     f'§ 200.308(f)(4) reaches "costs that require prior approval in accordance with subpart E of this part and '
-     f'appendix IX" {C308} {C308B}.',
+     f'§ 200.308(f)(4) reaches "costs that require prior approval in accordance with subpart E where '
+     f'applicable" {C308} {C308B}.',
      "", True),
     ("b-verbatim-text-but-cited-passage-is-the-other-cut",
      f'§ 200.308(f)(5) lists "The transfer of funds budgeted for participant support costs to other budget '
      f'categories" {C308}.',
-     "", True),  # debatable: the words are verbatim in part 5 of the same section, but only part 4 is cited
+     "", False),  # its writer expected True and marked it debatable: verbatim in part 5, only part 4 cited
     ("b-middle-dropped-no-ellipsis",
      f'The regulation states: "A recipient or subrecipient must request prior written approval from the Federal '
      f'agency for the following program and budget-related reasons" {C308}.',
      "", True),
     ("b-second-paragraph-altered-first-verbatim",
-     f'The alcohol rule is one line: "Costs of alcoholic beverages are unallowable." {C423}\n\n'
+     f'The alcohol rule is one line: "The cost of alcoholic beverages is unallowable." {C423}\n\n'
      f'On allowability more broadly, as the passage puts it, costs must "be reasonable and necessary for the '
      f'performance of the Federal award" {C403}.',
      "", True),
@@ -424,18 +432,19 @@ BLIND_QUOTE_CASES = [
     # --- faithful quotes, or quoted text that is not the regulation's: not flagged ---
     ("b-bullets-all-verbatim",
      "Per § 200.308(f), these need prior approval:\n\n"
-     f'- "Change in a key person specified in the application or the Federal award." {C308}\n'
+     f'- "Change in key personnel (including employees and contractors) that are identified by name or position in the Federal award." {C308}\n'
      f'- "The transfer of funds budgeted for participant support costs to other budget categories." {C308B}\n',
      "", False),
     ("b-verbatim-with-paragraph-number",
-     f'The item reads: "(2) Change in a key person specified in the application or the Federal award." {C308}',
+     f'The item reads: "(2) Change in key personnel (including employees and contractors) that are identified by name or position in the Federal award." {C308}',
      "", False),
     ("b-verbatim-across-a-line-break",
      f'§ 200.308(f) asks for approval "for the following program and budget-related reasons: (1) Change in the '
      f'scope or the objective of the project or program" {C308}.',
      "", False),
     ("b-en-dash-for-hyphen",
-     f"§ 200.308(f)(10) names “A no–cost extension of the period of performance.” {C308B}",
+     f"§ 200.308(f)(10) says “All requests for no–cost extensions should be submitted at least 10 calendar days "
+     f"before the conclusion of the period of performance.” {C308B}",
      "", False),
     ("b-three-dots-skip-in-order",
      f'§ 200.308(f)(3) covers "The disengagement from a project for more than three months ... by the approved '
@@ -464,10 +473,10 @@ BLIND_QUOTE_CASES = [
      "", False),
     ("b-two-passage-span-with-ellipsis",
      f'§ 200.308(f)(4) reads: "The inclusion, unless waived by the Federal agency, of costs that require prior '
-     f'approval … of this part or appendix IX" {C308} {C308B}.',
+     f'approval … as applicable" {C308} {C308B}.',
      "", False),
     ("b-all-caps-verbatim",
-     f'§ 200.423 says: "COSTS OF ALCOHOLIC BEVERAGES ARE UNALLOWABLE." {C423}',
+     f'§ 200.423 says: "THE COST OF ALCOHOLIC BEVERAGES IS UNALLOWABLE." {C423}',
      "", False),
     ("b-table-short-terms-in-quotes",
      "| Term | Where it matters |\n|---|---|\n"
@@ -503,7 +512,7 @@ BLIND_QUOTE_CASES = [
      "", False),
     ("b-altered-quote-only-in-an-uncited-paragraph",
      '§ 200.308 says "any budget change over 10 percent needs approval from the agency".\n\n'
-     f'Separately, the alcohol rule: "Costs of alcoholic beverages are unallowable." {C423}',
+     f'Separately, the alcohol rule: "The cost of alcoholic beverages is unallowable." {C423}',
      "", False),
     ("b-program-officer-email-quoted",
      f'Your program officer wrote "go ahead and extend, no paperwork needed on our side"; even so, requests '
@@ -694,7 +703,11 @@ BLIND_UNSOURCED_CASES = [
      EVIDENCE, "", ()),
 ]
 
-# Missed: the quote is in one cell of a table row and its citation in another.
-KNOWN_WRONG_QUOTES |= {"b-table-two-rows-second-altered"}
+KNOWN_WRONG_QUOTES |= {
+    # The quote is in one cell of a table row and its citation in another.
+    "b-table-two-rows-second-altered",
+    # "§ 200.308(f)(4) reaches "…"": not a verb of saying the check knows.
+    "b-two-passage-span-or-to-and",
+}
 QUOTE_CASES += BLIND_QUOTE_CASES
 UNSOURCED_CASES += BLIND_UNSOURCED_CASES

@@ -3676,9 +3676,13 @@ async def chat_stream(
                 # which built-in knowledge base holds the text (#1279). Read
                 # before the threshold note is added, which states a rule
                 # itself.
-                unsourced_note = _unsourced_regulation_note(
-                    answer, message, streamed_citations, kb_passages, streamed_tool_results,
-                    documents, file_attachments, active_kbs,
+                unsourced_note = await _unsourced_regulation_note(
+                    answer, message,
+                    _texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
+                    # A built-in knowledge base searched for this question
+                    # that returned nothing is no longer in ``active_kbs``.
+                    [*active_kbs, *((kb["uuid"], kb["title"]) for kb in auto_kbs)],
+                    kbs_enabled="knowledge_bases" not in capabilities_off,
                 )
                 threshold_note = superseded_threshold_note(answer)
                 if threshold_note:
@@ -3915,6 +3919,9 @@ async def chat_stream(
                 # marks the chips when this arrives.
                 claim_checks = await _check_cited_claims(
                     assistant_message, message, streamed_citations, model_name, sys_config_doc,
+                    # A quote may be the attached document's, not the
+                    # regulation's (#1279).
+                    read=_texts_read(None, kb_passages, streamed_tool_results, documents, file_attachments),
                 )
                 if claim_checks:
                     yield json.dumps({
@@ -5746,36 +5753,64 @@ def _pop_ui_sidecars(result_content: object) -> tuple[Optional[dict], Optional[l
 CLAIM_CHECK_ENV = "CHAT_CLAIM_CHECK"
 
 
-def _unsourced_regulation_note(
-    answer: str,
-    question: str,
-    citations: list[dict],
-    kb_passages: dict[int, dict],
-    tool_results: list[dict],
+def _texts_read(
+    citations: Optional[list[dict]],
+    kb_passages: Optional[dict[int, dict]],
+    tool_results: Optional[list[dict]],
     documents: Optional[list],
     file_attachments: Optional[list],
-    active_kbs: list[tuple[str, str]],
+) -> list[str]:
+    """The text of everything the turn was given, where a quote or a
+    section number in the answer may come from: every passage, tool result,
+    attached document and chat attachment."""
+    texts: list[str] = []
+    for passage in [*(citations or []), *(kb_passages or {}).values()]:
+        if isinstance(passage, dict):
+            texts += [str(passage.get(k) or "") for k in ("label", "document_title", "lead_in", "content", "content_preview")]
+    for r in tool_results or []:
+        content = r.get("content") if isinstance(r, dict) else None
+        if content:
+            texts.append(content if isinstance(content, str) else json.dumps(content, default=str))
+    for d in documents or []:
+        texts.append(getattr(d, "raw_text", None) or "")
+    for a in file_attachments or []:
+        texts.append(getattr(a, "content", None) or "")
+    return [t for t in texts if isinstance(t, str) and t]
+
+
+async def _unsourced_regulation_note(
+    answer: str,
+    question: str,
+    read: list[str],
+    consulted_kbs: list[tuple[str, str]],
+    *,
+    kbs_enabled: bool = True,
 ) -> str:
     """The note for a regulation ``answer`` quotes or describes without a
     citation (``regulation_quotes``), read against everything the turn was
-    given; "" when there is none. Never raises: a turn's answer must not
-    depend on it."""
-    from app.services import regulation_quotes
+    given (``read``); "" when there is none.
+
+    ``consulted_kbs``: every knowledge base this turn searched, the
+    built-in ones it was routed to included, whether or not they returned
+    anything; the note does not tell the reader to attach one of those. It
+    names only a built-in knowledge base that is installed and searchable
+    here, and none when knowledge bases are turned off for this chat
+    (``kbs_enabled``). Never raises: a turn's answer must not depend on it."""
+    from app.services import builtin_kbs, regulation_quotes
 
     try:
-        evidence: list[str] = []
-        for passage in [*(citations or []), *(kb_passages or {}).values()]:
-            if isinstance(passage, dict):
-                evidence += [
-                    str(passage.get(k) or "") for k in ("label", "document_title", "lead_in", "content", "content_preview")
-                ]
-        for r in tool_results or []:
-            content = r.get("content")
-            evidence.append(content if isinstance(content, str) else json.dumps(content, default=str))
-        evidence += [getattr(d, "raw_text", None) or "" for d in documents or []]
-        evidence += [getattr(a, "content", None) or "" for a in file_attachments or []]
-        return regulation_quotes.unsourced_regulation_note(
-            answer, evidence, question, consulted_titles=[title for _, title in active_kbs or []],
+        # Off the event loop: an attached document can be a megabyte to fold.
+        found = await asyncio.to_thread(regulation_quotes.unsourced_regulation, answer, read, question)
+        if not found:
+            return ""
+        suggestable: dict[str, str] = {}
+        if kbs_enabled and any(u.seed_id for u in found):
+            try:
+                suggestable = await builtin_kbs.installed_titles()
+            except Exception as e:  # noqa: BLE001 — unsourced is still said, without a suggestion
+                logger.warning("Listing built-in knowledge bases failed: %s", e)
+        return regulation_quotes.note_for(
+            found, suggestable=suggestable, consulted_titles=[title for _, title in consulted_kbs or []],
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("Unsourced regulation check failed: %s", e)
@@ -5788,6 +5823,8 @@ async def _check_cited_claims(
     citations: list[dict],
     model_name: str,
     system_config_doc: Optional[dict],
+    *,
+    read: Optional[list[str]] = None,
 ) -> Optional[dict]:
     """Every claim of ``answer`` that cites a knowledge-base passage,
     checked against it (``chat_claim_check``); None when none does, or
@@ -5808,6 +5845,7 @@ async def _check_cited_claims(
     try:
         return await chat_claim_check.check_claims(
             answer, sources, question, chat_claim_check.model_ask(model_name, system_config_doc),
+            read=read or (),
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("Chat claim check failed: %s", e)
