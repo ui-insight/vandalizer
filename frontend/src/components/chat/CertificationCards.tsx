@@ -21,6 +21,7 @@ import { hasOutcomeAssessment } from '../../lib/certificationAssessment'
 import { isCourseProgressionPolicy } from '../../lib/certificationPayload'
 import { CourseLearningPolicy } from '../certification/CourseLearningPolicy'
 import { moduleXpExplanation, moduleXpLabel } from '../certification/moduleXp'
+import { OrientationOffer } from '../workspace/OrientationOffer'
 
 const ACCENT = 'var(--highlight-color, #eab308)'
 
@@ -146,6 +147,7 @@ export function CertProgressCard({ content }: { content: Record<string, unknown>
   return (
     <CardShell content={content} footer={<>
       {certified && <ChatCertificateAccess content={content} />}
+      {!certified && completed === 0 && <OrientationOffer lead="New to Vandalizer?" className="mt-3" />}
       {content.program_id && certification ? <button type="button" className="mt-3 text-xs font-medium underline" onClick={certification.openPrograms}>
         View both certification programs
       </button> : null}
