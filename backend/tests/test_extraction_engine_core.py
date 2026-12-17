@@ -1003,6 +1003,24 @@ class TestTruncationOfDiscardedAttempts:
         assert result == [{"a": "refined, cut off mid-"}]
         assert len(events) == 1
 
+    def test_a_cut_off_refinement_pass_that_returns_nothing_leaves_the_draft_unmarked(self):
+        """Pass 2 came back empty without raising, so the pass-1 draft is what
+        comes back: its cut-off response is not in the result."""
+        from app.services.llm_service import capture_truncation, record_truncation
+
+        def empty_pass_2(*args, **kwargs):
+            record_truncation("qwen3", 8192)
+            return []
+
+        engine = ExtractionEngine(system_config_doc={})
+        with patch.object(engine, "_extract_fallback_json", return_value=[{"a": "draft"}]), \
+                patch.object(engine, "_extract_structured", side_effect=empty_pass_2), \
+                capture_truncation() as events:
+            result = engine._execute_two_pass("text", ["a"], "m", {}, {})
+
+        assert result == [{"a": "draft"}]
+        assert events == []
+
     def test_a_cut_off_draft_pass_is_still_reported(self):
         """Pass 1's draft feeds pass 2, so its truncation is not discarded."""
         from app.services.llm_service import capture_truncation, record_truncation
@@ -1018,6 +1036,25 @@ class TestTruncationOfDiscardedAttempts:
             engine._execute_two_pass("text", ["a"], "m", {}, {})
 
         assert len(events) == 1
+
+    @pytest.fixture
+    def own_event_loop(self):
+        """Give the real agent run a loop of its own and close it afterwards.
+
+        ``run_sync`` on the main thread with no loop set creates one and leaves
+        it installed. That loop then outlives the test, and any later call to
+        ``llm_service._get_loop_http_client`` keys its pooled client to it, so
+        the registry never empties (test_llm_service's eviction check fails).
+        """
+        import asyncio
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            yield loop
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
 
     @staticmethod
     def _structured_model(responses):
@@ -1042,6 +1079,7 @@ class TestTruncationOfDiscardedAttempts:
 
         return MeteredModel(FunctionModel(respond)), turn
 
+    @pytest.mark.usefixtures("own_event_loop")
     def test_a_cut_off_structured_response_that_was_redone_is_not_reported(self):
         """The agent asks again when a response fails validation. The first
         response stopped at the cap; the retry is complete and is the output."""
@@ -1057,6 +1095,7 @@ class TestTruncationOfDiscardedAttempts:
         assert result == [{"Name": "Acme"}]
         assert events == []
 
+    @pytest.mark.usefixtures("own_event_loop")
     def test_a_structured_output_whose_last_response_was_cut_off_is_reported(self):
         from app.services.llm_service import capture_truncation
 
