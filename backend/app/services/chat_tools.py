@@ -63,6 +63,7 @@ from app.services.chat_outcome_tools import (
 )
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
+from app.services.chat_table_tool import query_table
 from app.services.certification_versions.runtime import course_operation
 from app.services.certification_versions.tool_results import (
     CheckResult, CompletionResult, LessonResult, ModuleResult, ProgressResult,
@@ -8623,6 +8624,7 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     get_document_text,
     search_attached_documents,
     calculate,
+    query_table,
     analyze_documents,
     run_extraction,
     check_compliance,
@@ -8723,6 +8725,7 @@ COMPACTABLE_TOOLS: frozenset[str] = frozenset({
     "get_document_text",
     "search_attached_documents",
     "calculate",
+    "query_table",
     "analyze_documents",
     "run_extraction",
     "check_compliance",

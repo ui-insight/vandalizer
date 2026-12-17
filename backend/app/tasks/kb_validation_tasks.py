@@ -105,10 +105,16 @@ def generate_test_queries_task(self: Task, kb_uuid: str, user_id: str, coverage:
     a 4xx won't improve on retry — so it's caught and re-raised first.
     """
     from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+
+    from app.services.llm_service import LLMCallDeadlineExceeded
+
     retry_on: tuple[type[BaseException], ...] = (ModelAPIError, *TRANSIENT_EXCEPTIONS)
     try:
         return _run_async(_generate_test_queries_async(kb_uuid, user_id, coverage))
-    except ModelHTTPError:
+    except (ModelHTTPError, LLMCallDeadlineExceeded):
+        # Neither improves on a retry: a status error fails the same way, and
+        # a spent call budget (also a ModelAPIError) already covered every
+        # retry worth making — another delivery spends it again (#1295).
         raise
     except retry_on as exc:
         raise self.retry(exc=exc)
