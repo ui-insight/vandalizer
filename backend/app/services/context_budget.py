@@ -751,7 +751,8 @@ def coerce_output_cap(value: object) -> Optional[int]:
         return None
     try:
         n = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: int(float("inf")). No cap, like any other bad value.
         return None
     return n if n > 0 else None
 

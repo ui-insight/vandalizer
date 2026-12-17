@@ -889,3 +889,14 @@ def test_cut_notes_say_they_are_not_part_of_the_file():
     for prompt in (AGENTIC_CHAT_SYSTEM_PROMPT, DOCUMENT_CHAT_RULES):
         assert f"'{CUT_NOTE_PREFIX}' is from Vandalizer" in prompt
         assert "never describe it as document content or flag it" in prompt
+
+
+def test_an_infinite_task_output_cap_is_no_cap():
+    """int(float("inf")) raises OverflowError, not ValueError. A stored value
+    that decodes to infinity must not fail the task that carries it."""
+    from app.services.context_budget import coerce_output_cap, resolve_response_reserve, task_output_cap
+
+    for value in (float("inf"), float("-inf"), float("nan")):
+        assert coerce_output_cap(value) is None
+        with task_output_cap(value):
+            assert resolve_response_reserve(1_000_000) == 8_192

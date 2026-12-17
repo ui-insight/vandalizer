@@ -1196,6 +1196,48 @@ def test_truncated_last_step_finishes_with_its_warning():
     assert "cut off" in data[-1]["warning"]
 
 
+def test_a_recovered_cut_off_attempt_does_not_stop_the_run():
+    """One consensus replicate was cut off and failed; the other two agreed.
+    The step's output is complete, so the next step runs."""
+    import threading
+
+    from app.services.extraction_engine import ExtractionEngine, ExtractionError
+    from app.services.llm_service import record_truncation
+
+    lock = threading.Lock()
+    calls = {"n": 0}
+
+    def fake_dispatch(self, *args, **kwargs):
+        with lock:
+            calls["n"] += 1
+            first = calls["n"] == 1
+        if first:
+            record_truncation("qwen3", 8192)
+            raise ExtractionError("Failed to parse extraction JSON")
+        return [{"a": "1"}]
+
+    class _ConsensusTask(Node):
+        def __init__(self):
+            super().__init__("Extraction")
+            self.data = {}
+
+        def process(self, inputs):
+            out = ExtractionEngine(system_config_doc={})._extract_with_consensus("text", ["a"], "m", {})
+            return {"output": out, "step_name": self.name}
+
+    extract = MultiTaskNode("Extract")
+    extract.add_task(_ConsensusTask())
+    fmt_task = _RecordingNode()
+    fmt = MultiTaskNode("Format")
+    fmt.add_task(fmt_task)
+
+    with patch.object(ExtractionEngine, "_dispatch_extraction", fake_dispatch):
+        final, data = _pipeline(extract, fmt).execute()
+
+    assert fmt_task.seen == {"a": "1"}
+    assert "warning" not in data[0]
+
+
 def test_task_output_cap_reaches_the_tasks_llm_calls():
     """process_task applies the task's own max_output_tokens around its work."""
     from app.services.context_budget import resolve_response_reserve

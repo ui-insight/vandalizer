@@ -1107,7 +1107,7 @@ class MultiTaskNode(Node):
 
         # The task's own "Max output tokens", if its author set one, governs
         # every LLM call the task makes — the post-process pass included.
-        with capture_truncation() as truncations, task_output_cap(task.data.get("max_output_tokens")):
+        with capture_truncation() as truncations, task_output_cap((getattr(task, "data", None) or {}).get("max_output_tokens")):
             result = task.process(task.inputs)
             result = task._apply_post_process(result)
         if truncations and isinstance(result, dict):
