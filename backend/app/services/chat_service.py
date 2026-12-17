@@ -5770,12 +5770,32 @@ def _texts_read(
     for r in tool_results or []:
         content = r.get("content") if isinstance(r, dict) else None
         if content:
-            texts.append(content if isinstance(content, str) else json.dumps(content, default=str))
+            # The strings themselves: serialized, "§", a curly mark or a
+            # line break would be an escape, and no quote would be found.
+            texts.append(content if isinstance(content, str) else "\n".join(_strings_in(content)))
     for d in documents or []:
         texts.append(getattr(d, "raw_text", None) or "")
     for a in file_attachments or []:
         texts.append(getattr(a, "content", None) or "")
     return [t for t in texts if isinstance(t, str) and t]
+
+
+def _strings_in(value: Any, limit: int = 5000) -> list[str]:
+    """Every string in a tool result's nested lists and dicts, keys
+    included, in order; other values as text. At most ``limit`` of them."""
+    out: list[str] = []
+    stack = [value]
+    while stack and len(out) < limit:
+        v = stack.pop()
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, dict):
+            stack.extend(reversed([x for pair in v.items() for x in pair]))
+        elif isinstance(v, (list, tuple)):
+            stack.extend(reversed(v))
+        elif v is not None and not isinstance(v, (bytes, bytearray)):
+            out.append(str(v))
+    return [t for t in out if t]
 
 
 async def _unsourced_regulation_note(

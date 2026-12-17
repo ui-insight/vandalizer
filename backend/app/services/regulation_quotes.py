@@ -16,12 +16,15 @@ Two things a reader takes on trust were not checked:
 Both read free text, and a false alarm on a correct answer costs more than
 a miss, so both act only on a positive reading and are silent otherwise:
 
-- a quote is checked only when its own sentence says the regulation (or
-  "the passage", "the section") says it: ``§ 200.308 states "…"``,
-  ``Under § 200.308, "…"``, ``§ 200.308: "…"``. A quote with no such credit,
-  one the sentence gives to anyone else ("the policy says", "your award
-  says", "the PI wrote"), one it denies ("§ 200.308 does not say …") or
-  rewords ("in other words"), and suggested wording are left alone;
+- a quote is checked only when it is what the regulation (or "the
+  passage", "the section") is said to say: ``§ 200.308 states "…"``,
+  ``Under § 200.308, "…"``, ``§ 200.308: "…"``, with at most a few plain
+  words between the verb and the quote. A quote past another clause
+  ("§ 200.423 says alcohol is unallowable, so "no beer on the grant" …"),
+  one with no such credit, one the sentence gives to anyone else ("the
+  policy says", "your award says", "the PI wrote"), one it denies
+  ("§ 200.308 does not say …") or rewords ("in other words"), and
+  suggested wording are left alone;
 - a quote found in anything the turn read (any passage, an attached
   document, a tool result) is a source's words and is left alone;
 - quotation marks that do not pair cleanly are not read as a quote;
@@ -178,7 +181,7 @@ def quote_spans(answer: str) -> list[Quote]:
             j += 1
         start, end = lines[i][0], lines[j - 1][0] + len(lines[j - 1][1])
         lead = next((text for _, text in reversed(lines[max(0, i - 3):i]) if text.strip()), "")
-        if end - start <= MAX_QUOTE_CHARS and _lead_text(lead).endswith(":"):
+        if end - start <= MAX_QUOTE_CHARS and _introduces(lead):
             inside = any(start <= q.start < end and _words(q.text) >= MIN_WORDS for q in out)
             if not inside:
                 body = " ".join(_BLOCK_LINE_RE.sub("", text).strip() for _, text in lines[i:j])
@@ -190,6 +193,21 @@ def quote_spans(answer: str) -> list[Quote]:
 
 def _lead_text(line: str) -> str:
     return _CITE_MARK_RE.sub("", line[-LEAD_CHARS:]).strip().strip("*_ ").strip()
+
+
+# A heading, or a line that is all bold: "### § 200.308(f)(10)",
+# "**2 CFR 200.423 — Alcoholic beverages**".
+_HEADING_LINE_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s+\S|(?:[-*+]\s+)?\*\*[^*\n]+\*\*\s*$)")
+HEADING_CHARS = 160
+
+
+def _introduces(line: str) -> bool:
+    """Whether ``line`` introduces the quote under it: it ends in a colon,
+    or it is a short heading that names a regulation."""
+    text = _lead_text(line)
+    if text.endswith(":"):
+        return True
+    return bool(_HEADING_LINE_RE.match(line)) and len(text) <= HEADING_CHARS and bool(_mentions(text))
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +222,13 @@ _ENUMERATOR_RE = re.compile(r"\((?:[a-z]|[ivxl]{1,5}|\d{1,2})\)")
 _NUMBER_WORD_RE = re.compile(r"\b(?:" + "|".join(sorted(osrc.NUMBER_WORDS, key=len, reverse=True)) + r")\b")
 _PERCENT_RE = re.compile(r"(?<=\d)\s?(?:percent|per cent|%)")
 _TOKEN_RE = re.compile(r"(?:[^\W_]|[$%§])+(?:[.,'](?:[^\W_])+)*")
+_CENTS_RE = re.compile(r"(?<=\d)\.00\b")
+# What a seeded text carries that its document does not say: the bullet of
+# a PDF list, extracted as a lone "l" at the start of a line (the NIH
+# Grants Policy Statement), and a footnote's number in square brackets
+# after a word ("applicable.[18] In training", the NSF PAPPG).
+_PDF_BULLET_RE = re.compile(r"(?m)^[ \t]*l[ \t]+(?=\S)")
+_FOOTNOTE_MARK_RE = re.compile(r"(?<=[^\s\[\]\d])\[\d{1,3}\](?=[\s.,;:)”\"']|$)", re.M)
 
 
 def _fold(text: str) -> str:
@@ -213,12 +238,19 @@ def _fold(text: str) -> str:
     — no formatting marks, punctuation, quotation marks or list letters. A
     figure reads the same in words or digits ("three months", "25%") and
     "Section 200.329" the same as "§ 200.329"."""
-    t = osrc._MARKUP_RE.sub("", text).translate(_TRANSLATE).lower()
+    t = osrc._MARKUP_RE.sub("", text).translate(_TRANSLATE).lower().replace("&", " and ")
+    t = _CENTS_RE.sub("", t)
     t = _SECTION_SIGN_RE.sub("§ ", t)
     t = _ENUMERATOR_RE.sub(" ", t)
     t = _NUMBER_WORD_RE.sub(lambda m: str(osrc.NUMBER_WORDS[m.group(0)]), t)
     t = _PERCENT_RE.sub("%", t)
     return " ".join(_TOKEN_RE.findall(t))
+
+
+def _fold_source(text: str) -> str:
+    """``_fold`` of a source text, without the marks its extraction left in
+    it. A quote is not given this allowance."""
+    return _fold(_FOOTNOTE_MARK_RE.sub(" ", _PDF_BULLET_RE.sub("", text)))
 
 
 def _words(text: str) -> int:
@@ -235,7 +267,7 @@ class Texts:
 
     def norms(self) -> list[str]:
         if self._norms is None:
-            self._norms = [f" {_fold(t)} " for t in self.raw]
+            self._norms = [f" {_fold_source(t)} " for t in self.raw]
         return self._norms
 
     def has(self, quote: str) -> bool:
@@ -245,6 +277,10 @@ class Texts:
 _EMPHASIS_NOTE_RE = re.compile(r"\s?\((?:emphasis|italics|bold)\s(?:added|mine|supplied)\)\s?", re.I)
 # "[T]he recipient": the capital is the quoter's, the word is the passage's.
 _BRACKET_LETTER_RE = re.compile(r"(?<![A-Za-z])\[([A-Za-z])\](?=[a-z])")
+# "[and a]ll", "verif[y]", "agenc[ies]": a word the quoter refitted to the
+# sentence. It is read as an insertion, which may stand for a few words of
+# the passage and not for one that turns the rule around.
+_BRACKET_WORD_RE = re.compile(r"[^\W\d_]+\[[^\[\]\n.…]{1,40}\][^\W\d_]*|\[[^\[\]\n.…]{1,40}\][^\W\d_]+")
 # What a quote may leave out and still be the passage's words: an ellipsis
 # ("…", "...", ". . . .", "[...]") or an insertion in square brackets.
 _GAP_RE = re.compile(r"(\[\s?(?:…|\.{3})\s?\]|…|\.(?:\s?\.){2,}|\[[^\[\]\n]{0,120}\])")
@@ -261,6 +297,7 @@ def _pieces(quote: str) -> list[tuple[str, str]]:
     q = _SOURCE_BRACKET_RE.sub(" ", quote or "")
     q = _EMPHASIS_NOTE_RE.sub(" ", q)
     q = _BRACKET_LETTER_RE.sub(r"\1", q)
+    q = _BRACKET_WORD_RE.sub(" [~] ", q)
     out: list[tuple[str, str]] = []
     gap = ""
     for k, part in enumerate(_GAP_RE.split(q)):
@@ -342,10 +379,11 @@ _PARAS = r"(?:\([0-9A-Za-z]{1,4}\))*"
 # A section of a regulation as an answer writes it: "2 CFR 200.308(c)(1)",
 # "2 CFR Part 200", "§ 200.308", "Section 200.308", "FAR 52.215-2". A bare
 # "200.308" is not one: it is as often an amount, an account code or a
-# version.
+# version. Nor is "§ 4.3", which is how a policy or an agreement numbers
+# its own sections.
 SECTION_RE = re.compile(
     r"\b(?P<title>\d{1,2})\s?C\.?\s?F\.?\s?R\.?\s?(?:(?:parts?|§§?|sections?)\s?)?(?P<num>\d{1,4}(?:\.\d+[a-z]?)?(?:-\d+)?)" + _PARAS
-    + r"|§§?\s?(?P<sec>\d{1,4}\.\d+[a-z]?(?:-\d+)?)" + _PARAS
+    + r"|§§?\s?(?P<sec>(?:\d{2,4}\.\d+|\d\.\d{3,})[a-z]?(?:-\d+)?)" + _PARAS
     + r"|\bsection\s(?P<sec2>200\.\d{3})" + _PARAS
     + r"|\b(?P<far>(?-i:D?FARS?))\s(?:(?:part|subpart|clause|section|§)\s?)?(?P<farnum>\d{1,3}(?:\.\d+(?:-\d+)?)?)" + _PARAS,
     re.I,
@@ -377,25 +415,80 @@ _SOURCE_NOUN_RE = re.compile(
 )
 _SAY = (
     r"(?:states?|stated|says?|said|provides?|provided|reads?|requires?|lists?|covers?|defines?|allows?|permits?|"
-    r"prohibits?|specif(?:y|ies)|directs?|adds?|notes?|explains?|describes?|includes?|names?|sets?|establish(?:es)?|"
+    r"prohibits?|specif(?:y|ies)|directs?|adds?|notes?|includes?|names?|sets?|establish(?:es)?|"
     r"mandates?|limits?|declares?|puts\sit|is\s(?:explicit|clear|plain|blunt))"
 )
-_SAY_RE = re.compile(r"\b" + _SAY + r"\b", re.I)
 # Right after the regulation's name: it is the one saying.
 _SUBJECT_SAYS_RE = re.compile(
-    r"^(?:\s?\([^()\n]{0,60}\))?(?:\sof\sthe\s(?:CFR|uniform\sguidance|regulation))?[\s,*_]{0,6}"
+    r"^\)?[*_]{0,3}(?:\s?\([^()\n]{0,60}\))?(?:\sof\sthe\s(?:CFR|uniform\sguidance|regulation))?[\s,*_]{0,6}"
     r"(?:(?:which|that|also|itself|then|further|expressly|explicitly|clearly|simply|now|still)\s){0,3}" + _SAY + r"\b"
     r"|^[’']s\s(?:own\s|exact\s)?(?:wording|words|text|language)\s(?:is|are|reads?|says?)\b",
     re.I,
 )
-_UNDER_RE = re.compile(
-    r"\b(?:under|per|according\sto|pursuant\sto|in|as\s(?:stated|provided|set\sout|written|required)\s(?:in|by))"
-    r"\s(?:the\s)?[*_]{0,2}$",
+# From the saying verb to the quote. Nothing, "that", a colon or a comma:
+# the quote is what is said.
+_BRIDGE_DIRECT_RE = re.compile(
+    r"^(?:\s(?:that|in\s(?:relevant\s|pertinent\s)?part|as\sfollows|the\sfollowing|this\sway|specifically|simply))*"
+    r"[\s*_]*[:,]?[\s*_]*$",
     re.I,
 )
-_COLON_RE = re.compile(r"^[\s*_]{0,6}:[\s*_]{0,6}$")
+# A few plain words with no punctuation among them ("§ 200.308 says the
+# recipient must "…""): still the regulation's sentence.
+_BRIDGE_TOKEN = r"[\w$§][\w’'$%./§-]*"
+_BRIDGE_WORDS_RE = re.compile(r"^[\s*_]*,?[\s*_]*(?:" + _BRIDGE_TOKEN + r"[\s*_]+){0,13}" + _BRIDGE_TOKEN + r"[\s*_]*$")
+# "§ 200.475 covers "…"" is the section's words only when the quote ends
+# the clause; "covers "travel for dependents" in some detail" names a topic.
+_TOPIC_VERB_RE = re.compile(r"\bcovers?$", re.I)
+_CLAUSE_END_RE = re.compile(r"^[\s.,;*_]*(?:$|\[|【|\n)")
+# Words that start another clause or hand the quote to something else:
+# "…, so "…"", "not "…"", "a note like "…"", "nothing about "…"".
+_BRIDGE_STOP_RE = re.compile(
+    r"\b(?:so|not|like|such\sas|about|than|nothing|answer|question|phrase|note|line|row|label|called|but|because|"
+    r"while|whereas|if|when|unless|though|although|versus|vs|whether|your|our|my|their|comment|subject|example)\b",
+    re.I,
+)
+_UNDER_RE = re.compile(
+    r"\b(?:under|per|according\sto|pursuant\sto|in|in\sthe\swords\sof|"
+    r"as\s(?:stated|provided|set\sout|written|required)\s(?:in|by))\s(?:the\s)?[*_]{0,2}$",
+    re.I,
+)
+_AFTER_UNDER_RE = re.compile(r"^\)?[\s,*_]{0,6}")
+_COLON_RE = re.compile(r"^\)?[\s*_]{0,6}:[\s*_]{0,6}$")
 _DASH_RE = re.compile(r"^[\s*_]{0,6}[—–-][\s*_]{0,6}$")
-_TO_COLON_RE = re.compile(r"^[^:\n]{0,80}:[\s*_]{0,6}$")
+# "The exact wording of § 200.308 is "…"", "Here is the text of § 200.308:".
+_TEXT_OF_RE = re.compile(
+    r"\b(?:the\s)?(?:exact\s|actual\s|full\s|relevant\s)?(?:text|wording|language|words)\s(?:of|in|from)\s(?:the\s)?"
+    r"[*_]{0,2}$",
+    re.I,
+)
+_IS_RE = re.compile(r"^\)?\s(?:is|reads|says|states)(?:\sas\sfollows)?[\s*_]*[:,]?[\s*_]*$", re.I)
+# "It states: "…"", after a sentence that names the section.
+_PRONOUN_SAYS_RE = re.compile(
+    r"^(?:it|this|that)\s(?:(?:also|then|further)\s)?(?:states?|reads?|says?|provides?)\b", re.I,
+)
+# What a quote's line may start with before its words.
+_LEADER_RE = re.compile(r"^\s*(?:>\s?)*(?:[-*+•]\s+|\d{1,3}[.)]\s+)?[*_\s]*")
+# The section is asked about, not reported: "what § 200.308 requires", "if
+# § 200.308 requires …", "assuming § 200.414 allows …".
+_INDIRECT_RE = re.compile(
+    r"\b(?:what|whether|how|if|which|why|when|where|in\scase|assuming|suppos(?:e|ing)|provided)\s(?:or\snot\s)?"
+    r"(?:exactly\s)?(?:the\s)?[*_]{0,3}$",
+    re.I,
+)
+# Someone else is the one saying it does: "You said § 200.308 requires …",
+# "NSF's award terms say that 2 CFR 200.308 requires …", "your auditor's
+# reading is that § 200.430 requires …".
+_ATTRIBUTED_RE = re.compile(
+    r"\b(?:say|says|said|saying|think|thinks|thought|believe[sd]?|claim(?:s|ed)?|told\s(?:me|us|you|them)|wrote|"
+    r"writes|reading\sis|view\sis|position\sis|assum(?:e|es|ed)|argu(?:e|es|ed)|heard|understand(?:s|ing\sis)?|"
+    r"acknowledges?|insist(?:s|ed)?)\s?,?\s(?:that\s)?(?:the\s)?[*_]{0,3}$",
+    re.I,
+)
+# Right after the quote: the quote is the subject of the answer's own
+# sentence (""can we extend without asking" depends on your award").
+_QUOTE_AS_SUBJECT_RE = re.compile(
+    r"^[\s*_]*(?:is|are|was|were|would|will|does|doesn[’']t|isn[’']t|depends|cuts|counts|means|needs)\b", re.I,
+)
 # Someone else's words: a paper of the user's, a file, a person.
 _OTHER_VOICE_RE = re.compile(
     r"\b(?:your|our|my|their)\s[\w’'-]+"
@@ -415,10 +508,11 @@ _DENIED_RE = re.compile(
 )
 # A name, a rewording, a translation or suggested wording: nobody's text.
 _NOT_A_QUOTE_RE = re.compile(
-    r"\b(?:so-called|called|known\sas|referred\sto\sas|termed|dubbed|nicknamed|labell?ed|titled|entitled|headed|"
-    r"means|meaning|i\.e\.|that\sis|in\sother\swords|in\sshort|in\splain\s(?:terms|language|english)|roughly|"
+    r"\bi\.e\.|\be\.g\."
+    r"|\b(?:so-called|called|known\sas|referred\sto\sas|termed|dubbed|nicknamed|labell?ed|titled|entitled|headed|"
+    r"means|meaning|that\sis|in\sother\swords|in\sshort|in\splain\s(?:terms|language|english)|roughly|"
     r"loosely|essentially|effectively|basically|paraphras\w+|translat\w+|traducci\w+|summar\w+|gist|boils\sdown|"
-    r"sample|template|example|for\sinstance|e\.g\.|suggest\w*|recommend\w*|consider|draft|something\slike|"
+    r"sample|template|example|for\sinstance|suggest\w*|recommend\w*|consider|draft|something\slike|"
     r"(?:language|wording|phrasing)\s(?:like|such\sas)|search(?:ing)?\sfor|ask\syourself|"
     r"(?:could|can|might|may|should|would)\s(?:write|say|ask|use|phrase|word|respond|reply|tell|put|add|include|"
     r"try|read|look))\b",
@@ -436,6 +530,8 @@ _SENTENCE_VERB_RE = re.compile(r"\b(?:must|shall|may|should|will|is|are|was|were
 _SENTENCE_START_RE = re.compile(r"[.!?][\"”’)\]*_]{0,4}\s+(?=[\"“‘(*_]{0,4}[A-Z§])")
 _REF_AFTER_RE = re.compile(r"^[\s.,;:)\]*_]{0,6}(?:\(|—|–|-)?\s?(?:(?:under|per|in|from|at)\s)?(?:the\s)?")
 _REF_AFTER_FORM_RE = re.compile(r"\(|\b(?:under|per|from)\b")
+_REF_AFTER_DASH_RE = re.compile(r"[—–]")
+_EARLIER = "Q"                                # an earlier quote of the sentence, where who says a later one is read
 
 
 @dataclass
@@ -462,6 +558,7 @@ class _Credit:
     regulation: bool = False                 # the sentence says the regulation (or "the passage") says the quote
     ref: Optional[re.Match[str]] = None
     book: Optional[tuple[str, Optional[str]]] = None
+    direct: bool = False                     # the quote is the very thing said: "§ 200.308 states "…""
 
 
 def _uncited(text: str) -> str:
@@ -470,63 +567,155 @@ def _uncited(text: str) -> str:
     return _SOURCE_BRACKET_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
-def _sentence_before(answer: str, pos: int) -> str:
-    lead = _uncited(answer[max(answer.rfind("\n", 0, pos) + 1, pos - LEAD_CHARS):pos])
+def _lead_sentences(answer: str, pos: int, quotes: Iterable[Quote]) -> tuple[str, str]:
+    """The sentence before the one ``pos`` is in, and that one up to
+    ``pos``, both from ``pos``'s own line; citations blanked and each
+    earlier quote of the line replaced with ``_EARLIER``."""
+    line_start = max(answer.rfind("\n", 0, pos) + 1, pos - LEAD_CHARS)
+    lead = _uncited(answer[line_start:pos])
+    out, at = [], 0
+    for x in quotes:
+        if x.block or x.start < line_start + at or x.end > pos:
+            continue
+        a, b = x.start - line_start, x.end - line_start
+        out += [lead[at:a], _EARLIER + ("." if x.text.rstrip()[-1:] in ".!?" else "")]
+        at = b
+    lead = re.sub(r"[ \t]{2,}", " ", "".join([*out, lead[at:]]))
     starts = [m.end() for m in _SENTENCE_START_RE.finditer(lead)]
-    return lead[starts[-1]:] if starts else lead
+    if not starts:
+        return "", lead
+    return lead[starts[-2] if len(starts) > 1 else 0:starts[-1]], lead[starts[-1]:]
 
 
-def _credit(answer: str, q: Quote) -> _Credit:
-    """Whether the sentence ``q`` is in says, in so many words, that a
-    regulation (or the cited passage) says it — and nothing in it says
-    otherwise. Anything short of that is no credit."""
-    lead = _uncited(q.lead[-LEAD_CHARS:]).rstrip() if q.block else _sentence_before(answer, q.start)
+def _line_above(answer: str, pos: int) -> str:
+    """The nearest line with text above ``pos``'s line, no more than a
+    blank line away and not itself a quote; else ""."""
+    end = answer.rfind("\n", 0, pos)
+    for _ in range(3):
+        if end <= 0:
+            return ""
+        start = answer.rfind("\n", 0, end) + 1
+        line = answer[start:end]
+        if line.strip():
+            return "" if _BLOCK_LINE_RE.match(line) else line
+        end = start - 1
+    return ""
+
+
+def _bridge(text: str) -> Optional[bool]:
+    """How what stands between a saying verb and a quote ties them: True,
+    the quote is the thing said; False, a few plain words lead to it; None,
+    another clause has started and the quote is not the verb's."""
+    if _BRIDGE_DIRECT_RE.match(text):
+        return True
+    if _BRIDGE_WORDS_RE.match(text) and not _BRIDGE_STOP_RE.search(text):
+        return False
+    return None
+
+
+def _credit(answer: str, q: Quote, quotes: Iterable[Quote] = ()) -> _Credit:
+    """Whether ``q`` is what its sentence says a regulation (or the cited
+    passage) says — and nothing in the sentence says otherwise. Anything
+    short of that is no credit.
+
+    ``quotes``: the answer's quotes, so that one before ``q`` in the
+    sentence is read as a quote and not as words."""
     none = _Credit()
+    prev, intro = "", q.block
+    if q.block:
+        lead = _uncited(q.lead[-LEAD_CHARS:]).rstrip()
+    else:
+        prev, lead = _lead_sentences(answer, q.start, quotes)
+        if _QUOTE_AS_SUBJECT_RE.match(answer[q.end:q.end + 40]):
+            return none
+        if not _LEADER_RE.sub("", lead).strip() and not prev.strip():
+            # The quote begins its line: the line above may introduce it.
+            above = _line_above(answer, q.start)
+            if above and _introduces(above):
+                lead, intro = _uncited(above[-LEAD_CHARS:]).rstrip(), True
     if _DENIED_RE.search(lead) or _REWORDED_RE.search(lead):
         return none
+    titled = not q.block and _words(q.text) <= _TITLE_MAX_WORDS and not _SENTENCE_VERB_RE.search(q.text)
     named = _mentions(lead)
     if named:
         m = named[-1]
-        after = lead[m.end:]
-        if len(after) > MAX_CREDIT_CHARS or _NOT_A_QUOTE_RE.search(after):
+        after, before = lead[m.end:], lead[:m.start]
+        if len(after) > MAX_CREDIT_CHARS or _NOT_A_QUOTE_RE.search(after) or _ATTRIBUTED_RE.search(before):
             return none
+        asked_about = bool(_INDIRECT_RE.search(before))
         says = _SUBJECT_SAYS_RE.match(after)
         if says:
-            said = after[says.end():]
             # "§ 200.308 says the agency should tell the recipient "…"" is
-            # the section's; "§ 200.308 applies, and your policy says "…""
-            # is not.
-            if _OTHER_VOICE_RE.search(said) and _SAY_RE.search(said):
+            # the section's; "§ 200.423 says alcohol is unallowable, so "no
+            # beer on the grant" …" and "§ 200.308 applies, and your policy
+            # says "…"" are not.
+            said = after[says.end():]
+            direct = _bridge(said)
+            if direct is None or _OTHER_VOICE_RE.search(said) or (asked_about and ":" not in said):
                 return none
-            return _Credit(True, m.ref, m.book)
+            if _TOPIC_VERB_RE.search(says.group(0)) and not (q.block or _CLAUSE_END_RE.match(answer[q.end:q.end + 12])):
+                return none
+            return _Credit(True, m.ref, m.book, direct)
+        if asked_about or _NOT_A_QUOTE_RE.search(lead) or _OTHER_VOICE_RE.search(_TEXT_OF_RE.sub(" ", before)):
+            return none
+        if _COLON_RE.match(after) or (_TEXT_OF_RE.search(before) and _IS_RE.match(after)):
+            return _Credit(True, m.ref, m.book, True)
         # "§ 200.308 — "Revision of budget and program plans"", "under
         # § 200.329, "Monitoring and reporting program performance,"": a
         # short run with no verb after a dash or a comma is the title.
-        titled = not q.block and _words(q.text) <= _TITLE_MAX_WORDS and not _SENTENCE_VERB_RE.search(q.text)
-        if _COLON_RE.match(after) or _TO_COLON_RE.match(after):
-            says_so = True
-        else:
-            says_so = bool(_DASH_RE.match(after) or _UNDER_RE.search(lead[:m.start])) and not titled
-        if says_so and not _OTHER_VOICE_RE.search(lead) and not _NOT_A_QUOTE_RE.search(lead):
+        if titled:
+            return none
+        if _DASH_RE.match(after):
             return _Credit(True, m.ref, m.book)
-        return none
+        if _UNDER_RE.search(before) and _bridge(_AFTER_UNDER_RE.sub("", after, count=1)) is not None:
+            return _Credit(True, m.ref, m.book)
+        # A heading that names the section, and the quote under it.
+        if intro and _HEADING_LINE_RE.match(lead) and len(after) <= HEADING_CHARS:
+            return _Credit(True, m.ref, m.book)
+        # "The rule on dependents' travel:" over a quote names no section;
+        # the line under the quote may ("— 2 CFR 200.475(c)(2)").
+        if not intro or m.ref is not None or m.book is not None:
+            return none
+    # "§ 200.308(f)(10) covers timing. It states: "…"".
+    own = _LEADER_RE.sub("", lead)
+    pronoun = None if q.block else _PRONOUN_SAYS_RE.match(own)
+    if pronoun:
+        direct = _bridge(own[pronoun.end():])
+        subjects = _mentions(prev)
+        if direct is None or not subjects or _OTHER_VOICE_RE.search(prev) or _DENIED_RE.search(prev):
+            return none
+        subject = next((x for x in subjects if x.ref is not None), subjects[0])
+        return _Credit(True, subject.ref, subject.book, direct)
     if q.block or _OTHER_VOICE_RE.search(lead) or _NOT_A_QUOTE_RE.search(lead):
         return none
-    # ""…" (§ 200.423)".
+    # ""…" (§ 200.423)", or the section after a dash under the quote.
     line_end = answer.find("\n", q.end)
-    after_quote = answer[q.end:min(q.end + 80, len(answer) if line_end == -1 else line_end)]
+    line_end = len(answer) if line_end == -1 else line_end
+    after_quote = _uncited(answer[q.end:min(q.end + LEAD_CHARS, line_end)])[:80]
+    under = False
+    if not after_quote.strip(" \t.,*_") and line_end < len(answer):
+        next_end = answer.find("\n", line_end + 1)
+        below = answer[line_end + 1:len(answer) if next_end == -1 else next_end]
+        after_quote = _LEADER_RE.sub("", _uncited(below[:LEAD_CHARS]))[:120]
+        under = True
     lead_in = _REF_AFTER_RE.match(after_quote)
     assert lead_in is not None               # every part of the pattern may be empty
-    if not _REF_AFTER_FORM_RE.search(lead_in.group(0)):
+    dashed = bool(_REF_AFTER_DASH_RE.search(lead_in.group(0)))
+    if not (_REF_AFTER_FORM_RE.search(lead_in.group(0)) or dashed) or (under and not dashed):
         return none
     ref = SECTION_RE.match(after_quote, lead_in.end())
-    if ref and not _OF_OWN_DOC_RE.match(after_quote[ref.end():]):
-        return _Credit(True, ref)
-    return none
+    if not ref or _OF_OWN_DOC_RE.match(after_quote[ref.end():]):
+        return none
+    # After a dash the section must end the line: ""…" — § 200.308 would
+    # treat that as a rebudget" credits nothing.
+    if dashed and after_quote[ref.end():].strip(" \t.,)*_"):
+        return none
+    return _Credit(True, ref)
 
 
 def misquote(answer: str, start: int, end: int, cited: Texts, *, quotes: Optional[list[Quote]] = None,
-             lead_from: Optional[int] = None, read: Optional[Texts] = None) -> Optional[str]:
+             lead_from: Optional[int] = None, read: Optional[Texts] = None,
+             asked: Optional[Texts] = None) -> Optional[str]:
     """The first quote of a cited claim (``answer[start:end]``) that its
     sentence credits to the regulation and that is neither in the passages
     the claim cites (``cited``) nor in anything else the turn read
@@ -537,15 +726,23 @@ def misquote(answer: str, start: int, end: int, cited: Texts, *, quotes: Optiona
     uncited clauses and sentences before it on its line); a quote there is
     held to the same citation.
 
-    The user's question is not a source: "Yes — § 200.308 states "…""
-    with the user's own misquotation is still a misquotation."""
-    for q in (quote_spans(answer) if quotes is None else quotes)[:MAX_QUOTES]:
+    ``asked``: the user's question. Words of it in quotation marks are the
+    user's ("Under § 200.423, "can we pay for beer" …") — unless they are
+    the very thing the regulation is said to say: "Yes — § 200.308 states
+    "…"" with the user's own misquotation is still a misquotation."""
+    every = quote_spans(answer) if quotes is None else quotes
+    for q in every[:MAX_QUOTES]:
         before = lead_from is not None and lead_from <= q.start and q.end <= start
         if (q.end <= start or q.start >= end) and not before:
             continue
-        if _words(q.text) < MIN_WORDS or not _credit(answer, q).regulation:
+        if _words(q.text) < MIN_WORDS:
+            continue
+        credit = _credit(answer, q, every)
+        if not credit.regulation:
             continue
         if cited.has(q.text) or (read is not None and read.has(q.text)):
+            continue
+        if not credit.direct and asked is not None and asked.has(q.text):
             continue
         return q.text
     return None
@@ -561,7 +758,7 @@ _SAYING = (
     r"authorizes?|restricts?|raises?|raised|lowers?|lowered"
 )
 _SAYS_AFTER_RE = re.compile(
-    r"^(?:\s?\([^()\n]{0,60}\))?(?:\sof\sthe\s(?:CFR|uniform\sguidance|regulation))?"
+    r"^[*_]{0,3}(?:\s?\([^()\n]{0,60}\))?(?:\sof\sthe\s(?:CFR|uniform\sguidance|regulation))?"
     r"(?:[’']s\s(?:rule|requirement|text|language|limit|threshold)\sis\b"
     r"|[\s,]{0,4}(?:(?:which|that|also|generally|specifically|only|now|further|expressly|"
     r"explicitly|itself|clearly|still|does\snot|doesn[’']t|did\snot|no\slonger)\s){0,3}(?:" + _SAYING + r")\b)",
@@ -587,8 +784,7 @@ _RULE_AFTER_RE = re.compile(r"^[*_]{0,2}\s{0,2}[—–]\s")
 # Verbs that with a rule beside them say what the section holds ("§ 200.407
 # lists the costs that need prior approval"), and alone only what it is
 # about ("§ 200.313 covers equipment").
-_HOLDS_AFTER_RE = re.compile(r"^(?:\s?\([^()\n]{0,60}\))?[\s,]{0,4}(?:(?:which|that|also)\s){0,2}(?:lists?|covers?|addresses|governs?)\b", re.I)
-_OPEN_QUESTION_RE = re.compile(r"\b(?:whether|if|when|where|in\scase)\s(?:or\snot\s)?(?:the\s)?$", re.I)
+_HOLDS_AFTER_RE = re.compile(r"^[*_]{0,3}(?:\s?\([^()\n]{0,60}\))?[\s,]{0,4}(?:(?:which|that|also)\s){0,2}(?:lists?|covers?|addresses|governs?)\b", re.I)
 # The answer already says it has no source for this.
 _DISCLAIMED_RE = re.compile(
     r"\b(?:don[’']t|do\snot|cannot|can[’']t|couldn[’']t|could\snot|unable\sto|not\sable\sto|wasn[’']t\sable\sto|"
@@ -721,6 +917,8 @@ def unsourced_regulation(answer: str, evidence: Union[Texts, Iterable[str]] = ()
     read = evidence if isinstance(evidence, Texts) else Texts(evidence)
     pasted = _pasted(question)
     asked = Texts(pasted)
+    question = question if question and len(question) <= MAX_ANSWER_CHARS else ""
+    echoed = Texts([question])
     numbered = [*read.raw, *pasted]
     quotes = quote_spans(answer)
     # The statement splitter is not written for one line of many thousand
@@ -754,7 +952,7 @@ def unsourced_regulation(answer: str, evidence: Union[Texts, Iterable[str]] = ()
     for q in quotes[:MAX_QUOTES]:
         if q.start >= silent_from or _words(q.text) < MIN_WORDS:
             continue
-        credit = _credit(answer, q)
+        credit = _credit(answer, q, quotes)
         if not credit.regulation or (credit.ref is None and credit.book is None):
             continue
         a, b = para_of(q.start)
@@ -766,6 +964,14 @@ def unsourced_regulation(answer: str, evidence: Union[Texts, Iterable[str]] = ()
         if _CITE_MARK_RE.search(masked, a, b) or _DISCLAIMED_RE.search(answer[a:b]):
             continue
         if read.has(q.text) or asked.has(q.text):
+            sourced.append((q.start, q.end))
+            continue
+        # The user's own short quote of the section, repeated back.
+        in_question = (
+            _in_evidence(_core(credit.ref)[0], [question]) if credit.ref is not None
+            else any(rx.search(question) for name, rx, _ in _RULEBOOKS if credit.book and name == credit.book[0])
+        )
+        if in_question and echoed.has(q.text):
             sourced.append((q.start, q.end))
             continue
         if credit.ref is not None:
@@ -789,7 +995,9 @@ def unsourced_regulation(answer: str, evidence: Union[Texts, Iterable[str]] = ()
         rule = bool(_RULE_RE.search(text))
         for m in SECTION_RE.finditer(text):
             after, before = text[m.end():m.end() + 160], text[max(0, m.start() - 80):m.start()]
-            if _OF_OWN_DOC_RE.match(after) or _OPEN_QUESTION_RE.search(before):
+            # "what § 200.308 requires", "You said § 200.308 requires …":
+            # asked about or reported, not stated.
+            if _OF_OWN_DOC_RE.match(after) or _INDIRECT_RE.search(before) or _ATTRIBUTED_RE.search(before):
                 continue
             key, named = _core(m)
             says = bool(_SAYS_AFTER_RE.match(after))

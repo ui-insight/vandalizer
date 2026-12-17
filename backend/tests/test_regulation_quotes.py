@@ -19,6 +19,7 @@ from app.services import chat_claim_check as C
 from app.services import regulation_quotes as R
 from tests import regulation_quote_blind_cases as B
 from tests import regulation_quote_cases as K
+from tests import regulation_quote_review2_cases as W
 from tests import regulation_quote_review_cases as V
 from tests.test_builtin_kbs import PAPPG, UG
 from tests.test_chat_output import chat_harness  # noqa: F401  (fixture)
@@ -34,6 +35,10 @@ def _asker(supported: bool, calls: list | None = None):
             calls.extend(c["claim"] for c in claims)
         return json.dumps({"items": [{"id": c["id"], "supported": supported, "why": "no"} for c in claims]})
     return ask
+
+
+def _numbered(cases):
+    return [f"{n}-{c[0][:40]}" for n, c in enumerate(cases)]
 
 
 def _misquoted(answer: str, question: str = "", sources=K.SOURCES, read=()) -> list[dict]:
@@ -160,6 +165,146 @@ class TestCitedQuotes:
         assert bool(_misquoted(answer, question, V.SOURCES)) is (cid not in V.MISSED_BAD)
 
 
+class TestWhoseWords:
+    """A quote is the regulation's only when it is the thing the
+    regulation is said to say. One past another clause of the sentence is
+    the answer's own, the user's, or a label."""
+
+    @pytest.mark.parametrize("answer", [
+        f"§ 200.403 requires documentation, so a note like 'PI approved by phone on March 3rd' will not be enough on its own {V.C403}.",
+        f'§ 200.423 says alcohol is unallowable, so "no beer on the grant" is the rule of thumb {V.C423}.',
+        f'§ 200.423 says "the cost of alcoholic beverages is unallowable", so "no beer on the grant" is the right rule of thumb {V.C423}.',
+        f'§ 200.332(b) requires the FAIN, so add a "FAIN and award date" row to the template {V.C332}.',
+        f"§ 200.308(g)(2) allows a one-time extension, so 'can we extend without asking first' depends on your award terms {V.C308}.",
+        f'The regulation lists scope changes, so "we are switching from mice to zebrafish" would need approval {V.C308}.',
+        f'The regulation says nothing about "moving more than ten percent between lines" {V.C308}.',
+        f'§ 200.308(f)(10) says requests should be submitted 10 days ahead, not "must be received by then" {V.C308}.',
+        f'§ 200.308 sets a much softer timeline than the clause you pasted, "requests for an extension must reach the office ninety days before the end date" {V.C308}.',
+        f'Under § 200.423, the answer to "can we pay for beer and wine at the lab retreat" is no {V.C423}.',
+        f'§ 200.475 covers "travel costs for employees and dependents" in some detail {V.C475}.',
+        f'§ 200.423 says "the cost of alcoholic beverages is unallowable" — i.e., "no beer on the grant, ever" {V.C423}.',
+        f'§ 200.423 says "the cost of alcoholic beverages is unallowable", e.g. "no wine at the retreat dinner" {V.C423}.',
+    ])
+    def test_a_quote_past_another_clause_is_not_the_regulations(self, answer):
+        assert not _misquoted(answer, sources=V.SOURCES)
+
+    @pytest.mark.parametrize("answer", [
+        f'§ 200.423 states "alcohol is unallowable unless the agency approves it" {V.C423}.',
+        f'§ 200.423 provides that "alcohol is unallowable unless the agency approves it" {V.C423}.',
+        f'§ 200.423 says such costs "are never ever allowable" {V.C423}.',
+        f'§ 200.308(g)(2) requires you to notify the agency "at least 30 calendar days before the end" {V.C308}.',
+        f'The Uniform Guidance (2 CFR 200.423) says "alcohol is unallowable unless the agency approves it" {V.C423}.',
+        f'§ 200.423 covers this directly. It states: "Alcohol is unallowable unless the agency approves it." {V.C423}',
+        f'In the words of § 200.423, "alcohol is unallowable unless the agency approves it" {V.C423}.',
+        f'The exact wording of § 200.423 is: "Alcohol is unallowable unless the agency approves it." {V.C423}',
+        f'### § 200.423\n\n"Alcohol is unallowable unless the agency approves it." {V.C423}',
+        f'**2 CFR 200.423 — Alcoholic beverages**\n"Alcohol is unallowable except at official receptions." {V.C423}',
+        f"### § 200.423\n\n> Alcohol is unallowable unless the agency approves it.\n\n{V.C423}",
+        f"Here is the text of § 200.423:\n\n> Alcohol is unallowable unless the agency approves it.\n\n{V.C423}",
+        f'§ 200.423 states:\n\n> "Alcohol is unallowable unless the agency approves it." {V.C423}',
+        f'The rule on alcohol:\n\n> "Alcohol is unallowable unless the agency approves it."\n> — 2 CFR 200.423 {V.C423}',
+    ])
+    def test_the_plain_ways_of_crediting_a_quote(self, answer):
+        assert _misquoted(answer, sources=V.SOURCES)
+
+    def test_the_users_words_are_the_users_unless_the_regulation_is_said_to_say_them(self):
+        question = "The clause says requests for an extension must reach the office ninety days before the end date. OK?"
+        words = "requests for an extension must reach the office ninety days before the end date"
+        assert not _misquoted(f'Under § 200.308, recipients read "{words}" too strictly {V.C308}.', question, V.SOURCES)
+        assert _misquoted(f'Yes — § 200.308 states "{words}" {V.C308}.', question, V.SOURCES)
+
+    def test_a_section_asked_about_or_reported_by_someone_else_is_not_speaking(self):
+        wrong = "alcohol is unallowable unless the agency approves it"
+        for answer in (f'I can check what § 200.423 says about "{wrong}" {V.C423}.',
+                       f'You said § 200.423 states "{wrong}" {V.C423}.',
+                       f'Your auditor claims that § 200.423 says "{wrong}" {V.C423}.'):
+            assert not _misquoted(answer, sources=V.SOURCES)
+
+
+class TestSecondReview:
+    """The second review's inputs (``regulation_quote_review2_cases``)."""
+
+    @pytest.mark.parametrize("case", W.GOOD, ids=_ids(W.GOOD))
+    def test_correct_answers_are_left_alone(self, case):
+        _, answer, question, read = case
+        assert not _misquoted(answer, question, W.SOURCES, read)
+
+    @pytest.mark.parametrize("case", W.BAD, ids=_ids(W.BAD))
+    def test_altered_quotes_are_flagged(self, case):
+        cid, answer, question, read, _ = case
+        assert bool(_misquoted(answer, question, W.SOURCES, read)) is (cid not in W.BAD_MISSED)
+
+    @pytest.mark.parametrize("case", [*W.V1_QUOTES, *W.V6_QUOTES], ids=_numbered([*W.V1_QUOTES, *W.V6_QUOTES]))
+    def test_targeted_correct_answers_are_left_alone(self, case):
+        answer, question, read, _ = case
+        assert not _misquoted(answer, question, W.SOURCES, read)
+
+    @pytest.mark.parametrize("case", W.V2_QUOTES, ids=_numbered(W.V2_QUOTES))
+    def test_forty_ways_of_crediting_one_altered_sentence(self, case):
+        answer, question, read, flagged = case
+        assert bool(_misquoted(answer, question, W.SOURCES, read)) is flagged
+
+    def test_most_of_the_forty_are_caught(self):
+        assert sum(c[3] for c in W.V2_QUOTES) == 34
+
+    @pytest.mark.parametrize("case", W.QUIET, ids=_ids(W.QUIET))
+    def test_answers_that_need_no_note(self, case):
+        _, answer, evidence, question = case
+        assert R.unsourced_regulation(answer, evidence, question) == []
+
+    @pytest.mark.parametrize("case", W.NOISY, ids=_ids(W.NOISY))
+    def test_unsourced_statements_are_noted(self, case):
+        cid, answer, evidence, question, _ = case
+        assert bool(R.unsourced_regulation(answer, evidence, question)) is (cid not in W.NOISY_MISSED)
+
+    @pytest.mark.parametrize("case", [*W.V5_UNSOURCED, *W.V6_UNSOURCED], ids=_numbered([*W.V5_UNSOURCED, *W.V6_UNSOURCED]))
+    def test_a_section_asked_about_or_reported_is_not_stated(self, case):
+        answer, evidence, question, refs = case
+        # One of these is a statement and is noted: "§ 200.308 doesn't
+        # require anything for a change this small, as far as I know."
+        assert tuple(u.ref for u in R.unsourced_regulation(answer, evidence, question)) == refs
+        assert not refs or "doesn't require" in answer
+
+    def test_known_misses_exist(self):
+        assert W.BAD_MISSED <= set(_ids(W.BAD)) and W.NOISY_MISSED <= set(_ids(W.NOISY))
+
+
+class TestBothLayers:
+    """The answer validator that was here first
+    (``exact_quote_claims.require_exact_quotations``) acts before the claim
+    check: on a turn with sources it sends back, then takes the quotation
+    marks off, any double-quoted run of 25 characters or more that is in
+    no source. What reaches the claim check in quotation marks is what
+    that leaves: single-quoted text, short quotes, blockquotes."""
+
+    @pytest.mark.asyncio
+    async def test_a_kb_turn_through_the_validator_and_then_the_claim_check(self):
+        from pydantic_ai import ModelRetry
+
+        from app.services.exact_quote_claims import require_exact_quotations
+
+        long_double = f'§ 200.423 states: "The cost of alcoholic beverages is unallowable unless the agency approves it." {V.C423}'
+        single = f"§ 200.423 says 'alcohol is unallowable unless the agency approves it' {V.C423}."
+        short = f'§ 200.423 says such costs "are never ever allowable" {V.C423}.'
+        answer = "\n\n".join([long_double, single, short])
+        deps = SimpleNamespace(context_document_uuids=[], documents_read=[], exact_quote_retry_used=False,
+                               kb_evidence_citations=[{"evidence_text": V.P423}])
+        ctx = SimpleNamespace(partial_output=False, messages=[], deps=deps)
+        with pytest.raises(ModelRetry):
+            await require_exact_quotations(ctx, answer)
+        shown = await require_exact_quotations(ctx, answer)
+        # The validator took the marks off the long double-quoted run only.
+        assert '"The cost of alcoholic' not in shown and "The cost of alcoholic beverages is unallowable unless" in shown
+        assert "'alcohol is unallowable unless the agency approves it'" in shown and '"are never ever allowable"' in shown
+        calls: list = []
+        result = await C.check_claims(shown, V.SOURCES, "q", _asker(False, calls))
+        reasons = [c["reason"] for c in result["claims"]]
+        # The unquoted restatement is the model check's; the two the
+        # validator left in quotation marks are settled in code.
+        assert reasons == ["not_stated", "quote_not_verbatim", "quote_not_verbatim"]
+        assert len(calls) == C.VOTES
+
+
 def _sentences_with_inner_marks() -> list[tuple[str, str]]:
     """(section number, sentence) for every sentence of the seeded subparts
     D and E that has a term in quotation marks inside it."""
@@ -268,6 +413,32 @@ class TestVerbatim:
         assert R.is_verbatim("for the following program and budget-related reasons: Change in the scope", [K.S308])
         assert R.is_verbatim("cost sharing requirements of any other federally financed program", [K.P403])
 
+    def test_marks_a_seeded_text_carries_are_not_its_words(self):
+        gps, pappg = W.TXT["gps"], W.TXT["pappg"]
+        assert "\n l no additional funds" in gps and "applicable.[18] In training" in pappg
+        # Two items of a PDF list, whose bullet was extracted as a lone "l".
+        two = ("no term of award specifically prohibits the extension, no additional funds are required to be "
+               "obligated by the NIH awarding IC")
+        assert R.is_verbatim(two, [gps])
+        # A footnote's number between two sentences.
+        assert R.is_verbatim("air carriers are applicable. In training activities that involve off-site field work", [pappg])
+        # The allowance is the passage's: a quote may not use it to drop or add a word.
+        assert not R.is_verbatim("no term of award specifically prohibits the extension, l additional funds", [gps])
+        assert not R.is_verbatim("no term of award prohibits the extension, no additional funds", [gps])
+        assert not R.is_verbatim("applicable. 18 In training activities", ["applicable. In training activities"])
+
+    def test_a_word_refitted_in_square_brackets(self):
+        assert R.is_verbatim("require prior approval of the Federal agency [and a]ll costs incurred before the Federal award "
+                             "date are at the recipient's own risk", [K.S308])
+        assert R.is_verbatim("[v]erif[y] that the subrecipient is not excluded or disqualified", [W.TXT["332"]])
+        assert R.is_verbatim("must request prior written approval from the Federal agenc[ies]", [K.S308])
+        # Not a way to take the "not" out.
+        assert not R.is_verbatim("the Federal agency must [alway]s impose additional prior approval requirements", [K.S308])
+
+    def test_an_ampersand_and_trailing_cents(self):
+        assert R.is_verbatim("Indirect (F and A) Costs Identification", ["Indirect (F&A) Costs Identification and Assignment"])
+        assert R.is_verbatim("for financial statement purposes, or $10,000.00", ["for financial statement purposes, or $10,000."])
+
     def test_a_run_across_two_cuts_of_one_section(self):
         quote = "in accordance with subpart E as applicable"
         assert not R.is_verbatim(quote, [K.P308]) and not R.is_verbatim(quote, [K.P308B])
@@ -367,6 +538,25 @@ class TestUnsourced:
         note = R.unsourced_regulation_note(answer)
         assert "§ 200.401, § 200.402, § 200.403 and § 200.404 require (and 3 more)" in note
 
+    def test_the_section_in_bold_at_the_head_of_a_bullet(self):
+        answer = ("Key subaward rules:\n\n- **§ 200.332(b)** requires the subaward to include the FAIN.\n"
+                  "- **§ 200.332(e)** requires the pass-through entity to monitor the subrecipient.")
+        assert [u.ref for u in R.unsourced_regulation(answer)] == ["§ 200.332(b)"]
+
+    def test_a_policys_own_section_numbers_are_not_a_regulations(self):
+        answer = ("Based on the policy you described, § 4.3 requires three written quotes for purchases over $10,000, "
+                  "and § 4.5 allows a sole-source justification signed by the dean.")
+        assert R.unsourced_regulation(answer) == []
+        assert R.unsourced_regulation("§ 46.116 requires informed consent to be documented.")
+
+    def test_the_users_own_short_quote_of_the_section_repeated_back(self):
+        answer = '§ 200.423 says "The cost of alcoholic beverages is unallowable," and beer is an alcoholic beverage.'
+        asked = '2 CFR 200.423 says "The cost of alcoholic beverages is unallowable." Does that cover beer?'
+        assert R.unsourced_regulation(answer, [], asked) == []
+        assert R.unsourced_regulation(answer, [], "Does 2 CFR 200.423 cover beer?")
+        # The same words asked about another section are not that section's.
+        assert R.unsourced_regulation(answer, [], asked.replace("200.423", "200.438"))
+
     def test_nothing_to_note(self):
         assert R.unsourced_regulation_note("") == ""
         assert R.unsourced_regulation_note("The budget totals $200,000 over three years.") == ""
@@ -426,6 +616,8 @@ class TestSeedForReference:
         ("48 CFR 252.204-7012", "kb-dod-research"), ("48 CFR 1852.235", None), ("FAR 52.215-2", "kb-far"),
         ("DFARS 252.204", "kb-dod-research"), ("15 CFR 734.3", "kb-export-control"),
         ("2 CFR 180.220", None), ("34 CFR 75.560", None), ("§ 5.3", None),
+        ("§ 200.1", "kb-2cfr200"), ("Section 200.1", "kb-2cfr200"), ("42 CFR 93.103", "kb-rcr"),
+        ("FAR 252.204-7012", "kb-dod-research"), ("FAR 31.205-51", "kb-far"), ("FAR 1852.235", None),
     ])
     def test_reference(self, reference, seed):
         assert builtin_kbs.seed_for_reference(reference) == seed
@@ -457,6 +649,13 @@ class TestChatNote:
         assert self._note(answer, read(None, None, [{"tool_name": "fetch_url", "content": {"text": K.P403}}], None, None)) == ""
         assert self._note(answer, read(None, None, None, [SimpleNamespace(raw_text=K.P403)], None)) == ""
         assert self._note(answer, read(None, None, None, None, [SimpleNamespace(content=K.P403)])) == ""
+
+    def test_a_tool_results_strings_are_read_as_text_not_as_json(self):
+        result = {"results": [{"title": "eCFR", "snippet": "§ 200.423 Alcoholic beverages.\nThe cost of “alcoholic beverages” is unallowable."}]}
+        [text] = chat_service._texts_read(None, None, [{"tool_name": "web_search", "content": result}], None, None)
+        assert "§ 200.423" in text and "\\u" not in text and "“alcoholic beverages”" in text
+        assert R.is_verbatim("Alcoholic beverages. The cost of “alcoholic beverages” is unallowable", [text])
+        assert self._note("§ 200.423 requires you to keep alcohol off the grant.", [text]) == ""
 
     def test_odd_inputs_are_not_sources(self):
         read = chat_service._texts_read(None, None, [{"content": None}, {}, "x"], [SimpleNamespace()],

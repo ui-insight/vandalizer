@@ -479,7 +479,8 @@ def _full_text(source: dict) -> list[str]:
     return [str(source.get(k) or "") for k in ("content", "content_preview", "lead_in", "label", "document_title")]
 
 
-def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: Iterable[str]) -> None:
+def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: Iterable[str],
+                  question: str = "") -> None:
     """Mark each claim ``unverified`` that credits a quote to the regulation
     which is not its cited passages' own words, nor in anything else the
     turn read (``read``: the attached documents and the like; every passage
@@ -490,12 +491,20 @@ def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: I
     # Folded once each, and only when a quote has to be looked for.
     by_source: dict[int, regulation_quotes.Texts] = {}
     everything = regulation_quotes.Texts([*(t for s in sources if s for t in _full_text(s)), *read])
+    asked = regulation_quotes.Texts([question])
     for c in claims:
         st = c.statement
         if st.start is None or st.end is None:
             continue
         # What this citation closes: back to the citation before it on the line.
         line_start = answer.rfind("\n", 0, st.start) + 1
+        # A blockquote is one quotation: its last line's citation ("> — 2 CFR
+        # 200.475 [Source: …]") closes the lines above it.
+        while line_start > 0 and answer.startswith(">", line_start):
+            above = answer.rfind("\n", 0, line_start - 1) + 1
+            if not answer.startswith(">", above):
+                break
+            line_start = above
         lead = regulation_quotes.without_quotes(answer[line_start:st.start], quotes, line_start)
         earlier = [m.end() for m in _BRACKET_RE.finditer(lead)]
         key = hash(tuple(c.sources))
@@ -503,7 +512,7 @@ def _check_quotes(answer: str, claims: list[Claim], sources: list[dict], read: I
             by_source[key] = regulation_quotes.Texts(t for i in c.sources for t in _full_text(sources[i]))
         wrong = regulation_quotes.misquote(
             answer, st.start, st.end, by_source[key], quotes=quotes,
-            lead_from=line_start + (earlier[-1] if earlier else 0), read=everything,
+            lead_from=line_start + (earlier[-1] if earlier else 0), read=everything, asked=asked,
         )
         if wrong:
             c.result = {"status": "unverified", "reason": "quote_not_verbatim", "source": c.sources[0],
@@ -541,7 +550,7 @@ async def check_claims(answer: str, sources: list[dict], question: str, ask: Ask
     # Off the event loop (an attached document can be a megabyte to fold),
     # and a failure leaves every claim to the checker.
     try:
-        await asyncio.to_thread(_check_quotes, answer, claims, sources, list(read))
+        await asyncio.to_thread(_check_quotes, answer, claims, sources, list(read), question)
     except Exception as e:  # noqa: BLE001
         logger.warning("Chat quote check failed: %s", e)
         for c in claims:

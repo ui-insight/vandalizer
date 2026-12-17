@@ -75,12 +75,16 @@ SEED_TITLES: dict[str, str] = {
     "kb-export-control": "Export Control (EAR)",
     "kb-dod-research": "DOD Research Funding & DFARS",
     "kb-doe-fa": "DOE Financial Assistance Rules",
+    "kb-rcr": "Responsible Conduct of Research (RCR)",
+    "kb-ui-osp": "University of Idaho APM 45",
 }
 
 _CFR_REFERENCE = re.compile(r"\b(\d{1,2})\s*C\.?\s?F\.?\s?R\.?\s*(?:(?:parts?|§§?|sections?)\s*)?(\d{1,4})", re.IGNORECASE)
 _CFR_PARTS: dict[tuple[int, int], str] = {
     (2, 200): "kb-2cfr200", (2, 910): "kb-doe-fa", (45, 46): "kb-common-rule", (42, 50): "kb-fcoi",
+    (42, 93): "kb-rcr",
 }
+_FAR_PART = re.compile(r"\bFAR\b\D{0,20}?(\d{1,4})")
 
 
 def seed_for_reference(reference: str) -> str | None:
@@ -101,8 +105,13 @@ def seed_for_reference(reference: str) -> str | None:
     if re.search(r"\bDFARS\b", reference or ""):
         return "kb-dod-research"
     if re.search(r"\bFAR\b", reference or ""):
-        return "kb-far"
-    if re.search(r"(?<![\d.])200\.\d{3}(?!\d)", reference or ""):
+        # "FAR 252.204-7012" is a DFARS clause under the wrong name.
+        named = _FAR_PART.search(reference)
+        if named and 200 <= int(named.group(1)) <= 299:
+            return "kb-dod-research"
+        return "kb-far" if not named or 1 <= int(named.group(1)) <= 53 else None
+    # "§ 200.308", and "§ 200.1" (the definitions) with its sign.
+    if re.search(r"(?<![\d.])200\.\d{3}(?!\d)|(?:§|\bsection)\s?200\.\d{1,2}(?!\d)", reference or "", re.IGNORECASE):
         return "kb-2cfr200"
     return None
 
