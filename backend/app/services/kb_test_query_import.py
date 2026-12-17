@@ -11,6 +11,7 @@ import csv
 import datetime
 import io
 import logging
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +162,10 @@ def _raw_rows_from_csv(data: bytes) -> list[list[str]]:
     return [row for row in csv.reader(io.StringIO(text))]
 
 
+def _sheet_rows(ws: Any) -> list[list[str]]:
+    return [[_cell_to_str(c) for c in row] for row in ws.iter_rows(values_only=True)]
+
+
 def _raw_rows_from_xlsx(data: bytes) -> list[list[str]]:
     from openpyxl import load_workbook
 
@@ -172,14 +177,22 @@ def _raw_rows_from_xlsx(data: bytes) -> list[list[str]]:
             "Couldn't read the Excel file. Re-save it as .xlsx (or export as CSV) and try again."
         )
     try:
-        # The tab the file was saved on can be a chartsheet (a tab that is only
-        # a chart), which has no rows to read. Use the first sheet with cells.
         ws = wb.active
-        if ws is None or not hasattr(ws, "iter_rows"):
-            ws = wb.worksheets[0] if wb.worksheets else None
-        if ws is None:
-            return []
-        return [[_cell_to_str(c) for c in row] for row in ws.iter_rows(values_only=True)]
+        if ws is not None and hasattr(ws, "iter_rows"):
+            return _sheet_rows(ws)
+        # The tab the file was saved on can be a chartsheet (a tab that is only
+        # a chart), which has no rows to read. Look for the questions: the
+        # first visible sheet with data, else the first hidden one with data.
+        hidden_rows: list[list[str]] | None = None
+        for candidate in wb.worksheets:
+            rows = _sheet_rows(candidate)
+            if not any(cell for row in rows for cell in row):
+                continue
+            if candidate.sheet_state == "visible":
+                return rows
+            if hidden_rows is None:
+                hidden_rows = rows
+        return hidden_rows or []
     finally:
         wb.close()
 

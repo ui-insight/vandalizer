@@ -114,3 +114,80 @@ def test_query_import_of_only_chartsheets_says_the_file_is_empty(tmp_path: Path)
 
     with pytest.raises(TestQueryImportError, match="The file is empty"):
         parse_test_query_import("book.xlsx", Path(path).read_bytes())
+
+
+def _add_chartsheet(wb: openpyxl.Workbook) -> None:
+    """A chart tab named Chart1, charting the first worksheet."""
+    chart = BarChart()
+    chart.add_data(Reference(wb.worksheets[0], min_col=1, min_row=1, max_row=2))
+    wb.create_chartsheet("Chart1").add_chart(chart)
+
+
+def _import_workbook(tmp_path: Path, sheets: list[tuple[str, list[list[str]], str]]) -> bytes:
+    """A workbook of (title, rows, sheet_state) tabs, saved on a chartsheet."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, rows, state in sheets:
+        ws = wb.create_sheet(title)
+        for row in rows:
+            ws.append(row)
+        ws.sheet_state = state
+    _add_chartsheet(wb)
+    wb.active = wb.sheetnames.index("Chart1")
+    path = tmp_path / "import.xlsx"
+    wb.save(path)
+    return path.read_bytes()
+
+
+def test_query_import_prefers_a_visible_sheet_over_a_hidden_first_one(tmp_path: Path) -> None:
+    data = _import_workbook(tmp_path, [
+        ("HiddenFirst", [["query"], ["Old hidden question"]], "hidden"),
+        ("Visible", [["query"], ["Current question"]], "visible"),
+    ])
+
+    rows, errors = parse_test_query_import("import.xlsx", data)
+
+    assert [r["query"] for r in rows] == ["Current question"]
+    assert errors == []
+
+
+def test_query_import_skips_an_empty_first_sheet(tmp_path: Path) -> None:
+    data = _import_workbook(tmp_path, [
+        ("Blank", [], "visible"),
+        ("Questions", [["query"], ["Later question"]], "visible"),
+    ])
+
+    rows, _errors = parse_test_query_import("import.xlsx", data)
+
+    assert [r["query"] for r in rows] == ["Later question"]
+
+
+def test_query_import_reads_a_hidden_sheet_when_no_visible_one_has_data(tmp_path: Path) -> None:
+    data = _import_workbook(tmp_path, [
+        ("Blank", [], "visible"),
+        ("HiddenData", [["query"], ["Hidden question"]], "hidden"),
+    ])
+
+    rows, _errors = parse_test_query_import("import.xlsx", data)
+
+    assert [r["query"] for r in rows] == ["Hidden question"]
+
+
+def test_query_import_still_reads_the_active_worksheet(tmp_path: Path) -> None:
+    """An ordinary active worksheet is read as before, even with others around."""
+    wb = openpyxl.Workbook()
+    first = wb.active
+    first.title = "First"
+    first.append(["query"])
+    first.append(["First question"])
+    second = wb.create_sheet("Second")
+    second.append(["query"])
+    second.append(["Active question"])
+    _add_chartsheet(wb)
+    wb.active = wb.sheetnames.index("Second")
+    path = tmp_path / "active.xlsx"
+    wb.save(path)
+
+    rows, _errors = parse_test_query_import("active.xlsx", path.read_bytes())
+
+    assert [r["query"] for r in rows] == ["Active question"]
