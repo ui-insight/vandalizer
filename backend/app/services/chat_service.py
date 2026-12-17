@@ -2233,11 +2233,11 @@ async def chat_stream(
         len(file_attachments),
         sum(1 for a in file_attachments if a.content),
     )
-    for att in file_attachments:
-        if att.content:
+    for file_att in file_attachments:
+        if file_att.content:
             attachment_segments.append(DocumentSegment(
-                label=f"file:{att.filename}",
-                text=f"\n\n## Document: {att.filename}\n\n{att.content[:10000]}\n",
+                label=f"file:{file_att.filename}",
+                text=f"\n\n## Document: {file_att.filename}\n\n{file_att.content[:10000]}\n",
             ))
 
     # If the conversation was created during first-session onboarding, honour
@@ -3233,7 +3233,7 @@ async def chat_stream(
             context_document_uuids=effective_doc_uuids,
             attachment_texts=[a.content for a in file_attachments if a.content],
             attachment_names=[getattr(a, "filename", "") or "" for a in file_attachments if a.content],
-            attachment_table_texts=[getattr(a, "table_text", None) for a in file_attachments if a.content],
+            attachment_ids=[getattr(a, "id", None) for a in file_attachments if a.content],
             active_kb_uuid=active_kbs[0][0] if active_kbs else None,
             active_project_uuid=project_uuid,
             capabilities_off=capabilities_off,

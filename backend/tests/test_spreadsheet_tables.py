@@ -100,7 +100,7 @@ def test_total_of_amount_is_exact_and_says_what_it_covers(tmp_path, variant):
     if variant["grand_total"]:
         # The sheet's own total is reported, and not added to the rows it totals.
         assert result["sheet_total_row"]["matches_computed_sum"] is True
-        assert "1 row left out as total or summary rows so nothing is counted twice" in result["description"]
+        assert "1 row left out on the reading that it is a total or summary row, so nothing is counted twice" in result["description"]
         assert "“Grand Total”" in result["description"]
     else:
         assert "sheet_total_row" not in result and "total row" not in result["description"]
@@ -480,7 +480,7 @@ def test_a_subtotal_labelled_in_the_second_column_is_not_summed_as_data(tmp_path
 def test_total_and_summary_rows_are_found_wherever_the_label_sits(tmp_path, rows, total):
     result = ask(read(tmp_path, rows), function="sum", column="Amount")
     assert result["value"] == total
-    assert "left out as total or summary rows" in result["description"]
+    assert "left out on the reading that" in result["description"]
     assert "differs" not in result["description"]
 
 
@@ -546,19 +546,19 @@ def test_a_row_left_out_on_its_label_alone_is_said_with_the_other_reading(tmp_pa
       ["Bio", "A", "Open", 10], ["Chem", "B", "Closed", 20]], "Amount", "30", "2",
      "header read from row 2 (Unit, Category, Status, Amount); 1 row above it skipped"),
     # A numeric-named header, and one row of text further down that is data.
-    ([["Name", "Dept", 1, 2, 3], *[[f"n{i}", "Bio", i, i, i] for i in range(1, 6)],
-      ["zed", "Chem", "n/a", "pending", "tbd"], *[[f"m{i}", "Chem", i, i, i] for i in range(1, 6)]],
-     "1", "30", "11", "header read from row 1 (Name, Dept, 1, 2, 3)"),
+    ([["Name", "Dept", 1, 2, 3, 4], *[[f"n{i}", "Bio", i, i, i, i] for i in range(1, 6)],
+      ["zed", "Chem", "n/a", "pending", "tbd", "tbd"], *[[f"m{i}", "Chem", i, i, i, i] for i in range(1, 6)]],
+     "1", "30", "11", "header read from row 1 (Name, Dept, 1, 2, 3, 4)"),
 ])
 def test_the_header_is_found_and_every_result_says_which_row_it_was(tmp_path, rows, column, total, count, header):
     text = read(tmp_path, rows)
     result = ask(text, function="sum", column=column)
     assert result["value"] == total
-    assert header in result["description"] and result["read_as"] == header
+    assert header in result["description"] and result["read_as"].startswith(header)
     counted = ask(text, function="count")
     assert counted["value"] == count and header in counted["description"]
     assert header in ask(text, "sort", column=column)["description"]
-    assert ask(text, "describe")["sheets"][0]["read_as"] == header
+    assert ask(text, "describe")["sheets"][0]["read_as"].startswith(header)
 
 
 def test_month_end_dates_are_a_header(tmp_path):
@@ -575,8 +575,9 @@ def test_a_sheet_with_no_header_says_so_and_counts_its_first_row(tmp_path):
     text = read(tmp_path, [["Smith", "Biology", 2020], ["Jones", "Chem", 2021], ["Lee", "Bio", 2022]])
     result = ask(text, function="count")
     assert result["value"] == "3"
-    assert "no header row found: columns are numbered and row 1 (“Smith”, “Biology”, “2020”) is counted as data" \
+    assert "NO HEADER ROW: columns are called Column 1, Column 2… and row 1 (“Smith”, “Biology”, “2020”) is counted as data" \
         in result["description"]
+    assert "if it is the header, call again with header_row=1" in result["description"]
     assert ask(text, function="sum", column="Column 3")["value"] == "6063"
     # All text: nothing tells a header from a row, so the result says which row it took for one.
     all_text = ask(read(tmp_path, [["Smith", "Biology"], ["Jones", "Chem"], ["Lee", "Bio"]]), function="count")
@@ -766,3 +767,149 @@ def test_an_attachment_cut_mid_row_drops_the_broken_row_and_says_incomplete(tmp_
     cut = text[: text.index("| Unit 300 |") + len("| Unit 300 |")] + "\n\n" + st.TRUNCATION_MARKER
     result = ask(cut, function="count")
     assert result["value"] == "299" and result["incomplete"] is True and "INCOMPLETE" in result["description"]
+
+
+# ---------------------------------------------------------------------------
+# Second review of the tool: shapes that were read wrongly with no usable caveat.
+# Each input is the reviewer's.
+# ---------------------------------------------------------------------------
+
+def _csv(text: str, operation: str = "aggregate", **kwargs) -> dict:
+    return run_query(st.parse_tables(text, document="file.csv", extension="csv"), operation, **kwargs)
+
+
+def test_a_text_first_row_stays_the_header_when_one_data_row_is_all_text():
+    # The first data row ("Pending" in the amount column) was promoted to header and one award was lost.
+    text = "Award,PI,Amount\nAW-001,Ann Lee,Pending\nAW-002,Bo Chu,1200\nAW-003,Cy Dow,800\nAW-004,Di Eng,500\n"
+    total = _csv(text, function="sum", column="Amount")
+    assert (total["value"], total["rows"], total["non_numeric_cells"]) == ("2500", 4, 1)
+    assert total["read_as"].startswith("header read from row 1 (Award, PI, Amount)")
+    # Not clear-cut, so the result says what to do if the other reading is right.
+    assert "header_row=2" in total["read_as"]
+    assert _csv(text, function="count")["value"] == "4"
+    assert _csv(text, function="count", header_row=2)["value"] == "3"
+
+
+def test_a_sheet_with_no_header_counts_every_row_and_says_so():
+    text = "Alice,2020,50000\nBob,2019,60000\nCara,2021,70000\n"
+    counted = _csv(text, function="count")
+    assert counted["value"] == "3"
+    assert counted["read_as"].startswith("NO HEADER ROW: columns are called Column 1, Column 2")
+    assert "header_row=1" in counted["read_as"] and "NO HEADER ROW" in counted["description"]
+    assert _csv(text, function="sum", column="Column 3")["value"] == "180000"
+    # The user says row 1 is the header after all.
+    forced = _csv(text, function="count", header_row=1)
+    assert forced["value"] == "2" and "set by header_row" in forced["description"]
+    # And the reverse: a sheet read with a header that has none.
+    headed = "Name,Year,Pay\nAlice,2020,50000\nBob,2019,60000\n"
+    assert _csv(headed, function="count")["value"] == "2"
+    none = _csv(headed, function="count", header_row=0)
+    assert none["value"] == "3" and none["read_as"].startswith("NO HEADER ROW")
+    assert "error" in _csv(headed, function="count", header_row=99)
+
+
+def test_blank_repeated_labels_are_read_as_the_label_above_and_said():
+    text = "Dept,Item,Cost\nBio,Scope,100\n,Slides,50\nChem,Hood,300\n,Gloves,20\n"
+    grouped = _csv(text, function="sum", column="Cost", group_by="Dept")
+    assert {g["group"]: g["value"] for g in grouped["groups"]} == {"Bio": "150", "Chem": "320"}
+    assert "2 blank cells in Dept read as the label above them" in grouped["description"]
+    chem = _csv(text, function="count", filters=[st.Filter("Dept", "=", "Chem")])
+    assert chem["value"] == "2" and "read as the label above" in chem["description"]
+    # A column with scattered blanks that is not a grouped export is left alone.
+    loose = "Dept,Item,Cost\nBio,Scope,100\nBio,Slides,50\n,Hood,300\nChem,Gloves,20\nBio,Tips,5\n"
+    plain = _csv(loose, function="sum", column="Cost", group_by="Dept")
+    assert "read as the label above" not in plain["description"]
+    assert {g["group"]: g["value"] for g in plain["groups"]}["Bio"] == "155"
+
+
+def test_a_second_table_under_the_first_is_not_added_into_it():
+    text = "Name,Amount\na,1\nb,2\nVendor,Paid\nx,10\ny,20\n"
+    first = _csv(text, function="sum", column="Amount")
+    assert (first["value"], first["rows"]) == ("3", 2)
+    assert "A SECOND TABLE appears to start at row 4 (Vendor, Paid)" in first["description"]
+    assert "header_row=4" in first["description"] and "NOT included" in first["description"]
+    # Every operation says it, and the second table can be addressed.
+    assert "A SECOND TABLE" in _csv(text, function="max", column="Amount")["description"]
+    assert "A SECOND TABLE" in _csv(text, "sort", column="Amount")["description"]
+    second = _csv(text, function="sum", column="Paid", header_row=4)
+    assert (second["value"], second["rows"]) == ("30", 2)
+    # Asking for the second table's column without header_row explains where it is.
+    missing = _csv(text, function="sum", column="Paid")
+    assert "error" in missing and "second table" in (missing["error"] + missing.get("hint", "")).lower()
+    # A text row in the middle of one table (a status, an ordinary label) does not split it.
+    one = "Name,Amount\na,1\nb,pending\nc,3\n"
+    assert "SECOND TABLE" not in _csv(one, function="sum", column="Amount")["description"]
+
+
+def test_written_dates_in_a_csv_sort_by_date_not_by_letter():
+    text = "Item,Due\nA,9/1/2023\nB,10/5/2024\nC,12/25/2022\n"
+    latest = _csv(text, "sort", column="Due", limit=1)
+    assert latest["rows"][0]["values"]["Item"] == "B"
+    assert "read as month/day/year" in latest["description"]
+    earliest = _csv(text, function="min", column="Due")
+    assert earliest["value"] == "12/25/2022" and "month/day/year" in earliest["description"]
+    after = _csv(text, function="count", filters=[st.Filter("Due", ">", "2023-06-01")])
+    assert after["value"] == "2"
+    # A day above 12 settles the order of the whole column.
+    day_first = "Item,Due\nA,25/12/2022\nB,5/10/2024\nC,1/9/2023\n"
+    assert _csv(day_first, "sort", column="Due", limit=1)["rows"][0]["values"]["Item"] == "B"
+    for written in ("5-Jan-2024", "Jan 5, 2024", "2024/01/05"):
+        assert st.parse_cell(written).kind == "date", written
+    # Text that is not a date sorts by letter, and the result says so.
+    words = "Item,Phase\nA,beta\nB,alpha\nC,gamma\n"
+    assert "ALPHABETICAL" in _csv(words, "sort", column="Phase")["description"]
+
+
+def test_both_readings_are_given_for_every_operation_when_a_total_row_was_left_out():
+    text = "Name,Amount\na,100\nb,200\nTotal,300\n"
+    expected = {"sum": ("300", "600"), "max": ("200", "300"), "mean": ("150", "200"), "count": ("2", "3")}
+    for function, (value, other) in expected.items():
+        kwargs = {} if function == "count" else {"column": "Amount"}
+        result = _csv(text, function=function, **kwargs)
+        assert (result["value"], result["if_total_rows_were_data"]) == (value, other), function
+        assert "tell the user which reading you used" in result["description"]
+        # An assumption, worded as one: an ordinary row can also equal the sum of the rows above.
+        assert "on the reading that it is a total" in result["description"]
+        assert "confirmed" not in result["description"]
+    top = _csv(text, "sort", column="Amount", limit=1)
+    assert top["rows"][0]["values"]["Name"] == "b" and "if_total_rows_were_data" in top
+    grouped = _csv(text, function="sum", column="Amount", group_by="Name")
+    assert grouped["if_total_rows_were_data"]["top_group"] == "Total"
+
+
+def test_a_csv_title_line_with_a_comma_is_not_the_header():
+    text = "Report Title: Awards, FY24\n\nAward,Amount\nA,1\nB,2\n"
+    counted = _csv(text, function="count")
+    assert counted["value"] == "2" and counted["read_as"].startswith("header read from row 2 (Award, Amount)")
+    assert _csv(text, function="sum", column="Amount")["value"] == "3"
+
+
+def test_a_dot_that_may_be_a_thousands_separator_is_flagged():
+    text = "Item,Cost\nA,€1.000\nB,€2.500\n"
+    total = _csv(text, function="sum", column="Cost")
+    assert total["value"] == "3.5"
+    assert "AMBIGUOUS NUMBERS" in total["description"] and "1,000 times larger" in total["description"]
+    plain = _csv("Item,Cost\nA,1.25\nB,2.5\n", function="sum", column="Cost")
+    assert "AMBIGUOUS" not in plain["description"]
+
+
+def test_a_limit_that_cuts_a_tie_and_a_date_filter_over_times_say_so(tmp_path):
+    text = "Cat,N\na,1\nb,1\nc,1\nd,5\n"
+    cut = _csv(text, function="sum", column="N", group_by="Cat", limit=2)
+    assert cut["tied_at_cutoff"] == 2 and "tie with the last group shown" in cut["description"]
+    clean = _csv(text, function="sum", column="N", group_by="Cat", limit=1)
+    assert "tied_at_cutoff" not in clean
+    times = "Item,When\nA,2024-03-01 08:00:00\nB,2024-03-01 17:30:00\nC,2024-03-02 09:00:00\n"
+    on_the_day = _csv(times, function="count", filters=[st.Filter("When", "=", "2024-03-01")])
+    assert on_the_day["value"] == "2" and "by day" in on_the_day["description"]
+    # An ordering filter that is not a number or a date is refused, not compared as text.
+    assert "error" in _csv(text, function="count", filters=[st.Filter("N", ">", "lots")])
+
+
+def test_a_sheet_missing_from_a_cut_file_is_said_to_be_cut():
+    cut = "## Sheet: First\n| A | B |\n| --- | --- |\n| x | 1 |\n| y | 2 |\n\n[Content truncated...]"
+    tables = st.parse_tables(cut, document="book.xlsx", extension="xlsx")
+    missing = run_query(tables, "aggregate", sheet="Later", function="count")
+    assert "the file was cut short" in missing["error"] and "INCOMPLETE" in missing["hint"]
+    whole = st.parse_tables(cut.replace("\n\n[Content truncated...]", ""), document="book.xlsx", extension="xlsx")
+    assert "cut short" not in run_query(whole, "aggregate", sheet="Later", function="count")["error"]

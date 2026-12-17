@@ -25,12 +25,13 @@ chat agent; ``chat_table_claims`` uses them to check a reply.
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import json
 import math
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from functools import lru_cache
 from typing import Any, Iterable
@@ -102,6 +103,9 @@ class Value:
     na: bool = False  # "NA", "n/a", "-": a gap among numbers, a label among labels
     code: bool = False  # "1E2", "0012": an identifier that looks like a number
     approx: bool = False  # "1.234568e+11": rounded where it was stored
+    iso: str = ""  # a date as YYYY-MM-DD[ HH:MM[:SS]], whatever way the cell writes it
+    alt: str = ""  # "3/4/2024" read day first, when both readings are dates
+    day_first: bool = False  # "25/12/2024": only a date when read day first
 
 
 _BLANK = Value("blank", "")
@@ -136,8 +140,73 @@ def _parse_cell(raw: str) -> Value:
                     approx=bool(match["exponent"] and match["fraction"]),
                 )
     if _DATE.match(text):
-        return Value("date", text)
+        return Value("date", text, iso=text.replace("T", " "))
+    if len(text) <= 32 and any(ch.isdigit() for ch in text):
+        dated = _written_date(text)
+        if dated is not None:
+            return dated
     return Value("text", text)
+
+
+_MONTHS = {name: number for number, names in enumerate(
+    ("jan january", "feb february", "mar march", "apr april", "may", "jun june", "jul july", "aug august",
+     "sep sept september", "oct october", "nov november", "dec december"), start=1) for name in names.split()}
+_CLOCK = r"(?:[ T](?P<hour>\d{1,2}):(?P<minute>\d{2})(?::(?P<second>\d{2}))?(?:\s?(?P<half>[AaPp])\.?[Mm]\.?)?)?"
+_SLASH_DATE = re.compile(r"^(?P<a>\d{1,2})(?P<sep>[/.-])(?P<b>\d{1,2})(?P=sep)(?P<year>\d{4}|\d{2})" + _CLOCK + "$")
+_YEAR_FIRST = re.compile(r"^(?P<year>\d{4})/(?P<a>\d{1,2})/(?P<b>\d{1,2})" + _CLOCK + "$")
+_DAY_MONTH = re.compile(r"^(?P<day>\d{1,2})[- ](?P<month>[A-Za-z]{3,9})\.?[-, ]+(?P<year>\d{4}|\d{2})$")
+_MONTH_DAY = re.compile(r"^(?P<month>[A-Za-z]{3,9})\.? (?P<day>\d{1,2})(?:st|nd|rd|th)?,? (?P<year>\d{4})$")
+
+
+def _iso(year: int, month: int, day: int, match: "re.Match[str] | None" = None) -> str:
+    try:
+        text = datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return ""
+    groups = match.groupdict() if match else {}
+    if groups.get("hour"):
+        hour = int(groups["hour"])
+        half = (groups.get("half") or "").lower()
+        if half == "p" and hour < 12:
+            hour += 12
+        elif half == "a" and hour == 12:
+            hour = 0
+        if hour > 23 or int(groups["minute"]) > 59:
+            return ""
+        text += f" {hour:02d}:{groups['minute']}" + (f":{groups['second']}" if groups.get("second") else "")
+    return text
+
+
+def _written_date(text: str) -> "Value | None":
+    """A date not in ISO form: 9/1/2023, 5-Jan-2024, Jan 5, 2024, 2024/01/05."""
+    match = _SLASH_DATE.match(text)
+    if match:
+        if match["sep"] == "." and not match["hour"] and len(match["year"]) == 2:
+            return None  # "1.2.24" is as likely a section number.
+        year = int(match["year"])
+        if year < 100:
+            year += 2000 if year < 69 else 1900
+        month_first = _iso(year, int(match["a"]), int(match["b"]), match)
+        day_first = _iso(year, int(match["b"]), int(match["a"]), match)
+        if match["sep"] == ".":
+            month_first, day_first = day_first, ""  # 25.12.2024 is written day first.
+        if month_first:
+            return Value("date", text, iso=month_first, alt=day_first if day_first != month_first else "")
+        if day_first:
+            return Value("date", text, iso=day_first, day_first=True)
+        return None
+    match = _YEAR_FIRST.match(text)
+    if match:
+        found = _iso(int(match["year"]), int(match["a"]), int(match["b"]), match)
+        return Value("date", text, iso=found) if found else None
+    match = _DAY_MONTH.match(text) or _MONTH_DAY.match(text)
+    if match and match["month"].lower() in _MONTHS:
+        year = int(match["year"])
+        if year < 100:
+            year += 2000 if year < 69 else 1900
+        found = _iso(year, _MONTHS[match["month"].lower()], int(match["day"]))
+        return Value("date", text, iso=found) if found else None
+    return None
 
 
 _cached_cell = lru_cache(maxsize=50_000)(_parse_cell)
@@ -211,6 +280,15 @@ class Table:
     extension: str = ""
     #: Rows whose cells do not line up with the header (a "|" inside a cell).
     misaligned: list[int] = field(default_factory=list)
+    #: Said when a column's dates had to be read one way or the other.
+    date_notes: dict[int, str] = field(default_factory=dict)
+    #: Why the header row is not certain, and how to say which row it is.
+    header_doubt: str = ""
+    #: (row number, names) of a second table found further down the sheet.
+    next_table: tuple[int, str] | None = None
+    #: Every row read, and how to build the table again with another header row.
+    source: list[list[str]] = field(default_factory=list, repr=False)
+    source_args: dict[str, Any] = field(default_factory=dict, repr=False)
     _values: dict[int, list[Value]] = field(default_factory=dict, repr=False)
     _codes: dict[int, bool] = field(default_factory=dict, repr=False)
 
@@ -223,6 +301,24 @@ class Table:
             measured = sum(1 for c in real if c.kind in ("number", "date"))
             if real and measured * 10 >= len(real) * 9:
                 cells = [Value("blank", c.text) if c.na else c for c in cells]
+            written = [c for c in cells if c.kind == "date" and (c.alt or c.day_first)]
+            if written:
+                # One column writes its dates one way: a "25/12/2024" in it
+                # says the rest are day first too.
+                day_first = any(c.day_first for c in written)
+                sample = next((c for c in written if c.alt), written[0])
+                if day_first:
+                    cells = [replace(c, iso=c.alt, alt="") if c.kind == "date" and c.alt else c for c in cells]
+                    self.date_notes[column] = (
+                        f"dates in {_clip(self.columns[column], 40)} are written day first (e.g. "
+                        f"{next(c.text for c in written if c.day_first)}) and were read as day/month/year"
+                    )
+                else:
+                    self.date_notes[column] = (
+                        f"dates in {_clip(self.columns[column], 40)} such as {sample.text} were read as "
+                        "month/day/year; if the file writes the day first, the order and any date filter are wrong: "
+                        "check with the user"
+                    )
             self._values[column] = cells
         return self._values[column]
 
@@ -278,10 +374,16 @@ class Table:
         partial = [i for i, column in enumerate(self.columns) if wanted and wanted in norm(column)]
         if not exact and len(partial) == 1:
             return partial[0]
+        hint = "Columns: " + _names(self.columns, 40)
+        if self.next_table:
+            hint += (f". A second table starts at row {self.next_table[0]} ({self.next_table[1]}): to use its "
+                     f"columns call again with header_row={self.next_table[0]}")
+        elif self.header_doubt:
+            hint += f". How the sheet was read: {_reading(self)}"
         raise TableError(
             f"No column named “{_clip(name)}” in sheet “{self.sheet}”." if not (exact or partial)
             else f"“{_clip(name)}” matches more than one column in sheet “{self.sheet}”.",
-            hint="Columns: " + _names(self.columns, 40),
+            hint=hint,
         )
 
 
@@ -443,30 +545,45 @@ def _same_shape(first: list[Value], second: list[Value], need: int) -> bool:
 
 
 def _numbered_header(cells: list[Value], below: list[list[Value]]) -> bool:
-    """A header whose names are numbers or dates: years, months 1–12, aging
-    buckets 30/60/90, month-end dates. They run in order across the row, which
-    a data row's cells do not."""
+    """A header whose names are numbers or dates: consecutive years, months or
+    quarters 1–4 and up, aging buckets 30/60/90, a run of dates. Anything less
+    regular ("Alice | 2020 | 50000", "Widget | 1 | 2 | 3") is as likely a row
+    of data, and is not taken as a header."""
     odd = [(i, c) for i, c in enumerate(cells) if c.kind in ("number", "date")]
     if not any(c.kind == "text" for c in cells) or len({c.kind for _i, c in odd}) != 1:
         return False
     if any(c.unit or c.approx for _i, c in odd):
         return False
     if len(odd) >= 2:
-        keys: list[Any] = [c.number if c.kind == "number" else c.text for _i, c in odd]
-        rising = all(a < b for a, b in zip(keys, keys[1:]))
-        falling = all(a > b for a, b in zip(keys, keys[1:]))
-        return rising or falling
+        if odd[0][1].kind == "date":
+            keys = [c.iso for _i, c in odd]
+            return all(a < b for a, b in zip(keys, keys[1:])) or all(a > b for a, b in zip(keys, keys[1:]))
+        numbers = [c.number for _i, c in odd if c.number is not None]
+        if any(n != n.to_integral_value() for n in numbers):
+            return False
+        steps = {b - a for a, b in zip(numbers, numbers[1:])}
+        if len(steps) != 1:
+            return False
+        step = abs(next(iter(steps)))
+        if all(_yearlike(c) for _i, c in odd):
+            return step == 1
+        first = min(numbers)
+        if step == 1:
+            return first in (0, 1) and len(numbers) >= 4
+        return len(numbers) >= 3 and step >= 5 and first in (0, step)
     index, cell = odd[0]
     if not _yearlike(cell):
         return False
     under = [row[index] for row in below[:20] if index < len(row) and row[index].kind != "blank"]
-    numbers = [c for c in under if c.kind == "number"]
-    return bool(numbers) and sum(1 for c in under if _yearlike(c)) * 2 < len(under)
+    numbers_under = [c for c in under if c.kind == "number"]
+    return bool(numbers_under) and sum(1 for c in under if _yearlike(c)) * 2 < len(under)
 
 
-def _find_header(grid: list[list[str]]) -> tuple[int | None, int]:
-    """(header row, first data row). The header is None when no row reads as
-    column names; the data then starts at the first full row.
+def _find_header(grid: list[list[str]]) -> tuple[int | None, int, str]:
+    """(header row, first data row, doubt). The header is None when no row
+    reads as column names; the data then starts at the first full row.
+    ``doubt`` says, when the choice was not clear-cut, what else the sheet
+    could mean and how to say so (``header_row``).
 
     A Tableau or report export puts a title and filter lines above the header.
     Those rows fill one or two cells, or repeat one merged title across the
@@ -477,7 +594,7 @@ def _find_header(grid: list[list[str]]) -> tuple[int | None, int]:
     counts = [sum(1 for c in row if c.kind != "blank") for row in parsed]
     width = max(counts, default=0)
     if width == 0:
-        return None, 0
+        return None, 0, ""
     need = 1 if width == 1 else max(2, math.ceil(width * 0.6))
     first_wide: int | None = None
     for index, cells in enumerate(parsed[:HEADER_SCAN_ROWS]):
@@ -493,9 +610,16 @@ def _find_header(grid: list[list[str]]) -> tuple[int | None, int]:
         below = parsed[index + 1:]
         if any(c.kind != "text" for c in filled):
             if _numbered_header(cells, below):
-                return index, index + 1
+                return index, index + 1, (
+                    f"row {index + 1} holds numbers or dates and was read as column names; if it is a row of "
+                    "data, call again with header_row=0"
+                )
             if _same_shape(cells, below[0], need):
-                return None, index  # A sheet with no header: this row and the next are both data.
+                # A sheet with no header: this row and the next are both data.
+                return None, index, (
+                    f"row {index + 1} has the same kinds of value as the rows under it, so it is counted as "
+                    f"data; if it is the header, call again with header_row={index + 1}"
+                )
             continue
         below_filled = [i for i, c in enumerate(below[0]) if c.kind != "blank"]
         unnamed = [i for i in below_filled if i >= len(cells) or cells[i].kind == "blank"]
@@ -509,13 +633,36 @@ def _find_header(grid: list[list[str]]) -> tuple[int | None, int]:
             for row in below[:5]
         ):
             continue  # A title line with commas in it, wider than the table under it.
+        if any(c.text.rstrip().endswith(":") or ": " in c.text for c in filled) and any(
+            _wide(row, max(need, len(filled))) and all(c.kind in ("text", "blank") and ":" not in c.text for c in row)
+            for row in below[:5]
+        ):
+            continue  # "Report Title: Awards, FY24": a title line that a comma split in two.
         header = index
         for _step in range(3):
             if not _header_is_next(parsed, header, need):
                 break
             header += 1
-        return header, header + 1
-    return None, first_wide or 0
+        doubt = ""
+        if header != index:
+            doubt = (
+                f"{_plural(header - index, 'row')} of text above it taken as titles; if row {index + 1} is the "
+                f"header, call again with header_row={index + 1}"
+            )
+        elif header + 2 < len(parsed):
+            under = [c for c in parsed[header + 1] if c.kind != "blank"]
+            if len(under) >= need and all(c.kind == "text" and not c.na for c in under) and any(
+                c.kind in ("number", "date") for c in parsed[header + 2]
+            ):
+                doubt = (
+                    f"row {header + 2} is also all text and was counted as data; if it is the header, call "
+                    f"again with header_row={header + 2}"
+                )
+        return header, header + 1, doubt
+    start = first_wide or 0
+    return None, start, (
+        "no row reads as column names; if one is the header, call again with header_row set to its row number"
+    )
 
 
 def _header_is_next(parsed: list[list[Value]], index: int, need: int) -> bool:
@@ -530,6 +677,16 @@ def _header_is_next(parsed: list[list[Value]], index: int, need: int) -> bool:
         return False
     if len({c.text.casefold() for c in filled}) < len(filled):
         return False
+    if len(filled) <= sum(1 for c in upper if c.kind != "blank"):
+        # Both rows could name the columns. The first is the header, and a
+        # first row of data that happens to be all text ("AW-001 | Ann Lee |
+        # Pending") stays data, unless the upper row reads like a title
+        # ("Report | FY24") and the lower like names. The result says which
+        # was taken, and header_row changes it.
+        titled = any(any(ch.isdigit() for ch in c.text) or ":" in c.text for c in upper if c.kind != "blank")
+        valued = any(any(ch.isdigit() for ch in c.text) or _STATUS.match(c.text) for c in filled)
+        if not titled or valued:
+            return False
     if any(c.kind == "blank" for c in upper[: len(lower)]) or len(
         {c.text.casefold() for c in upper if c.kind != "blank"}
     ) < sum(1 for c in upper if c.kind != "blank"):
@@ -712,17 +869,118 @@ def _find_totals(table: Table) -> None:
 
 def _reading(table: Table) -> str:
     """How the sheet was read: the sentence every result carries."""
+    doubt = f"; {table.header_doubt}" if table.header_doubt else ""
     if table.header_row is None:
         first = table.row_numbers[0] if table.row_numbers else 1
         sample = ", ".join(f"“{_clip(c, 20)}”" for c in (table.grid[0] if table.grid else [])[:5] if c.strip())
         skipped = f"; {_plural(first - 1, 'row')} above it skipped" if first > 1 else ""
         return (
-            f"no header row found: columns are numbered and row {first} ({sample}) is counted as data{skipped}"
+            f"NO HEADER ROW: columns are called Column 1, Column 2… and row {first} ({sample}) is counted as "
+            f"data{skipped}{doubt}"
         )
     last = table.header_row + table.header_rows - 1
     rows = f"row {table.header_row}" if table.header_rows == 1 else f"rows {table.header_row}–{last}"
     skipped = f"; {_plural(table.header_row - 1, 'row')} above it skipped" if table.header_row > 1 else ""
-    return f"header read from {rows} ({_names(table.columns)}){skipped}"
+    return f"header read from {rows} ({_names(table.columns)}){skipped}{doubt}"
+
+
+# What a sheet writes in a number column when there is no number yet.
+_STATUS = re.compile(
+    r"^(?:tbd|tba|tbc|pending|unknown|varies|variable|waived|hold|on hold|open|closed|yes|no|x|none|"
+    r"n/?a|see notes?|in progress|not available|not applicable)$",
+    re.I,
+)
+
+
+def _shape(text: str) -> str:
+    """"AW-001" → "A-9": what kind of thing a cell is, for telling a row of
+    data from a row of names."""
+    return re.sub(r"[A-Za-z]+", "A", re.sub(r"\d+", "9", text.strip()))
+
+
+def _second_table(grid: list[list[str]]) -> int | None:
+    """The index of a row that starts another table further down: a row of
+    names (all text) across columns that hold numbers above it and under it.
+
+    The reader drops blank rows, so a second table stacked under the first
+    looks like more rows of it, and its figures were added to the first's.
+    """
+    if len(grid) < 3:
+        return None
+    first = [parse_cell(c) for c in grid[0]]
+    numeric = [i for i, c in enumerate(first) if c.kind == "number"]
+    if not numeric:
+        return None
+    probe = numeric[0]
+    for index in range(1, len(grid) - 1):
+        row = grid[index]
+        if parse_cell(row[probe]).kind != "text":
+            continue
+        cells = [parse_cell(c) for c in row]
+        filled = [c for c in cells if c.kind != "blank"]
+        if len(filled) < 2 or any(c.kind != "text" or c.na for c in filled):
+            continue
+        if len({c.text.casefold() for c in filled}) < len(filled) or _MAY_BE_TOTAL.search(" ".join(row)):
+            continue
+        if any(cells[i].kind == "blank" for i in numeric):
+            continue
+        if any(_STATUS.match(cells[i].text) or not cells[i].text[:1].isupper() for i in numeric):
+            continue  # "c | pending": a row whose number is not known yet.
+        under = [parse_cell(c) for c in grid[index + 1]]
+        if not any(under[i].kind in ("number", "date") for i, c in enumerate(cells) if c.kind == "text"):
+            continue
+        above = grid[index - 1]
+        if any(
+            c.kind == "text" and any(ch.isdigit() for ch in c.text) and _shape(c.text) == _shape(above[i])
+            for i, c in enumerate(cells)
+        ):
+            continue  # "AW-005 | Di Fox | Pending": one more row like the one above it.
+        if any(row[i].strip().casefold() == other[i].strip().casefold() for other in grid[max(0, index - 40): index]
+               for i, c in enumerate(cells) if c.kind == "text"):
+            continue  # A value the column already holds is a value, not a name.
+        return index
+    return None
+
+
+def _fill_down(table: Table) -> None:
+    """Read the blank label cells of a grouped export as the label above.
+
+    "Bio | Salary | 100" then " | Travel | 50": the sheet writes each label
+    once, on the first row of its group. Only the leftmost columns, only when
+    every label in the column appears once (a column that repeats its labels
+    writes them on every row, so its blanks are blanks), and only when each
+    blank row holds other data.
+    """
+    data = table.data_indexes()
+    if len(data) < 2:
+        return
+    for column in range(min(2, len(table.columns))):
+        cells = table.values(column)
+        blanks = [i for i in data if cells[i].kind == "blank" and not cells[i].text]
+        labelled = [i for i in data if cells[i].kind != "blank"]
+        if not blanks or not labelled or labelled[0] != data[0] or any(cells[i].kind != "text" for i in labelled):
+            return
+        labels = [cells[i].text.casefold() for i in labelled]
+        if len(set(labels)) < len(labels):
+            return
+        if column + 1 >= len(table.columns) or any(not table.grid[i][column + 1].strip() for i in blanks):
+            return  # The rows under a label carry on in the next column; a ragged or side-by-side sheet does not.
+        current = ""
+        for index in data:
+            if cells[index].kind != "blank":
+                current = table.grid[index][column]
+            elif index in set(blanks):
+                table.grid[index] = [*table.grid[index]]
+                table.grid[index][column] = current
+        table._values.pop(column, None)
+        table._codes.pop(column, None)
+        name = _clip(table.columns[column], 40)
+        table.assumptions.append(
+            f"{_plural(len(blanks), 'blank cell')} in {name} read as the label above "
+            f"{'it' if len(blanks) == 1 else 'them'}: the sheet writes each {name} once, on the first row of its "
+            f"group (e.g. row {table.row_numbers[blanks[0]]} read as “{_clip(table.grid[blanks[0]][column], 30)}”). "
+            "Tell the user this was assumed"
+        )
 
 
 def build_table(document: str, sheet: str, rows: list[list[str]], *, hidden: bool = False,
@@ -742,7 +1000,35 @@ def build_table(document: str, sheet: str, rows: list[list[str]], *, hidden: boo
     rows = [row for _position, row in numbered]
     width = max(len(row) for row in rows)
     rows = [row + [""] * (width - len(row)) for row in rows]
-    header_index, data_start = _find_header(rows)
+    args: dict[str, Any] = dict(
+        document=document, sheet=sheet, hidden=hidden, truncated=truncated, extension=extension,
+        assumptions=list(assumptions), hidden_rows=hidden_rows, hidden_columns=hidden_columns, misaligned=misaligned,
+    )
+    return _assemble(rows, None, args)
+
+
+def with_header_row(table: Table, header_row: int | None) -> Table:
+    """The same sheet read with the header on *header_row* (as numbered in
+    results; 0 for a sheet with no header row). None changes nothing."""
+    if header_row is None or not table.source:
+        return table
+    if header_row < 0 or header_row >= len(table.source):
+        raise TableError(
+            f"header_row {header_row} is outside sheet “{table.sheet}”, which has {len(table.source):,} rows.",
+            hint="Give the number of the row that holds the column names, or 0 if the sheet has none.",
+        )
+    return _assemble(table.source, header_row, table.source_args)
+
+
+def _assemble(rows: list[list[str]], forced: int | None, args: dict[str, Any]) -> Table:
+    width = len(rows[0])
+    doubt = ""
+    if forced is None:
+        header_index, data_start, doubt = _find_header(rows)
+    elif forced == 0:
+        header_index, data_start = None, 0
+    else:
+        header_index, data_start = forced - 1, forced
     title_rows = [
         _clip(" | ".join(dict.fromkeys(c for c in row if parse_cell(c).kind != "blank")), 200)
         for row in rows[:data_start if header_index is None else header_index]
@@ -771,7 +1057,11 @@ def build_table(document: str, sheet: str, rows: list[list[str]], *, hidden: boo
                 data_start = header_index + 2
         columns, notes = _column_names(header, second, width)
     grid = rows[data_start:]
-    assumptions = list(assumptions)
+    assumptions = list(args["assumptions"])
+    if forced is not None:
+        assumptions.append(
+            "the header row was set by header_row" if forced else "read with no header row, as header_row=0 asked"
+        )
     if header_index is not None and second is None:
         # A header printed again further down (a page break in an export) is not a row of data.
         names = [norm(c) for c in header]
@@ -789,21 +1079,41 @@ def build_table(document: str, sheet: str, rows: list[list[str]], *, hidden: boo
     dropped = set(again)
     numbers = [n for i, n in enumerate(range(data_start + 1, data_start + 1 + len(grid))) if i not in dropped]
     grid = [row for i, row in enumerate(grid) if i not in dropped] if dropped else grid
+    next_table: tuple[int, str] | None = None
+    split = _second_table(grid) if forced is None else None
+    if split is not None:
+        names_row = [c.strip() for c in grid[split] if c.strip()]
+        next_table = (numbers[split], ", ".join(_clip(c, 30) for c in names_row[:6]))
+        end = split
+        while end > 1 and sum(1 for c in grid[end - 1] if parse_cell(c).kind != "blank") == 1 \
+                and all(parse_cell(c).kind in ("text", "blank") for c in grid[end - 1]):
+            end -= 1  # A title line over the second table.
+        left_out = len(grid) - end
+        assumptions.append(
+            f"A SECOND TABLE appears to start at row {next_table[0]} ({next_table[1]}): this figure covers only "
+            f"the rows above it, and rows {numbers[end]}–{numbers[-1]} ({_plural(left_out, 'row')}) are NOT "
+            f"included. To compute over the second table call again with header_row={next_table[0]}; if row "
+            f"{next_table[0]} is an ordinary row of this table, call again with "
+            f"header_row={0 if header_index is None else header_index + 1}. Tell the user"
+        )
+        grid, numbers = grid[:end], numbers[:end]
     # A column with no header and no cell is the tail of a wider title line.
     while len(columns) > 1 and re.fullmatch(r"Column \d+", columns[-1]) and not any(row[-1].strip() for row in grid):
         columns.pop()
         grid = [row[:-1] for row in grid]
         notes = [n for n in notes if not n.startswith(f"column {len(columns) + 1} ")]
     table = Table(
-        document=document, sheet=sheet, columns=columns, grid=grid,
+        document=args["document"], sheet=args["sheet"], columns=columns, grid=grid,
         row_numbers=numbers,
         header_row=None if header_index is None else header_index + 1,
         header_rows=2 if second is not None else 1,
-        title_rows=title_rows, renamed=notes, hidden=hidden, truncated=truncated,
-        extension=extension, assumptions=assumptions, hidden_rows=hidden_rows,
-        hidden_columns=hidden_columns, misaligned=misaligned,
+        title_rows=title_rows, renamed=notes, hidden=args["hidden"], truncated=args["truncated"],
+        extension=args["extension"], assumptions=assumptions, hidden_rows=args["hidden_rows"],
+        hidden_columns=args["hidden_columns"], misaligned=args["misaligned"],
+        header_doubt=doubt, next_table=next_table, source=rows, source_args=args,
     )
     _find_totals(table)
+    _fill_down(table)
     return table
 
 
@@ -904,14 +1214,14 @@ def _compare(cell: Value, op: str, wanted: Value, as_text: bool = False) -> bool
     both_dates = cell.kind == "date" and wanted.kind == "date"
     # ISO dates order as text; compare on the length both have, so a day
     # matches every time of that day.
-    size = min(len(cell.text), len(wanted.text))
+    size = min(len(cell.iso), len(wanted.iso))
     if op in ("eq", "ne"):
         if cell.kind == "blank":
             same = not wanted.text
         elif cell.kind == "number" and wanted.kind == "number" and not as_text:
             same = cell.number == wanted.number
         elif both_dates:
-            same = cell.text[:size] == wanted.text[:size]
+            same = cell.iso[:size] == wanted.iso[:size]
         else:
             same = norm(cell.text) == norm(wanted.text)
         return same if op == "eq" else not same
@@ -922,7 +1232,7 @@ def _compare(cell: Value, op: str, wanted: Value, as_text: bool = False) -> bool
     if cell.kind == "number" and wanted.kind == "number":
         left, right = cell.number, wanted.number
     elif both_dates:
-        left, right = cell.text[:size], wanted.text[:size]
+        left, right = cell.iso[:size], wanted.iso[:size]
     else:
         return None
     return bool({"gt": left > right, "gte": left >= right, "lt": left < right, "lte": left <= right}[op])
@@ -939,7 +1249,14 @@ def _select(table: Table, filters: Iterable[Filter], include_total_rows: bool) -
         if op is None:
             raise TableError(f"Unknown filter operator “{_clip(item.op, 20)}”.",
                              hint="Use =, !=, >, >=, <, <=, contains, is_blank or not_blank.")
-        resolved.append((item, op, table.column_index(item.column), parse_cell(item.value)))
+        wanted = parse_cell(item.value)
+        if op in ("gt", "gte", "lt", "lte") and wanted.kind not in ("number", "date"):
+            raise TableError(
+                f"“{_clip(item.value, 30)}” is not a number or a date, so {_clip(item.column, 40)} "
+                f"{_OP_WORDS[op]} {_clip(item.value, 30)} can't be evaluated.",
+                hint="Ordering filters (>, >=, <, <=) compare numbers and dates (YYYY-MM-DD). For text use = or contains.",
+            )
+        resolved.append((item, op, table.column_index(item.column), wanted))
     indexes = table.data_indexes(include_total_rows)
     notes: list[str] = []
     if not include_total_rows and table.totals:
@@ -977,6 +1294,14 @@ def _select(table: Table, filters: Iterable[Filter], include_total_rows: bool) -
                 f"{_plural(incomparable, 'row')} left out of “{described[-1]}”: the cell is not a "
                 f"{'date' if wanted.kind == 'date' else 'number'}"
             )
+        if wanted.kind == "date" and op not in ("blank", "not_blank", "contains"):
+            if column in table.date_notes:
+                notes.append(table.date_notes[column])
+            if len(wanted.iso) == 10 and any(values[i].kind == "date" and len(values[i].iso) > 10 for i in indexes):
+                notes.append(
+                    f"{name} holds times of day and {item.value} names a day, so the comparison is by day: a time "
+                    f"on {item.value} is equal to it, not after it"
+                )
         if wanted.kind == "number" and op not in ("blank", "not_blank", "contains"):
             unit, _mixed = _column_unit(values, indexes)
             sample = next((values[i].text for i in indexes if values[i].kind == "number"), "")
@@ -1034,9 +1359,10 @@ def _total_rows_note(table: Table, include: bool, used: set[int]) -> tuple[list[
         assumed = [t for t in out if not t.confirmed]
         if confirmed:
             notes.append(
-                f"{_plural(len(confirmed), 'row')} left out as total or summary rows so nothing is counted twice "
-                f"({_listed(confirmed)}: the numbers equal what the rows above give). Tell the user these rows "
-                "were left out"
+                f"{_plural(len(confirmed), 'row')} left out on the reading that "
+                f"{'it is a total or summary row' if len(confirmed) == 1 else 'they are total or summary rows'}, "
+                f"so nothing is counted twice ({_listed(confirmed)}: the numbers match what the rows above give, "
+                "which an ordinary row could also do). Tell the user these rows were left out"
             )
         if assumed:
             notes.append(
@@ -1055,6 +1381,9 @@ def _total_rows_note(table: Table, include: bool, used: set[int]) -> tuple[list[
             + ". If these are totals the figure counts them twice: say so, or filter them out"
         )
     return listed, notes
+
+
+_THREE_DECIMALS = re.compile(r"^[^\d]{0,4}\d{1,3}\.\d{3}[^\d]{0,4}$")
 
 
 def _statistic(function: str, table: Table, column: int | None, indexes: list[int]) -> dict[str, Any]:
@@ -1097,13 +1426,19 @@ def _statistic(function: str, table: Table, column: int | None, indexes: list[in
         out["number"] = None
         return out
     if kind == "date":
-        texts = [c.text for c in used]
-        out["date"] = min(texts) if function == "min" else max(texts)
+        found = min(used, key=lambda c: c.iso) if function == "min" else max(used, key=lambda c: c.iso)
+        out["date"], out["date_key"] = found.text, found.iso
         out["number"] = None
         return out
     unit, mixed = _column_unit(values, indexes)
     out["unit"], out["mixed_units"] = unit, mixed
     numbers = [c.number for c in used if c.number is not None]
+    if table.extension in ("csv", "tsv", "xls"):
+        three = [c for c in used if _THREE_DECIMALS.match(c.text)]
+        fractions = [c for c in used if "." in c.text]
+        if three and len(three) == len(fractions):
+            # Every decimal in the column has exactly three places: "1.000" may be a thousand.
+            out["thousands"], out["thousands_example"] = len(three), three[0].text
     out["approx"] = sum(1 for c in used if c.approx)
     out["approx_example"] = next((c.text for c in used if c.approx), "")
     exponents = [n.as_tuple().exponent for n in numbers]
@@ -1142,7 +1477,7 @@ def _skips(stat: dict[str, Any], kind_word: str = "a number") -> list[str]:
         marked = stat.get("marked_blank") or 0
         parts.append(
             f"{_plural(stat['blank'], 'blank cell')} skipped"
-            + (f" ({marked} of them written as n/a, “-” or similar)" if marked else "")
+            + (f" ({marked} of them written as n/a, “-” or similar: counted as blank, not as zero)" if marked else "")
         )
     if stat.get("skipped"):
         examples = ", ".join(f"“{e}”" for e in stat.get("skipped_examples", []))
@@ -1157,6 +1492,13 @@ def _precision(stat: dict[str, Any], table: Table) -> list[str]:
         notes.append(
             f"{_plural(stat['approx'], 'cell')} stored in scientific notation (e.g. {stat['approx_example']}), which "
             "keeps about seven digits: this figure is APPROXIMATE. Say so"
+        )
+    if stat.get("thousands"):
+        example = stat["thousands_example"]
+        notes.append(
+            f"AMBIGUOUS NUMBERS: {_plural(stat['thousands'], 'value')} like “{example}” were read with the dot as a "
+            "decimal point; if this file writes thousands with a dot they are 1,000 times larger and this figure "
+            "is wrong. Ask the user which it is before using it"
         )
     if stat.get("at_limit"):
         notes.append(
@@ -1289,6 +1631,8 @@ def aggregate(
             key = "" if cell.kind == "blank" else re.sub(r"\s+", " ", cell.text)
             buckets.setdefault(key, []).append(index)
             names.setdefault(key, key or "(blank)")
+        if group_index in table.date_notes:
+            tail.append(table.date_notes[group_index])
         overall = _statistic(function, table, column_index, indexes)
         no_numbers(overall)
         stats = {key: _statistic(function, table, column_index, rows) for key, rows in buckets.items()}
@@ -1296,7 +1640,7 @@ def aggregate(
         def order(key: str) -> tuple[int, Any]:
             stat = stats[key]
             if stat.get("date"):
-                return (0, stat["date"])
+                return (0, stat["date_key"])
             return (0, stat["number"]) if stat.get("number") is not None else (1, 0)
 
         ranked = [k for k in stats if order(k)[0] == 0]
@@ -1323,6 +1667,13 @@ def aggregate(
         if len(groups) > cap:
             result["groups_omitted"] = len(groups) - cap
             tail.append(f"showing the first {cap} of {len(groups):,} groups, {result['ranked']}")
+            cut_ties = sum(1 for g in groups[cap:] if g["rank"] == groups[cap - 1]["rank"])
+            if cut_ties:
+                result["tied_at_cutoff"] = cut_ties
+                tail.append(
+                    f"{_plural(cut_ties, 'more group')} tie{'s' if cut_ties == 1 else ''} with the last group shown "
+                    "and would be listed with it: say so, or raise limit"
+                )
         result["overall"] = _stat_fields(overall)
         what += f" by {group_name}"
         lowered: dict[str, list[str]] = {}
@@ -1340,14 +1691,49 @@ def aggregate(
             )
         description = f"{what} over {_plural(len(indexes), 'row')} in {_plural(len(groups), 'group')}"
         tail = _skips(overall, "a number") + _precision(overall, table) + tail
+        if not include_total_rows and any(i not in indexes for i in table.totals):
+            # The other reading: the rows left out as totals counted as rows.
+            with_them, _where, _notes = _select(table, filters, True)
+            other_buckets: dict[str, list[int]] = {}
+            for index in with_them:
+                cell = group_values[index]
+                other_buckets.setdefault("" if cell.kind == "blank" else re.sub(r"\s+", " ", cell.text), []).append(index)
+            other_stats = {k: _statistic(function, table, column_index, rows) for k, rows in other_buckets.items()}
+            comparable = {k: v["number"] for k, v in other_stats.items() if v.get("number") is not None}
+            other_overall = _statistic(function, table, column_index, with_them)
+            if comparable:
+                best = (min if ascending else max)(comparable, key=lambda k: comparable[k])
+                mine = groups[0] if groups else {}
+                differs = other_overall.get("number") != overall.get("number") or (
+                    mine.get("group") != _clip(best or "(blank)") or mine.get("value") != plain(comparable[best])
+                )
+                if differs:
+                    result["if_total_rows_were_data"] = {
+                        "overall": plain(other_overall["number"]) if other_overall.get("number") is not None else None,
+                        "top_group": _clip(best or "(blank)"), "top_value": plain(comparable[best]),
+                        "group_count": len(other_stats),
+                    }
+                    tail.append(
+                        f"counting the rows left out as totals as ordinary rows instead, there are "
+                        f"{_plural(len(other_stats), 'group')}, the {'lowest' if ascending else 'highest'} is "
+                        f"{_clip(best or '(blank)', 40)} ({shown(comparable[best], other_stats[best].get('unit', ''))})"
+                        + (f" and the overall figure is {shown(other_overall['number'], other_overall.get('unit', ''))}"
+                           if other_overall.get("number") is not None else "")
+                        + ": tell the user which reading you used"
+                    )
     else:
         stat = _statistic(function, table, column_index, indexes)
         no_numbers(stat)
+        if function == "sum" and not indexes:
+            stat["number"] = Decimal(0)
+            tail.append("no row matched, so the sum is 0")
+        if column_index is not None and column_index in table.date_notes and stat.get("date"):
+            tail.append(table.date_notes[column_index])
         result.update(_stat_fields(stat))
         description = f"{what} over {_plural(len(indexes), 'row')}"
         if function in ("sum", "mean", "min", "max") and not stat.get("date"):
             description += f" ({_plural(stat.get('used', 0), 'number')})"
-        tail = _skips(stat, "a date" if stat.get("date") else "a number") + _precision(stat, table)
+        tail = tail + _skips(stat, "a date" if stat.get("date") else "a number") + _precision(stat, table)
         if stat.get("case_variants"):
             tail.append(f"{stat['case_variants']} of the distinct values differ from another only in capitals")
         if stat.get("respelled"):
@@ -1384,20 +1770,33 @@ def aggregate(
                        if agrees else
                        f"which differs from the computed sum by {shown(abs(stated - stat['number']), unit)}")
                 )
-        if function in ("sum", "count") and not include_total_rows:
-            assumed = [i for i, t in table.totals.items() if (t.wordy or not t.confirmed) and i not in indexes]
-            if assumed:
-                # The other reading, so the model can give both when the sheet is unclear.
-                with_them, _where, _notes = _select(table, filters, True)
-                other = _statistic(function, table, column_index, with_them)
-                if other.get("number") is not None and other["number"] != stat.get("number"):
-                    result["if_total_rows_were_data"] = plain(other["number"])
-                    doubtful = ", ".join(f"“{_clip(table.totals[i].label, 40)}”" for i in assumed[:_EXAMPLES])
-                    tail.append(
-                        f"if {doubtful} {'is a real line' if len(assumed) == 1 else 'are real lines'} and not "
-                        f"{'a total' if len(assumed) == 1 else 'totals'}, the {function} is "
-                        f"{shown(other['number'], other.get('unit', ''))} instead: tell the user which reading you used"
-                    )
+        left_out = [i for i in table.totals if i not in indexes]
+        if not include_total_rows and left_out:
+            # The other reading, for every function: leaving a row out on its
+            # label is an assumption, even when its numbers match the rows above.
+            with_them, _where, _notes = _select(table, filters, True)
+            other = _statistic(function, table, column_index, with_them)
+            mine_shown = stat.get("date") or stat.get("number")
+            other_shown = other.get("date") or other.get("number")
+            if other_shown is not None and other_shown != mine_shown:
+                result["if_total_rows_were_data"] = other["date"] if other.get("date") else plain(other["number"])
+                doubtful = ", ".join(f"“{_clip(table.totals[i].label, 40)}”" for i in left_out[:_EXAMPLES])
+                one = len(left_out) == 1
+                tail.append(
+                    f"if {doubtful} {'is a real line' if one else 'are real lines'} and not "
+                    f"{'a total' if one else 'totals'}, the {function.replace('_', ' ')} is "
+                    + (other["date"] if other.get("date") else shown(other["number"], other.get("unit", "")))
+                    + " instead: tell the user which reading you used"
+                )
+        if table.possible_totals and not filters and function in ("sum", "count") and stat.get("number") is not None:
+            without = [i for i in indexes if i not in table.possible_totals]
+            fewer = _statistic(function, table, column_index, without)
+            if fewer.get("number") is not None and fewer["number"] != stat["number"]:
+                result["if_labelled_rows_were_totals"] = plain(fewer["number"])
+                tail.append(
+                    f"if the rows labelled like totals are totals, the {function} is "
+                    f"{shown(fewer['number'], fewer.get('unit', ''))} instead: tell the user which reading you used"
+                )
     if where:
         description += " where " + " and ".join(where)
     if total_rows:
@@ -1443,11 +1842,21 @@ def sort_rows(
     other = [values[i] for i in indexes if values[i].kind not in ("blank", kind)]
 
     def key(index: int) -> Any:
+        if kind == "date":
+            return values[index].iso
         return values[index].number if kind == "number" else values[index].text.casefold()
 
     ordered = sorted(usable, key=key, reverse=descending)
     cap = max(1, min(limit if limit and limit > 0 else DEFAULT_ROWS_RETURNED, MAX_ROWS_RETURNED))
     tail: list[str] = []
+    if kind == "date" and column_index in table.date_notes:
+        tail.append(table.date_notes[column_index])
+    if kind == "text":
+        tail.append(
+            f"{_clip(table.columns[column_index], 40)} is text, so this order is ALPHABETICAL, not by size or date"
+            + (": some cells look like dates or numbers but not enough of them to order by; say so"
+               if any(values[i].kind in ("date", "number") for i in indexes) else "")
+        )
     wanted_columns = list(columns or [])
     if wanted_columns:
         show = list(dict.fromkeys([column_index, *(table.column_index(c) for c in wanted_columns)]))
@@ -1512,6 +1921,20 @@ def sort_rows(
     total_rows, total_notes = _total_rows_note(table, include_total_rows, set(indexes))
     if total_rows:
         result["total_rows"] = total_rows[:10]
+    if not include_total_rows and any(i not in indexes for i in table.totals) and kind != "text":
+        with_them, _where, _notes = _select(table, filters, True)
+        rivals = sorted((i for i in with_them if values[i].kind == kind), key=key, reverse=descending)
+        if rivals and ordered and rivals[0] != ordered[0] and rivals[0] in table.totals:
+            first = rivals[0]
+            result["if_total_rows_were_data"] = {
+                "row": table.row_numbers[first], "label": _clip(table.totals[first].label, 40),
+                sort_name: _clip(table.grid[first][column_index]),
+            }
+            tail.append(
+                f"if “{_clip(table.totals[first].label, 40)}” (row {table.row_numbers[first]}) is a real line and "
+                f"not a total, it comes first with {_clip(table.grid[first][column_index], 30)}: tell the user "
+                "which reading you used"
+            )
     if table.truncated:
         result["incomplete"] = True
     description = (
@@ -1561,8 +1984,9 @@ def _describe_sheet(table: Table, detail: int) -> dict[str, Any]:
                 else:
                     entry["examples"] = [_clip(k, 40) for k in list(counts)[:_EXAMPLES]]
             if kind == "date" and filled:
-                dates = [c.text for c in filled if c.kind == "date"]
-                entry["min"], entry["max"] = min(dates), max(dates)
+                dates = [c for c in filled if c.kind == "date"]
+                entry["min"] = min(dates, key=lambda c: c.iso).text
+                entry["max"] = max(dates, key=lambda c: c.iso).text
         columns.append(entry)
     sheet: dict[str, Any] = {
         "sheet": table.sheet, "header_row": table.header_row, "data_rows": len(indexes), "columns": columns,
@@ -1641,9 +2065,14 @@ def pick_table(tables: list[Table], sheet: str | None, columns: Iterable[str | N
         found = [t for t in tables if norm(t.sheet) == wanted]
         if len(found) == 1:
             return found[0]
+        cut = any(t.truncated for t in tables) and not found
         raise TableError(
-            f"No sheet named “{_clip(sheet, 40)}”." if not found else f"More than one sheet is named “{_clip(sheet, 40)}”.",
-            hint=listed,
+            (f"No sheet named “{_clip(sheet, 40)}” in the part of this file that was kept: the file was cut short "
+             "when it was attached, so later sheets are missing." if cut else
+             f"No sheet named “{_clip(sheet, 40)}”." if not found
+             else f"More than one sheet is named “{_clip(sheet, 40)}”."),
+            hint=listed + (" Tell the user the file is INCOMPLETE; adding it to the library (Files) keeps all of it."
+                           if cut else ""),
         )
     if len(tables) == 1:
         return tables[0]

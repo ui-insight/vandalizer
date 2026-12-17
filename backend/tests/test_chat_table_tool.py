@@ -12,7 +12,8 @@ import pytest
 
 from app.services import assistant_capabilities, chat_tools, llm_service
 from app.services.chat_service import _build_open_documents_block
-from app.services.chat_table_tool import TableFilter, query_table
+from app.services import spreadsheet_tables as st
+from app.services.chat_table_tool import TableFilter, query_table, run_query
 from tests.test_spreadsheet_tables import _pipe
 
 SHEET = _pipe(["Unit", "Category", "Amount"], ["a", "x", "10"], ["b", "y", "20.5"], ["c", "x", "5"], ["Total", "", "35.5"])
@@ -56,7 +57,7 @@ async def test_a_library_spreadsheet_the_user_may_read_is_totalled_and_recorded_
     with _library(_doc()):
         result = await query_table(context, "aggregate", document="doc-1", column="Amount", function="sum")
     assert result["value"] == "35.5" and result["document"] == "awards.xlsx"
-    assert "1 row left out as total or summary rows" in result["description"]
+    assert "1 row left out on the reading that it is a total or summary row" in result["description"]
     assert context.deps.documents_read == ["doc-1"]
 
 
@@ -188,6 +189,7 @@ def _turn_agent(replies):
 
     from app.services.calculation_claims import require_calculated_figures
     from app.services.chat_table_claims import require_table_claims
+    from app.services.llm_service import CHAT_OUTPUT_RETRIES
 
     async def model(messages, info: AgentInfo):
         if not any(type(p).__name__ == "ToolReturnPart" for m in messages for p in m.parts):
@@ -198,7 +200,9 @@ def _turn_agent(replies):
         retried = any(isinstance(p, RetryPromptPart) for p in messages[-1].parts)
         yield replies[1] if retried and len(replies) > 1 else replies[0]
 
-    agent = Agent(FunctionModel(stream_function=model), deps_type=SimpleNamespace, tools=[query_table])
+    # The turn's send-back budget as in production: with none in reserve the check keeps the reply.
+    agent = Agent(FunctionModel(stream_function=model), deps_type=SimpleNamespace, tools=[query_table],
+                  retries={"output": CHAT_OUTPUT_RETRIES})
     agent.output_validator(require_calculated_figures)
     agent.output_validator(require_table_claims)
     return agent
@@ -290,8 +294,9 @@ async def test_two_attached_library_documents_with_one_title_need_the_uuid():
 
 
 async def test_the_whole_sheet_is_computed_when_the_upload_kept_it_though_the_model_got_a_cut_copy():
-    """A chat attachment reaches the model cut at 50,000 characters; the tool
-    reads the full text stored beside it, so the total covers every row."""
+    """A chat attachment is stored cut at 50,000 characters (the model sees
+    the first 10,000); the tool reads the full text stored beside it, so the
+    total covers every row."""
     rows = [["Unit", "Amount"], *[[f"Unit {i}", str(i)] for i in range(1, 6001)]]
     full = "## Data\n\n" + _pipe(*rows)
     cut = full[:50000] + "\n\n[Content truncated...]"
@@ -324,3 +329,56 @@ def test_the_prompt_does_not_promise_rows_the_tool_was_never_given():
     assert "It reads every row of the sheet" not in source
     assert "when its result says INCOMPLETE" in source
     assert "exactly" not in (query_table.__doc__ or "").split("Operations:")[0]
+
+
+async def test_the_whole_sheet_is_fetched_by_id_only_when_a_turn_computes_over_it():
+    """Chat loads a conversation's attachments without the whole text (it can
+    be megabytes); the tool reads that one field by id, once a turn."""
+    from unittest.mock import AsyncMock, patch
+
+    rows = [["Unit", "Amount"], *[[f"Unit {i}", str(i)] for i in range(1, 6001)]]
+    full = "## Data\n\n" + _pipe(*rows)
+    cut = full[:50000] + "\n\n[Content truncated...]"
+    context = _context(attachment_names=["notes.pdf", "big.xlsx"], attachment_texts=["A letter.", cut],
+                       attachment_ids=["id-pdf", "id-sheet"], attachment_table_texts=[])
+    with _library(), patch("app.services.chat_table_tool.stored_table_text", new=AsyncMock(return_value=full)) as load:
+        load.assert_not_awaited()  # Nothing is read until the tool runs.
+        total = await query_table(context, "aggregate", column="Amount", function="sum")
+        again = await query_table(context, "aggregate", function="count")
+    # Only the spreadsheet's, and only once for the turn's two calls.
+    load.assert_awaited_once_with("id-sheet")
+    assert total["value"] == str(sum(range(1, 6001))) and "incomplete" not in total and again["value"] == "6000"
+
+    # No stored copy (an older upload, or the read failed): the cut copy, said to be INCOMPLETE.
+    context = _context(attachment_names=["big.xlsx"], attachment_texts=[cut], attachment_ids=["id-sheet"],
+                       attachment_table_texts=[])
+    with _library(), patch("app.services.chat_table_tool.stored_table_text", new=AsyncMock(return_value=None)):
+        short = await query_table(context, "aggregate", column="Amount", function="sum")
+    assert short["incomplete"] is True and short["rows"] < 6000
+
+
+async def test_a_failed_read_of_the_whole_sheet_costs_the_whole_sheet_not_the_turn():
+    from unittest.mock import MagicMock, patch
+
+    from app.services.chat_table_tool import stored_table_text
+
+    with patch("app.models.chat.FileAttachment") as attachment:
+        attachment.get_motor_collection = MagicMock(side_effect=RuntimeError("database away"))
+        assert await stored_table_text("id-sheet") is None
+    assert await stored_table_text(None) is None
+
+
+async def test_the_header_row_can_be_set_from_the_tool_and_a_doubtful_read_says_how():
+    headerless = _pipe(["Alice", "2020", "50000"], ["Bob", "2019", "60000"], ["Cara", "2021", "70000"])
+    context = _context(context_document_uuids=["doc-1"])
+    with _library(_doc(raw_text=headerless)):
+        read = await query_table(context, "aggregate", function="count")
+        forced = await query_table(context, "aggregate", function="count", header_row=1)
+        bad = await query_table(context, "aggregate", function="count", header_row=40)
+    assert read["value"] == "3" and "NO HEADER ROW" in read["description"] and "header_row=1" in read["description"]
+    assert forced["value"] == "2" and "value" not in bad and "error" in bad
+    # As a model may write it.
+    tables = st.parse_tables(SHEET, document="awards.xlsx", extension="xlsx")
+    assert run_query(tables, "aggregate", function="count", header_row="none")["read_as"].startswith("NO HEADER ROW")
+    assert "error" in run_query(tables, "aggregate", function="count", header_row="the second one")
+    assert "header_row" in (query_table.__doc__ or "")

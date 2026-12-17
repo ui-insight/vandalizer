@@ -7,9 +7,11 @@ copies into it, and nobody copies 400 cells reliably.
 
 This tool reads the sheet itself (``spreadsheet_tables``) and returns the
 figure with what it covered and how the sheet was read, so the model never
-needs the rows in its context. A file attached to the chat reaches the model
-cut at 50,000 characters; the tool reads the whole of it when the upload kept
-the full text (``FileAttachment.table_text``) and says INCOMPLETE when not.
+needs the rows in its context. A file attached to the chat is stored cut at
+50,000 characters, and the model is shown the first 10,000 of that
+(``att.content[:10000]`` in chat_service); the tool reads the whole sheet when
+the upload kept the full text (``FileAttachment.table_text``, fetched by id
+when a turn first computes over it) and says INCOMPLETE when not.
 
 It reads only what this chat may read: a library document the user or their
 team owns (the rule ``get_document_text`` applies), or a file attached to this
@@ -21,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
@@ -87,6 +90,25 @@ async def document_tables(deps: Any, doc: Any) -> list[st.Table]:
     return tables
 
 
+async def stored_table_text(attachment_id: Any) -> str | None:
+    """A spreadsheet attachment's whole text, where the upload kept one.
+
+    Only this field is read. A failure costs the whole text, not the turn:
+    the tool then computes over the cut copy and says it is INCOMPLETE.
+    """
+    if attachment_id is None:
+        return None
+    try:
+        from app.models.chat import FileAttachment
+
+        raw = await FileAttachment.get_motor_collection().find_one({"_id": attachment_id}, {"table_text": 1})
+    except Exception:
+        logger.warning("Could not load the full text of attachment %s", attachment_id, exc_info=True)
+        return None
+    text = (raw or {}).get("table_text")
+    return text if isinstance(text, str) and text else None
+
+
 async def attachment_tables(deps: Any) -> dict[str, list[st.Table]]:
     """The tables of each spreadsheet attached to this conversation, by the
     name the tool knows it under.
@@ -98,6 +120,7 @@ async def attachment_tables(deps: Any) -> dict[str, list[st.Table]]:
     names = list(getattr(deps, "attachment_names", None) or [])
     texts = list(getattr(deps, "attachment_texts", None) or [])
     full = list(getattr(deps, "attachment_table_texts", None) or [])
+    ids = list(getattr(deps, "attachment_ids", None) or [])
     cache = _cache(deps)
     sheets = [(index, name) for index, name in enumerate(names[: len(texts)]) if is_spreadsheet_name(name)]
     repeated = {st.norm(name) for _i, name in sheets if sum(1 for _j, other in sheets if st.norm(other) == st.norm(name)) > 1}
@@ -110,8 +133,10 @@ async def attachment_tables(deps: Any) -> dict[str, list[st.Table]]:
             label = f"{name} (attachment {copies[st.norm(name)]})"
         key = f"attachment:{index}"
         if key not in cache:
-            # The whole sheet where the upload kept it; else what the model was given.
-            text = (full[index] if index < len(full) else None) or texts[index]
+            # The whole sheet where the upload kept it (read from the database
+            # now, once a turn, and only for a spreadsheet); else the cut copy.
+            text = (full[index] if index < len(full) else None) or (
+                await stored_table_text(ids[index]) if index < len(ids) else None) or texts[index]
             cache[key] = await asyncio.to_thread(st.parse_tables, text, document=label, extension=_extension(name))
         out[label] = cache[key]
     return out
@@ -203,6 +228,23 @@ async def _resolve(context: RunContext[AgenticChatDeps], document: str | None) -
     return await document_tables(deps, doc), None
 
 
+_OPERATION_WORDS = {
+    "sum": r"total\w*|sum\w*|adds?\s+up|altogether|in\s+all|combined",
+    "mean": r"averag\w*|avg|mean",
+    "min": r"lowest|smallest|minimum|min|least",
+    "max": r"highest|largest|biggest|greatest|maximum|max|most",
+}
+# What may stand between a category and its figure for the figure to be the
+# category's: "Law: $5.6M", "Law totals $5.6M", "| Law | $5.6M |".
+_BESIDE = re.compile(
+    r"(?:[\s:|()*=–—-]|\b(?:is|was|at|of|with|has|had|the|a|total\w*|sum\w*|averag\w*|mean|comes?\s+to)\b)*", re.I,
+)
+
+
+def _has_phrase(text: str, phrase: str) -> "re.Match[str] | None":
+    return re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text) if phrase else None
+
+
 def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | set[str] = frozenset(),
                    only: set[str] | frozenset[str] | None = None) -> dict[str, str]:
     """The dollar amounts and percentages in *answer* that a ``query_table``
@@ -213,15 +255,29 @@ def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | se
     the sources, with its working, allowing for the rounding it was written
     with. ``only`` limits this to figures the sources do not themselves
     state: an amount quoted from a PDF that happens to equal a category's
-    sum was not calculated. A category's figure counts only on a line of the
-    reply that names the category, so an unrelated "$2.7M" is not labelled
-    as one department's total.
+    sum was not calculated.
+
+    Equal value is not enough: "The sponsor's cap is $60.4M" after a sum of
+    60,363,226 is not that sum. A figure is labelled only when its sentence
+    says it is the thing computed:
+
+    * the unit agrees: a percentage is only ever a result that is itself a
+      percentage, never a sum of hours that happens to be 46;
+    * a category's figure stands beside the category's name, as a whole
+      word, in the same sentence ("IT" is not in "limit");
+    * a figure for the whole column is in a sentence that names the column
+      or the operation ("total", "average", "highest").
+
+    Anything else is left to the unsupported-figure check. *outputs* may
+    include earlier turns' results: a total computed two turns ago and
+    repeated now was still calculated, and is labelled the same way.
     """
     import json
 
     from app.services.kb_answer_grounding import _figure_value_and_unit, _money_values, _percent_values
 
-    computed: list[tuple[float, str, str]] = []  # value, working, the group it belongs to ("" for a total)
+    # value, working, the group it belongs to ("" for a total), column, function, whether it is a percentage
+    computed: list[tuple[float, str, str, str, str, bool]] = []
     for text in outputs:
         try:
             parsed = json.loads(text)
@@ -229,14 +285,16 @@ def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | se
             continue
         if not isinstance(parsed, dict) or parsed.get("operation") != "aggregate":
             continue
-        function = parsed.get("function")
+        function = str(parsed.get("function") or "")
         if function not in ("sum", "mean", "min", "max"):
             continue  # A count is not a dollar amount.
         what = str(parsed.get("description") or "").split(";")[0].rstrip(".")
+        column = st.norm(str(parsed.get("column") or ""))
 
         def add(value: Any, result: Any, working: str, group: str = "") -> None:
             try:
-                computed.append((float(str(value)), f"{working} = {result}", group))
+                computed.append((float(str(value)), f"{working} = {result}", group, column, function,
+                                 "%" in str(result)))
             except ValueError:
                 pass
 
@@ -253,17 +311,37 @@ def table_formulas(answer: str, outputs: list[str], *, skip: frozenset[str] | se
     if not computed:
         return {}
     out: dict[str, str] = {}
-    lines = [st.norm(line) for line in answer.splitlines()]
-    for label in [*_money_values(answer).values(), *_percent_values(answer).values()]:
+    sentences = [st.norm(part) for line in answer.splitlines() for part in re.split(r"(?<=[.!?;])\s+", line)]
+    percents = set(_percent_values(answer).values())
+
+    def says(sentence: str, label: str, group: str, column: str, function: str) -> bool:
+        at = sentence.find(label)
+        if group:
+            named = _has_phrase(sentence, group)
+            if not named:
+                return False
+            if _has_phrase(sentence, column):
+                return True
+            if named.end() > at:
+                return bool(_BESIDE.fullmatch(sentence[at + len(label):named.start()]))
+            between, after = sentence[named.end():at], sentence[at + len(label):].strip(" .!?;)*|")
+            # "Law: $5.6M", or "Law received $5.6M." with nothing after it; not
+            # "Law requested $5.6M in new equipment", which is about something else.
+            return bool(_BESIDE.fullmatch(between)) or (not after and len(between.split()) <= 2)
+        return bool(_has_phrase(sentence, column)) or bool(
+            re.search(rf"(?<![a-z0-9])(?:{_OPERATION_WORDS[function]})(?![a-z0-9])", sentence))
+
+    for label in [*_money_values(answer).values(), *percents]:
         figure = _figure_value_and_unit(label)
         if label in skip or figure is None or (only is not None and label not in only):
             continue
         value, unit = figure
         tolerance = 0 if value == 0 else unit / 2 + 1e-9
-        beside = [line for line in lines if st.norm(label) in line]
+        beside = [sentence for sentence in sentences if st.norm(label) in sentence]
         working = next((
-            formula for candidate, formula, group in computed
-            if abs(candidate - value) <= tolerance and (not group or any(group in line for line in beside))
+            formula for candidate, formula, group, column, function, percent in computed
+            if abs(candidate - value) <= tolerance and percent == (label in percents)
+            and any(says(sentence, st.norm(label), group, column, function) for sentence in beside)
         ), None)
         if working is not None:
             out[label] = working
@@ -283,12 +361,13 @@ def run_query(
     limit: int | None = None,
     columns: list[str] | None = None,
     include_total_rows: bool = False,
+    header_row: int | str | None = None,
 ) -> dict[str, Any]:
     """One table operation as the tool returns it; errors as an envelope."""
     try:
         result = _run(tables, operation, sheet=sheet, column=column, function=function, group_by=group_by,
                       filters=filters, descending=descending, limit=limit, columns=columns,
-                      include_total_rows=include_total_rows)
+                      include_total_rows=include_total_rows, header_row=_header_row(header_row))
     except st.TableError as exc:
         error: dict[str, Any] = {"error": str(exc)}
         if exc.hint:
@@ -308,6 +387,23 @@ def run_query(
     return result
 
 
+def _header_row(value: int | str | None) -> int | None:
+    """``header_row`` as the model may write it: a row number, 0, "none"."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in ("none", "no", "headerless", "no header"):
+        return 0
+    if text.lstrip("-").isdigit():
+        return int(text)
+    raise st.TableError(f"header_row “{text[:20]}” is not a row number.",
+                        hint="Give the number of the row that holds the column names, or 0 if the sheet has none.")
+
+
 def _run(
     tables: list[st.Table],
     operation: str,
@@ -321,6 +417,7 @@ def _run(
     limit: int | None,
     columns: list[str] | None,
     include_total_rows: bool,
+    header_row: int | None = None,
 ) -> dict[str, Any]:
     operation = (operation or "").strip().lower()
     filters = filters or []
@@ -331,12 +428,20 @@ def _run(
         )
     if operation == "describe":
         chosen = [st.pick_table(tables, sheet)] if sheet else tables[:MAX_SHEETS_DESCRIBED]
+        if header_row is not None:
+            if len(chosen) != 1:
+                raise st.TableError("header_row applies to one sheet; say which with sheet.")
+            chosen = [st.with_header_row(chosen[0], header_row)]
         result = st.describe(chosen)
         if not sheet and len(tables) > MAX_SHEETS_DESCRIBED:
             result["sheets_omitted"] = [t.sheet[:40] for t in tables[MAX_SHEETS_DESCRIBED:]][:50]
         return result
     named = [column, group_by, *(f.column for f in filters), *(columns or [])]
-    table = st.pick_table(tables, sheet, named)
+    if header_row is not None:
+        # The columns have other names once the header moves: pick by sheet alone.
+        table = st.with_header_row(st.pick_table(tables, sheet), header_row)
+    else:
+        table = st.pick_table(tables, sheet, named)
     if operation == "aggregate":
         if not function:
             raise st.TableError("aggregate needs a function.", hint="Use one of: " + ", ".join(st.FUNCTIONS) + ".")
@@ -364,6 +469,7 @@ async def query_table(
     limit: Optional[int] = None,
     columns: Optional[list[str]] = None,
     include_total_rows: bool = False,
+    header_row: Optional[int] = None,
 ) -> dict:
     """Compute over every row of a spreadsheet (.xlsx, .xls, .csv).
 
@@ -392,10 +498,14 @@ async def query_table(
     every result's ``description`` says what was assumed: the header row
     used, rows skipped above it, rows left out as "Total"/"Subtotal"/"Average"
     rows and whether their numbers confirmed that, cells skipped as blank or
-    not numbers, hidden rows, anything rounded or INCOMPLETE. State the figure
-    as returned AND pass on those caveats; if the description shows the sheet
-    was read wrongly (the header is not the header, a real category was left
-    out as a total), say so and adjust the call rather than using the figure.
+    not numbers, blank labels read as the label above, a second table further
+    down that was not included, hidden rows, anything rounded or INCOMPLETE.
+    State the figure as returned AND pass on those caveats; if the description
+    shows the sheet was read wrongly (the header is not the header, a row of
+    data was taken for the header, a real category was left out as a total),
+    adjust the call (header_row, include_total_rows) rather than using the
+    figure. When a result gives two readings ("if … is a real line … instead")
+    and you cannot tell which is right from the sheet, give both.
     An ``error`` means there is no figure: do not work one out by eye instead.
     Use ``value`` (no separators) in calculate for further arithmetic such as
     a share of the total.
@@ -415,6 +525,11 @@ async def query_table(
         columns: For sort / top_n: the columns to show for each row.
         include_total_rows: Treat the sheet's Total rows as data. Leave false
             unless the user asks for them.
+        header_row: Only when a result's description shows the header was
+            read wrongly: the number of the row that holds the column names
+            (as the description numbers rows), or 0 when the sheet has no
+            header row (columns are then "Column 1", "Column 2"…). It also
+            addresses a second table further down the sheet, by its header row.
     """
     tables, error = await _resolve(context, document)
     if error is not None or tables is None:
@@ -423,5 +538,5 @@ async def query_table(
     return await asyncio.to_thread(
         run_query, tables, operation, sheet=sheet, column=column, function=function, group_by=group_by,
         filters=parsed, descending=descending, limit=limit, columns=columns,
-        include_total_rows=include_total_rows,
+        include_total_rows=include_total_rows, header_row=header_row,
     )

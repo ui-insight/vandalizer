@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import contextvars
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -93,7 +94,31 @@ _CLAUSE_BREAK = re.compile(
 )
 # Wording that makes a figure or a "highest" something other than the plain
 # total, or the maximum, of the whole column.
-_QUALIFIED = re.compile(
+_FREE: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("table_claims_free", default=frozenset())
+_NAME_WORD = re.compile(r"[A-Za-z][A-Za-z&']*")
+
+
+class _Guarded:
+    """A pattern that does not fire on the sheet's own column names.
+
+    "Obligated", "Requested", "Net", "Rate" and "Limit" are ordinary column
+    headers, and each is also a word that marks a figure as taken from
+    elsewhere or as something other than the plain total. While a reply is
+    being checked the words of the sheet's columns (``_FREE``) are blanked
+    out before the pattern is tried.
+    """
+
+    def __init__(self, pattern: "re.Pattern[str]") -> None:
+        self.pattern = pattern
+
+    def search(self, text: str) -> "re.Match[str] | None":
+        free = _FREE.get()
+        if free:
+            text = _NAME_WORD.sub(lambda m: " " if m.group(0).lower() in free else m.group(0), text)
+        return self.pattern.search(text)
+
+
+_QUALIFIED = _Guarded(re.compile(
     r"\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)|next|runner|"
     r"one\s+of|among|amongst|within|not|never|no\s+longer|except|excluding|other\s+than|besides|"
     r"apart\s+from|aside\s+from|after|if|would|could|might|may|per|average|avg|mean|median|increase\w*|"
@@ -105,14 +130,14 @@ _QUALIFIED = re.compile(
     r"shown|listed|selected|sample|remaining|rest|subset|partial|so\s+far|some|several|through|"
     r"without|net|gross|new|adjusted|reduc\w*|positive|negative|non\w*|of\s+the\s+\w+)\b|n't|n’t|%",
     re.I,
-)
+))
 # A figure the sentence takes from somewhere other than the sheet, or supposes.
-_ELSEWHERE = re.compile(
+_ELSEWHERE = _Guarded(re.compile(
     r"\b(?:pdf|letter|policy|memo|notice|agreement|contract|proposal|guidance|solicitation|document|"
     r"page|p\.|states?|stated|says|said|according|per\s+the|caps?|capped|limit|ceiling|commitment|"
     r"obligat\w*|request\w*|budgeted)\b",
     re.I,
-)
+))
 _TOTAL_WORDS = re.compile(r"\b(?:grand\s+total|totals?|sum|sums|adds?\s+up\s+to|add\s+up\s+to|altogether|in\s+all)\b", re.I)
 _MEAN_WORDS = re.compile(r"\b(?:average|avg|mean)\b", re.I)
 _COUNT_WORDS = re.compile(
@@ -131,9 +156,14 @@ _NO_TOTAL = re.compile(
 _ASKS_TOTAL = re.compile(r"\b(?:total|totals|sum|add\s+up|adds\s+up|tally)\b", re.I)
 _ASKS_COUNT = re.compile(r"\b(?:how\s+many|count|counts|number\s+of|tally)\b", re.I)
 _ASKS_COMPUTED = re.compile(
-    r"\b(?:total|totals|sum|add\s+up|adds\s+up|tally|how\s+many|count|counts|number\s+of|average|mean|"
-    r"rank\w*|top\s+\d+|top\s+(?:two|three|four|five|ten)|highest|lowest|largest|smallest|biggest|"
-    r"most|least|fewest|maximum|minimum|breakdown|break\s+down)\b",
+    r"\b(?:total|totals|sum|add\s+up|adds\s+up|tally|how\s+many|"
+    r"counts?(?!\s+on\b)(?!\s+of\s+(?:the\s+)?columns)|number\s+of(?!\s+columns)|average|"
+    r"(?:the|a)\s+mean\b|mean\s+of|"
+    r"rank\w*|top\s+\d+|top\s+(?:two|three|four|five|ten)|highest(?![- ]level)|lowest(?![- ]level)|largest|"
+    r"smallest|biggest|"
+    r"most(?!\s+(?:important|likely|recent|relevant|useful|notable|significant|part|of)\b)|"
+    r"least(?!\s+(?:important|likely|recent|relevant|useful)\b)|fewest|maximum|minimum|breakdown|"
+    r"break\s+down)\b",
     re.I,
 )
 # "Is there a total row?", "Does the sheet sum F&A anywhere?": about the sheet, not a request to compute.
@@ -186,7 +216,27 @@ class Stated:
                 return True
             if self.hedged and difference * 40 <= abs(candidate):
                 return True
+            if self._rounding_of(candidate, difference):
+                return True
         return False
+
+    def _rounding_of(self, candidate: Decimal, difference: Decimal) -> bool:
+        """"$4,800,000" for 4,812,300 and "$60,363,000" for 60,363,226.06:
+        the figure rounded to a round unit, with no "about" before it. Not
+        for a small whole number, where 40 for 37 is a miscount."""
+        if self.tolerance or self.unit != 1 or self.value != self.value.to_integral_value() or not self.value:
+            return False
+        if abs(candidate) < 1000 and candidate == candidate.to_integral_value():
+            return False
+        digits = str(abs(int(self.value)))
+        kept = digits.rstrip("0")
+        zeros = len(digits) - len(kept)
+        if not zeros:
+            return False
+        step = Decimal(10) ** zeros
+        if difference > step / 2 or step > abs(candidate):
+            return False
+        return len(kept) <= 4 or difference * 1000 <= abs(candidate)
 
 
 def figures(text: str, skip: Iterable[tuple[int, int]] = ()) -> list[Stated]:
@@ -276,6 +326,7 @@ class Item:
     stated: list[Stated]
     line: str
     table: bool = False
+    heads: list[str] = field(default_factory=list)  # a table row's figures: each one's column header
 
 
 def _items(answer: str, labels: Iterable[str]) -> list[Item]:
@@ -314,14 +365,16 @@ def _items(answer: str, labels: Iterable[str]) -> list[Item]:
             if label_column < 0 or sum(1 for cell in cells if _phrase(cell) in known) > 1:
                 continue
             stated = []
+            heads = []
             for index, cell in enumerate(cells):
                 if index <= label_column or header[index] in _RANK_HEADERS:
                     continue
                 found = figures(cell)
                 if len(found) == 1 and _FIGURE.sub("", cell).strip(" ()~≈") in ("", "-"):
                     stated.append(found[0])
+                    heads.append(header[index])
             if stated:
-                items.append(Item(_phrase(cells[label_column]), stated, " | ".join(cells), table=True))
+                items.append(Item(_phrase(cells[label_column]), stated, " | ".join(cells), table=True, heads=heads))
     return items
 
 
@@ -400,25 +453,24 @@ def _decimal(value: Any) -> Decimal | None:
 
 
 @dataclass
-class Ranking:
-    """One ordering a tool returned: groups by their result, or rows by a column."""
+class Result:
+    """One thing ``query_table`` returned this turn."""
 
+    kind: str  # "total" (one figure), "groups" (a figure per category) or "rows" (a sort)
+    function: str  # sum, count, mean…; "sort" for rows
+    column: str  # phrase of the column measured or sorted by; "" for a count of rows
+    where: str  # phrase of the filters, "" for none
     what: str  # the result's own description of itself
-    column: str  # phrase of the column measured, "" for a count of rows
-    order: list[tuple[str, Decimal, str]]  # (label key, value, label as written), best first as returned
-    highest_first: bool
-    complete: bool  # every group or row is listed
-
-
-@dataclass
-class Computed:
-    """An ungrouped aggregate: one figure for a column."""
-
-    function: str
-    column: str
-    value: Decimal
-    shown: str
-    what: str
+    value: Decimal | None = None
+    shown: str = ""
+    values: dict[str, Decimal] = field(default_factory=dict)  # label → its figure
+    shown_values: dict[str, str] = field(default_factory=dict)
+    bound: dict[str, set[Decimal]] = field(default_factory=dict)  # label → every number given for it
+    names: dict[str, str] = field(default_factory=dict)
+    order: list[tuple[str, Decimal, str]] = field(default_factory=list)  # as returned, best first
+    highest_first: bool = True
+    complete: bool = True  # every group or row is listed
+    overall: Decimal | None = None
 
 
 @dataclass
@@ -426,45 +478,40 @@ class Turn:
     """What ``query_table`` and ``calculate`` returned this turn."""
 
     computed: bool = False  # an aggregate or a sort ran
+    errored: bool = False  # a query_table call came back with an error
     numbers: set[Decimal] = field(default_factory=set)  # every number in any result
-    bound: dict[str, set[Decimal]] = field(default_factory=dict)  # a label's own figures
-    primary: dict[str, list[tuple[Decimal, str, str]]] = field(default_factory=dict)  # label → (value, shown, what)
-    names: dict[str, str] = field(default_factory=dict)
-    rankings: list[Ranking] = field(default_factory=list)
-    totals: list[Computed] = field(default_factory=list)
+    results: list[Result] = field(default_factory=list)
     _derived: set[Decimal] | None = None
 
-    def explains(self, stated: Stated, key: str | None = None) -> bool:
-        """Whether a tool result accounts for *stated*: a number it returned
-        (for *key*, not one that belongs to another label), or the sum,
-        difference or quotient of two it returned."""
-        own = self.bound.get(key, set()) if key else set()
-        if any(stated.matches(v, scaled=True) for v in own):
-            return True
-        others: set[Decimal] = set()
-        if key:
-            for label, values in self.bound.items():
-                if label != key:
-                    others |= values
-            others -= own
-        if any(stated.matches(v, scaled=True) for v in self.numbers - others):
+    @property
+    def labels(self) -> set[str]:
+        return {key for result in self.results for key in result.values}
+
+    def name(self, key: str) -> str:
+        return next((r.names[key] for r in self.results if key in r.names), key)
+
+    def bound(self, key: str) -> set[Decimal]:
+        out: set[Decimal] = set()
+        for result in self.results:
+            out |= result.bound.get(key, set())
+        return out
+
+    def explains(self, stated: Stated) -> bool:
+        """Whether a tool result accounts for *stated*: a number it returned,
+        or the sum or difference of two of its figures."""
+        if any(stated.matches(v, scaled=True) for v in self.numbers):
             return True
         if self._derived is None:
-            base = sorted({v for values in self.primary.values() for v, _s, _w in values}
-                          | {t.value for t in self.totals})[:60]
+            base = sorted({v for r in self.results for v in r.values.values()}
+                          | {r.value for r in self.results if r.value is not None}
+                          | {r.overall for r in self.results if r.overall is not None})[:60]
             derived: set[Decimal] = set()
             for first in base:
                 for second in base:
                     derived.add(first + second)
                     derived.add(first - second)
             self._derived = derived
-        if any(stated.matches(v) for v in self._derived):
-            return True
-        for top in own:
-            for bottom in own:
-                if bottom and stated.matches(top / bottom):
-                    return True
-        return False
+        return any(stated.matches(v) for v in self._derived)
 
 
 def _walk_numbers(value: Any, out: set[Decimal]) -> None:
@@ -492,13 +539,17 @@ def read_tools(tool_outputs: Iterable[tuple[str, str]]) -> Turn:
             parsed = json.loads(text)
         except (TypeError, ValueError):
             continue
-        if not isinstance(parsed, dict) or parsed.get("error"):
+        if not isinstance(parsed, dict):
+            continue
+        if parsed.get("error"):
+            turn.errored = turn.errored or name == "query_table"
             continue
         _walk_numbers(parsed, turn.numbers)
         if name != "query_table":
             continue
         operation = parsed.get("operation")
         what = str(parsed.get("description") or "").split(";")[0].rstrip(".")
+        where = _phrase(" ".join(str(w) for w in parsed.get("where") or []))
         if operation == "aggregate":
             turn.computed = True
             function = str(parsed.get("function") or "")
@@ -507,124 +558,277 @@ def read_tools(tool_outputs: Iterable[tuple[str, str]]) -> Turn:
             if not groups:
                 value = _decimal(parsed.get("value"))
                 if value is not None:
-                    turn.totals.append(Computed(function, column, value, str(parsed.get("result")), what))
+                    turn.results.append(Result("total", function, column, where, what, value, str(parsed.get("result"))))
                 continue
-            order: list[tuple[str, Decimal, str]] = []
+            result = Result("groups", function, column, where, what,
+                            highest_first=parsed.get("ranked") != "lowest first",
+                            complete=not parsed.get("groups_omitted"))
+            overall = parsed.get("overall")
+            result.overall = _decimal(overall.get("value")) if isinstance(overall, dict) else None
             for group in groups:
                 label = str(group.get("group") or "")
                 key = _phrase(label)
                 value = _decimal(group.get("value"))
-                if not key or value is None:
+                if not key or value is None or key in result.values:
                     continue
-                turn.names.setdefault(key, label)
-                turn.bound.setdefault(key, set()).update(
-                    n for n in (value, _decimal(group.get("rows"))) if n is not None)
-                turn.primary.setdefault(key, []).append((value, str(group.get("result")), what))
-                order.append((key, value, label))
-            turn.rankings.append(Ranking(
-                what, "" if function == "count" and not column else column, order,
-                parsed.get("ranked") != "lowest first", not parsed.get("groups_omitted"),
-            ))
+                result.names[key] = label
+                result.values[key] = value
+                result.shown_values[key] = str(group.get("result"))
+                result.bound[key] = {n for n in (value, _decimal(group.get("rows"))) if n is not None}
+                result.order.append((key, value, label))
+            turn.results.append(result)
         elif operation == "sort":
             turn.computed = True
             sorted_by = str(parsed.get("sorted_by") or "")
-            order = []
-            for row in parsed.get("rows") or []:
-                values = row.get("values") if isinstance(row, dict) else None
-                if not isinstance(values, dict):
+            rows: list[dict[str, Any]] = [
+                row["values"] for row in parsed.get("rows") or []
+                if isinstance(row, dict) and isinstance(row.get("values"), dict)
+            ]
+            result = Result("rows", "sort", _phrase(sorted_by), where, what,
+                            highest_first=parsed.get("order") != "lowest first",
+                            complete=not parsed.get("rows_omitted"))
+            # The rows are named by one column: the first whose cells are text and all different.
+            label_column = None
+            for candidate in (rows[0] if rows else {}):
+                cells = [str(row.get(candidate) or "") for row in rows]
+                keys = [_phrase(c) for c in cells]
+                if candidate != sorted_by and all(k and not k.isdigit() for k in keys) \
+                        and all(_decimal(c) is None for c in cells) and len(set(keys)) == len(keys):
+                    label_column = candidate
+                    break
+            for row in rows:
+                ranked = _decimal(row.get(sorted_by))
+                if label_column is None or ranked is None:
                     continue
-                numbers = {n for n in (_decimal(v) for v in values.values()) if n is not None}
-                ranked = _decimal(values.get(sorted_by))
-                for column_name, cell in values.items():
-                    if column_name == sorted_by or _decimal(cell) is not None:
-                        continue
-                    key = _phrase(str(cell))
-                    if not key or key.isdigit():
-                        continue
-                    turn.names.setdefault(key, str(cell))
-                    turn.bound.setdefault(key, set()).update(numbers)
-                    if ranked is not None:
-                        turn.primary.setdefault(key, []).append((ranked, str(values.get(sorted_by)), what))
-                        order.append((key, ranked, str(cell)))
-            turn.rankings.append(Ranking(
-                what, _phrase(sorted_by), order, parsed.get("order") != "lowest first", not parsed.get("rows_omitted"),
-            ))
+                label = str(row.get(label_column))
+                key = _phrase(label)
+                result.names[key] = label
+                result.values[key] = ranked
+                result.shown_values[key] = str(row.get(sorted_by))
+                result.bound[key] = {n for n in (_decimal(v) for v in row.values()) if n is not None}
+                result.order.append((key, ranked, label))
+            turn.results.append(result)
     return turn
 
 
-def _tool_issues(answer: str, turn: Turn) -> list[Issue]:
-    """Where the reply and this turn's ``query_table`` results disagree."""
+def _same_quantity(stated: Stated, value: Decimal) -> bool:
+    """Whether *stated* is plausibly meant as *value*: within half to double
+    of it (as written, or in thousands or millions). A share, a rate or a
+    figure for another column is something else and is not held to it."""
+    if not value or not stated.value:
+        return False
+    for scaled in (value, value / 1000, value / 1_000_000):
+        ratio = abs(stated.value) / abs(scaled)
+        if Decimal("0.5") <= ratio <= Decimal(2):
+            return True
+    return False
+
+
+def _meant_as(stated: Stated, result: Result, value: Decimal, *, wide: bool = False) -> bool:
+    """Whether a figure that is not *value* is plausibly a wrong statement of
+    it. A count is a whole number with no currency sign, near the count; an
+    amount is within half to double (a fifth to five times, *wide*, for the
+    one figure on a breakdown line)."""
+    if result.function in ("count", "count_distinct"):
+        if stated.money or stated.value != stated.value.to_integral_value():
+            return False
+        return abs(stated.value - value) <= 30 or (bool(value) and stated.value <= value * 4)
+    if wide and value and stated.value:
+        for scaled in (value, value / 1000, value / 1_000_000):
+            if Decimal("0.2") <= abs(stated.value) / abs(scaled) <= Decimal(5):
+                return True
+        return False
+    return _same_quantity(stated, value)
+
+
+def _worked_out(stated: Stated, turn: Turn, result: Result, key: str) -> bool:
+    """A figure derived from the label's own results: its share of the whole
+    (0.368 or 36.8), its average per row, or two of its figures added,
+    subtracted or divided (Remaining from Obligated and Spent)."""
+    value = result.values.get(key)
+    if value is None:
+        return False
+    whole = result.overall if result.overall is not None else sum(result.values.values(), Decimal(0))
+    candidates = []
+    if whole and result.function in ("sum", "count"):
+        candidates.append(value / whole)
+        # A whole number beside a category that was counted is a count, right
+        # or wrong: 34 is not excused as "34% of the rows" (a share is written "34%").
+        if result.function == "sum" or stated.value != stated.value.to_integral_value():
+            candidates.append(value * 100 / whole)
+    own = sorted(turn.bound(key))[:12]
+    for first in own:
+        for second in own:
+            if first == second:
+                continue
+            candidates += [first + second, first - second]
+            if second:
+                candidates += [first / second, first * 100 / second]
+    # Rounded properly, not merely within one: 7 is 7.08%, 8 is not.
+    return any(abs(abs(stated.value) - abs(c)) <= max(stated.tolerance, stated.unit / 2) for c in candidates)
+
+
+_FUNCTION_WORDS = {
+    "sum": _TOTAL_WORDS,
+    "mean": re.compile(r"\b(?:average|avg|mean)\b", re.I),
+    "count": re.compile(r"\b(?:counts?|how\s+many|number\s+of|rows|records|entries|there\s+(?:are|were|is))\b", re.I),
+    "count_distinct": re.compile(r"\b(?:distinct|different|unique)\b", re.I),
+    "max": re.compile(r"\b(?:highest|largest|biggest|greatest|maximum|max|most)\b", re.I),
+    "min": re.compile(r"\b(?:lowest|smallest|minimum|min|least|fewest)\b", re.I),
+}
+
+
+def _headed(head: str, result: Result) -> bool:
+    """Whether a reply table's column header names this result: its column, or a value of its filter."""
+    words = set(head.split())
+    if not words:
+        return False
+    return bool(words & (set(result.column.split()) | set(result.where.split())))
+
+
+def _tool_issues(answer: str, turn: Turn, columns: frozenset[str] = frozenset()) -> list[Issue]:
+    """Where the reply and this turn's ``query_table`` results disagree.
+
+    A figure is held to a result only when it is plainly meant as that
+    result's figure: it sits beside the label, or in the sentence that names
+    the total, and is within half to double of it. Anything else (a share,
+    another column, a figure worked out from two results) is left alone.
+    """
     issues: list[Issue] = []
-    # A breakdown: lines that each give a figure for a label the tool reported on.
-    items = [item for item in _items(answer, turn.primary) if item.key in turn.primary]
+    labels = turn.labels
+    flagged: set[str] = set()
+
+    def quote(key: str, hits: list[Result]) -> str:
+        if len(hits) == 1:
+            result = hits[0]
+            return f"It returned {result.shown_values[key]} ({result.what})."
+        return "Check it against the query_table results for this turn."
+
+    # --- A breakdown: lines that each give a figure for a label the tool reported on.
+    items = [item for item in _items(answer, labels) if item.key in labels]
     if len({item.key for item in items}) >= 2:
+        some_head = any(_headed(head, r) for item in items for head in item.heads for r in turn.results)
         for item in items:
-            if any(turn.explains(stated, item.key) for stated in item.stated):
-                continue  # The line carries something the tool returned for this label.
-            value, shown, what = turn.primary[item.key][0]
-            issues.append(Issue("tool_figure", (
-                f"“{item.line[:120]}”: {item.stated[0].text} is not a figure query_table returned for "
-                f"{turn.names.get(item.key, item.key)} this turn. It returned {shown} ({what})."
-            )))
-    # A total (or count, or average) the tool computed, stated differently.
+            key = item.key
+            known = turn.bound(key)
+            wrong: dict[int, list[Result]] = {}
+            for result in turn.results:
+                if key not in result.values:
+                    continue
+                value = result.values[key]
+                mine = list(enumerate(item.stated))
+                if item.table and some_head:
+                    mine = [(i, f) for i, f in mine if _headed(item.heads[i], result)]
+                if any(f.matches(value, scaled=True) for _i, f in mine):
+                    continue
+                for index, stated in mine:
+                    if any(stated.matches(v, scaled=True) for v in known):
+                        continue  # Another figure the tool gave for this label (its row count, another call).
+                    if _worked_out(stated, turn, result, key):
+                        continue  # Its share of the whole, its average per row, or two of its figures combined.
+                    swapped = any(stated.matches(v) for other, v in result.values.items() if other != key)
+                    if swapped or _meant_as(stated, result, value, wide=True):
+                        wrong.setdefault(index, []).append(result)
+            if wrong:
+                index = min(wrong)
+                stated = item.stated[index]
+                flagged.add(key)
+                issues.append(Issue("tool_figure", (
+                    f"“{item.line[:120]}”: {stated.text} is not a figure query_table returned for "
+                    f"{turn.name(key)} this turn. {quote(key, wrong[index])}"
+                )))
+
+    # --- A total, count, average, maximum or minimum the tool computed, stated differently.
     stated_all = figures(_clean(answer))
-    for total in turn.totals:
+    sentences = _sentences(answer)
+    totals = [r for r in turn.results if r.kind == "total" and r.value is not None]
+    for total in totals:
+        assert total.value is not None
         if any(f.matches(total.value, scaled=True) for f in stated_all):
             continue
-        words = {"sum": _TOTAL_WORDS, "mean": _MEAN_WORDS, "count": _COUNT_WORDS}.get(total.function)
-        if words is None:
-            continue
-        rivals = [t for t in turn.totals if t.function == total.function and t is not total]
-        for sentence in _sentences(answer):
-            if not words.search(sentence) or _QUALIFIED.search(sentence) or _ELSEWHERE.search(sentence):
+        words = _FUNCTION_WORDS.get(total.function)
+        rivals = [t for t in totals if t.function == total.function and t is not total]
+        for sentence in sentences:
+            phrase = f" {_phrase(sentence)} "
+            names_column = bool(total.column) and f" {total.column} " in phrase
+            names_filter = bool(total.where) and any(
+                len(word) > 2 and not word.isdigit() and f" {word} " in phrase for word in total.where.split()[1:]
+            )
+            if not ((words and words.search(sentence)) or names_column or names_filter):
                 continue
-            if rivals and (not total.column or f" {total.column} " not in f" {_phrase(sentence)} "):
+            # "average" and "distinct" qualify a plain total; here they are the thing computed.
+            judged = words.sub(" ", sentence) if words and total.function in ("mean", "count_distinct") else sentence
+            if _QUALIFIED.search(judged) or _ELSEWHERE.search(judged):
                 continue
-            # "…totals $X across 400 awards": the 400 is the tool's, the $X is not.
+            if rivals and not names_column and not names_filter:
+                continue
             loose = [f for f in figures(sentence) if not turn.explains(f)]
             if len(loose) != 1:
+                continue
+            if total.function in ("count", "count_distinct") and (
+                loose[0].money or loose[0].value != loose[0].value.to_integral_value()
+            ):
                 continue
             issues.append(Issue("tool_figure", (
                 f"“{sentence[:120]}”: the reply gives {loose[0].text}; query_table returned "
                 f"{total.shown} ({total.what})."
             )))
             break
-    # A sentence about one label that gives the figure the tool returned for another.
-    for sentence in _sentences(answer):
-        if _LIST_MARKER.match(sentence.strip()) or _QUALIFIED.search(sentence) or _COMPARED.search(sentence):
+
+    # --- A sentence about one label that gives a figure the tool did not return for it.
+    for sentence in sentences:
+        if _LIST_MARKER.match(sentence.strip()) or _QUALIFIED.search(sentence) or _ELSEWHERE.search(sentence) \
+                or _COMPARED.search(sentence):
             continue
-        named = {key for key, _s, _e in _labels_in(sentence, turn.primary)}
+        named = {key for key, _s, _e in _labels_in(sentence, labels)}
         found = figures(_clean(sentence))
         if len(named) != 1 or len(found) != 1:
             continue
         key, stated = next(iter(named)), found[0]
-        if turn.explains(stated, key) or any(item.key == key for item in items):
+        if key in flagged or any(stated.matches(v, scaled=True) for v in turn.bound(key)):
             continue
-        owner = next((other for other, values in turn.bound.items()
-                      if other != key and other in turn.primary and any(stated.matches(v) for v in values)), None)
-        if owner is not None:
-            value, shown, what = turn.primary[key][0]
+        hits = [r for r in turn.results if key in r.values]
+        owners = [(r, other) for r in hits for other, v in r.values.items() if other != key and stated.matches(v)]
+        if owners:
+            result, owner = owners[0]
             issues.append(Issue("tool_figure", (
-                f"“{sentence[:120]}”: {stated.text} is what query_table returned for "
-                f"{turn.names.get(owner, owner)}, not {turn.names.get(key, key)}. For "
-                f"{turn.names.get(key, key)} it returned {shown} ({what})."
+                f"“{sentence[:120]}”: {stated.text} is what query_table returned for {turn.name(owner)}, "
+                f"not {turn.name(key)}. {quote(key, hits)}"
             )))
-    # "X has the highest…": X is not first in any ranking the tool returned.
-    for sentence in _sentences(answer):
+        elif len(hits) == 1 and not turn.explains(stated) and not _worked_out(stated, turn, hits[0], key) \
+                and _meant_as(stated, hits[0], hits[0].values[key]):
+            issues.append(Issue("tool_figure", (
+                f"“{sentence[:120]}”: {stated.text} is not a figure query_table returned for "
+                f"{turn.name(key)} this turn. {quote(key, hits)}"
+            )))
+
+    # --- "X has the highest…": X is not first in the ranking of that column.
+    rankings = [r for r in turn.results if r.order]
+    ranked_columns = {r.column for r in rankings}
+    for sentence in sentences:
         for clause in _CLAUSE_BREAK.split(sentence):
             word = _SUPERLATIVE.search(clause)
             if not word or _QUALIFIED.search(clause):
                 continue
-            named = {key for key, _s, _e in _labels_in(clause, turn.primary)}
+            named = {key for key, _s, _e in _labels_in(clause, labels)}
             if len(named) != 1:
                 continue
             key = next(iter(named))
             wants_max = bool(word["max"])
-            verdicts: list[tuple[bool, Ranking]] = []
-            for ranking in turn.rankings:
+            phrase = f" {_phrase(clause)} "
+            clause_columns = {c for c in columns if c and f" {c} " in phrase}
+            given = figures(_clean(clause))
+            verdicts: list[tuple[bool, Result]] = []
+            for ranking in rankings:
                 position = next((i for i, (k, _v, _n) in enumerate(ranking.order) if k == key), None)
                 if position is None:
                     continue
+                if ranking.column and f" {ranking.column} " in phrase:
+                    pass  # The clause names the column this ranking is of.
+                elif clause_columns - {ranking.column}:
+                    continue  # It names another column: "the largest Headcount" after a sort by Net.
+                elif not (len(ranked_columns) == 1 or any(f.matches(ranking.order[position][1], scaled=True) for f in given)):
+                    continue  # Nothing says which ranking is meant.
                 # The end of the list that holds what was asked for.
                 at_top = wants_max == ranking.highest_first
                 if not at_top and not ranking.complete:
@@ -638,7 +842,7 @@ def _tool_issues(answer: str, turn: Turn) -> list[Issue]:
                 issues.append(Issue("tool_ranking", (
                     f"“{clause.strip()[:120]}”: in the query_table result this turn ({ranking.what}) the "
                     f"{'highest' if wants_max else 'lowest'} is {winner[2]} ({st.shown(winner[1])}), not "
-                    f"{turn.names.get(key, key)}."
+                    f"{turn.name(key)}."
                 )))
     return issues
 
@@ -782,7 +986,9 @@ def _sheet_issues(answer: str, sheet: Sheet, question: str) -> list[Issue]:
             if not word or _QUALIFIED.search(clause) or _ELSEWHERE.search(clause):
                 continue
             wants_max = bool(word["max"])
-            columns = sheet.named_columns(clause) or asked_columns
+            # The column the clause itself names; never the question's, which a
+            # second clause ("Extension is the biggest division, with 120 people") is not about.
+            columns = sheet.named_columns(clause) or (sheet.numeric if len(sheet.numeric) == 1 else [])
             # Read together, longest first: "Animal Science" is a unit, not the college "Science".
             named = {key for key, _s, _e in _labels_in(clause, sheet.labels)}
             row_labels = {key for key in named if key in sheet.rows}
@@ -890,6 +1096,17 @@ def _answers_from_the_sheet(answer: str, sheets: list[Sheet], known: Turn) -> bo
     )
 
 
+def _breakdown(answer: str, sheet: Sheet, keyed: dict[str, list[int]]) -> bool:
+    """Whether the reply gives a figure per category: each category once, on
+    a line that is not one of the sheet's own rows (a reply that shows the
+    table repeats the categories and names the rows)."""
+    items = _items(answer, keyed)
+    keys = [item.key for item in items]
+    if len(set(keys)) < 2 or len(set(keys)) != len(keys):
+        return False
+    return not any(_labels_in(item.line, sheet.rows) for item in items)
+
+
 COMPUTE_ISSUE = (
     "The question asks for a total, count, ranking or highest/lowest over the attached spreadsheet, "
     "and this reply gives figures without a query_table call this turn. Figures read off the cells "
@@ -930,8 +1147,12 @@ def table_claim_issues(
     earlier_messages: Iterable[str] = (),
     other_sources: bool = False,
     cache: dict | None = None,
+    can_compute: bool = True,
 ) -> list[Issue]:
     """What in *answer* the spreadsheet, or this turn's tool results, contradict.
+
+    ``can_compute`` is False when ``query_table`` is not on offer this turn:
+    the reply is then never sent back merely for not having called it.
 
     ``tool_outputs`` are this turn's (name, text) results; ``earlier_tool_outputs``
     those of earlier turns, which explain a figure repeated from them.
@@ -941,11 +1162,24 @@ def table_claim_issues(
     """
     if not answer or not tables:
         return []
-    question = user_message or ""
+    # A column's own name ("Obligated", "Net", "Rate") never marks a figure as from elsewhere.
+    words = {w for t in tables[:MAX_TABLES] for name in t.columns for w in _phrase(name).split() if not w.isdigit()}
+    token = _FREE.set(frozenset(words))
+    try:
+        return _claim_issues(answer, tables, user_message or "", list(tool_outputs), list(earlier_tool_outputs),
+                             list(earlier_messages), other_sources, cache, can_compute)
+    finally:
+        _FREE.reset(token)
+
+
+def _claim_issues(answer: str, tables: list[st.Table], question: str, tool_outputs: list[tuple[str, str]],
+                  earlier_tool_outputs: list[tuple[str, str]], earlier_messages: list[str], other_sources: bool,
+                  cache: dict | None, can_compute: bool) -> list[Issue]:
     turn = read_tools(tool_outputs)
     if turn.computed:
         # The tool ran: hold the reply to what it returned, and to nothing else.
-        return _unique(_tool_issues(answer, turn) or _order_issues(answer, question))
+        columns = frozenset(_phrase(name) for t in tables[:MAX_TABLES] for name in t.columns)
+        return _unique(_tool_issues(answer, turn, columns) or _order_issues(answer, question))
     if not re.search(r"\d", answer) and not _SUPERLATIVE.search(answer) and not _NO_TOTAL.search(answer):
         return []
     sheets = _sheets(tables, cache)
@@ -966,13 +1200,15 @@ def table_claim_issues(
         issues.append(Issue("no_total", NO_TOTAL_ISSUE))
     if not issues:
         issues += _order_issues(answer, question)
-    if not issues:
+    # Sent back to be computed only when it can be: the tool is on offer, it
+    # did not fail this turn, and the whole sheet is there to compute over.
+    if not issues and can_compute and not turn.errored and not any(sheet.table.truncated for sheet in sheets):
+        rows_named = any(
+            key in sheet.rows for sheet in sheets for key, _s, _e in _labels_in(question, sheet.labels)
+        )  # "How many hours did T-0010 take?": one row looked up, nothing to compute.
         asked = _ASKS_COMPUTED.search(question) and not _ASKS_WHETHER.search(question) \
-            and not _ELSEWHERE.search(question)
-        breakdown = any(
-            len({item.key for item in _items(answer, keyed)}) >= 2
-            for sheet in sheets for keyed in sheet.groups.values()
-        )
+            and not _ELSEWHERE.search(question) and not rows_named
+        breakdown = any(_breakdown(answer, sheet, keyed) for sheet in sheets for keyed in sheet.groups.values())
         known = read_tools([*tool_outputs, *earlier_tool_outputs])
         if (asked or breakdown) and _answers_from_the_sheet(answer, sheets, known):
             issues.append(Issue("compute", COMPUTE_ISSUE))
@@ -1107,6 +1343,7 @@ async def require_table_claims(ctx: RunContext["AgenticChatDeps"], output: str) 
         re.search(r"\d", output) or _SUPERLATIVE.search(output) or _NO_TOTAL.search(output)
     ):
         return output
+    from app.services.answer_sources import retry_budget_spent
     from app.services.chat_table_tool import _cache, turn_tables
 
     try:
@@ -1124,11 +1361,29 @@ async def require_table_claims(ctx: RunContext["AgenticChatDeps"], output: str) 
         issues = await asyncio.to_thread(
             table_claim_issues, output, tables, user_message=question, tool_outputs=now,
             earlier_tool_outputs=before, earlier_messages=earlier, other_sources=other, cache=cache,
+            can_compute=_tool_on_offer(ctx),
         )
+        spent = retry_budget_spent(ctx)
     except Exception:  # A check must never cost the user their reply.
         logger.warning("Spreadsheet claim check failed; reply left as written", exc_info=True)
         return output
-    if not issues:
+    if not issues or spent:
+        # With the turn's send-backs used up the model would never see this
+        # one, so the flag stays down and no note is added to the reply.
         return output
     deps.table_claims_retry_used = True
     raise ModelRetry(RETRY_INSTRUCTION.format(issues=_bullets(issues)))
+
+
+def _tool_on_offer(ctx: RunContext["AgenticChatDeps"]) -> bool:
+    """Whether the model can call ``query_table`` this turn: registered, not
+    switched off in Assistant settings, and not a turn that forbids tools."""
+    from app.services.assistant_capabilities import no_tools_requested, tool_is_off
+
+    deps = ctx.deps
+    if tool_is_off("query_table", getattr(deps, "capabilities_off", None)):
+        return False
+    if no_tools_requested(getattr(deps, "user_message", "") or ""):
+        return False
+    tools = getattr(getattr(ctx, "tool_manager", None), "tools", None)
+    return not isinstance(tools, dict) or "query_table" in tools

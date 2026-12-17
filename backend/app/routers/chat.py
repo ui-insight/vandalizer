@@ -658,9 +658,10 @@ async def add_document(
             table_text = None
             if len(content_text) > max_content_length:
                 if ext in SPREADSHEET_EXTENSIONS:
-                    # The model still gets the first 50,000 characters; the
-                    # table tool gets the whole sheet, so a total or a count
-                    # covers every row and not only the rows that fit.
+                    # ``content`` keeps the first 50,000 characters (the model
+                    # is shown the first 10,000 of them); the table tool gets
+                    # the whole sheet, so a total or a count covers every row
+                    # and not only the rows that fit.
                     table_text = content_text[:MAX_ATTACHMENT_TABLE_TEXT]
                     if len(content_text) > MAX_ATTACHMENT_TABLE_TEXT:
                         table_text += "\n\n[Content truncated...]"

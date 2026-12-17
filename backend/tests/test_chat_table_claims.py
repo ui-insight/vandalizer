@@ -561,15 +561,24 @@ async def test_a_rounded_table_total_is_listed_as_calculated_and_not_also_as_uns
 # ---------------------------------------------------------------------------
 
 
-def _agent(replies):
-    """A model that answers with *replies* in turn (the last one repeats)."""
+def _agent(replies, *, tools=True, before=()):
+    """A model that answers with *replies* in turn (the last one repeats): a
+    string is a reply, a dict the arguments of a ``query_table`` call.
+    *before* are validators registered ahead of the spreadsheet one."""
     calls = []
 
     async def model(messages, info: AgentInfo):
         calls.append(messages)
-        yield replies[min(len(calls) - 1, len(replies) - 1)]
+        step = replies[min(len(calls) - 1, len(replies) - 1)]
+        if isinstance(step, dict):
+            yield {0: DeltaToolCall(name="query_table", json_args=json.dumps(step))}
+        else:
+            yield step
 
-    agent = Agent(FunctionModel(stream_function=model), deps_type=SimpleNamespace, retries={"output": CHAT_OUTPUT_RETRIES})
+    agent = Agent(FunctionModel(stream_function=model), deps_type=SimpleNamespace,
+                  retries={"output": CHAT_OUTPUT_RETRIES}, tools=[query_table] if tools else [])
+    for validator in before:
+        agent.output_validator(within_retry_budget(unseen_draft_retry(validator)))
     agent.output_validator(within_retry_budget(unseen_draft_retry(require_table_claims)))
     return agent, calls
 
@@ -810,3 +819,354 @@ def test_a_numbered_ranking_out_of_order_with_its_own_figures_is_sent_back(books
     # A numbered list nobody asked to be ranked is left alone.
     steps = "1. Forestry has 8 awards\n2. Fisheries has 4 awards\n3. Geology has 5 awards"
     assert _kinds(table_claim_issues(steps, units.tables, user_message="tell me about three units")) <= {"compute"}
+
+
+# ---------------------------------------------------------------------------
+# Second review: correct replies that were contradicted, and what made a
+# check fire when it could not help. The replies and questions are the
+# reviewer's, on sheets of the same shape.
+# ---------------------------------------------------------------------------
+
+DIVISIONS = [
+    ("Chemical Engineering", "Moscow", 48, 4812300, 310400),
+    ("Civil Engineering", "Boise", 52, 4809975, -180025),
+    ("Extension", "Statewide", 120, 2500000, 95000),
+    ("Forestry", "Moscow", 35, 1900000, 712050),
+    ("Law", "Boise", 28, 1200000, 40500),
+]
+COLLEGES = ["Engineering", "Natural Resources", "Education", "Business", "Law"]
+
+
+def grant_rows():
+    rng = random.Random(1316_2)
+    rows = []
+    for college, weight in zip(COLLEGES, [22, 17, 12, 9, 5]):
+        for _ in range(weight):
+            obligated = rng.randrange(40_000, 900_000)
+            rows.append((f"G{24001 + len(rows)}", rng.choice(PIS), college, rng.choice(["NIH", "NSF", "USDA"]),
+                         rng.choice(["Open", "Closed"]), obligated, round(obligated * rng.uniform(0.2, 0.9), 2)))
+    return rows
+
+
+GRANTS = grant_rows()
+
+
+def _by(column: int, key: int = 2, rows=None) -> dict:
+    out: dict = {}
+    for row in GRANTS if rows is None else rows:
+        out[row[key]] = out.get(row[key], 0) + (1 if column < 0 else Decimal(str(row[column])))
+    return out
+
+
+@pytest.fixture(scope="module")
+def review(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("review")
+    return SimpleNamespace(
+        divisions=Book(_save(tmp, "divisions.xlsx", [("Divisions", [
+            ("Division", "Campus", "Headcount", "Revenue", "Net"), *DIVISIONS])]), "divisions.xlsx"),
+        grants=Book(_save(tmp, "grants.xlsx", [("Ledger", [
+            ("Grant No", "Investigator", "College", "Agency", "State", "Obligated", "Spent"), *GRANTS])]), "grants.xlsx"),
+    )
+
+
+def _held(reply, book, question, tools=(), **kwargs):
+    return [i.kind for i in table_claim_issues(reply, book.tables, user_message=question, tool_outputs=list(tools), **kwargs)]
+
+
+HIGHEST_REVENUE = "Which division has the highest revenue?"
+
+
+@pytest.mark.parametrize("reply", [
+    "Chemical Engineering has the highest Revenue ($4,812,300). Extension is the biggest division, with 120 people, "
+    "and brings in $2,500,000.",
+    "Chemical Engineering has the highest Revenue at $4,812,300. Extension is the largest division by staff (120) "
+    "but only third in revenue.",
+])
+def test_a_clause_about_something_else_does_not_borrow_the_questions_column(review, reply):
+    # "Extension is the biggest division" (by people) was corrected to Chemical Engineering, under a right answer.
+    book = review.divisions
+    assert "superlative" not in _held(reply, book, HIGHEST_REVENUE)
+    assert table_claims_note(reply, book.tables, user_message=HIGHEST_REVENUE) == ""
+    assert _held(reply, book, HIGHEST_REVENUE, can_compute=False) == []
+    # The clause that does name the column is still held to it.
+    wrong = "Civil Engineering has the highest Revenue at $4,809,975."
+    assert _held(wrong, book, HIGHEST_REVENUE) == ["superlative"]
+    assert "Chemical Engineering (4,812,300)" in table_claims_note(wrong, book.tables, user_message=HIGHEST_REVENUE)
+
+
+def test_a_superlative_is_held_only_to_a_ranking_of_the_column_it_names(review):
+    book = review.divisions
+    by_net = book.tool("sort", column="Net", descending=False)
+    question = "Which division has the lowest net, and which has the largest headcount?"
+    # After a sort by Net, "the largest Headcount" was "corrected" to the row with the largest Net.
+    right = "Civil Engineering has the lowest Net (-$180,025). Extension has the largest Headcount, 120."
+    assert _held(right, book, question, [by_net]) == []
+    # A campus is a cell of the sorted rows, not what the rows are called.
+    assert _held("Moscow has the highest Net among campuses listed.", book, question, [by_net]) == []
+    wrong = "Forestry has the lowest Net. Extension has the largest Headcount, 120."
+    issues = table_claim_issues(wrong, book.tables, user_message=question, tool_outputs=[by_net])
+    assert [i.kind for i in issues] == ["tool_ranking"] and "Civil Engineering" in issues[0].text
+    assert "Headcount" not in issues[0].text
+
+
+def test_a_figure_rounded_to_a_round_unit_is_the_tools_figure(review):
+    book = review.grants
+    spent = _by(6)
+    grouped = book.tool("aggregate", function="sum", column="Spent", group_by="College")
+    total = book.tool("aggregate", function="sum", column="Spent")
+    whole = sum(spent.values())
+    thousands = "Rounded to the nearest thousand:\n" + "\n".join(
+        f"- {k}: ${int((v / 1000).quantize(Decimal(1))) * 1000:,}" for k, v in spent.items())
+    hundred_thousands = "Rounded to the nearest hundred thousand:\n" + "\n".join(
+        f"- {k}: ${int((v / 100000).quantize(Decimal(1))) * 100000:,}" for k, v in spent.items())
+    assert _held(thousands, book, "Spent by college, rounded to nearest thousand", [grouped]) == []
+    assert _held(hundred_thousands, book, "Spent by college, rounded", [grouped]) == []
+    stated = f"Total spent is ${int((whole / 1000).quantize(Decimal(1))) * 1000:,}."
+    assert _held(stated, book, "What's the total spent?", [total]) == []
+    # Rounding is not licence: a figure two thousand off is not the tool's figure rounded.
+    off = thousands.replace(f"${int((spent['Law'] / 1000).quantize(Decimal(1))) * 1000:,}",
+                            f"${int((spent['Law'] / 1000).quantize(Decimal(1))) * 1000 + 2000:,}")
+    assert _held(off, book, "Spent by college, rounded to nearest thousand", [grouped]) == ["tool_figure"]
+    # Nor does a small count round: 40 for 37 is a miscount.
+    assert not figures("40")[0].matches(Decimal(37)) and figures("$4,800,000")[0].matches(Decimal(4812300))
+    assert not figures("$5,000,000")[0].matches(Decimal(4400000))
+
+
+def test_shares_and_figures_worked_out_from_the_tools_own_results_are_not_flagged(review):
+    book = review.grants
+    spent, obligated, count = _by(6), _by(5), _by(-1)
+    whole = sum(spent.values())
+    grouped = book.tool("aggregate", function="sum", column="Spent", group_by="College")
+    by_obligated = book.tool("aggregate", function="sum", column="Obligated", group_by="College")
+    fractions = "\n".join(f"- {k}: {v / whole:.3f}" for k, v in spent.items())
+    assert _held(fractions, book, "Share of spending by college as fractions", [grouped]) == []
+    averages = "Average spent per grant:\n" + "\n".join(f"- {k}: {money(v / count[k], 2)}" for k, v in spent.items())
+    assert _held(averages, book, "Average spent per grant by college", [grouped]) == []
+    remaining = "Remaining by college:\n" + "\n".join(f"- {k}: {money(obligated[k] - v, 2)}" for k, v in spent.items())
+    assert _held(remaining, book, "How much is left by college?", [grouped, by_obligated]) == []
+    # A wrong share is not explained away: it is neither the sum nor any figure derived from it.
+    wrong = fractions.replace(f"{spent['Law'] / whole:.3f}", f"{float(spent['Law']) * 1.2:,.2f}")
+    assert _held(wrong, book, "Spent by college", [grouped]) == ["tool_figure"]
+
+
+def test_a_wrong_category_count_is_not_explained_away_by_other_counts(review):
+    book = review.grants
+    count = _by(-1)
+    counted = book.tool("aggregate", function="count", group_by="College")
+    for delta in (-9, -3, 1, 4, 12, 25):
+        for college in COLLEGES:
+            if count[college] + delta <= 0:
+                continue
+            stated = {**count, college: count[college] + delta}
+            reply = "Grants per college:\n" + "\n".join(f"- {k}: {v}" for k, v in stated.items())
+            assert _held(reply, book, "How many grants in each college?", [counted]) == ["tool_figure"], (college, delta)
+    right = "Grants per college:\n" + "\n".join(f"- {k}: {v}" for k, v in count.items())
+    assert _held(right, book, "How many grants in each college?", [counted]) == []
+
+
+def test_each_figure_in_a_table_row_is_held_to_its_own_column(review):
+    book = review.grants
+    spent, obligated = _by(6), _by(5)
+    tools = [book.tool("aggregate", function="sum", column="Spent", group_by="College"),
+             book.tool("aggregate", function="sum", column="Obligated", group_by="College")]
+
+    def table(spent_values):
+        return "| College | Spent | Obligated |\n|---|---|---|\n" + "\n".join(
+            f"| {k} | {money(spent_values[k], 2)} | {money(obligated[k], 2)} |" for k in COLLEGES)
+
+    assert _held(table(spent), book, "Spent and obligated by college", tools) == []
+    # One right figure on the row does not carry the wrong one beside it.
+    issues = table_claim_issues(table({**spent, "Law": spent["Law"] + 777000}), book.tables,
+                                user_message="Spent and obligated by college", tool_outputs=tools)
+    assert [i.kind for i in issues] == ["tool_figure"] and "Law" in issues[0].text
+
+
+def test_a_column_name_never_silences_a_check_and_a_mean_is_held_to_the_tools_mean(review):
+    # "Obligated" is a column here; it is also a word for a figure taken from an agreement.
+    book = review.grants
+    obligated = [Decimal(r[5]) for r in GRANTS]
+    total, mean = sum(obligated), sum(obligated) / len(obligated)
+    summed = book.tool("aggregate", function="sum", column="Obligated")
+    averaged = book.tool("aggregate", function="mean", column="Obligated")
+    nih = book.tool("aggregate", function="sum", column="Obligated", filters=[("Agency", "=", "NIH")])
+    people = book.tool("aggregate", function="count_distinct", column="Investigator")
+    question = "What's the total obligated?"
+    assert _held(f"Total obligated is {money(total)}.", book, question, [summed]) == []
+    assert _held(f"The Obligated column totals {money(total - 1250000)}.", book, question, [summed]) == ["tool_figure"]
+    assert _held(f"The average Obligated is {money(mean, 2)}.", book, "average obligated", [averaged]) == []
+    assert _held(f"The average Obligated is {money(mean * Decimal('1.1'), 2)}.", book, "average obligated",
+                  [averaged]) == ["tool_figure"]
+    # The whole-sheet total given for a filtered question, and a wrong distinct count.
+    assert _held(f"NIH grants total {money(total)} in Obligated.", book, "total obligated for NIH grants",
+                  [nih]) == ["tool_figure"]
+    distinct = len({r[1] for r in GRANTS})
+    assert _held(f"There are {distinct} distinct investigators.", book, "How many different investigators?", [people]) == []
+    assert _held(f"There are {distinct + 3} distinct investigators.", book, "How many different investigators?",
+                  [people]) == ["tool_figure"]
+    # With no tool call, the same holds for the whole-column recompute.
+    assert _held(f"The Obligated column totals {money(total - 1250000)}.", book, question) == ["total"]
+    # A word that is not a column still marks a figure as from elsewhere.
+    assert _held(f"The agreement caps the total at {money(total - 1250000)}.", book, question, [summed]) == []
+
+
+def test_the_send_back_quotes_the_result_that_matches_or_none(review):
+    book = review.grants
+    spent = _by(6)
+    whole = book.tool("aggregate", function="sum", column="Spent", group_by="College")
+    nih = book.tool("aggregate", function="sum", column="Spent", group_by="College", filters=[("Agency", "=", "NIH")])
+    wrong = {**spent, "Law": spent["Law"] + 50000}
+    reply = "Spent:\n" + "\n".join(f"- {k}: {money(v, 2)}" for k, v in wrong.items())
+    one = table_claim_issues(reply, book.tables, user_message="Spent by college", tool_outputs=[whole])
+    assert len(one) == 1 and f"It returned {spent['Law']:,.2f}" in one[0].text
+    # Two results give Law a figure and the reply matches neither: quoting either could be the wrong one.
+    for tools in ([whole, nih], [nih, whole]):
+        two = table_claim_issues(reply, book.tables, user_message="Spent by college", tool_outputs=tools)
+        assert len(two) == 1 and "It returned" not in two[0].text and "Check it against the query_table results" in two[0].text
+
+
+NO_COMPUTING = [
+    ("What does the Spent column mean?", "It is the amount spent to date on each grant; G24001 shows 2 decimals."),
+    ("What is the highest-level category structure here?", "Grants are grouped by College (5 values), then by Agency (3 values)."),
+    ("Does the count of columns match the header?", "Yes: the header names 7 columns and every row has 7 cells."),
+    ("Can you count on this data being complete?", "I can only see what is in the file: 65 rows, none blank."),
+    ("What is the most important column for closeout?", "Spent and Obligated: a grant with a large gap needs attention, e.g. 3 months out."),
+    ("How much did G24003 spend?", f"G24003 spent ${GRANTS[2][6]:,.2f}."),
+]
+
+
+@pytest.mark.parametrize(("question", "reply"), NO_COMPUTING)
+def test_a_question_that_asks_for_no_computing_is_not_sent_back_to_compute(review, question, reply):
+    assert _held(reply, review.grants, question) == []
+
+
+def test_showing_the_table_is_not_a_breakdown_to_compute(review):
+    book = review.divisions
+    shown = "| Division | Campus | Headcount | Revenue |\n|---|---|---|---|\n" + "\n".join(
+        f"| {d[0]} | {d[1]} | {d[2]} | ${d[3]:,} |" for d in DIVISIONS)
+    assert _held(shown, book, "Show the whole table") == []
+    by_campus = "Revenue by campus:\n- Moscow: $6,712,300\n- Boise: $6,009,975\n- Statewide: $2,500,000"
+    assert _held(by_campus, book, "Revenue for the campuses please") == ["compute"]
+
+
+def test_no_send_back_to_compute_when_the_model_cannot_compute(review):
+    book = review.grants
+    by_eye = "Spent by college:\n" + "\n".join(f"- {k}: {money(v, 2)}" for k, v in _by(6).items())
+    question = "What's the total spent by college?"
+    assert _held(by_eye, book, question) == ["compute"]
+    # The tool is not on offer this turn.
+    assert _held(by_eye, book, question, can_compute=False) == []
+    # It was called and failed: asking again cannot help.
+    failed = ("query_table", json.dumps({"error": "No column named “Spend”.", "hint": "Columns: Spent"}))
+    assert _held(by_eye, book, question, [failed]) == []
+    # The sheet was cut on upload: there is no whole column to compute over.
+    cut = st.parse_tables(book.text[:3000] + "\n\n[Content truncated...]", document="grants.xlsx", extension="xlsx")
+    assert cut[0].truncated
+    assert [i.kind for i in table_claim_issues(by_eye, cut, user_message=question)] == []
+    assert [i.kind for i in table_claim_issues("Spent totals $12,345,678.", cut, user_message="What's the total spent?")] == []
+
+
+async def test_the_validator_knows_when_the_tool_is_not_on_offer(review):
+    book = review.grants
+    question = "What's the total spent by college?"
+    by_eye = "Spent by college:\n" + "\n".join(f"- {k}: {money(v, 2)}" for k, v in _by(6).items())
+    # Offered: sent back once to compute.
+    deps = _deps(book, question)
+    agent, calls = _agent([by_eye])
+    result = await _run(agent, deps, question)
+    assert len(calls) == 2 and COMPUTE_ISSUE in _retry(result) and deps.table_claims_retry_used
+    # Not registered on this agent.
+    deps = _deps(book, question)
+    agent, calls = _agent([by_eye], tools=False)
+    result = await _run(agent, deps, question)
+    assert len(calls) == 1 and result.output == by_eye and not deps.table_claims_retry_used
+    # The user said to use no tools this turn (the capability gate then withholds every tool).
+    from app.services import assistant_capabilities
+
+    asked = question + " Do not use any tools."
+    assert assistant_capabilities.no_tools_requested(asked)
+    deps = _deps(book, asked)
+    agent, calls = _agent([by_eye])
+    result = await _run(agent, deps, asked)
+    assert len(calls) == 1 and not deps.table_claims_retry_used
+    assert ranking_note(result.output, deps=deps, user_message=asked) == ""
+
+
+async def test_no_note_when_the_send_back_never_reached_the_model():
+    """Other checks can use up the turn's send-backs first. The spreadsheet
+    correction is then never shown to the model, so it must not be shown to
+    the user as something the model failed to fix."""
+    tmp_units = [("Unit", "Awarded"), ("Animal Science", 2304950), ("Plant Sciences", 2310400), ("Soil Science", 9000)]
+    wb = openpyxl.Workbook()
+    for row in tmp_units:
+        wb.active.append(list(row))
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        wb.save(f"{folder}/u.xlsx")
+        book = Book(extract_text_from_xlsx(f"{folder}/u.xlsx"), "u.xlsx")
+    question = "Which unit has the highest awarded?"
+    wrong = "Animal Science has the highest Awarded at $2,304,950."
+
+    def other(times):
+        fired = {"n": 0}
+
+        async def validator(ctx, output):
+            if fired["n"] < times and not ctx.partial_output:
+                fired["n"] += 1
+                raise ModelRetry("other check")
+            return output
+        return validator
+
+    def table_retries(result):
+        return [p.content for m in result.all_messages() for p in m.parts
+                if isinstance(p, RetryPromptPart) and "attached spreadsheet" in p.content]
+
+    # One earlier send-back leaves room: the correction goes out, and the note may follow.
+    deps = _deps(book, question)
+    agent, _calls = _agent([wrong], before=[other(1)])
+    result = await _run(agent, deps, question)
+    assert len(table_retries(result)) == 1 and deps.table_claims_retry_used
+    assert NOTE_HEADING in ranking_note(result.output, deps=deps, user_message=question)
+    # Two earlier send-backs use the budget: nothing was sent, so nothing is noted.
+    for times in (2, 3):
+        deps = _deps(book, question)
+        agent, _calls = _agent([wrong], before=[other(times)])
+        result = await _run(agent, deps, question)
+        assert table_retries(result) == [] and not deps.table_claims_retry_used, times
+        assert result.output == wrong and ranking_note(result.output, deps=deps, user_message=question) == ""
+
+
+def test_a_figure_is_labelled_calculated_only_where_the_reply_says_it_is_the_thing_computed(review):
+    book = review.grants
+    spent, obligated = _by(6), _by(5)
+    whole = sum(spent.values())
+    total = book.tool("aggregate", function="sum", column="Spent")[1]
+    grouped = book.tool("aggregate", function="sum", column="Obligated", group_by="College")[1]
+    rounded = f"${whole / Decimal(1_000_000):.1f}M"
+    law = f"${obligated['Law'] / Decimal(1_000_000):.1f}M"
+    # Equal value is not enough: these were labelled as calculated from the table.
+    assert table_formulas(f"The sponsor's cap is {rounded}.", [total]) == {}
+    assert table_formulas(f"Law requested {law} in new equipment.", [grouped]) == {}
+    # The sentence names the operation or the column, or the figure stands beside its category.
+    assert list(table_formulas(f"Total spending comes to {rounded}.", [total])) == [rounded]
+    assert list(table_formulas(f"Spent: {rounded}", [total])) == [rounded]
+    assert list(table_formulas(f"- Law: {law}", [grouped])) == [law]
+    assert list(table_formulas(f"| Law | {law} |", [grouped])) == [law]
+    assert list(table_formulas(f"Law's obligated amount is {law}.", [grouped])) == [law]
+    # A category matches as a whole word: "IT" is not in "limit", "A" is not in "cap".
+    short = json.dumps({"operation": "aggregate", "function": "sum", "column": "Cost", "group_by": "Type", "groups": [
+        {"group": "IT", "rows": 2, "result": "1,500,000", "value": "1500000"},
+        {"group": "A", "rows": 1, "result": "700,000", "value": "700000"},
+        {"group": "HR", "rows": 1, "result": "2,600,000", "value": "2600000"}], "description": "sum of Cost by Type"})
+    assert table_formulas("The sponsor limit is $1.5M.", [short]) == {}
+    assert table_formulas("The sponsor's cap is $0.7M.", [short]) == {}
+    assert table_formulas("The chr budget is $2.6M.", [short]) == {}
+    assert list(table_formulas("IT: $1.5M", [short])) == ["$1.5M"]
+    # A percentage is never a sum or a count that happens to equal it.
+    hours = json.dumps({"operation": "aggregate", "function": "sum", "column": "Hours", "value": "46", "result": "46",
+                        "description": "sum of Hours over 3 rows"})
+    assert table_formulas("The indirect rate is 46%.", [hours]) == {}
+    assert table_formulas("Total hours: 46%.", [hours]) == {}
+    rate = json.dumps({"operation": "aggregate", "function": "mean", "column": "Rate", "value": "46", "result": "46%",
+                       "description": "mean of Rate over 3 rows"})
+    assert list(table_formulas("The average rate is 46%.", [rate])) == ["46%"]

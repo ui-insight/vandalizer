@@ -175,9 +175,13 @@ class AgenticChatDeps:
     # Their filenames, in the same order: query_table reads an attached
     # spreadsheet by its filename, and only a spreadsheet's rows are recomputed.
     attachment_names: list[str] = field(default_factory=list)
-    # In the same order: a spreadsheet attachment's whole text where the upload
-    # kept it (``FileAttachment.table_text``), else None. Only query_table and
-    # the table checks read it; the model is given ``attachment_texts``.
+    # Their database ids, in the same order. A spreadsheet's whole text
+    # (``FileAttachment.table_text``, kept when the upload cut ``content``) is
+    # not loaded with the turn: chat_table_tool fetches it by id the first
+    # time a turn computes over that sheet.
+    attachment_ids: list[Any] = field(default_factory=list)
+    # In the same order: a whole text already in hand (tests, callers that
+    # have it), used in place of the fetch. Normally empty.
     attachment_table_texts: list[Optional[str]] = field(default_factory=list)
     # Once-only flag for chat_table_claims.require_table_claims: a total, count
     # or "highest/lowest" that the spreadsheet's rows contradict.
