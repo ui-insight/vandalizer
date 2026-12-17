@@ -128,9 +128,7 @@ def execute_hard_deletes_task(self):
         loop.close()
 
 
-async def _execute_hard_deletes():
-    import os
-
+async def _execute_hard_deletes() -> None:
     from app.database import init_db
     from app.config import Settings
 
@@ -139,6 +137,7 @@ async def _execute_hard_deletes():
 
     from app.models.document import SmartDocument
     from app.models.system_config import SystemConfig
+    from app.services.file_service import purge_document
 
     config = await SystemConfig.get_config()
     retention_config = config.get_retention_config()
@@ -149,45 +148,60 @@ async def _execute_hard_deletes():
     now = datetime.datetime.now(tz=datetime.timezone.utc)
     policies = retention_config.get("policies", {})
     deleted_count = 0
+    failed: list[str] = []
+    first_error: Exception | None = None
 
-    docs = await SmartDocument.find(
-        SmartDocument.soft_deleted == True,  # noqa: E712
-        SmartDocument.retention_hold != True,  # noqa: E712
-    ).to_list()
-
-    for doc in docs:
-        classification = doc.classification or "unrestricted"
-        policy = policies.get(classification, {})
-        grace_days = policy.get("soft_delete_grace_days", 30)
-
-        if not doc.soft_deleted_at:
+    # soft_deleted_at is written only by _execute_soft_deletes, as an aware
+    # UTC time; MongoDB stores it as UTC and returns it naive. The age check
+    # is made in the query, against an aware UTC cutoff, so both sides are
+    # UTC (comparing the naive value read back with an aware ``now`` in
+    # Python raised TypeError, and nothing was ever hard-deleted, #1317).
+    # ``$lte`` against a date matches only dates: a row with no
+    # soft_deleted_at, or one that is not a date, is kept.
+    #
+    # Only documents whose classification has a policy are considered (a
+    # document with none is "unrestricted", as when it was scheduled); a
+    # grace period that is not a positive number of days keeps them.
+    for classification, policy in policies.items():
+        grace_days = policy.get("soft_delete_grace_days", 30) if isinstance(policy, dict) else None
+        cutoff = _retention_cutoff(now, grace_days, f"trashed {classification} documents")
+        if cutoff is None:
             continue
-
-        grace_cutoff = doc.soft_deleted_at + datetime.timedelta(days=grace_days)
-        if now < grace_cutoff:
-            continue
-
-        # Delete physical file
-        if doc.path and os.path.exists(doc.path):
+        of_class: dict = {"classification": classification}
+        if classification == "unrestricted":
+            of_class = {"$or": [{"classification": classification}, {"classification": None}]}
+        query = {
+            **of_class,
+            "soft_deleted": True,
+            "retention_hold": {"$ne": True},
+            "soft_deleted_at": {"$lte": cutoff},
+        }
+        # Ids only, so a large backlog is not loaded at once (a document
+        # holds its whole text); each one is read and deleted in turn.
+        cursor = SmartDocument.get_motor_collection().find(query, {"uuid": 1})
+        async for doc in cursor:
             try:
-                os.remove(doc.path)
-            except OSError:
-                logger.warning("Failed to delete file %s", doc.path)
-
-        # Delete from MongoDB
-        await doc.delete()
-        deleted_count += 1
-
-        # Delete its chunks from ChromaDB. They live in the uploader's own
-        # collection under ``document_id``; this used to target a "documents"
-        # collection and a ``document_uuid`` key, neither of which exists, so
-        # nothing was ever removed (#1292).
-        from app.services.document_manager import purge_chunks_for_documents
-
-        await purge_chunks_for_documents([(doc.uuid, (doc.user_id,))])
+                # Read with the same conditions just before the delete: a hold
+                # put on since the query keeps the document.
+                current = await SmartDocument.find_one({**query, "_id": doc["_id"]})
+                if current is None:
+                    continue
+                await purge_document(
+                    current, settings, actor_user_id="retention", actor_type="system",
+                    action="document.retention_delete", chunk_owners=(current.user_id,),
+                )
+                deleted_count += 1
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:
+                logger.exception("Retention could not hard-delete document %s", doc.get("uuid"))
+                failed.append(str(doc.get("uuid")))
+                first_error = first_error or exc
 
     if deleted_count:
         logger.info("Hard-deleted %d documents", deleted_count)
+    if failed:
+        raise RuntimeError(f"Retention could not hard-delete {len(failed)} documents") from first_error
 
 
 #: Conversations purged per batch, and ids per ``$in`` in each delete.
