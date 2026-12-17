@@ -4,6 +4,7 @@ All methods are synchronous so they can run in Celery workers or via asyncio.to_
 The caller must pre-fetch any async data (SystemConfig, document texts) and pass it in.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -20,10 +21,19 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from pydantic_ai import Agent, BinaryContent, NativeOutput
 
 from app.models.system_config import DEFAULT_EXTRACTION_CONFIG, _deep_merge
+from app.services.context_budget import count_tokens, input_budget
 from app.services.extraction_sources import (
     SOURCE_KEY,
     resolve_entity_sources,
     same_value as _same_value,
+)
+from app.services.spreadsheet_parts import (
+    Plan as SpreadsheetPlan,
+    SpreadsheetPlanError,
+    is_spreadsheet,
+    part_note,
+    plan_parts,
+    read_notice,
 )
 from app.services.llm_service import (
     build_thinking_model_settings,
@@ -223,6 +233,20 @@ class ExtractionError(RuntimeError):
     """
 
 
+class SpreadsheetTooLargeError(ExtractionError):
+    """A spreadsheet that does not fit the model and cannot be read in parts
+    within the limit on model calls. Raised before any call is made for it, so
+    the run fails with the reason instead of reporting on part of a table."""
+
+
+#: Tokens set aside in each part for the note that says which rows it holds.
+_PART_NOTE_TOKENS = 400
+#: Parts of one spreadsheet read at once. The consensus pool is the same
+#: width, and with repetition on the parts run one at a time, so a document
+#: never has more than two model calls in flight.
+_PART_WORKERS = 2
+
+
 class ExtractionEngine:
     """Synchronous extraction engine. Thread-safe for use in Celery workers."""
 
@@ -246,6 +270,11 @@ class ExtractionEngine:
         # task's knowledge-base passages). Shown to the model beside every
         # document, never extracted from as a document.
         self._reference_context: str | None = None
+        # One entry per spreadsheet the last extract() call read in parts
+        # because it did not fit the model (#1280): ``{"doc_index",
+        # "document_uuid", "title", "parts", "rows", "sheets", "text"}``.
+        # ``text`` is the sentence for the user. Callers surface these.
+        self.spreadsheet_reads: list[dict] = []
         self._usage_lock = threading.Lock()
 
     def _record_usage(self, result: UsageResult) -> None:
@@ -295,7 +324,11 @@ class ExtractionEngine:
                 each entity under ``SOURCE_KEY``.
             doc_metadata: Index-aligned with doc_texts; per-doc
                 ``{"uuid", "title", "text_markers"}`` used to resolve source
-                passages to pages. Only consulted when capture_sources is set.
+                passages to pages when capture_sources is set. An entry may
+                also carry ``"extension"``: a spreadsheet ("xlsx", "csv", …)
+                whose text does not fit the model is then read in parts of
+                whole rows (see ``spreadsheet_parts``) instead of being sent
+                whole; one that fits is sent exactly as before.
             reference_context: Passages a workflow task retrieved from its
                 knowledge bases. Appended to every extraction prompt as
                 reference material, kept apart from the document text so it
@@ -315,6 +348,7 @@ class ExtractionEngine:
         use_repetition = extraction_cfg.get("repetition", {}).get("enabled", False)
         use_images = extraction_cfg.get("use_images", False)
         self.skipped_doc_indices = []
+        self.spreadsheet_reads = []
 
         # Build metadata map
         meta_map: dict[str, dict] = {}
@@ -340,9 +374,9 @@ class ExtractionEngine:
                         logger.warning(
                             "Image loading failed for %s, falling back to text", file_path
                         )
-                        doc_results = self._extract_document(
-                            texts[idx], key_chunks, model, extraction_cfg, use_repetition, meta_map,
-                            capture_sources=capture_sources,
+                        doc_results = self._extract_text_document(
+                            idx, texts[idx], doc_metadata, key_chunks, model, extraction_cfg,
+                            use_repetition, meta_map, capture_sources,
                         )
                     else:
                         # No file content AND no text fallback: this document
@@ -382,9 +416,9 @@ class ExtractionEngine:
                 logger.warning("Document %d skipped — no extracted text", idx)
                 self.skipped_doc_indices.append(idx)
                 continue
-            doc_results = self._extract_document(
-                doc_text, key_chunks, model, extraction_cfg, use_repetition, meta_map,
-                capture_sources=capture_sources,
+            doc_results = self._extract_text_document(
+                idx, doc_text, doc_metadata, key_chunks, model, extraction_cfg,
+                use_repetition, meta_map, capture_sources,
             )
             if doc_results and capture_sources:
                 self._resolve_sources(doc_results, doc_text, (doc_metadata or []), idx, meta_map)
@@ -625,6 +659,157 @@ class ExtractionEngine:
         if len(key_chunks) > 1:
             return self._merge_chunk_results(doc_results)
         return doc_results
+
+    # ------------------------------------------------------------------
+    # A spreadsheet too large for the model, read in parts (#1280)
+    # ------------------------------------------------------------------
+
+    def _extract_text_document(
+        self, idx: int, doc_text: str, doc_metadata: list[dict] | None,
+        key_chunks: list[list[str]], model: str, cfg: dict, use_repetition: bool,
+        meta_map: dict[str, dict], capture_sources: bool,
+    ) -> list:
+        """One document's text: sent whole, as it always was, unless it is a
+        spreadsheet that does not fit the model."""
+        meta = doc_metadata[idx] if doc_metadata and idx < len(doc_metadata) else None
+        plan = None
+        if isinstance(meta, dict) and is_spreadsheet(meta.get("extension")):
+            plan = self._plan_spreadsheet_parts(doc_text, meta, key_chunks, model, cfg, use_repetition, meta_map)
+        if plan is None:
+            return self._extract_document(
+                doc_text, key_chunks, model, cfg, use_repetition, meta_map,
+                capture_sources=capture_sources,
+            )
+        return self._extract_spreadsheet_parts(
+            plan, idx, meta or {}, key_chunks, model, cfg, use_repetition, meta_map, capture_sources,
+        )
+
+    @staticmethod
+    def _pass_models(cfg: dict, model: str) -> list[str]:
+        """Every model the configured strategy will send this document to."""
+        if cfg.get("mode", "two_pass") == "one_pass":
+            return [cfg.get("one_pass", {}).get("model", "") or model]
+        two_pass = cfg.get("two_pass", {})
+        names = [two_pass.get(p, {}).get("model", "") or model for p in ("pass_1", "pass_2")]
+        return list(dict.fromkeys(names))
+
+    def _plan_spreadsheet_parts(
+        self, doc_text: str, meta: dict, key_chunks: list[list[str]], model: str,
+        cfg: dict, use_repetition: bool, meta_map: dict[str, dict],
+    ) -> SpreadsheetPlan | None:
+        """The parts to read a spreadsheet in, or None when it fits in one
+        request (or holds no table to cut by rows) and takes the usual path.
+
+        Raises ``SpreadsheetTooLargeError`` before any model call when the
+        parts would need more calls than the per-sheet limit allows.
+        """
+        models = [(name, self._get_model_config(name) or None) for name in self._pass_models(cfg, model)]
+
+        def count(text: str) -> int:
+            return max(count_tokens(text, name, model_cfg) for name, model_cfg in models)
+
+        # What every request carries besides the document: the instructions,
+        # the field list (again in pass 2's draft, with values), and any
+        # reference passages. input_budget keeps its own slack for scaffolding.
+        system_prompt = _resolve_prompt(cfg.get("prompt_variant", "default"), "text") + self._get_domain_supplement()
+        fields = max((self._build_fields_prompt(chunk, meta_map) for chunk in key_chunks), key=len, default="")
+        overhead = count(system_prompt) + 3 * count(fields) + 300
+        if self._reference_context:
+            overhead += count(self._reference_block())
+        budget = min(input_budget(name, model_cfg) for name, model_cfg in models) - overhead
+        if count(doc_text) <= budget:
+            return None
+
+        title = str(meta.get("title") or "")
+        try:
+            plan = plan_parts(
+                doc_text, extension=str(meta.get("extension") or ""), document=title,
+                budget_tokens=budget - _PART_NOTE_TOKENS, count=count,
+            )
+        except SpreadsheetPlanError as e:
+            raise SpreadsheetTooLargeError(str(e)) from e
+        if plan is None:
+            return None
+
+        from app.config import Settings
+
+        limit = Settings().extraction_spreadsheet_max_calls_per_sheet
+        passes = 1 if cfg.get("mode", "two_pass") == "one_pass" else 2
+        # Repetition runs two replicates and a third when they disagree.
+        calls_per_part = len(key_chunks) * passes * (3 if use_repetition else 1)
+        for sheet in plan.sheets:
+            calls = sheet.parts * calls_per_part
+            if limit > 0 and calls > limit:
+                raise SpreadsheetTooLargeError(
+                    f"{title or 'This spreadsheet'} is too large to read with {models[0][0] or 'the selected model'}: "
+                    f"sheet “{sheet.sheet}” has {sheet.rows:,} rows, which would take {sheet.parts:,} parts and "
+                    f"up to {calls:,} model calls, and the limit is {limit:,} calls for one sheet. Nothing was "
+                    "read or extracted. Remove the columns or rows the extraction does not need, split the "
+                    "sheet into smaller files, or choose a model with a larger context window."
+                )
+        return plan
+
+    def _extract_spreadsheet_parts(
+        self, plan: SpreadsheetPlan, idx: int, meta: dict, key_chunks: list[list[str]],
+        model: str, cfg: dict, use_repetition: bool, meta_map: dict[str, dict], capture_sources: bool,
+    ) -> list:
+        """Run the usual extraction on each part and list what the parts found.
+
+        Every part must succeed. A part that fails fails the document: values
+        from the other parts would read as the whole sheet's answer.
+
+        The parts hold different rows, so their entities are listed one after
+        another in row order, none merged and none dropped: two parts that
+        each report a value for a field are two results, the same as two rows
+        would be. Only entities with no value at all are left out.
+        """
+        total = len(plan.parts)
+        title = str(meta.get("title") or "") or "The spreadsheet"
+        logger.info(
+            "Spreadsheet %s does not fit %s; reading %d row(s) in %d part(s)",
+            meta.get("uuid") or idx, model, plan.rows, total,
+        )
+
+        def run(index: int) -> list:
+            content = f"{part_note(plan, index)}\n\n{plan.parts[index].text}"
+            try:
+                return self._extract_document(
+                    content, key_chunks, model, cfg, use_repetition, meta_map,
+                    capture_sources=capture_sources,
+                )
+            except ExtractionError as e:
+                raise ExtractionError(
+                    f"{title} was being read in {total} parts and part {index + 1} "
+                    f"({plan.parts[index].covers()}) failed, so nothing from it is reported: {e}"
+                ) from e
+
+        with ThreadPoolExecutor(max_workers=1 if use_repetition else min(_PART_WORKERS, total)) as executor:
+            # Each part in a copy of this context: the metering scope (and the
+            # retry and truncation observers) are context variables, and a pool
+            # thread starts without them, so the parts' tokens would go
+            # unattributed.
+            futures = [executor.submit(contextvars.copy_context().run, run, index) for index in range(total)]
+            try:
+                results = [future.result() for future in futures]
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+
+        merged = [entity for result in results for entity in self._filter_empty_entities(result)]
+        if not merged:
+            # Nothing found anywhere: the shape one request gives for that.
+            merged = next((result for result in results if result), [])
+        self.spreadsheet_reads.append({
+            "doc_index": idx,
+            "document_uuid": meta.get("uuid"),
+            "title": meta.get("title"),
+            "parts": total,
+            "rows": plan.rows,
+            "sheets": [{"sheet": s.sheet, "rows": s.rows, "parts": s.parts} for s in plan.sheets],
+            "text": read_notice(plan, model),
+        })
+        return merged
 
     # ------------------------------------------------------------------
     # Dispatch layer (unified for text and multimodal)

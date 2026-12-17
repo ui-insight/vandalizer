@@ -546,14 +546,28 @@ def _replay_step_entries(engine: WorkflowEngine, steps_output: dict, upto_index:
     return entries
 
 
-def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
+def _extraction_only(step: dict) -> bool:
+    """Whether every task in the step is an Extraction task."""
+    tasks = step.get("tasks") or []
+    return bool(tasks) and all((task or {}).get("name") == "Extraction" for task in tasks)
+
+
+def _document_context_groups(
+    steps_data: list[dict], read_in_parts: set[str] | None = None,
+) -> list[set[str]]:
     """Group attached document uuids by what lands in one prompt together.
 
     The Document trigger's docs are concatenated into the input that flows to
     every downstream step, so they share a prompt with each step's own attached
     doc. Docs attached to *different* steps never do — summing across the whole
     workflow would refuse runs that fit fine.
+
+    ``read_in_parts`` are spreadsheets. An Extraction task reads one that does
+    not fit the model in parts of rows (#1280), so a step made only of
+    Extraction tasks does not need it to fit, and it is left out of that
+    step's group. A step with any other kind of task still counts it.
     """
+    read_in_parts = read_in_parts or set()
     trigger_uuids: set[str] = set()
     for step in steps_data:
         if step.get("name") != "Document":
@@ -562,10 +576,14 @@ def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
             if u:
                 trigger_uuids.add(u)
 
-    groups: list[set[str]] = [set(trigger_uuids)] if trigger_uuids else []
-    for step in steps_data:
-        if step.get("name") == "Document":
-            continue
+    # The trigger's documents on their own stand for every step that attaches
+    # none: a spreadsheet may be left out only when all of those steps are
+    # Extraction steps.
+    working = [step for step in steps_data if step.get("name") != "Document"]
+    all_extraction = bool(working) and all(_extraction_only(step) for step in working)
+    alone = trigger_uuids - read_in_parts if all_extraction else set(trigger_uuids)
+    groups: list[set[str]] = [alone] if alone else []
+    for step in working:
         own: set[str] = set()
         for task in step.get("tasks", []) or []:
             sel = (task.get("data", {}) or {}).get("selected_document_uuid")
@@ -575,7 +593,11 @@ def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
             if u:
                 own.add(u)
         if own:
-            groups.append(own | trigger_uuids)
+            group = own | trigger_uuids
+            if _extraction_only(step):
+                group -= read_in_parts
+            if group:
+                groups.append(group)
     return groups
 
 
@@ -585,13 +607,14 @@ def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dic
         return {}
     docs = db.smart_document.find(
         {"uuid": {"$in": list(uuids)}},
-        {"uuid": 1, "title": 1, "token_count": 1},
+        {"uuid": 1, "title": 1, "token_count": 1, "extension": 1},
     )
     return {
         d["uuid"]: {
             "uuid": d.get("uuid"),
             "title": d.get("title") or d.get("uuid"),
             "token_count": d.get("token_count") or 0,
+            "extension": d.get("extension") or "",
         }
         for d in docs
         if d.get("uuid")
@@ -617,8 +640,12 @@ def context_overflow_failure(
             model_cfg = m
             break
 
-    groups = _document_context_groups(steps_data)
-    token_counts = _document_token_counts(db, set().union(*groups) if groups else set())
+    from app.services.spreadsheet_parts import is_spreadsheet
+
+    every = _document_context_groups(steps_data)
+    token_counts = _document_token_counts(db, set().union(*every) if every else set())
+    spreadsheets = {u for u, d in token_counts.items() if is_spreadsheet(d.get("extension"))}
+    groups = _document_context_groups(steps_data, spreadsheets)
 
     # Score every group; report the worst. Groups are per-step, so docs that
     # never share a prompt are never summed together.
@@ -638,6 +665,26 @@ def context_overflow_failure(
     titles = ", ".join(o.title for o in docs[:3])
     if len(docs) > 3:
         titles += f", and {len(docs) - 3} more"
+    if overflow.kind == "single" and all(o.uuid in spreadsheets for o in docs):
+        # A Knowledge Base is the wrong advice for a table: retrieval hands
+        # the model rows without their headers and cannot total or look up
+        # across them (#1280). Reaching here means a step that is not an
+        # Extraction step would receive the whole file.
+        error_msg = (
+            f"{titles} is a spreadsheet too large for the selected model to read in one piece. "
+            "An Extraction step reads a spreadsheet this size in parts of rows, but this workflow "
+            "has a step of another kind that would be sent the whole file. Run the extraction on "
+            "its own (from the extraction, or in a workflow whose steps are all Extraction steps), "
+            "remove the sheets, rows or columns you don't need, or choose a model with a larger "
+            "context window."
+        )
+        return error_msg, {
+            "code": "context_over_budget_spreadsheet",
+            "oversize_documents": [o.to_dict() for o in docs],
+            "overflow_kind": overflow.kind,
+            "total_tokens": overflow.total_tokens,
+            "input_budget": overflow.budget,
+        }
     if overflow.kind == "single":
         error_msg = (
             f"{titles} is too large to read inline with the selected model. "

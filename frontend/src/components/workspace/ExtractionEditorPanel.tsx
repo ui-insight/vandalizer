@@ -1443,6 +1443,12 @@ const SUPPORT_BADGES: Record<
  * The words come from the backend so the code→text map has one owner. */
 export function DocumentWarningsStrip({ warnings }: { warnings: DocumentWarning[] }) {
   if (!warnings.length) return null
+  // A spreadsheet too large for the model is read in full, in parts of rows
+  // (#1280). "Not read in full" would be wrong for it; the caveat is that no
+  // single request saw the whole sheet.
+  const inPartsOnly = warnings.every(
+    w => w.codes.length > 0 && w.codes.every(code => code === 'spreadsheet_read_in_parts'),
+  )
   return (
     <div
       role="status"
@@ -1456,11 +1462,17 @@ export function DocumentWarningsStrip({ warnings }: { warnings: DocumentWarning[
       <AlertCircle className="h-4 w-4" style={{ flexShrink: 0, marginTop: 1 }} />
       <div style={{ minWidth: 0 }}>
         <strong>
-          {warnings.length === 1
-            ? 'One document was not read in full.'
-            : `${warnings.length} documents were not read in full.`}
+          {inPartsOnly
+            ? (warnings.length === 1
+              ? 'One spreadsheet was read in parts.'
+              : `${warnings.length} spreadsheets were read in parts.`)
+            : (warnings.length === 1
+              ? 'One document was not read in full.'
+              : `${warnings.length} documents were not read in full.`)}
         </strong>{' '}
-        Values below may be missing or wrong because of what the extraction could not see.
+        {inPartsOnly
+          ? 'Every row was read, but check any value below that depends on the whole sheet.'
+          : 'Values below may be missing or wrong because of what the extraction could not see.'}
         <ul style={{ margin: "var(--workspace-space-4) 0 0", paddingLeft: 'var(--workspace-space-20)' }}>
           {warnings.map(w => (
             <li key={w.document_uuid}>

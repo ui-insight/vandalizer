@@ -666,6 +666,31 @@ def _flag_no_extractable_text(
     })
 
 
+def _flag_spreadsheet_read_in_parts(document_warnings: list[dict] | None, read: dict) -> None:
+    """Record that a spreadsheet was read in parts (``ExtractionEngine.spreadsheet_reads``).
+
+    The words are the engine's, which knows the sheets, rows and parts; they
+    are added to any caveat the document already carries.
+    """
+    if document_warnings is None:
+        return
+    from app.services.spreadsheet_parts import READ_IN_PARTS_CODE
+
+    doc_uuid = read.get("document_uuid")
+    text = str(read.get("text") or "")
+    entry = next((w for w in document_warnings if w.get("document_uuid") == doc_uuid), None)
+    if entry is None:
+        document_warnings.append({
+            "document_uuid": doc_uuid,
+            "title": read.get("title") or doc_uuid,
+            "codes": [READ_IN_PARTS_CODE],
+            "text": text,
+        })
+    elif READ_IN_PARTS_CODE not in entry["codes"]:
+        entry["codes"].append(READ_IN_PARTS_CODE)
+        entry["text"] = "; ".join(t for t in (entry.get("text"), text) if t)
+
+
 async def run_extraction_sync(
     search_set_uuid: str,
     document_uuids: list[str],
@@ -759,6 +784,9 @@ async def run_extraction_sync(
             "uuid": doc_uuid,
             "title": doc.title if doc else None,
             "text_markers": (doc.text_markers if doc else None) or [],
+            # A spreadsheet too large for the model is read in parts of rows
+            # (#1280); the engine needs to know which texts are spreadsheets.
+            "extension": (doc.extension if doc else None) or "",
         })
         if doc and doc.raw_text:
             doc_texts.append(doc.raw_text)
@@ -854,5 +882,10 @@ async def run_extraction_sync(
             _flag_no_extractable_text(
                 document_warnings, document_uuids[idx], meta.get("title"),
             )
+
+    # A spreadsheet read in parts was read in full, but no single request saw
+    # all of it: the run says so, and what that means for the values.
+    for read in engine.spreadsheet_reads:
+        _flag_spreadsheet_read_in_parts(document_warnings, read)
 
     return result
