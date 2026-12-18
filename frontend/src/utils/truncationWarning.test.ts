@@ -6,9 +6,10 @@ import {
 } from './truncationWarning'
 
 const stored =
-  'Output was cut off: the model response stopped at its 8,192-token output limit before finishing. ' +
-  'The result below is incomplete. To fit within the limit, ask for a tighter output format (shorter answers, ' +
-  'fewer fields, no restated input), split this step into smaller steps, or run it per document instead of across the whole set.'
+  'Output was cut off: the model response was stopped at its 8,192-token output limit before finishing. ' +
+  'The result below is incomplete. In a workflow, raise "Max output tokens" on the task (under Model in the task editor). ' +
+  'To fit within the limit instead, ask for a tighter output format (shorter answers, fewer fields, no restated input), ' +
+  'split this step into smaller steps, or run it per document instead of across the whole set.'
 
 describe('withAdminRemedy', () => {
   it('leaves the stored warning alone for a regular user', () => {

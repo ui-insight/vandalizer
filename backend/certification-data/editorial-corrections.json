@@ -875,7 +875,7 @@
       "issued_at": "2026-10-09",
       "paragraphs": [
         "The original reflection rubric checks that all four answers are present. It does not assess an executed architecture or establish the new course’s outcomes.",
-        "This module has 8 lessons in its displayed list. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
+        "The lesson list displayed in Learn is authoritative. Use current Learn, Challenge and saved completion controls; earlier lesson counts and automatic-completion claims are not authoritative.",
         "Use the actual assigned source and saved configuration. Proposed work, saved work, execution, source-supported results and course completion are separate states. Original passing requirements and earned credit are preserved."
       ],
       "assessment_changed": false,

@@ -90,6 +90,9 @@ PAGE_INTERACTION_RULES = (
     "Calculated summary disclosure when those sections have content. Keep essential figures and full data tables "
     "visible, and preserve existing links, IDs and disclosures when revising. Use http/https links and mailto links "
     "only for known destinations; never invent source URLs or contact addresses. Web/contact links open separately. "
+    'For checklists, wrap a native <input type="checkbox"> and each task in one <label>. '
+    "State on the Page that checks are temporary in this view and reset when reopened. "
+    "Do not draw imitation controls or use a form. "
     "Use descriptive link labels, visible focus styling, and clear clickable summary labels. No onclick handlers, "
     "fake filter/sort controls, forms, scripts, or remote assets. Explain briefly that these links and expandable "
     "sections work without scripts; live charts, filters and table sorting remain unsupported. Describe only the "

@@ -621,6 +621,6 @@ async def test_real_lesson_export_preserves_identity_diagrams_and_practice():
                 diagrams.add(result['diagram'])
             if result['lesson_check']:
                 practice_count += 1
-    assert len(identities) == 81
-    assert len(diagrams) == 8
-    assert practice_count == 81
+    assert len(identities) == 82
+    assert len(diagrams) == 9
+    assert practice_count == 82

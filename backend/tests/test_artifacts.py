@@ -452,3 +452,24 @@ def test_unconfirmed_page_save_returns_retryable_error(db, monkeypatch):
         make(db)
     assert error.value.status_code == 503
     assert 'same request' in error.value.detail
+
+
+def test_checklist_allows_only_temporary_native_checkboxes():
+    markup = '<label><input type="checkbox" aria-label="CV">Attach CV</label>'
+    html, warnings = artifacts.clean_html(markup, "Checklist")
+    soup = BeautifulSoup(html, "html.parser")
+    assert not warnings
+    assert soup.select_one('label > input[type="checkbox"]')["aria-label"] == "CV"
+    assert "form-action 'none'" in artifacts.CONTENT_CSP
+
+    unsafe = """
+        <input type="text" name="answer"><input type="password">
+        <input type="file"><input type="submit"><input type="hidden">
+        <form><input type="checkbox"></form>
+        <input type="CHECKBOX" form="send" name="x" value="1" checked onclick="alert(1)">
+    """
+    html, warnings = artifacts.clean_html(unsafe, "Checklist")
+    soup = BeautifulSoup(html, "html.parser")
+    assert warnings
+    assert not soup.select("form, script")
+    assert [tag.attrs for tag in soup.select("input")] == [{"type": "checkbox"}]
