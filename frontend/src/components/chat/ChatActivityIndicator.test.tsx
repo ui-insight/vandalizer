@@ -9,6 +9,12 @@ it('names the actual tool before its arguments have finished streaming', () => {
   expect(screen.getByRole('status')).toHaveTextContent('Running extraction')
   rerender(<ChatActivityIndicator activity={{ phase: 'context', content: 'Loading 3 attached documents.' }} />)
   expect(screen.getByRole('status')).toHaveTextContent('Loading 3 attached documents.')
+  rerender(<ChatActivityIndicator activity={{ phase: 'writing', content: 'Drafting your response' }} />)
+  expect(screen.getByRole('status')).toHaveTextContent('Drafting your response')
+  rerender(<ChatActivityIndicator activity={{ phase: 'checking', content: 'Checking the answer against retrieved passages' }} />)
+  expect(screen.getByRole('status')).toHaveTextContent('Checking the answer against retrieved passages')
+  rerender(<ChatActivityIndicator activity={{ phase: 'checking' }} />)
+  expect(screen.getByRole('status')).toHaveTextContent('Checking the answer against sources')
 })
 
 it('names an outside source in the progress line, not the server’s tool name', () => {

@@ -35,7 +35,7 @@ CONTENT_CSP = (
     "img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
-ALLOWED_TAGS = set("html head body title style main section article header footer aside nav div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col pre code blockquote strong b em i u s del small sub sup mark br hr a img details summary figure figcaption time address".split())
+ALLOWED_TAGS = set("html head body title style label main section article header footer aside nav div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col pre code blockquote strong b em i u s del small sub sup mark br hr a img details summary figure figcaption time address".split())
 ALLOWED_ATTRS = {"class", "id", "style", "title", "lang", "dir", "role", "aria-label", "colspan", "rowspan", "scope", "width", "height", "alt", "open", "start", "value",
                  # A figure the user changed by hand carries what the source says (page_figures).
                  "data-source-value"}
@@ -57,6 +57,14 @@ def clean_html(html: str, title: str) -> tuple[str, list[str]]:
         comment.extract()
     for tag in list(soup.find_all(True)):
         if tag.name is None:
+            continue
+        # Local checklist state only. Never pass through an arbitrary input,
+        # form association, submitted value, initial check, or event handler.
+        if tag.name == "input" and str(tag.get("type", "")).lower() == "checkbox":
+            if any(key not in {"type", "aria-label", "class", "id"} for key in tag.attrs):
+                removed = True
+            tag.attrs = {key: value for key, value in tag.attrs.items() if key in {"aria-label", "class", "id"}}
+            tag["type"] = "checkbox"
             continue
         if tag.name not in ALLOWED_TAGS:
             report_removal = tag.name != "meta" or str(tag.get("http-equiv", "")).lower() == "refresh"

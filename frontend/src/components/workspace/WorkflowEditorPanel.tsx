@@ -5760,8 +5760,13 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
             {(LLM_TASKS.includes(task.name)
               || (task.name === 'KnowledgeBaseQuery' && (getTextValue('mode') || 'passages') === 'answer'))
               && models.length > 0 && (
-              <details className="validation-details" open={!!taskData.model || undefined} style={{ marginTop: 'var(--workspace-space-16)' }}>
-                <summary>Model · {String(taskData.model || 'Workflow default')}</summary>
+              <details className="validation-details" open={!!taskData.model || !!taskData.max_output_tokens || undefined} style={{ marginTop: 'var(--workspace-space-16)' }}>
+                <summary>
+                  Model · {String(taskData.model || 'Workflow default')}
+                  {typeof taskData.max_output_tokens === 'number' && taskData.max_output_tokens > 0
+                    ? ` · ${taskData.max_output_tokens.toLocaleString()} output tokens`
+                    : ''}
+                </summary>
                 <select
                   aria-label="Model override"
                   value={(taskData.model as string) || ''}
@@ -5778,6 +5783,32 @@ function TaskEditModal({ task, isNew = false, step, selectedDocUuids, workflow, 
                     return <option key={m.name} value={m.name}>{label}</option>
                   })}
                 </select>
+                <label
+                  htmlFor="task-max-output-tokens"
+                  style={{ display: 'block', marginTop: 'var(--workspace-space-12)', fontSize: 'var(--workspace-font-control)', color: '#374151', fontWeight: 600 }}
+                >
+                  Max output tokens
+                </label>
+                <input
+                  id="task-max-output-tokens"
+                  type="number"
+                  min={1}
+                  step={1024}
+                  value={typeof taskData.max_output_tokens === 'number' && taskData.max_output_tokens > 0 ? taskData.max_output_tokens : ''}
+                  onChange={e => {
+                    const v = parseInt(e.target.value, 10)
+                    setTaskData(prev => ({ ...prev, max_output_tokens: Number.isFinite(v) && v > 0 ? v : undefined }))
+                  }}
+                  placeholder="Model default"
+                  style={{
+                    width: 160, marginTop: 'var(--workspace-space-6)', padding: "var(--workspace-space-8) var(--workspace-space-12)", fontSize: 'var(--workspace-font-control)',
+                    borderRadius: 'var(--workspace-radius-small)', border: "1px solid var(--workspace-border)", boxSizing: 'border-box',
+                  }}
+                />
+                <p style={{ fontSize: 12, color: '#526071', margin: 'var(--workspace-space-6) 0 0' }}>
+                  How long this task’s answer may run. Raise it for long, structured output such as an extraction with supporting quotes.
+                  It comes out of the room left for input, and is capped at half the model’s context window. Blank uses the model’s setting.
+                </p>
               </details>
             )}
 

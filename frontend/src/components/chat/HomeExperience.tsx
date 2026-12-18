@@ -17,6 +17,7 @@ import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
 import { OrientationOffer } from '../workspace/OrientationOffer'
 import { ConceptStrip } from './ConceptTip'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
+import type { IdeaSource } from './ideaPool'
 import { HomeIdeas } from './HomeIdeas'
 import { CertificationRefreshNotice } from '../certification/CertificationRefreshNotice'
 import { HomePinnedProjects } from './HomePinnedProjects'
@@ -411,7 +412,7 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   )
 }
 
-export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
+export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, hasDraft, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
   onOpenActivity: (activityId: string) => void
   status: OnboardingStatus | null
   suggestionPills: string[] // Older callers may still provide these; unscoped run prompts are not rendered.
@@ -419,7 +420,8 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusC
   workspaceLabel?: string
   onOpenProjects?: () => void
   /** Puts an editable request in the composer without sending it. */
-  onPrepareTask?: (prompt: string) => void
+  onPrepareTask?: (prompt: string, source?: IdeaSource) => void
+  hasDraft?: boolean
 }) {
   const activities = [...new Map((status?.recent_activity || []).filter(item => item.type !== 'quality_alert').map(item => [item.id, item])).values()]
   const unfinished = activities.filter(item => item.type !== 'conversation' && (item.pending_review || ['running', 'queued', 'failed'].includes(item.status)))
@@ -451,7 +453,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusC
         {!embedded && !hasWork && <div className="home-primary-actions">
           <ActionPillButton label="Start a conversation" icon={MessageSquare} disabled={disabled} onClick={onFocusComposer} />
         </div>}
-        {onPrepareTask && <HomeIdeas disabled={disabled} onSend={onSendMessage} onPrepare={onPrepareTask} />}
+        {onPrepareTask && <HomeIdeas hasDraft={hasDraft} disabled={disabled} onSend={onSendMessage} onPrepare={onPrepareTask} />}
       </div>
       {onOpenProjects && <HomePinnedProjects disabled={disabled} />}
       {recent.length > 0 && <section className="home-activity" aria-label="Recent work">

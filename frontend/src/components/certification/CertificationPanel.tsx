@@ -33,6 +33,7 @@ import { CelebrationOverlay } from './CelebrationOverlay'
 import { ModuleDetail } from './ModuleDetail'
 import { JourneyMap } from './JourneyMap'
 import { XpMilestones } from './XpMilestones'
+import { PracticeChallenges } from './PracticeChallenges'
 import { useModuleLock } from './useModuleLock'
 import { CertificationPrograms, programModules } from './CertificationPrograms'
 import { FocusTrap } from '../shared/PanelFocusTrap'
@@ -671,6 +672,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
       </div>
 
       <XpMilestones levels={LEVEL_THRESHOLDS} totalXp={totalXp} />
+      <PracticeChallenges onTryInWorkspace={closePanel} />
     </div>
   )
 

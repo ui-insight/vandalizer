@@ -122,8 +122,8 @@ export function HomeIdeasPanel() {
       </div>
       <div style={{ ...sectionBodyStyle, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ ...hintStyle, marginTop: 0 }}>
-          The chat home shows {IDEAS_PER_VISIT} of these on each visit. Choosing one sends its prompt.
-          A prompt with a blank in (parentheses), such as (your topic), goes to the message box to finish instead.
+          The chat home shows {IDEAS_PER_VISIT} of these on each visit. Each card shows whether it sends now, asks for details or needs a source.
+          A prompt with a blank in (parentheses), such as (your topic), asks for the missing detail before preparing a draft.
           {ideas.length === 0 && ' With no ideas, the section is not shown on the home.'}
         </p>
         {/* Locked while a save is in flight: the stored list replaces the draft. */}
@@ -141,7 +141,7 @@ export function HomeIdeasPanel() {
                 <div>
                   <label htmlFor={`idea-prompt-${idea.id}`} style={labelStyle}>Prompt</label>
                   <textarea id={`idea-prompt-${idea.id}`} rows={4} value={idea.prompt} maxLength={PROMPT_MAX} onChange={e => change(idea.id, { prompt: e.target.value })} style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit' }} />
-                  {ideaHasBlank(idea) && <p style={hintStyle}>This prompt has a blank, so it goes to the message box instead of sending.</p>}
+                  {ideaHasBlank(idea) && <p style={hintStyle}>This prompt has a blank, so it goes to the message box after the user fills it in.</p>}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                   <div style={{ flex: '2 1 260px', minWidth: 0 }}>
