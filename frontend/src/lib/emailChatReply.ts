@@ -64,7 +64,13 @@ export const MAILTO_SAFE_LENGTH = 1900
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 const encode = (text: string) => encodeURIComponent(text.replace(LONE_SURROGATE_RE, '\uFFFD'))
 
-export function mailtoUrl(subject: string, body = ''): string {
+// A subject is one line. A line break or control character inside it (a lone
+// CR survives a split on "\n") would reach the link as a header break.
+// eslint-disable-next-line no-control-regex
+const oneLine = (text: string) => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
+
+export function mailtoUrl(rawSubject: string, body = ''): string {
+  const subject = oneLine(rawSubject)
   const params = [
     subject ? `subject=${encode(subject)}` : '',
     body ? `body=${encode(body.replace(/\r?\n/g, '\r\n'))}` : '',
@@ -76,4 +82,20 @@ export function openMailto(url: string): void {
   const link = document.createElement('a')
   link.href = url
   link.click()
+}
+
+/** Open a draft in the person's own email app.
+ *
+ * - `opened`: the draft holds the whole body.
+ * - `copied`: the body is too long for a mailto: link, so it was copied and
+ *   the draft opened without a body, ready for a paste.
+ * - `failed`: too long, and the copy was refused. */
+export async function openEmailDraft({ subject, body }: { subject: string; body: string }): Promise<'opened' | 'copied' | 'failed'> {
+  const url = mailtoUrl(subject, body)
+  if (url.length <= MAILTO_SAFE_LENGTH) { openMailto(url); return 'opened' }
+  try {
+    await navigator.clipboard.writeText(body)
+    openMailto(mailtoUrl(subject))
+    return 'copied'
+  } catch { return 'failed' }
 }

@@ -40,6 +40,7 @@ import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
 import { CitedHtml } from '../workspace/CitedMarkdown'
+import { EmailOutputButton } from '../workspace/EmailOutputButton'
 import { useAnnounceResize } from './announceResize'
 
 // ---------------------------------------------------------------------------
@@ -163,7 +164,7 @@ export function listErrorEntry(content: unknown): Record<string, unknown> | null
 }
 
 /** Knowledge-base passages only: a search that matched nothing returns a lone `no_results` note. */
-function kbPassages(content: unknown): Array<Record<string, unknown>> {
+export function kbPassages(content: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(content)) return []
   return (content as Array<Record<string, unknown> | null>).filter(
     (c): c is Record<string, unknown> => !!c && typeof c === 'object' && typeof c.content === 'string',
@@ -1292,8 +1293,9 @@ function WorkflowOutput({ content, sources = [] }: {
             background: '#fafafa', borderRadius: 'var(--workspace-radius-small)', border: '1px solid #f3f4f6',
           }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--workspace-space-2)' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 'var(--workspace-space-2)' }}>
           <CopyButton text={copyText} label="Copy workflow output" />
+          <EmailOutputButton text={output} variant="icon" />
         </div>
       </div>
     )
@@ -1764,8 +1766,11 @@ export function ToolStatusLine({
       {result && name === 'run_extraction' && obj?.entities != null && (
         <details className="agent-extraction-result"><summary>View extracted fields</summary><ExtractionContent content={obj} actions={kbActions} /></details>
       )}
-      {result && name === 'search_knowledge_base' && !isError && (
-        <KBPassages content={result.content} actions={kbActions} />
+      {result && name === 'search_knowledge_base' && !isError && kbPassages(result.content).length > 0 && (
+        <details className="agent-kb-passages">
+          <summary>View retrieved passages</summary>
+          <KBPassages content={result.content} actions={kbActions} />
+        </details>
       )}
       {result && name === 'calculate' && Array.isArray(obj?.steps) && (
         <CalculationSteps steps={obj.steps as CalculationStep[]} />

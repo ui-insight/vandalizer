@@ -3411,6 +3411,7 @@ async def chat_stream(
                     yield _activity_chunk("model")
                     tool_preparation = _ToolPreparationProgress()
                     preparing_page = page_requested
+                    drafting_announced = False
                     stream: ChatResponseStream
                     async with node.stream(agent_run.ctx) as stream:
                         try:
@@ -3431,9 +3432,18 @@ async def chat_stream(
                                     # Retain timing, never publish or persist raw reasoning.
                                     if thinking_started_at is None:
                                         thinking_started_at = time.monotonic()
-                                elif thinking_started_at is not None:
-                                    thinking_duration = round(time.monotonic() - thinking_started_at, 1)
-                                    thinking_started_at = None
+                                else:
+                                    if thinking_started_at is not None:
+                                        thinking_duration = round(time.monotonic() - thinking_started_at, 1)
+                                        thinking_started_at = None
+                                    if (
+                                        not drafting_announced
+                                        and not tool_preparation.names
+                                        and event_content.strip()
+                                        and not event_content.lstrip().startswith("<think")
+                                    ):
+                                        drafting_announced = True
+                                        yield _activity_chunk("writing", "Drafting your response")
                                 # Text is not public yet. It can precede a tool call,
                                 # contain untagged deliberation, or fail an output
                                 # validator. Publish only the accepted final answer
@@ -3615,9 +3625,15 @@ async def chat_stream(
                 # (chat_answer_repair; on unless chat_config turns it off).
                 # The answer is still held back, so only the checked one is
                 # shown.
+                tool_texts = deps.kb_snippet_texts if deps is not None else {}
+                if _will_repair_answer(
+                    answer, kb_passages, streamed_citations, tool_texts,
+                    streamed_tool_results, bool(documents or attachment_segments), sys_config_doc,
+                ):
+                    yield _activity_chunk("checking", "Checking the answer against retrieved passages")
                 answer, answer_check = await _repair_answer(
                     answer, message, kb_passages, streamed_citations,
-                    deps.kb_snippet_texts if deps is not None else {},
+                    tool_texts,
                     streamed_tool_results, bool(documents or attachment_segments),
                     previous_messages, model_name, sys_config_doc,
                 )
@@ -3630,12 +3646,20 @@ async def chat_stream(
                     check_docs, check_low_quality = _documents_for_answer_check(
                         documents, low_quality_docs, held_low_quality_uuids, sys_config_doc,
                     )
+                    held_docs = documents_in_context(doc_segments, compacted.documents)
+                    held_back_titles = _held_back_titles_for_check(documents, held_low_quality_uuids, sys_config_doc)
+                    if _will_check_document_answer(
+                        answer, check_docs, held_docs,
+                        bool(active_kbs), bool(attachment_segments), check_low_quality,
+                        streamed_tool_results, sys_config_doc, held_back=held_back_titles,
+                    ):
+                        yield _activity_chunk("checking", "Checking the answer against attached documents")
                     answer, answer_check = await _check_document_answer(
                         answer, message, check_docs,
-                        documents_in_context(doc_segments, compacted.documents),
+                        held_docs,
                         bool(active_kbs), bool(attachment_segments), check_low_quality,
                         streamed_tool_results, previous_messages, model_name, sys_config_doc,
-                        held_back=_held_back_titles_for_check(documents, held_low_quality_uuids, sys_config_doc),
+                        held_back=held_back_titles,
                     )
                 # An attached-document answer's page references pointed at
                 # the pages that hold what they cite, and its uncited claims
@@ -3956,6 +3980,8 @@ async def chat_stream(
                 # something else ("must" for "should", a prior-approval item
                 # read as allowed). The answer is already on screen; the UI
                 # marks the chips when this arrives.
+                if _will_check_cited_claims(streamed_citations):
+                    yield _activity_chunk("checking", "Checking citations against sources")
                 claim_checks = await _check_cited_claims(
                     assistant_message, message, streamed_citations, model_name, sys_config_doc,
                     # A quote may be the attached document's, not the
@@ -5790,6 +5816,60 @@ def _pop_ui_sidecars(result_content: object) -> tuple[Optional[dict], Optional[l
 
 
 CLAIM_CHECK_ENV = "CHAT_CLAIM_CHECK"
+
+
+def _will_check_cited_claims(citations: list[dict]) -> bool:
+    import os
+
+    if os.environ.get(CLAIM_CHECK_ENV, "on").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return any(c.get("label") and c.get("content") for c in citations or [])
+
+
+def _will_repair_answer(
+    answer: str,
+    prefetched: dict[int, dict],
+    citations: list[dict],
+    tool_texts: dict[int, str],
+    tool_results: list[dict],
+    attached_documents: bool,
+    system_config_doc: Optional[dict],
+) -> bool:
+    from app.services import chat_answer_repair
+
+    if not answer.strip() or chat_answer_repair.repair_config(system_config_doc) is None:
+        return False
+    if not chat_answer_repair.in_scope(tool_results, attached_documents=attached_documents):
+        return False
+    return bool(chat_answer_repair.turn_passages(prefetched, citations, tool_texts))
+
+
+def _will_check_document_answer(
+    answer: str,
+    documents: list,
+    held: dict,
+    knowledge_bases: bool,
+    other_attachments: bool,
+    low_quality: bool,
+    tool_results: list[dict],
+    system_config_doc: Optional[dict],
+    held_back: Optional[list[str]] = None,
+) -> bool:
+    from app.services import chat_doc_answer_check
+    from app.services.doc_passages import DocumentContext
+
+    if not answer.strip() or chat_doc_answer_check.check_config(system_config_doc) is None:
+        return False
+    whole = [isinstance(held.get(d.uuid), DocumentContext) and held[d.uuid].whole for d in documents or []]
+    document_chars = sum(len(d.raw_text or "") for d in documents or [])
+
+    def in_scope(results: list[dict]) -> bool:
+        return chat_doc_answer_check.in_scope(
+            documents_whole=whole, document_chars=document_chars, knowledge_bases=knowledge_bases,
+            other_attachments=other_attachments, low_quality=low_quality, tool_results=results,
+        )
+
+    return in_scope(tool_results) or bool(held_back and in_scope([]))
 
 
 def _texts_read(

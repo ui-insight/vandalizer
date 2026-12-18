@@ -23,6 +23,7 @@ from app.routers.certification_governance import router as governance_router
 from app.routers.certification_selection import router as selection_router
 from app.routers.certification_upgrades import router as upgrades_router
 from app.routers.certification_journey import router as journey_router
+from app.routers.certification_practice import router as practice_router
 from app.services import certification_service as svc
 from app.services.certificate_pdf import render_certificate_pdf
 from app.services.certification_versions.runtime import course_operation
@@ -104,6 +105,7 @@ router.include_router(governance_router)
 router.include_router(selection_router)
 router.include_router(upgrades_router)
 router.include_router(journey_router)
+router.include_router(practice_router)
 
 
 async def _upgrade_comparison(user: User, enrollment_id: str, target_version: str | None=None) -> dict:

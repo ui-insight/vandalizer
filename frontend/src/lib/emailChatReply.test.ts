@@ -58,3 +58,16 @@ describe('mailtoUrl', () => {
     expect(mailtoUrl('', 'cut \uD83D')).toBe('mailto:?body=cut%20%EF%BF%BD')
   })
 })
+
+// Review of #1324: a lone CR inside a "Subject:" line survives a split on
+// "\n" and reached the link as %0D.
+describe('a subject is one line', () => {
+  it('collapses line breaks and control characters in any subject', () => {
+    const { subject, body } = emailDraftFromReply('Subject: Hi\rBcc: evil@example.org\n\nBody')
+    const url = mailtoUrl(subject, body)
+    expect(url).toBe('mailto:?subject=Hi%20Bcc%3A%20evil%40example.org&body=Body')
+    expect(mailtoUrl('A\r\nB\tC\u0000D\u0085E\u2028F')).toBe('mailto:?subject=A%20B%20C%20D%20E%20F')
+    expect(url).not.toMatch(/%0[AD]/i)
+  })
+})
+
