@@ -8,7 +8,6 @@ vi.mock('../contexts/WorkspaceContext', () => ({ WorkspaceProvider: ({ children 
   const [draft, setDraft] = useState('')
   return <><input aria-label="Provider state" value={draft} onChange={e => setDraft(e.target.value)} />{children}</>
 } }))
-vi.mock('../contexts/WorkspaceTourContext', () => ({ WorkspaceTourProvider: ({ children }: { children: ReactNode }) => children }))
 vi.mock('../components/workspace/WorkspaceLayout', () => ({ WorkspaceLayout: () => {
   const [draft, setDraft] = useState('')
   return <input aria-label="Panel draft" value={draft} onChange={e => setDraft(e.target.value)} />

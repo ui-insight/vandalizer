@@ -594,3 +594,43 @@ async def test_custom_openrouter_client_retains_application_attribution():
             ))
         assert model.client.default_headers['X-Title'] == 'Vandalizer'
         assert str(model.client.base_url) == 'https://gateway.example.test/v1/'
+
+
+class TestTruncationAttempt:
+    """A cut-off response counts only when its attempt's output is the one used."""
+
+    def test_a_finished_attempt_reports_to_the_enclosing_capture(self):
+        from app.services.llm_service import capture_truncation, record_truncation, truncation_attempt
+
+        with capture_truncation() as events:
+            with truncation_attempt():
+                record_truncation("qwen3", 8192)
+        assert events == [{"model": "qwen3", "max_tokens": 8192}]
+
+    def test_an_attempt_that_raises_reports_nothing(self):
+        from app.services.llm_service import capture_truncation, record_truncation, truncation_attempt
+
+        with capture_truncation() as events:
+            with pytest.raises(ValueError):
+                with truncation_attempt():
+                    record_truncation("qwen3", 8192)
+                    raise ValueError("cut off, unparseable")
+            # The enclosing capture is back in place for the next attempt.
+            record_truncation("qwen3", 4096)
+        assert events == [{"model": "qwen3", "max_tokens": 4096}]
+
+    def test_a_discarded_attempt_reports_nothing(self):
+        from app.services.llm_service import capture_truncation, record_truncation, truncation_attempt
+
+        with capture_truncation() as events:
+            with truncation_attempt() as attempt:
+                record_truncation("qwen3", 8192)
+                attempt.discard()
+        assert events == []
+
+    def test_outside_a_capture_it_does_nothing(self):
+        from app.services.llm_service import record_truncation, truncation_attempt
+
+        with truncation_attempt() as attempt:
+            record_truncation("qwen3", 8192)
+        assert attempt.events == []

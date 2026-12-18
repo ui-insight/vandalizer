@@ -5,6 +5,7 @@ import { AuthProvider } from './contexts/AuthContext'
 import { TeamProvider } from './contexts/TeamContext'
 import { ToastProvider } from './contexts/ToastContext'
 import { CertificationPanelProvider } from './contexts/CertificationPanelContext'
+import { WorkspaceTourProvider } from './contexts/WorkspaceTourContext'
 import { BrandingProvider } from './contexts/BrandingContext'
 import { CertificationPanel } from './components/certification/CertificationPanel'
 import { ConfirmProvider } from './components/shared/useConfirm'
@@ -89,12 +90,15 @@ export default function App() {
               <ToastProvider>
                 <ConfirmProvider>
                   <CertificationPanelProvider>
-                    <RouterProvider router={router} />
-                    <CertificationPanel onOpenWorkspace={() => router.navigate({ to: '/', search: previous => ({
-                      ...previous, mode: 'files', tab: previous.tab === 'library' ? 'library' : undefined,
-                      workflow: previous.workflow, extraction: previous.extraction, automation: previous.automation,
-                      kb: previous.kb, project: previous.project, workflow_share_token: previous.workflow_share_token,
-                    }) })} />
+                    {/* App-wide, so the certification panel can offer the overview too. */}
+                    <WorkspaceTourProvider>
+                      <RouterProvider router={router} />
+                      <CertificationPanel onOpenWorkspace={() => router.navigate({ to: '/', search: previous => ({
+                        ...previous, mode: 'files', tab: previous.tab === 'library' ? 'library' : undefined,
+                        workflow: previous.workflow, extraction: previous.extraction, automation: previous.automation,
+                        kb: previous.kb, project: previous.project, workflow_share_token: previous.workflow_share_token,
+                      }) })} />
+                    </WorkspaceTourProvider>
                   </CertificationPanelProvider>
                 </ConfirmProvider>
               </ToastProvider>
