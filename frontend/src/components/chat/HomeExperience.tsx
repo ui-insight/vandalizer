@@ -14,8 +14,10 @@ import type { OnboardingStatus, RecentActivityItem } from '../../api/config'
 import { useCertificationPanelOptional } from '../../contexts/CertificationPanelContext'
 import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
+import { OrientationOffer } from '../workspace/OrientationOffer'
 import { ConceptStrip } from './ConceptTip'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
+import type { IdeaSource } from './ideaPool'
 import { HomeIdeas } from './HomeIdeas'
 import { CertificationRefreshNotice } from '../certification/CertificationRefreshNotice'
 import { HomePinnedProjects } from './HomePinnedProjects'
@@ -366,6 +368,7 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   const openTour = useWorkspaceTour()
   return (
     <div className="chat-home first-session-home">
+      <OrientationOffer />
       {!embedded && <div className="chat-home-heading">
         {brandIcon && <img src={brandIcon} alt="" />}
         <div><span className="home-eyebrow">Welcome to {orgName}</span><h2>What would you like to get done?</h2><p>Ask a question, upload a source, or try a sample.</p></div>
@@ -402,14 +405,14 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
         </div>
         <p className="home-evidence-note">For document and knowledge-base answers, open the source references to check the original context. Missing or incomplete sources can limit an answer.</p>
         <GlossaryDisclosure />
-        {openTour && <button className="home-learning-link" type="button" onClick={openTour}>Take a quick tour</button>}
+        {openTour && <button className="home-learning-link" type="button" onClick={openTour}>See what&apos;s where</button>}
       </details>
       <CertificationHomeActions disabled={disabled} onSendMessage={onSendMessage} />
     </div>
   )
 }
 
-export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
+export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusComposer, onSendMessage, onOpenActivity, onPrepareTask, hasDraft, onOpenProjects, workspaceLabel, status, workQueue }: Omit<SharedHomeProps, 'onRunDemo' | 'onChooseKnowledgeBase'> & {
   onOpenActivity: (activityId: string) => void
   status: OnboardingStatus | null
   suggestionPills: string[] // Older callers may still provide these; unscoped run prompts are not rendered.
@@ -417,7 +420,8 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusC
   workspaceLabel?: string
   onOpenProjects?: () => void
   /** Puts an editable request in the composer without sending it. */
-  onPrepareTask?: (prompt: string) => void
+  onPrepareTask?: (prompt: string, source?: IdeaSource) => void
+  hasDraft?: boolean
 }) {
   const activities = [...new Map((status?.recent_activity || []).filter(item => item.type !== 'quality_alert').map(item => [item.id, item])).values()]
   const unfinished = activities.filter(item => item.type !== 'conversation' && (item.pending_review || ['running', 'queued', 'failed'].includes(item.status)))
@@ -449,7 +453,7 @@ export function ReturningHome({ embedded, orgName, brandIcon, disabled, onFocusC
         {!embedded && !hasWork && <div className="home-primary-actions">
           <ActionPillButton label="Start a conversation" icon={MessageSquare} disabled={disabled} onClick={onFocusComposer} />
         </div>}
-        {onPrepareTask && <HomeIdeas disabled={disabled} onSend={onSendMessage} onPrepare={onPrepareTask} />}
+        {onPrepareTask && <HomeIdeas hasDraft={hasDraft} disabled={disabled} onSend={onSendMessage} onPrepare={onPrepareTask} />}
       </div>
       {onOpenProjects && <HomePinnedProjects disabled={disabled} />}
       {recent.length > 0 && <section className="home-activity" aria-label="Recent work">

@@ -19,7 +19,8 @@ export function activityLabel(activity: ChatActivity | null | undefined, calls: 
   if (activity?.phase === 'tool_running') return activity.tool_name ? getToolMeta(activity.tool_name).label : 'Using tools'
   if (activity?.phase === 'context') return activity.content || 'Preparing your context'
   if (activity?.phase === 'reviewing') return activity.tool_name ? `Reviewing results · ${getToolMeta(activity.tool_name).label}` : 'Reviewing tool results'
-  if (activity?.phase === 'writing') return 'Writing your response'
+  if (activity?.phase === 'checking') return activity.content || 'Checking the answer against sources'
+  if (activity?.phase === 'writing') return activity.content || 'Writing your response'
   return 'Thinking'
 }
 

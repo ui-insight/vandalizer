@@ -11,6 +11,7 @@ import { AIHumanPatternDiagram } from './diagrams/AIHumanPattern'
 import { AISuitabilityDiagram } from './diagrams/AISuitability'
 import { ExtractReasonDeliverDiagram } from './diagrams/ExtractReasonDeliver'
 import { StepGranularityDiagram } from './diagrams/StepGranularity'
+import { StepsAndTasksDiagram } from './diagrams/StepsAndTasks'
 import { ExtractionOutputExample } from './diagrams/ExtractionOutputExample'
 import { WorkflowResultExample } from './diagrams/WorkflowResultExample'
 import { ValidationPlanExample } from './diagrams/ValidationPlanExample'
@@ -28,6 +29,7 @@ const DIAGRAM_MAP: Record<string, React.ComponentType> = {
   'ai-suitability': AISuitabilityDiagram,
   'extract-reason-deliver': ExtractReasonDeliverDiagram,
   'step-granularity': StepGranularityDiagram,
+  'steps-and-tasks': StepsAndTasksDiagram,
   'extraction-output-example': ExtractionOutputExample,
   'workflow-result-example': WorkflowResultExample,
   'validation-plan-example': ValidationPlanExample,
@@ -113,6 +115,7 @@ const DIAGRAM_TEXT: Record<string, string> = {
   'ai-suitability': 'Ask whether the task is repetitive, document-based and rule-based. These traits suggest a candidate for AI assistance; tasks outside that pattern need further human judgment.',
   'extract-reason-deliver': 'Extract structured data, reason over that data, then deliver useful output. Each stage has a distinct job.',
   'step-granularity': 'One large step is hard to debug. Too many tiny steps add unnecessary complexity. Aim for a clear purpose per step, such as extraction, analysis and delivery.',
+  'steps-and-tasks': 'Step 1 holds three tasks that read the same proposal and run at the same time. Step 2 starts after all three finish, and its task drafts the review memo from their collected outputs.',
   'extraction-output-example': 'The example below pairs extracted field names with their values. Read each value against its source before relying on the structured output.',
   'workflow-result-example': 'The example below shows each workflow stage and the output it contributes to the next stage.',
   'validation-plan-example': 'The example below lists validation checks and distinguishes passed, failed and review-needed results in text.',

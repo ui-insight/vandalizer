@@ -5,14 +5,14 @@ import { ThinkingTrace } from './ThinkingTrace'
 import type { ApprovalRecord } from './approvalHistory'
 import { usePanelEffect } from '../shared/usePanelEffect'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronRight, Eye, FileText, AlertTriangle } from 'lucide-react'
+import { BookOpen, Check, ChevronRight, Eye, FileText, AlertTriangle } from 'lucide-react'
 import { ChatExportActions } from './ChatExportActions'
 import { useCertificationPanel } from '../../contexts/CertificationPanelContext'
 import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { ToolCallDisplay, ToolStatusLine, recoveredCallIds, supersededCallIds } from './ToolCallDisplay'
 import { BrowserRun } from './BrowserRun'
-import { groupBrowserSegments } from './browserToolGroups'
+import { partitionMessageSegments, summarizeLookupReceipts, type GroupedSegment } from './toolReceiptGroups'
 import { renderMarkdown, THINK_BLOCK_RE, THINK_TRAILING_RE } from './markdown'
 import { CitedHtml } from '../workspace/CitedMarkdown'
 import type { WorkflowCitation } from '../../types/workflow'
@@ -161,6 +161,11 @@ const PASSAGE_SCROLL_STYLE = {
   maxHeight: 260, overflowY: 'auto', overscrollBehavior: 'contain', overflowWrap: 'anywhere',
 } as const
 
+// Answers that cite dozens of passages (e.g. a 10-question FAQ) would otherwise
+// stack a full page of source chips at the bottom; show the first row(s) and
+// let the reader reveal the rest with one click.
+const VISIBLE_SOURCES_LIMIT = 8
+
 export function ChatMessage({
   message, exportNames, artifactSource, streamingThinking, activity, compactionStatus,
   thinkingDuration, isStreaming: isStreamingProp, activeToolCalls,
@@ -168,6 +173,7 @@ export function ChatMessage({
 }: Props) {
   const isUser = message.role === 'user'
   const [openCitation, setOpenCitation] = useState<number | null>(null)
+  const [showAllSources, setShowAllSources] = useState(false)
   const [showUnusedSources, setShowUnusedSources] = useState(false)
   // Citation whose Preview/Open chooser is showing (null = none).
   const [citationMenu, setCitationMenu] = useState<number | null>(null)
@@ -390,19 +396,107 @@ export function ChatMessage({
     return supersededCallIds(order, resultMap)
   }, [segments, resultMap, suppressedConfirmCallIds])
 
-  const presentationSegments = useMemo(() => {
-    if (!segments) return segments
-    const primary: StreamSegment[] = []
-    const passiveReceipts: StreamSegment[] = []
-    for (const seg of segments) {
-      const result = seg.kind === 'tool_call' ? resultMap.get(seg.call.tool_call_id) : null
-      const needsConfirmation = result && (result.content as Record<string, unknown> | undefined)?.needs_confirmation === true
-      if (seg.kind === 'tool_call' && result && !needsConfirmation) passiveReceipts.push(seg)
-      else primary.push(seg)
+  // Partition inline (no memo): cheap O(n) over a turn's segments and stays in
+  // sync even if a streaming test appends to the segments array in place.
+  const partitioned = segments && segments.length > 0
+    ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds)
+    : null
+  const workflowResultAlreadyShown = segments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
+
+  const renderSegment = (seg: GroupedSegment, key: string | number) => {
+    if (seg.kind === 'browser_group') {
+      return (
+        <BrowserRun
+          key={seg.calls[0].tool_call_id}
+          calls={seg.calls}
+          results={resultMap}
+          running={isStreamingProp || seg.calls.some(call => activeCallIds.has(call.tool_call_id))}
+        />
+      )
     }
-    return [...primary, ...passiveReceipts]
-  }, [segments, resultMap])
-  const workflowResultAlreadyShown = presentationSegments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
+    if (seg.kind === 'text') {
+      const cleaned = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
+      if (!cleaned.trim()) return null
+      return (
+        <CitedHtml
+          key={key}
+          html={renderMarkdown(cleaned)}
+          sources={chipSources}
+          checks={claimChecks}
+          className="select-text chat-markdown"
+          style={{ fontSize: 'var(--workspace-font-body)', lineHeight: 1.6 }}
+        />
+      )
+    }
+    if (seg.kind === 'queued_user') {
+      // A message the user sent while this reply was running
+      // (Phase 10) — render as a user-side chip in-position.
+      return (
+        <div key={key} className="my-2 flex justify-end">
+          <div className="max-w-[80%] rounded-lg bg-gray-100 border border-gray-200 px-3 py-1.5 text-sm text-gray-800">
+            {seg.content}
+          </div>
+        </div>
+      )
+    }
+    if (seg.kind === 'tool_call') {
+      const result = resultMap.get(seg.call.tool_call_id)
+      const isActive = !result && (isStreamingProp || activeCallIds.has(seg.call.tool_call_id))
+      return (
+        <div key={seg.call.tool_call_id} style={{ margin: "var(--workspace-space-4) 0" }}>
+          <ToolStatusLine
+            names={exportNames}
+            call={seg.call}
+            result={result}
+            isActive={isActive}
+            onConfirm={onSendMessage}
+            approvalHistory={approvalHistory?.[seg.call.tool_call_id]}
+            recovered={recoveredIds.has(seg.call.tool_call_id)}
+            superseded={supersededIds.has(seg.call.tool_call_id)}
+            workflowResultAlreadyShown={workflowResultAlreadyShown}
+          />
+        </div>
+      )
+    }
+    return null
+  }
+
+  const unlistedActiveCalls = activeToolCalls?.filter(
+    c => !(segments ?? []).some(s => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
+  ) ?? []
+
+  const lookupSummary = partitioned && partitioned.lookupReceipts.length > 0
+    ? summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)
+    : ''
+
+  const renderLookupGroup = () => {
+    if (!partitioned || partitioned.lookupReceipts.length === 0) return null
+    return (
+      <details className="agent-tool-group">
+        <summary>
+          <BookOpen size={14} className="agent-tool-group-icon" aria-hidden="true" />
+          <span className="agent-tool-group-label">{lookupSummary}</span>
+          <ChevronRight size={14} className="agent-tool-group-chevron" aria-hidden="true" />
+        </summary>
+        <div className="agent-tool-group-body">
+          {partitioned.lookupReceipts.map(call => (
+            <ToolStatusLine
+              key={call.tool_call_id}
+              names={exportNames}
+              call={call}
+              result={resultMap.get(call.tool_call_id)}
+              isActive={false}
+              onConfirm={onSendMessage}
+              approvalHistory={approvalHistory?.[call.tool_call_id]}
+              recovered={recoveredIds.has(call.tool_call_id)}
+              superseded={supersededIds.has(call.tool_call_id)}
+              workflowResultAlreadyShown={workflowResultAlreadyShown}
+            />
+          ))}
+        </div>
+      </details>
+    )
+  }
 
   return (
     <div
@@ -428,63 +522,23 @@ export function ChatMessage({
             <ThinkingTrace
               text={thinkingText}
               duration={duration}
-              status={isStreamingProp && !isPagePreparation(activity) && !activeToolCalls?.length && activity?.phase !== 'writing' && (activity || duration == null)
+              status={isStreamingProp && !isPagePreparation(activity) && !activeToolCalls?.length && activity?.phase !== 'writing' && activity?.phase !== 'checking' && (activity || duration == null)
                 ? activityLabel(activity, [], exportNames || {}, compactionStatus)
                 : undefined}
             />
           )}
 
-          {/* Interleaved segment rendering (streaming + persisted) */}
-          {presentationSegments && presentationSegments.length > 0 ? (
+          {/* Interleaved segment rendering (streaming + persisted).
+              While waiting for prose, completed lookups stay collapsed into one
+              compact row above active tools so running calls never jump above
+              finished work. Once the answer arrives, prose and its notices /
+              sources lead, with completed receipts tucked neatly underneath. */}
+          {partitioned ? (
             <div ref={contentRef} onClick={handleActionClick}>
-              {groupBrowserSegments(presentationSegments, resultMap).map((seg, i) => {
-                if (seg.kind === 'browser_group') return <BrowserRun key={seg.calls[0].tool_call_id} calls={seg.calls} results={resultMap} running={isStreamingProp || seg.calls.some(call => activeCallIds.has(call.tool_call_id))} />
-                if (seg.kind === 'text') {
-                  const cleaned = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
-                  if (!cleaned.trim()) return null
-                  return (
-                    <CitedHtml
-                      key={i}
-                      html={renderMarkdown(cleaned)}
-                      sources={chipSources}
-                      checks={claimChecks}
-                      className="select-text chat-markdown"
-                      style={{ fontSize: 'var(--workspace-font-body)', lineHeight: 1.6 }}
-                    />
-                  )
-                }
-                if (seg.kind === 'queued_user') {
-                  // A message the user sent while this reply was running
-                  // (Phase 10) — render as a user-side chip in-position.
-                  return (
-                    <div key={i} className="my-2 flex justify-end">
-                      <div className="max-w-[80%] rounded-lg bg-gray-100 border border-gray-200 px-3 py-1.5 text-sm text-gray-800">
-                        {seg.content}
-                      </div>
-                    </div>
-                  )
-                }
-                if (seg.kind === 'tool_call') {
-                  // update_plan renders as the pinned checklist card, not a
-                  // tool status line (uplift plan Phase 8).
-                  if (seg.call.tool_name === 'update_plan') return null
-                  // Drop duplicate confirmation cards for the same action.
-                  if (suppressedConfirmCallIds.has(seg.call.tool_call_id)) return null
-                  const result = resultMap.get(seg.call.tool_call_id)
-                  const isActive = !result && (isStreamingProp || activeCallIds.has(seg.call.tool_call_id))
-                  return (
-                    <div key={i} style={{ margin: "var(--workspace-space-4) 0" }}>
-                      <ToolStatusLine names={exportNames} call={seg.call} result={result} isActive={isActive} onConfirm={onSendMessage} approvalHistory={approvalHistory?.[seg.call.tool_call_id]} recovered={recoveredIds.has(seg.call.tool_call_id)} superseded={supersededIds.has(seg.call.tool_call_id)} workflowResultAlreadyShown={workflowResultAlreadyShown} />
-                    </div>
-                  )
-                }
-                // tool_result segments: skip — rendered inline with their tool_call above
-                return null
-              })}
-              {/* Show any active tool calls that haven't appeared in segments yet */}
-              {activeToolCalls && activeToolCalls.filter(
-                (c) => !presentationSegments.some((s) => s.kind === 'tool_call' && s.call.tool_call_id === c.tool_call_id),
-              ).map((c) => (
+              {!partitioned.hasText && renderLookupGroup()}
+              {!partitioned.hasText && partitioned.foregroundReceipts.map((seg, i) => renderSegment(seg, `fg-pre-${i}`))}
+              {partitioned.primary.map((seg, i) => renderSegment(seg, `primary-${i}`))}
+              {unlistedActiveCalls.map(c => (
                 <div key={c.tool_call_id} style={{ margin: "var(--workspace-space-4) 0" }}>
                   <ToolStatusLine names={exportNames} call={c} isActive />
                 </div>
@@ -492,35 +546,17 @@ export function ChatMessage({
             </div>
           ) : (
             /* Fallback: no segments (e.g. history loaded from backend) */
-            <>
-              {message.content && (
-                <div ref={contentRef} onClick={handleActionClick}>
-                  <CitedHtml
-                    html={renderedHtml!}
-                    sources={chipSources}
-                    checks={claimChecks}
-                    className="select-text chat-markdown"
-                    style={{ fontSize: 'var(--workspace-font-body)', lineHeight: 1.6 }}
-                  />
-                </div>
-              )}
-
-              {(() => {
-                const calls = activeToolCalls || message.tool_calls || []
-                const results = toolResults || message.tool_results || []
-                if (calls.length === 0 && results.length === 0) return null
-                return (
-                  <ToolCallDisplay
-                    names={exportNames}
-                    toolCalls={calls}
-                    toolResults={results}
-                    isStreaming={isStreamingProp}
-                    onConfirm={onSendMessage}
-                    approvalHistory={approvalHistory}
-                  />
-                )
-              })()}
-            </>
+            message.content ? (
+              <div ref={contentRef} onClick={handleActionClick}>
+                <CitedHtml
+                  html={renderedHtml!}
+                  sources={chipSources}
+                  checks={claimChecks}
+                  className="select-text chat-markdown"
+                  style={{ fontSize: 'var(--workspace-font-body)', lineHeight: 1.6 }}
+                />
+              </div>
+            ) : null
           )}
 
           {/* Support ticket: correct sums and percentages from a budget table
@@ -760,6 +796,11 @@ export function ChatMessage({
                       </span>
                     )
             }
+            // Keep warnings in view even when a long list of references is folded.
+            const foldedUsed = used.filter(({ c }, index) =>
+              index < VISIBLE_SOURCES_LIMIT || c.grounding === 'not_found' || c.grounding === 'unchecked')
+            const visibleUsed = showAllSources ? used : foldedUsed
+            const hiddenUsedCount = used.length - foldedUsed.length
             return (
               <div style={{ marginTop: 'var(--workspace-space-8)' }} ref={citationsRef}>
                 {used.length > 0 && (
@@ -767,7 +808,27 @@ export function ChatMessage({
                     <span style={{ fontSize: 'var(--workspace-font-meta)', color: '#6b7280', alignSelf: 'center', marginRight: 'var(--workspace-space-2)' }}>
                       Sources:
                     </span>
-                    {used.map(({ c, i }) => renderChip(c, i, false))}
+                    {visibleUsed.map(({ c, i }) => renderChip(c, i, false))}
+                    {hiddenUsedCount > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showAllSources}
+                        onClick={() => {
+                          setShowAllSources(v => !v)
+                          setCitationMenu(null)
+                          setOpenCitation(null)
+                        }}
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 2,
+                          padding: "var(--workspace-space-6) var(--workspace-space-12)",
+                          fontSize: 'var(--workspace-font-meta)', fontWeight: 500, color: '#4b5563',
+                          backgroundColor: '#ffffff', border: '1px solid #d1d5db',
+                          borderRadius: 'var(--workspace-radius-large)', cursor: 'pointer',
+                        }}
+                      >
+                        {showAllSources ? 'Show fewer sources' : `Show ${hiddenUsedCount} more source${hiddenUsedCount === 1 ? '' : 's'}`}
+                      </button>
+                    )}
                   </div>
                 )}
                 {unused.length > 0 && (
@@ -840,6 +901,34 @@ export function ChatMessage({
                     )}
                   </div>
                 )}
+              </div>
+            )
+          })()}
+
+          {/* Completed supporting receipts sit below the answer and its sources
+              so tool cards never wedge between the answer and its warnings or
+              citations. */}
+          {partitioned && partitioned.hasText && (partitioned.foregroundReceipts.length > 0 || partitioned.lookupReceipts.length > 0) && (
+            <div style={{ marginTop: 'var(--workspace-space-8)' }} onClick={handleActionClick}>
+              {partitioned.foregroundReceipts.map((seg, i) => renderSegment(seg, `fg-post-${i}`))}
+              {renderLookupGroup()}
+            </div>
+          )}
+
+          {!partitioned && (() => {
+            const calls = activeToolCalls || message.tool_calls || []
+            const results = toolResults || message.tool_results || []
+            if (calls.length === 0 && results.length === 0) return null
+            return (
+              <div style={{ marginTop: 'var(--workspace-space-8)' }}>
+                <ToolCallDisplay
+                  names={exportNames}
+                  toolCalls={calls}
+                  toolResults={results}
+                  isStreaming={isStreamingProp}
+                  onConfirm={onSendMessage}
+                  approvalHistory={approvalHistory}
+                />
               </div>
             )
           })()}

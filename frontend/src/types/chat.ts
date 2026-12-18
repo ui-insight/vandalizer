@@ -311,7 +311,7 @@ export interface PlanTask {
 
 /** Transient UI status, never model reasoning or persisted transcript content. */
 export interface ChatActivity {
-  phase: 'starting' | 'context' | 'model' | 'tool_preparing' | 'tool_running' | 'reviewing' | 'writing'
+  phase: 'starting' | 'context' | 'model' | 'tool_preparing' | 'tool_running' | 'reviewing' | 'checking' | 'writing'
   content?: string
   tool_name?: string
   tool_call_id?: string
