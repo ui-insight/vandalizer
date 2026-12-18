@@ -452,11 +452,16 @@ def _normalize_doc_meta(meta: object) -> dict:
     """
     if not isinstance(meta, dict):
         return {"uuid": None, "title": None, "text_markers": []}
-    return {
+    normalized = {
         "uuid": meta.get("uuid"),
         "title": meta.get("title"),
         "text_markers": meta.get("text_markers") or [],
     }
+    if meta.get("extension"):
+        # A spreadsheet (form_fill.document_meta): the engine reads one that
+        # does not fit the model in parts of rows.
+        normalized["extension"] = meta["extension"]
+    return normalized
 
 
 def _build_extraction_inputs(
@@ -778,7 +783,11 @@ def data_extraction_model(model: str, keys: list[str], doc_texts: list[str] | No
             or any(not isinstance(entity, dict) for entity in output)):
         raise ValueError('The assessed extraction did not complete the assigned source')
     formatted_output = format_extraction_results(output)
-    return {"raw": output, "formatted": formatted_output}
+    response = {"raw": output, "formatted": formatted_output}
+    if engine.spreadsheet_reads:
+        # Spreadsheets too large for the model, read in parts (#1280).
+        response["spreadsheet_reads"] = engine.spreadsheet_reads
+    return response
 
 
 def format_model(model: str, formatting_prompt: str, text: object, system_config_doc: dict | None = None,
@@ -1438,6 +1447,13 @@ class ExtractionNode(Node):
             out["field_sources"] = field_sources
         if rule_checks:
             out["rule_checks"] = rule_checks
+        # A spreadsheet read in parts was read in full, but a value that needs
+        # rows from more than one part was not worked out: the step says so.
+        reads = extraction_response.get("spreadsheet_reads") if isinstance(extraction_response, dict) else None
+        if reads:
+            out["warning"] = " | ".join(
+                f"{read.get('title') or 'A spreadsheet'}: {read.get('text')}" for read in reads
+            )
         return _attach_grounding(out, grounding)
 
 

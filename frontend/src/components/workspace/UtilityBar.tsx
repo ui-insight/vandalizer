@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { MessageSquare, FolderOpen, Workflow, BookOpen, FolderKanban, PanelLeftOpen, PanelLeftClose } from 'lucide-react'
+import { MessageSquare, FolderOpen, Workflow, BookOpen, FolderKanban, PanelLeftOpen, PanelLeftClose, Compass } from 'lucide-react'
 import { useWorkspace, type WorkspaceMode } from '../../contexts/WorkspaceContext'
+import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
 
 const MODES: { mode: WorkspaceMode; icon: typeof MessageSquare; label: string }[] = [
   { mode: 'chat', icon: MessageSquare, label: 'Chat' },
@@ -12,6 +13,7 @@ const MODES: { mode: WorkspaceMode; icon: typeof MessageSquare; label: string }[
 export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomation?: boolean }) {
   const { workspaceMode, setWorkspaceMode, activeProjectRole, activeProjectUuid, deactivateProject } = useWorkspace()
   const [showLabels, setShowLabels] = useState(false)
+  const openTour = useWorkspaceTour()
   // The Projects icon shows the picker, which is exclusive with being scoped
   // into a project — so it's "active" only when a project is NOT scoped.
   const activeMode = workspaceMode === 'projects' && activeProjectUuid ? 'chat' : workspaceMode
@@ -118,6 +120,37 @@ export function UtilityBar({ hasActiveAutomation = false }: { hasActiveAutomatio
           </button>
         )
       })}
+
+      {/* The stable way back to the "What's where" overview. It opens a dialog
+          and is not a section, so it sits apart at the foot of the bar. A
+          shared-in viewer sees Chat only, so the overview would mislead. */}
+      {openTour && activeProjectRole !== 'viewer' && <button
+        type="button"
+        onClick={openTour}
+        title="What's where: a short overview of each section"
+        aria-label="What's where"
+        aria-haspopup="dialog"
+        style={{
+          width: 80,
+          minHeight: 56,
+          marginTop: 'auto',
+          marginBottom: 'var(--workspace-space-8)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexDirection: 'column',
+          gap: 4,
+          background: 'transparent',
+          border: 'none',
+          borderLeft: '3px solid transparent',
+          borderRadius: 'var(--workspace-radius-small)',
+          cursor: 'pointer',
+          padding: 0,
+        }}
+      >
+        <Compass size={20} style={{ color: '#b6bdc7' }} aria-hidden="true" />
+        <span className="workspace-utility-label" style={{ fontSize: 12, color: '#b6bdc7' }}>What&apos;s where</span>
+      </button>}
 
       <style>{`
         @keyframes automationGlow {

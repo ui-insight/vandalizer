@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     # lower-quality text.
     ocr_all_pdfs: bool = False
     max_upload_size_mb: int = 500
+    # The largest image (PNG/JPEG upload) that is decoded for OCR, in
+    # megapixels. The file-size limit above does not bound this: a small file
+    # can declare enormous dimensions. Reading an image at the bound costs a
+    # document worker about 0.35 GB, and up to 0.5 GB for a file built to be
+    # the worst case, so raise it only with memory to spare.
+    max_image_megapixels: int = Field(default=25, ge=1, le=200)
 
     # SSRF allowlist: comma-separated hostnames that outbound requests may hit
     # even when they resolve to private/campus IP ranges. For trusted
@@ -284,6 +290,19 @@ class Settings(BaseSettings):
     # model's own request limit, so a model given a long one keeps room for a
     # second attempt. 0 switches the budget off.
     llm_call_deadline_seconds: int = 600
+
+    # The most model calls an extraction may plan for one sheet of a
+    # spreadsheet that is too large for the model and is read in parts of
+    # rows (#1280). A part costs one call per pass (two with the default
+    # two-pass strategy), times the field chunks, times up to three with
+    # repetition on. A sheet that needs more fails before any call is made,
+    # with a message naming the sheet. 0 switches the limit off.
+    extraction_spreadsheet_max_calls_per_sheet: int = 60
+    # The same limit for a whole file, so a workbook of many sheets that each
+    # stay under the per-sheet limit is still bounded. Neither limit counts
+    # the calls a failed answer adds when it is asked for again. 0 switches
+    # it off.
+    extraction_spreadsheet_max_calls_per_document: int = 120
 
     # How many of a workflow step's tasks run at once. 0 keeps the historical
     # sizing (one per CPU the worker host reports), which on a small host runs

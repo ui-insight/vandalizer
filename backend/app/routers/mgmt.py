@@ -1463,6 +1463,8 @@ async def run_extraction(
         # automating against this endpoint is the least likely of all to spot
         # a half-read document behind a confident answer.
         document_warnings: list[dict] = []
+        # Which document each result came from (#1280).
+        result_documents: list = []
         results = await ss_svc.run_extraction_sync(
             search_set_uuid=body.search_set_uuid,
             document_uuids=body.document_uuids,
@@ -1471,6 +1473,7 @@ async def run_extraction(
             extraction_config_override=body.extraction_config_override,
             combined_context=body.combined_context,
             document_warnings=document_warnings,
+            result_documents=result_documents,
         )
         from app.routers.extractions import (
             EXTRACTION_NO_VALUES_ERROR,
@@ -1494,10 +1497,16 @@ async def run_extraction(
             "results": results,
             "activity_id": str(activity.id),
             "document_warnings": document_warnings,
+            "result_documents": result_documents,
             **({"error": EXTRACTION_NO_VALUES_ERROR} if no_values else {}),
         }
     except Exception as e:
         await activity_service.activity_finish(
             activity.id, ActivityStatus.FAILED, error=str(e)
         )
+        from app.services.extraction_errors import spreadsheet_too_large_http
+
+        too_large = spreadsheet_too_large_http(e)
+        if too_large is not None:
+            raise too_large from e
         raise

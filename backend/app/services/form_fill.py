@@ -499,11 +499,18 @@ DOC_META_TASKS = ("FormFiller", "Extraction")
 def document_meta(doc: dict) -> dict:
     """The per-document metadata a Form Filler or Extraction task carries for
     attribution."""
-    return {
+    meta = {
         "uuid": doc.get("uuid"),
         "title": doc.get("title") or doc.get("uuid") or "Document",
         "text_markers": doc.get("text_markers") or [],
     }
+    # Only for a spreadsheet, which an Extraction task may read in parts of
+    # rows (#1280); every other document's entry keeps its shape.
+    from app.services.spreadsheet_parts import is_spreadsheet
+
+    if is_spreadsheet(doc.get("extension")):
+        meta["extension"] = doc["extension"]
+    return meta
 
 
 def load_form_filler_assets(db: Database[dict], task_data: dict, *, upload_dir: str) -> None:

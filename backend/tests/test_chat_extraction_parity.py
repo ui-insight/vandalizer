@@ -85,10 +85,13 @@ class TestChatRunsTheEditorRun:
         args, kwargs = recorded.await_args
         assert args[0].uuid == "ss-1"
         assert args[1] == ["doc-1"]
+        # The stop flag is chat's own (a new one each run), set if it gives up.
+        assert not kwargs.pop("stop_event").is_set()
         assert kwargs == {
             "user_id": "user1", "team_id": "team1",
             "model": "kimi-k3", "tags": ["chat"],
             "source_conversation_id": "conv-1",
+            "spreadsheet_call_budget": 8,
         }
         assert result["activity_id"] == "activity-1"
 

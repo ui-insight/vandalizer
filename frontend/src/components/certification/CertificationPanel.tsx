@@ -33,10 +33,12 @@ import { CelebrationOverlay } from './CelebrationOverlay'
 import { ModuleDetail } from './ModuleDetail'
 import { JourneyMap } from './JourneyMap'
 import { XpMilestones } from './XpMilestones'
+import { PracticeChallenges } from './PracticeChallenges'
 import { useModuleLock } from './useModuleLock'
 import { CertificationPrograms, programModules } from './CertificationPrograms'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { LEGACY_MAXIMUM_STARS, LEGACY_STAR_BONUS_XP } from './moduleXp'
+import { OrientationOffer } from '../workspace/OrientationOffer'
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -583,6 +585,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
   ) : (
     // CURRICULUM VIEW — compact hero + journey map + level strip
     <div className="@container mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-5">
+      {!progress.certified && completedCount === 0 && <OrientationOffer lead="New to Vandalizer?" />}
       {progress.program_id && <CertificationPrograms progress={progress} onSelect={async () => { setActiveModule(null); await refresh() }} />}
       {progress.program_id && progress.certified && <CertifiedBanner progress={progress} />}
       {progress.program_id && !progress.certified && nextLessonModule && <section aria-label="Next module" className="flex flex-col items-start gap-2 @min-[38rem]:flex-row @min-[38rem]:items-center @min-[38rem]:gap-4">
@@ -669,6 +672,7 @@ export function CertificationPanel({ onOpenWorkspace }: { onOpenWorkspace?: () =
       </div>
 
       <XpMilestones levels={LEVEL_THRESHOLDS} totalXp={totalXp} />
+      <PracticeChallenges onTryInWorkspace={closePanel} />
     </div>
   )
 
