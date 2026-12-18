@@ -115,8 +115,9 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         "save_files", "Save files to your folders",
-        "Saves what chat wrote as a Word, Excel, Markdown or text file in a folder you choose.",
-        ("save_to_folder",),
+        "Saves what chat wrote as a Word, Excel, Markdown or text file in a folder you choose, and can change an "
+        "Excel workbook in your files (add a column, a formula or a total row), saving the result as a new version.",
+        ("save_to_folder", "edit_spreadsheet"),
     ),
     Capability(
         "projects", "Projects",

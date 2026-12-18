@@ -2,12 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallDisplay, ToolStatusLine, WorkflowProgress, supersededCallIds, toolResultExportText, toolResultToText } from './ToolCallDisplay'
 import { getWorkflowStatus } from '../../api/workflows'
+import { getSheetEditChanges } from '../../api/chat'
 import type { WorkflowStatus } from '../../types/workflow'
 
 const workspace = { openWorkflow: vi.fn() }
 vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => workspace }))
 vi.mock('./CertificationCards', () => ({ useCertificationSync: vi.fn(), CertCheckCard: () => null }))
 vi.mock('../../api/workflows', () => ({ getWorkflowStatus: vi.fn() }))
+vi.mock('../../api/chat', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../api/chat')>()), getSheetEditChanges: vi.fn() }))
 const courseRefresh = vi.hoisted(() => vi.fn())
 vi.mock('../../contexts/CertificationPanelContext', () => ({ useCertificationPanelOptional: () => ({ refresh: courseRefresh }) }))
 const status = (changes: Partial<WorkflowStatus> = {}): WorkflowStatus => ({ status:'running', num_steps_completed:1, num_steps_total:3, current_step_name:'Review findings', current_step_detail:null, current_step_preview:null, final_output:null, steps_output:{Extract:'Preserved findings'}, output_step_names:[], approval_request_id:null, ...changes })
@@ -525,5 +527,124 @@ describe('figures computed from a spreadsheet', () => {
       operation: 'describe', sheets: [{ sheet: 'A', columns: [], incomplete: true }], incomplete: 'INCOMPLETE: cut.',
     })} />)
     expect(screen.getByText('Read 1 sheet (incomplete: the file was cut, so some rows are missing)')).toBeVisible()
+  })
+})
+
+describe('editing a spreadsheet from chat', () => {
+  const call = { tool_name: 'edit_spreadsheet', tool_call_id: 'edit', args: { document: 'doc-1', confirmed: false } }
+  const edit = (content: unknown) => ({ tool_name: 'edit_spreadsheet', tool_call_id: 'edit', content, quality: null })
+  const preview = {
+    action: 'edit_spreadsheet', needs_confirmation: true, status: 'awaiting_user_confirmation', approval_label: 'Save new version',
+    preview: 'Change “budget.xlsx” and save it as version 2. Sheet “Budget”: add column E “Total”. 47 cells change.',
+    destination: 'Save it as version 2. Version 1, the file as it is now, stays in the file\u2019s version history.',
+    document_title: 'budget.xlsx', saves_as: 'new_version', cells_changed: 47,
+    changes: ['Sheet “Budget”: add column E “Total” with the formula =B2+C2+D2 on row 2 and the same for each row\u2019s own cells in rows 2–47'],
+    cells: [{ cell: 'E1', before: '', after: 'Total', kind: 'value' }, { cell: 'E2', before: '', after: '=B2+C2+D2', kind: 'formula' }],
+    notes: [], warnings: ['This workbook has charts, images or shapes. They may not look the same, or may be missing, in the edited copy. The original file is kept.'],
+  }
+
+  it('lists the planned changes and the cells on the approval card, and approves only on the button', () => {
+    const onConfirm = vi.fn()
+    render(<ToolStatusLine call={call} result={edit(preview)} onConfirm={onConfirm} />)
+    expect(screen.getByText('Planned changes')).toBeVisible()
+    expect(screen.getByText(/add column E “Total” with the formula =B2\+C2\+D2/)).toBeVisible()
+    expect(screen.getByText(/Version 1, the file as it is now, stays/)).toBeVisible()
+    expect(screen.getByText('budget.xlsx')).toBeVisible()
+    expect(screen.getByRole('note')).toHaveTextContent('charts, images or shapes')
+    fireEvent.click(screen.getByText('Cells that will change (47)'))
+    expect(screen.getByRole('rowheader', { name: 'E2' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: '=B2+C2+D2' })).toBeVisible()
+    expect(screen.getByText('Showing the first 2 of 47 cells.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Open the new version' })).toBeNull()
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save new version' }))
+    expect(onConfirm).toHaveBeenCalledWith('Yes, go ahead', undefined, { approve: 'edit' })
+  })
+
+  it('says what was saved, shows the cells changed and opens the new version in Files', () => {
+    const viewDocument = vi.fn()
+    const setWorkspaceMode = vi.fn()
+    Object.assign(workspace, { viewDocument, setWorkspaceMode })
+    render(<ToolStatusLine call={{ ...call, args: { document: 'doc-1', confirmed: true } }} result={edit({
+      status: 'saved', document_uuid: 'NEW', title: 'budget.xlsx', saved_as: 'new_version', version_number: 2, previous_version_uuid: 'doc-1',
+      cells_changed: 2, cells_omitted: 0, changes: preview.changes, cells: preview.cells, notes: [], warnings: [],
+      message: 'Saved “budget.xlsx” as version 2.',
+    })} />)
+    expect(screen.getByText('Saved “budget.xlsx” as version 2; the earlier version is kept · 2 cells changed')).toBeVisible()
+    expect(screen.getByText('Changes made')).toBeVisible()
+    fireEvent.click(screen.getByText('Cells changed (2)'))
+    expect(screen.getByRole('cell', { name: 'Total' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Open the new version' }))
+    expect(setWorkspaceMode).toHaveBeenCalledWith('files')
+    expect(viewDocument).toHaveBeenCalledWith('NEW', 'budget.xlsx')
+  })
+
+  it('names a separate copy as a new file and shows an error without a list of changes', () => {
+    Object.assign(workspace, { viewDocument: vi.fn(), setWorkspaceMode: vi.fn() })
+    const { unmount } = render(<ToolStatusLine call={call} result={edit({
+      status: 'saved', document_uuid: 'COPY', title: 'budget-edited.xlsx', saved_as: 'new_file', version_number: null,
+      cells_changed: 1, changes: ['Sheet “Budget”: rename column D from “Travel” to “Trips”'], cells: [{ cell: 'D1', before: 'Travel', after: 'Trips', kind: 'value' }],
+    })} />)
+    expect(screen.getByText('Saved a new file “budget-edited.xlsx”; the original is unchanged · 1 cell changed')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open the new file' })).toBeVisible()
+    unmount()
+    render(<ToolStatusLine call={call} result={edit({ error: 'There is no column “Supplies” in row 1.', hint: 'Columns: A “Item”.' })} />)
+    expect(screen.getByText('Columns: A “Item”.')).toBeVisible()
+    expect(screen.queryByText('Planned changes')).toBeNull()
+    expect(screen.queryByText('Changes made')).toBeNull()
+  })
+
+  it('names the header row and its columns, counts each change and puts the cells to check first, open', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, sheet: 'Budget', header_row: 3, columns: ['A “Item”', 'B “Amount”'], columns_omitted: 0,
+      operations: [{ summary: 'Sheet “Budget”: clean column B “Amount” (to number): 2 cells changed', cells: 2 }],
+      cells_changed: 2, cells_flagged: 1, attention_total: 1,
+      cells: [{ cell: 'B4', before: '(500)', after: '-500', kind: 'value', op: 1, flag: 'written in brackets: read as a negative number' },
+        { cell: 'B5', before: '12', after: '12 (number)', kind: 'value', op: 1 }],
+      attention: [{ cell: 'B6', before: 'n/a', after: 'n/a', kind: 'unchanged', op: 1, flag: 'not a number: left as text' }],
+    })} onConfirm={vi.fn()} />)
+    expect(screen.getByTestId('sheet-edit-header')).toHaveTextContent('Header row: row 3 of sheet “Budget”, read as A “Item”, B “Amount”')
+    expect(screen.getByText('Sheet “Budget”: clean column B “Amount” (to number): 2 cells changed (2 cells)')).toBeVisible()
+    const check = screen.getByRole('table', { name: 'Cells to check' })
+    expect(check).toBeVisible()
+    expect(check).toHaveTextContent('B4(500)-500 · written in brackets: read as a negative number')
+    expect(check).toHaveTextContent('B6n/aLeft as it is · not a number: left as text')
+    expect(screen.getByText('Cells to check (2)')).toBeVisible()
+  })
+
+  it('shows the existing formulas Vandalizer will read differently', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, formula_differences_total: 1,
+      formula_differences: [{ sheet: 'Data', cell: 'C2', formula: '=SUMPRODUCT(--(B2:B3>5),B2:B3)', before: '30', after: '0' }],
+    })} onConfirm={vi.fn()} />)
+    const table = screen.getByRole('table', { name: 'Existing formulas Vandalizer will read differently' })
+    expect(table).toBeVisible()
+    expect(table).toHaveTextContent('Data!C2=SUMPRODUCT(--(B2:B3>5),B2:B3)300')
+  })
+
+  it('offers the full list when a value on the card is cut short, even if every cell is shown', () => {
+    render(<ToolStatusLine call={call} result={edit({
+      ...preview, cells_changed: 1, edit_request: { document_uuid: 'doc-1', signature: 'sig' },
+      cells: [{ cell: 'A2', before: '', after: 'Approved by sponsor, as discussed… (40 more characters)', kind: 'value', clipped: true }],
+    })} onConfirm={vi.fn()} />)
+    fireEvent.click(screen.getByText('Cells that will change (1)'))
+    expect(screen.getByText('Some values are cut short here; the full list shows them in full.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Show all 1 cells' })).toBeVisible()
+  })
+
+  it('lists every changed cell on request, a page at a time, from the edit the card shows', async () => {
+    const request = { document_uuid: 'doc-1', sheet: 'Budget', header_row: 1, operations: [{ op: 'add_column', header: 'Total', formula: '={P}' }] }
+    const all = Array.from({ length: 150 }, (_, index) => ({ cell: `E${index + 1}`, before: '', after: `=B${index + 1}`, kind: 'formula' }))
+    vi.mocked(getSheetEditChanges).mockResolvedValueOnce({ sheet: 'Budget', header_row: 1, total: 150, cells: all, attention: [], attention_omitted: 0, operations: [] })
+    render(<ToolStatusLine call={call} result={edit({ ...preview, cells_changed: 150, edit_request: request })} onConfirm={vi.fn()} />)
+    fireEvent.click(screen.getByText('Cells that will change (150)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 150 cells' }))
+    const table = await screen.findByRole('table', { name: 'Every cell in this edit' })
+    expect(getSheetEditChanges).toHaveBeenCalledWith(request)
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(100)
+    expect(screen.getByText(/Cells 1–100 of 150/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText(/Cells 101–150 of 150/)).toBeVisible()
+    expect(screen.getByRole('table', { name: 'Every cell in this edit' }).querySelectorAll('tbody tr')).toHaveLength(50)
   })
 })

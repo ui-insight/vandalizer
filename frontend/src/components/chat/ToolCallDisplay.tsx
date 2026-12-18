@@ -36,6 +36,7 @@ import { useCertificationPanelOptional } from '../../contexts/CertificationPanel
 import type { WorkspaceMode } from '../../contexts/WorkspaceContext'
 import type { CardDecision, ToolCallInfo, ToolResultInfo, QualityMeta } from '../../types/chat'
 import { getWorkflowStatus } from '../../api/workflows'
+import { getSheetEditChanges } from '../../api/chat'
 import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
@@ -496,6 +497,16 @@ function summarizeResult(toolName: string, content: unknown, quality: QualityMet
     case 'save_to_folder': {
       const t = obj.title ? `"${String(obj.title).slice(0, 40)}"` : 'document'
       return { text: `Saved ${t}`, qualityHint }
+    }
+    case 'edit_spreadsheet': {
+      if (obj.status !== 'saved') return { text: typeof obj.message === 'string' ? obj.message : 'Spreadsheet edit', qualityHint: '' }
+      const t = obj.title ? `“${String(obj.title).slice(0, 60)}”` : 'the workbook'
+      const cells = typeof obj.cells_changed === 'number' ? ` · ${obj.cells_changed.toLocaleString()} cell${obj.cells_changed === 1 ? '' : 's'} changed` : ''
+      return {
+        text: obj.saved_as === 'new_file' ? `Saved a new file ${t}; the original is unchanged${cells}`
+          : `Saved ${t} as version ${typeof obj.version_number === 'number' ? obj.version_number : 'new'}; the earlier version is kept${cells}`,
+        qualityHint: '',
+      }
     }
 
     case 'create_project': {
@@ -1251,6 +1262,154 @@ export function TableWorking({ content }: { content: Record<string, unknown> }) 
   )
 }
 
+interface SheetCellChange { cell?: string; before?: string; after?: string; kind?: string; op?: number; flag?: string; clipped?: boolean }
+interface FormulaDifference { sheet?: string; cell?: string; formula?: string; before?: string; after?: string }
+
+const SHEET_CELLS_PER_PAGE = 100
+
+function SheetCellTable({ cells, label }: { cells: SheetCellChange[]; label: string }) {
+  return (
+    <table aria-label={label}>
+      <thead><tr><th scope="col">Cell</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+      <tbody>
+        {cells.map((cell, index) => (
+          <tr key={`${cell.cell}-${index}`}>
+            <th scope="row">{cell.cell}</th>
+            <td>{cell.before ? cell.before : <span className="sr-only">empty</span>}</td>
+            <td>
+              {cell.kind === 'unchanged' ? 'Left as it is' : cell.after ? cell.after : <span className="sr-only">empty</span>}
+              {cell.kind === 'format' ? ' (number format)' : ''}
+              {cell.flag ? <span className="agent-sheet-edit-flag"> · {cell.flag}</span> : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** Every changed cell, a page at a time, fetched when asked for: the card
+ *  itself holds only the first ones so the chat history stays small. */
+function AllSheetCells({ request, total }: { request: Record<string, unknown>; total: number }) {
+  const [state, setState] = useState<{ cells?: SheetCellChange[]; error?: string; loading?: boolean }>({})
+  const [page, setPage] = useState(0)
+  const load = async () => {
+    setState({ loading: true })
+    try {
+      const answer = await getSheetEditChanges(request)
+      setState({ cells: [...answer.attention, ...answer.cells] })
+      setPage(0)
+    } catch (error) {
+      setState({ error: error instanceof Error ? error.message : 'The full list could not be loaded.' })
+    }
+  }
+  if (!state.cells) {
+    return (
+      <p>
+        <button type="button" className="chat-action-btn" onClick={load} disabled={state.loading}>
+          {state.loading ? 'Loading…' : `Show all ${total.toLocaleString()} cells`}
+        </button>
+        {state.error && <span role="alert"> {state.error}</span>}
+      </p>
+    )
+  }
+  const pages = Math.max(1, Math.ceil(state.cells.length / SHEET_CELLS_PER_PAGE))
+  const shown = state.cells.slice(page * SHEET_CELLS_PER_PAGE, (page + 1) * SHEET_CELLS_PER_PAGE)
+  return (
+    <div>
+      <SheetCellTable cells={shown} label="Every cell in this edit" />
+      <p>
+        Cells {(page * SHEET_CELLS_PER_PAGE + 1).toLocaleString()}–{(page * SHEET_CELLS_PER_PAGE + shown.length).toLocaleString()} of {state.cells.length.toLocaleString()}
+        {pages > 1 && <>
+          {' '}<button type="button" className="chat-action-btn" onClick={() => setPage(page - 1)} disabled={page === 0}>Previous</button>
+          {' '}<button type="button" className="chat-action-btn" onClick={() => setPage(page + 1)} disabled={page >= pages - 1}>Next</button>
+        </>}
+      </p>
+    </div>
+  )
+}
+
+/** What an edit_spreadsheet call changes (on its approval card) or changed
+ *  (on its result). What the person approves is what is saved, so the card
+ *  names the row read as the header and its columns, each operation with the
+ *  number of cells it writes, the cells that need a look first, every changed
+ *  cell on request, and the existing formulas Vandalizer will read
+ *  differently from the saved copy. */
+export function SheetEditChanges({ content, done = false }: { content: Record<string, unknown>; done?: boolean }) {
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
+  const cellList = (value: unknown) => Array.isArray(value) ? (value as SheetCellChange[]).filter(cell => cell && typeof cell.cell === 'string') : []
+  const changes = strings(content.changes)
+  const operations = Array.isArray(content.operations)
+    ? (content.operations as { summary?: unknown; cells?: unknown }[]).filter(op => op && typeof op.summary === 'string')
+    : []
+  const warnings = strings(content.warnings)
+  const notes = strings(content.notes)
+  const columns = strings(content.columns)
+  const columnsOmitted = typeof content.columns_omitted === 'number' ? content.columns_omitted : 0
+  const cells = cellList(content.cells)
+  const attention = cellList(content.attention)
+  const flagged = cells.filter(cell => cell.flag)
+  const lookAt = [...flagged, ...attention]
+  const lookTotal = (typeof content.cells_flagged === 'number' ? content.cells_flagged : flagged.length)
+    + (typeof content.attention_total === 'number' ? content.attention_total : attention.length)
+  const differences = Array.isArray(content.formula_differences) ? (content.formula_differences as FormulaDifference[]).filter(d => d && typeof d.cell === 'string') : []
+  const differencesTotal = typeof content.formula_differences_total === 'number' ? content.formula_differences_total : differences.length
+  const total = typeof content.cells_changed === 'number' ? content.cells_changed : cells.length
+  const clipped = [...cells, ...attention].some(cell => cell.clipped === true)
+  const request = content.edit_request && typeof content.edit_request === 'object' ? content.edit_request as Record<string, unknown> : null
+  const headerRow = typeof content.header_row === 'number' ? content.header_row : null
+  const sheet = typeof content.sheet === 'string' ? content.sheet : ''
+  if (!changes.length && !cells.length) return null
+  return (
+    <div className="agent-sheet-edit">
+      {headerRow !== null && (
+        <p className="text-sm break-words" data-testid="sheet-edit-header">
+          <strong>Header row:</strong> row {headerRow}{sheet ? ` of sheet “${sheet}”` : ''}
+          {columns.length > 0 && <>, read as {columns.join(', ')}{columnsOmitted > 0 ? ` and ${columnsOmitted.toLocaleString()} more` : ''}</>}
+        </p>
+      )}
+      <p className="text-sm"><strong>{done ? 'Changes made' : 'Planned changes'}</strong></p>
+      <ul className="list-disc pl-5 text-sm">
+        {(operations.length ? operations : changes.map(summary => ({ summary, cells: undefined }))).map((op, index) => (
+          <li key={index} className="break-words">{String(op.summary)}{typeof op.cells === 'number' ? ` (${op.cells.toLocaleString()} cell${op.cells === 1 ? '' : 's'})` : ''}</li>
+        ))}
+      </ul>
+      {warnings.map((warning, index) => <p key={`w${index}`} role="note" className="text-sm"><AlertTriangle size={12} aria-hidden="true" style={{ display: 'inline', marginRight: 4 }} />{warning}</p>)}
+      {notes.map((note, index) => <p key={`n${index}`} className="text-sm">{note}</p>)}
+      {lookAt.length > 0 && (
+        <details className="agent-calculation" open={!done}>
+          <summary>Cells to check ({lookTotal.toLocaleString()})</summary>
+          <SheetCellTable cells={lookAt} label="Cells to check" />
+          {lookTotal > lookAt.length && <p>Showing {lookAt.length.toLocaleString()} of {lookTotal.toLocaleString()}; the full list below has them all first.</p>}
+        </details>
+      )}
+      {differences.length > 0 && (
+        <details className="agent-calculation" open={!done}>
+          <summary>Existing formulas Vandalizer will read differently ({differencesTotal.toLocaleString()})</summary>
+          <table aria-label="Existing formulas Vandalizer will read differently">
+            <thead><tr><th scope="col">Cell</th><th scope="col">Formula</th><th scope="col">Reads now</th><th scope="col">Will read</th></tr></thead>
+            <tbody>
+              {differences.map((d, index) => (
+                <tr key={`${d.sheet}-${d.cell}-${index}`}><th scope="row">{d.sheet ? `${d.sheet}!` : ''}{d.cell}</th><td>{d.formula}</td><td>{d.before}</td><td>{d.after}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {differencesTotal > differences.length && <p>Showing {differences.length.toLocaleString()} of {differencesTotal.toLocaleString()}.</p>}
+        </details>
+      )}
+      {cells.length > 0 && (
+        <details className="agent-calculation">
+          <summary>{done ? 'Cells changed' : 'Cells that will change'} ({total.toLocaleString()})</summary>
+          <SheetCellTable cells={cells} label={done ? 'Cells changed' : 'Cells that will change'} />
+          {total > cells.length && <p>Showing the first {cells.length.toLocaleString()} of {total.toLocaleString()} cells.</p>}
+          {clipped && <p>Some values are cut short here; the full list shows them in full.</p>}
+          {request && (total > cells.length || clipped) && <AllSheetCells request={request} total={total} />}
+        </details>
+      )}
+    </div>
+  )
+}
+
 /** Render completed workflow output as structured content. */
 function WorkflowOutput({ content, sources = [] }: {
   content: Record<string, unknown>
@@ -1653,7 +1812,7 @@ export function ToolStatusLine({
   // carried one: the two used to drift, and a reject card read "Approve reject
   // workflow step" (support ticket).
   const actionLabel = cardActionLabel(name, obj, args, approveLabel)
-  const target = args.name ?? args.title ?? obj?.default_title
+  const target = args.name ?? args.title ?? obj?.default_title ?? (name === 'edit_spreadsheet' ? obj?.document_title : undefined)
   const artifact = !isActive && !needsConfirmation && !isError && obj
     ? (name === 'create_workflow' || name === 'update_workflow') && typeof obj.workflow_id === 'string' ? { label: 'Open workflow', open: () => openWorkflow(obj.workflow_id as string) }
       : name === 'create_extraction_from_document' && typeof obj.extraction_set_uuid === 'string' ? { label: 'Open extraction', open: () => openExtraction(obj.extraction_set_uuid as string) }
@@ -1661,6 +1820,9 @@ export function ToolStatusLine({
       // The copy just saved, so the next click is on it and not the original.
       : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'workflow' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openWorkflow(obj.item_ref as string) }
       : name === 'save_copy_to_library' && obj.status === 'saved' && obj.item_kind === 'search_set' && typeof obj.item_ref === 'string' ? { label: 'Open your copy', open: () => openExtraction(obj.item_ref as string) }
+      // The edited workbook, not the one the chat was reading: it opens in Files, where it can be downloaded.
+      : name === 'edit_spreadsheet' && obj.status === 'saved' && typeof obj.document_uuid === 'string' && obj.document_uuid
+        ? { label: obj.saved_as === 'new_file' ? 'Open the new file' : 'Open the new version', open: () => { setWorkspaceMode('files'); viewDocument(obj.document_uuid as string, typeof obj.title === 'string' ? obj.title : 'Spreadsheet') } }
       : null
     : null
 
@@ -1778,6 +1940,9 @@ export function ToolStatusLine({
       {result && name === 'query_table' && !isError && obj && obj.operation !== 'describe' && (
         <TableWorking content={obj} />
       )}
+      {result && name === 'edit_spreadsheet' && !isError && !isActive && !needsConfirmation && obj?.status === 'saved' && (
+        <SheetEditChanges content={obj} done />
+      )}
       {result && !workflowResultAlreadyShown && name === 'get_workflow_status' && obj?.status === 'completed' && obj?.output != null && (
         <details className="agent-workflow-result"><summary>View workflow result</summary><WorkflowOutput content={obj} sources={result.sources} /></details>
       )}
@@ -1853,8 +2018,9 @@ export function ToolStatusLine({
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
             ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
               {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
-            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
+            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{name === 'edit_spreadsheet' && typeof obj?.destination === 'string' ? obj.destination : typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
+          {name === 'edit_spreadsheet' && obj && <SheetEditChanges content={obj} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}
           {decisionError && <p role="alert">{decisionError}</p>}
           {!decision && !onConfirm && <p>Continue from the latest Assistant response to make a decision about this preview.</p>}

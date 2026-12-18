@@ -63,6 +63,7 @@ from app.services.chat_outcome_tools import (
 )
 from app.services.chat_file_tools import list_projects, move_documents_to_project
 from app.services.chat_calculator import calculate
+from app.services.chat_sheet_edit_tool import edit_spreadsheet
 from app.services.chat_table_tool import query_table
 from app.services.certification_versions.runtime import course_operation
 from app.services.certification_versions.tool_results import (
@@ -616,6 +617,8 @@ _APPROVE_BUTTON_LABELS = {
     "run_pin_on_project": "Run on project files",
     "set_project_status": "Update status",
     "save_to_folder": "Save to folder",
+    # The preview names its own: "Save new version" or "Save as new file".
+    "edit_spreadsheet": "Save new version",
     "browser_open": "Open site",
 }
 
@@ -8678,6 +8681,7 @@ TOOLS: list[ToolFuncContext[AgenticChatDeps, ...]] = [
     regenerate_validation_plan,
     # Phase 7 — Output artifacts
     save_to_folder,
+    edit_spreadsheet,
     # Phase 8 — Projects. Discovery, creation and moves also work outside a project.
     create_project,
     list_projects,

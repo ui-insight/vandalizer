@@ -27,7 +27,7 @@ WRITE_TOOLS = {
     "run_workflow", "approve_workflow_step", "reject_workflow_step",
     "propose_test_case", "run_validation", "create_extraction_from_document",
     "start_optimization", "apply_optimization", "regenerate_validation_plan",
-    "save_to_folder", "create_project", "run_pin_on_project",
+    "save_to_folder", "edit_spreadsheet", "create_project", "run_pin_on_project",
     "pin_to_project", "unpin_from_project", "set_project_status",
         "propose_obligations",
     "create_automation", "create_workflow", "update_workflow",

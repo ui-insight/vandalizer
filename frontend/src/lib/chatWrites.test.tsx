@@ -33,6 +33,8 @@ describe('chatWriteTargets', () => {
     expect(chatWriteTargets(result('create_automation', { id: 'a' }))).toEqual(['automations'])
     expect(chatWriteTargets(result('create_project', { project_uuid: 'p' }))).toEqual(['projects', 'knowledgeBases', 'documents'])
     expect(chatWriteTargets(result('save_to_folder', { document_uuid: 'd' }))).toEqual(['documents'])
+    expect(chatWriteTargets(result('edit_spreadsheet', { status: 'saved', document_uuid: 'd' }))).toEqual(['documents'])
+    expect(chatWriteTargets(result('edit_spreadsheet', { needs_confirmation: true, document_title: 'budget.xlsx' }))).toEqual([])
   })
 })
 

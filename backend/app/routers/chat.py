@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 from app.services.chat_stream_transport import with_heartbeats
 from app.config import Settings
 from app.dependencies import get_current_user, get_settings
-from app.rate_limit import limiter
+from app.rate_limit import limiter, session_key_func
 from app.models.activity import ActivityEvent, ActivityStatus, ActivityType
 from app.models.chat import (
     MAX_ATTACHMENT_TABLE_TEXT,
@@ -42,6 +42,7 @@ from app.schemas.chat import (
     CompactContextRequest,
     MemoryPauseRequest,
     QueueMessageRequest,
+    SheetEditChangesRequest,
     StopTurnRequest,
     TruncateContextRequest,
 )
@@ -1136,6 +1137,30 @@ async def export_chat(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/sheet-edit/changes", response_model=None)
+@limiter.limit("20/minute", key_func=session_key_func)
+async def sheet_edit_changes(
+    request: Request,
+    body: SheetEditChangesRequest,
+    user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    """Every cell an ``edit_spreadsheet`` preview's edit changes (#1294).
+
+    The approval card holds the first cells only, so the chat history stays
+    small; its full list comes from here. Only an edit a preview of this user
+    produced is made (its ``signature``), again on the stored file, for this
+    user under the access rules chat uses, in the edit worker; nothing is
+    saved. A missing document and one the user may not read both answer 404.
+    """
+    from app.services.chat_sheet_edit_tool import edit_changes
+
+    team_access = await access_control.get_team_access_context(user)
+    answer = await edit_changes(user, team_access, body.model_dump(exclude={"signature"}), body.signature)
+    if answer.get("error"):
+        raise HTTPException(status_code=int(answer.get("status") or 422), detail=str(answer["error"]))
+    return answer
 
 
 @router.post("/download", response_model=None)

@@ -337,6 +337,23 @@ export function postBrowserResult(toolCallId: string, result: Record<string, unk
   })
 }
 
+/** One cell an ``edit_spreadsheet`` edit changes, or leaves alone but flags. */
+export interface SheetEditCell { cell: string; before: string; after: string; kind: string; op?: number; flag?: string }
+
+/** Every cell an ``edit_spreadsheet`` preview's edit changes (the card holds
+ * only the first ones). The server makes the edit again and saves nothing. */
+export function getSheetEditChanges(request: Record<string, unknown>) {
+  return apiFetch<{
+    sheet: string
+    header_row: number
+    total: number
+    cells: SheetEditCell[]
+    attention: SheetEditCell[]
+    attention_omitted: number
+    operations: { summary: string; cells: number }[]
+  }>('/api/chat/sheet-edit/changes', { method: 'POST', body: JSON.stringify(request) })
+}
+
 /** Record that the user pressed Stop, so the server saves the turn as stopped
  * (activity canceled) instead of as a dropped connection. */
 export function stopChatTurn(conversationUuid: string) {
