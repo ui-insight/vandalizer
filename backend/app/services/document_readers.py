@@ -11,6 +11,7 @@ import io
 import logging
 import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Callable, Collection, Iterator
 from datetime import date, datetime, time
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, IO, Any, NoReturn
 from markitdown import MarkItDown
 
 if TYPE_CHECKING:
+    from app.utils.file_validation import ImageHeader
     from pdf_inspector import PdfClassification, PagesExtractionResult
     from pymupdf import Page
     from xml.etree.ElementTree import Element
@@ -3021,6 +3023,221 @@ def decode_text_bytes(raw: bytes, *, complete: bool = True) -> str | None:
     return None
 
 
+# An image goes to OCR as a one-page PDF, the only thing the OCR services are
+# asked to read. The page is sized so that a service rasterizing it at about
+# this density gets the image's own pixels back: at the 72 or 96 per inch an
+# image file usually declares, a 4000-pixel photo becomes a 55-inch page, and
+# a service that renders pages at a fixed density is handed several times the
+# pixels the image has.
+_IMAGE_PDF_PIXELS_PER_INCH = 150
+# A page shorter than this on its long side is one some PDF readers refuse.
+_IMAGE_PDF_MIN_LONG_SIDE_POINTS = 144.0
+
+IMAGE_NO_TEXT_MESSAGE = (
+    "No readable text was found in this image. Text in a picture is read by "
+    "text recognition (OCR), which returned nothing for it. If the image does "
+    "show text, retry, or upload a sharper or larger copy."
+)
+IMAGE_BLANK_MESSAGE = (
+    "This image has no readable text: it looks blank."
+)
+IMAGE_OCR_NOT_CONFIGURED_MESSAGE = (
+    "This image has no readable text yet. Text in a picture is read by text "
+    "recognition (OCR), which is not set up on this site. Ask an administrator "
+    "to configure OCR in Admin -> System Config, then retry."
+)
+IMAGE_OCR_REFUSED_MESSAGE = (
+    "This image has no readable text yet: the text-recognition (OCR) service "
+    "would not read it. Retry, and if it keeps happening ask an administrator "
+    "to check the OCR settings in Admin -> System Config."
+)
+
+
+# Long side, in pixels, of the reduced copy an image is first decoded to.
+_IMAGE_PREVIEW_LONG_SIDE = 1000
+# A picture whose every colour channel varies by no more than this (of 255) is
+# one flat colour: there is nothing on it to read.
+_IMAGE_UNIFORM_TOLERANCE = 2
+# MuPDF reports a damaged image it managed to draw something for as a warning,
+# not an error. These are the words those warnings use.
+_IMAGE_DAMAGE_WARNING_WORDS = ("premature", "truncated", "zlib error", "ignoring error")
+
+
+def _decoder_image_size(page: Page) -> tuple[int, int]:
+    """Pixel width and height of an image page, as MuPDF's decoder reads them.
+
+    Taken from the decoder's own reading of the header, before any pixel is
+    decoded (measured: no memory growth for a 144-megapixel file). Pixels, not
+    the page rectangle: that is in points and shrinks with the density the
+    file declares.
+    """
+    images = page.get_image_info()
+    if len(images) != 1:
+        raise ValueError(f"expected one image, the decoder found {len(images)}")
+    return int(images[0]["width"]), int(images[0]["height"])
+
+
+def _pixmap_is_uniform(pixmap: Any) -> bool:
+    """True when an RGB pixmap is one flat colour, give or take compression noise.
+
+    Per channel, so pale text counts as content: yellow on white differs only
+    in blue, and a grey-level test at a "nearly white" threshold calls that a
+    blank page.
+    """
+    samples = pixmap.samples
+    for channel in range(pixmap.n):
+        values = samples[channel::pixmap.n]
+        if values and max(values) - min(values) > _IMAGE_UNIFORM_TOLERANCE:
+            return False
+    return True
+
+
+def _image_as_single_page_pdf(
+    image_path: str, ext: str, header: ImageHeader | None, pdf_path: str,
+) -> bool:
+    """Decode an image and write it as a one-page PDF at ``pdf_path``.
+
+    ``header`` is what this module's parser read from the file.
+
+    Returns False, writing nothing, when the picture is one flat colour.
+    Raises ``UnreadableFileError`` when the image is larger than the bound or
+    does not decode as the image it claims to be.
+
+    The size is checked twice before a pixel is decoded: as this module's
+    parser reads the header, and as the decoder does. They must agree. The
+    bound is enforced here and not only at upload because files reach this
+    reader by routes with no upload check (the external automation and
+    workflow APIs, chat's direct attachment endpoint).
+    """
+    import pymupdf
+
+    from app.utils.file_validation import (
+        DAMAGED_IMAGE_MESSAGE,
+        describe_image_size_problem,
+    )
+
+    if header is None or header.width <= 0 or header.height <= 0:
+        raise UnreadableFileError(DAMAGED_IMAGE_MESSAGE)
+    too_large = describe_image_size_problem(header)
+    if too_large:
+        raise UnreadableFileError(too_large)
+
+    try:
+        pymupdf.TOOLS.reset_mupdf_warnings()
+        # Opened as a document rather than inserted as a picture: this is the
+        # route that turns a phone photo the way its EXIF orientation says and
+        # keeps a PNG's transparency (drawn over the white page). Opening
+        # reads the header only. From the path, so that the file's bytes are
+        # held once (by MuPDF) and not a second time by Python.
+        with pymupdf.open(image_path, filetype=ext) as image_doc:
+            if image_doc.is_pdf or image_doc.page_count != 1:
+                raise ValueError("not a single image")
+            image_page = image_doc[0]
+            if _decoder_image_size(image_page) != (header.width, header.height):
+                raise ValueError("the decoder reads a different size from the header")
+            # The first decode, and only now. A reduced copy is enough to
+            # prove the bytes decode and to see whether anything is drawn.
+            page_long_side = max(image_page.rect.width, image_page.rect.height)
+            preview_long_side = min(max(header.width, header.height), _IMAGE_PREVIEW_LONG_SIDE)
+            zoom = preview_long_side / page_long_side
+            preview = image_page.get_pixmap(
+                matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False,
+            )
+            uniform = _pixmap_is_uniform(preview)
+            del preview
+            # Drop the decoded copy MuPDF cached for the preview before the
+            # image is decoded again to be embedded.
+            pymupdf.TOOLS.store_shrink(100)
+            embedded = b"" if uniform else image_doc.convert_to_pdf()
+        warnings = (pymupdf.TOOLS.mupdf_warnings() or "").lower()
+        if any(word in warnings for word in _IMAGE_DAMAGE_WARNING_WORDS):
+            raise ValueError(f"decoder warnings: {warnings[:200]}")
+        if uniform:
+            return False
+        with pymupdf.open("pdf", embedded) as source, pymupdf.open() as out:
+            del embedded
+            rect = source[0].rect
+            target = max(
+                max(header.width, header.height) * 72.0 / _IMAGE_PDF_PIXELS_PER_INCH,
+                _IMAGE_PDF_MIN_LONG_SIDE_POINTS,
+            )
+            scale = target / max(rect.width, rect.height)
+            page = out.new_page(width=rect.width * scale, height=rect.height * scale)
+            page.show_pdf_page(page.rect, source, 0)
+            out.save(pdf_path)
+        return True
+    except Exception as e:
+        logger.warning("Could not decode image for OCR (%s): %s", ext, e)
+        raise UnreadableFileError(DAMAGED_IMAGE_MESSAGE) from e
+    finally:
+        # MuPDF keeps decoded images in a process-wide cache. A worker that
+        # has read one large image must not go on holding it.
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:  # noqa: BLE001 - freeing a cache must not fail a read
+            pass
+
+
+def extract_text_from_image(
+    image_path: str, file_extension: str, report: dict | None = None,
+) -> str:
+    """Read the text in a PNG or JPEG through the configured OCR service.
+
+    OCR is the only reader an image has, so every way of coming back without
+    text raises with the reason instead of returning "": an empty document
+    that looks processed tells nobody that the picture was never read. A
+    transient OCR outage raises ``OcrUnavailableError`` as it does for a PDF,
+    so the task's backoff retries it.
+
+    The image is untrusted: its type and size are checked again here (the
+    upload check is not the only way a file reaches a reader) before anything
+    is decoded.
+    """
+    from app.utils import file_validation
+
+    ext = file_extension.lower().lstrip(".")
+    if report is None:
+        report = {}
+    # The file's size first, so a huge one sent by a route with no upload
+    # check is refused without being read into memory.
+    too_big = file_validation.describe_image_file_size_problem(os.path.getsize(image_path))
+    if too_big:
+        raise UnreadableFileError(too_big)
+    with open(image_path, "rb") as f:
+        data = f.read(file_validation.max_image_file_bytes() + 1)
+    problem = file_validation.describe_image_problem(data, ext)
+    if problem:
+        raise UnreadableFileError(problem)
+    header = file_validation.image_header(data)
+    # The decoder opens the file itself; these bytes are not needed again.
+    del data
+
+    fd, pdf_path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        # A flat-colour picture is not sent on: the OCR service is a vision
+        # model, and handed a blank page it writes plausible text rather than
+        # nothing. Unlike the PDF precheck this looks at colour, not ink, so
+        # pale text on white is still read.
+        if not _image_as_single_page_pdf(image_path, ext, header, pdf_path):
+            raise UnreadableFileError(IMAGE_BLANK_MESSAGE)
+        text = ocr_extract_text_from_pdf(pdf_path, report=report)
+    finally:
+        try:
+            os.unlink(pdf_path)
+        except OSError:
+            pass
+
+    text = split_ocr_page_markers(text or "")[0]
+    if text.strip():
+        return text
+    if report.get("ocr_skipped"):
+        raise DocumentReadError(IMAGE_OCR_NOT_CONFIGURED_MESSAGE)
+    if not report.get("ocr_completed"):
+        raise DocumentReadError(IMAGE_OCR_REFUSED_MESSAGE)
+    raise DocumentReadError(IMAGE_NO_TEXT_MESSAGE)
+
+
 def extract_text_from_file(file_path: str, file_extension: str) -> str:
     """Extract text from a file based on its extension.
 
@@ -3040,6 +3257,11 @@ def extract_text_from_file(file_path: str, file_extension: str) -> str:
 
         elif file_extension in ("html", "htm"):
             return convert_to_markdown(file_path, keep_data_uris=False)
+
+        elif file_extension in ("png", "jpg", "jpeg"):
+            # OCR is the only reader an image has; this raises with the
+            # reason when it returns no text (#1289).
+            return extract_text_from_image(file_path, file_extension)
 
         elif file_extension in ("txt", "md", "csv", "json", "xml", "log"):
             # Through the gated reader rather than a strict utf-8 open: a

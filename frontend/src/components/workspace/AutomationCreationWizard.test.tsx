@@ -86,9 +86,10 @@ describe('AutomationCreationWizard file type filter', () => {
     const chips = screen.getAllByRole('button').filter(el => el.hasAttribute('aria-pressed'))
 
     // The filter can only match what the uploader accepts: html is gone (no
-    // upload can ever produce one), md is offered.
+    // upload can ever produce one), md is offered, and so are the image
+    // types uploads accept (#1289). Images are not preselected.
     expect(chips.map(el => el.textContent)).toEqual(
-      ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt', '.md'],
+      ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt', '.md', '.png', '.jpg', '.jpeg'],
     )
     expect(chips.filter(el => el.getAttribute('aria-pressed') === 'true').map(el => el.textContent))
       .toEqual(['.pdf', '.docx', '.xlsx'])
