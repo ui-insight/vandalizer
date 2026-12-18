@@ -262,6 +262,32 @@ class TestFileDeleteAuth:
         assert call_kwargs.kwargs.get("user") is user
 
     @pytest.mark.asyncio
+    async def test_a_member_without_manage_rights_gets_404_and_nothing_is_deleted(self, client):
+        """The delete asks for the document with manage rights. A team member
+        who can open it but not manage it gets 404, and the file, record and
+        chunks stay."""
+        user = _make_user(user_id="member")
+        cookies, headers = _auth_cookies("member")
+        doc = MagicMock(uuid="team-doc", user_id="owner", path="u/team.pdf", downloadpath="u/team.pdf")
+        doc.delete = AsyncMock()
+
+        async def authorized(doc_uuid, who, *args, manage=False, **kwargs):
+            return None if manage else doc  # can read it, can't manage it
+
+        with patch("app.dependencies.decode_token", return_value={"sub": "member", "type": "access"}), \
+             patch("app.dependencies.User") as MockUser, \
+             patch("app.services.access_control.get_authorized_document", side_effect=authorized), \
+             patch("app.services.storage.get_storage") as get_storage, \
+             patch("app.services.document_manager.purge_chunks_for_documents", new_callable=AsyncMock) as chunks:
+            MockUser.find_one = AsyncMock(return_value=user)
+            resp = await client.delete("/api/files/team-doc", cookies=cookies, headers=headers)
+
+        assert resp.status_code == 404
+        doc.delete.assert_not_awaited()
+        get_storage.assert_not_called()
+        chunks.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_delete_unauthenticated(self, client):
         resp = await client.delete("/api/files/test-uuid")
         # CSRF middleware runs before auth, so unauthenticated DELETE
