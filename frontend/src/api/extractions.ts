@@ -205,6 +205,9 @@ export interface DocumentWarning {
   title: string
   codes: string[]
   text?: string
+  /** For a spreadsheet read in parts: fields its parts gave different values
+   * for, left empty in the result. */
+  conflict_fields?: string[]
 }
 
 export function runExtractionSync(data: {
@@ -231,6 +234,9 @@ export function runExtractionSync(data: {
      * partial, garbled, or absent entirely. Empty means every selected
      * document was read whole — never "not checked". */
     document_warnings?: DocumentWarning[]
+    /** Index-aligned with `results`: the document each came from (null for a
+     * combined-context run). A document can return no result or several. */
+    result_documents?: (string | null)[]
     error?: string
     /** The models the run's calls used, most tokens first. */
     models?: string[]

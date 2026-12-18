@@ -14,6 +14,7 @@ sentence the user can act on, naming the model. The raw text stays on the run.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
+    from fastapi import HTTPException
     from pydantic_ai.exceptions import ModelHTTPError
 
 from typing import Optional
@@ -39,6 +40,32 @@ def _model_http_error(exc: BaseException) -> ModelHTTPError | None:
     return None
 
 
+def _spreadsheet_too_large(exc: BaseException) -> BaseException | None:
+    """The ``SpreadsheetTooLargeError`` in ``exc``'s cause chain, if any."""
+    from app.services.extraction_engine import SpreadsheetTooLargeError
+
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, SpreadsheetTooLargeError):
+            return current
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return None
+
+
+def spreadsheet_too_large_http(exc: BaseException) -> HTTPException | None:
+    """A 422 with the whole message when *exc* is (or wraps) a
+    ``SpreadsheetTooLargeError``, for a route that otherwise re-raises
+    failures as they are; None for anything else."""
+    from fastapi import HTTPException
+
+    too_large = _spreadsheet_too_large(exc)
+    if too_large is None:
+        return None
+    return HTTPException(status_code=422, detail=str(too_large))
+
+
 def describe_extraction_failure(exc: BaseException) -> tuple[int, str]:
     """``(http_status, message)`` for a failed extraction run."""
     from app.services.llm_service import find_call_deadline, is_endpoint_path_not_found
@@ -49,6 +76,14 @@ def describe_extraction_failure(exc: BaseException) -> tuple[int, str]:
     named = f" ({model})" if model else ""
     text = str(exc)
     lower = text.lower()
+
+    # A spreadsheet that cannot be read within the limits: the engine's
+    # message already names the file, the sheet and what to change, so it is
+    # given whole. The request was understood and nothing is broken; it is the
+    # user's to fix, not something to report.
+    too_large = _spreadsheet_too_large(exc)
+    if too_large is not None:
+        return 422, str(too_large)
 
     if http_error is not None and http_error.status_code in (400, 422) and (
         "response_format" in lower or "json schema" in lower or "request_rejected_by_backend" in lower

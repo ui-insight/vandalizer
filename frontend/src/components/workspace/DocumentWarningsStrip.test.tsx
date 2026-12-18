@@ -46,6 +46,35 @@ describe('DocumentWarningsStrip', () => {
     expect(screen.getByText('B.pdf')).toBeTruthy()
   })
 
+  it('says a spreadsheet read in parts was read, not that it was left unread (#1280)', () => {
+    render(
+      <DocumentWarningsStrip
+        warnings={[{
+          document_uuid: 'd1',
+          title: 'ledger.xlsx',
+          codes: ['spreadsheet_read_in_parts'],
+          text: 'this spreadsheet is too large to read in one piece, so it was read in 14 parts',
+        }]}
+      />,
+    )
+    expect(screen.getByText(/One spreadsheet was read in parts/)).toBeTruthy()
+    expect(screen.queryByText(/not read in full/)).toBeNull()
+    expect(screen.getByText(/it was read in 14 parts/)).toBeTruthy()
+  })
+
+  it('keeps the stronger headline when another document was not read in full', () => {
+    render(
+      <DocumentWarningsStrip
+        warnings={[
+          { document_uuid: 'd1', title: 'ledger.xlsx', codes: ['spreadsheet_read_in_parts'], text: 'read in 3 parts' },
+          { document_uuid: 'd2', title: 'B.pdf', codes: ['partial_ocr'], text: 'partly converted' },
+        ]}
+      />,
+    )
+    expect(screen.getByText(/2 documents were not read in full/)).toBeTruthy()
+    expect(screen.getByText(/read in 3 parts/)).toBeTruthy()
+  })
+
   it('survives a warning with no composed text', () => {
     render(
       <DocumentWarningsStrip

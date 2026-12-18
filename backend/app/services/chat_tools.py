@@ -2942,6 +2942,12 @@ async def search_attached_documents(
     return result
 
 
+#: The most model calls chat's run_extraction lets one spreadsheet's read in
+#: parts plan: the tool waits two minutes, parts run two at a time, and a call
+#: on a full part can take half a minute.
+RUN_EXTRACTION_SPREADSHEET_CALLS = 8
+
+
 async def run_extraction(
     context: RunContext[AgenticChatDeps],
     extraction_set_uuid: str,
@@ -3094,6 +3100,12 @@ async def _execute_extraction(
     from app.services.extraction_engine import ExtractionError
     from app.services.extraction_errors import describe_extraction_failure
 
+    # The tool waits two minutes. Cancelling the wait does not stop the worker
+    # thread, so the run is told to stop: it checks between documents and
+    # between the parts of a spreadsheet, and makes no further model call.
+    import threading
+
+    stop_event = threading.Event()
     try:
         run = await asyncio.wait_for(
             run_recorded_extraction(
@@ -3106,11 +3118,21 @@ async def _execute_extraction(
                 model=context.deps.model_name or None,
                 tags=["chat"],
                 source_conversation_id=_source_conversation_id(context),
+                # A spreadsheet too large for the model is read in parts, a
+                # model call or two each. More than this many cannot finish
+                # in the two minutes; the run is refused before it starts,
+                # with a message pointing at the editor or a workflow.
+                spreadsheet_call_budget=RUN_EXTRACTION_SPREADSHEET_CALLS,
+                stop_event=stop_event,
             ),
             timeout=120,
         )
     except asyncio.TimeoutError:
+        stop_event.set()
         return {"error": "Extraction timed out after 2 minutes. Try with fewer documents or a smaller extraction set."}
+    except asyncio.CancelledError:
+        stop_event.set()
+        raise
     except (ExtractionError, HTTPException) as e:
         # The engine raises on provider/parse failure (never returns silent
         # empties); translate to the tool-error envelope so the agent loop
@@ -3219,6 +3241,12 @@ async def _execute_extraction(
             "passage. Treat those values as unconfirmed — when you present "
             "them, say they could not be traced to the document."
         )
+    # Which document each entity came from: a document can yield no entity or
+    # several, so their order alone does not say.
+    names = dict(zip(run_doc_uuids, doc_names))
+    result_documents = (run.get("result_documents") or [])[:len(entities)]
+    if len(result_documents) == len(entities) and all(u in names for u in result_documents):
+        response["entity_documents"] = [names[u] for u in result_documents]
     notes: list[str] = []
     if docs_unreadable:
         notes.append(

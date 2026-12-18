@@ -554,8 +554,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const openExtraction = useCallback((uuid: string, initialResults?: Record<string, string>, initialSources?: ExtractionSourceMap, initialCrossFieldSets?: (CrossFieldRunReport | null)[], initialDocumentWarnings?: DocumentWarning[]) => {
-    pendingExtractionResultsRef.current = initialResults
-      ? { values: initialResults, sources: initialSources, crossFieldSets: initialCrossFieldSets, documentWarnings: initialDocumentWarnings }
+    // A run that produced no values can still carry caveats (a spreadsheet
+    // whose parts disagreed on every field): they are restored without values.
+    pendingExtractionResultsRef.current = initialResults || initialDocumentWarnings?.length
+      ? { values: initialResults ?? {}, sources: initialSources, crossFieldSets: initialCrossFieldSets, documentWarnings: initialDocumentWarnings }
       : null
     setExtractionOpenSignal(prev => prev + 1)
     updateSearch((prev) => ({ ...prev, extraction: uuid, workflow: undefined, automation: undefined }), false)

@@ -546,15 +546,28 @@ def _replay_step_entries(engine: WorkflowEngine, steps_output: dict, upto_index:
     return entries
 
 
-def _document_context_groups(steps_data: list[dict]) -> list[set[str]]:
+def _extraction_only(step: dict) -> bool:
+    """Whether every task in the step is an Extraction task."""
+    tasks = step.get("tasks") or []
+    return bool(tasks) and all((task or {}).get("name") == "Extraction" for task in tasks)
+
+
+def _document_context_groups(
+    steps_data: list[dict], read_in_parts: set[str] | None = None,
+) -> list[set[str]]:
     """Group attached document uuids by what lands in one prompt together.
 
     The Document trigger's docs are concatenated into the input that flows to
     every downstream step, so they share a prompt with each step's own attached
     doc. Docs attached to *different* steps never do — summing across the whole
     workflow would refuse runs that fit fine.
+
+    ``read_in_parts`` are spreadsheets. An Extraction task reads one that does
+    not fit the model in parts of rows (#1280), so a step made only of
+    Extraction tasks does not need it to fit, and it is left out of that
+    step's group. A step with any other kind of task still counts it.
     """
-    return [group for group, _ in _document_context_checks(steps_data)]
+    return [group for group, _ in _document_context_checks(steps_data, read_in_parts)]
 
 
 def _task_output_caps(step: dict) -> list[tuple[dict, int | None]]:
@@ -573,8 +586,8 @@ def _task_output_caps(step: dict) -> list[tuple[dict, int | None]]:
     return caps
 
 
-def _workflow_documents_caps(steps_data: list[dict]) -> list[int | None]:
-    """The output cap of each task that reads the workflow documents.
+def _workflow_documents_readers(steps_data: list[dict]) -> list[tuple[str, int | None]]:
+    """``(task name, output cap)`` for each task that reads the workflow documents.
 
     ``None`` stands for a reader with no cap, which sends the model's own
     reserve. A later step that reads only the previous step's output does not
@@ -582,22 +595,28 @@ def _workflow_documents_caps(steps_data: list[dict]) -> list[int | None]:
     """
     from app.services.workflow_engine import _resolve_input_sources, apply_step_input_config
 
-    caps: list[int | None] = []
+    readers: list[tuple[str, int | None]] = []
     prev_step_name: str | None = None
     for step in steps_data:
         if step.get("name") != "Document":
             step_data = step.get("data", {}) or {}
-            for task_data, cap in _task_output_caps(step):
+            tasks = step.get("tasks", []) or []
+            for task, (task_data, cap) in zip(tasks, _task_output_caps(step)):
                 # On a copy: resolving a task's input must not rewrite the run's data.
                 resolved = apply_step_input_config(step_data, dict(task_data))
                 if "workflow_documents" in _resolve_input_sources(resolved, prev_step_name):
-                    caps.append(cap)
+                    readers.append(((task or {}).get("name") or "", cap))
         prev_step_name = step.get("name")
-    return caps
+    return readers
+
+
+def _workflow_documents_caps(steps_data: list[dict]) -> list[int | None]:
+    """The output cap of each task that reads the workflow documents."""
+    return [cap for _, cap in _workflow_documents_readers(steps_data)]
 
 
 def _document_context_checks(
-    steps_data: list[dict],
+    steps_data: list[dict], read_in_parts: set[str] | None = None,
 ) -> list[tuple[set[str], list[int | None]]]:
     """Each document group with the output caps of the tasks reading it.
 
@@ -609,7 +628,14 @@ def _document_context_checks(
 
     The trigger's documents on their own are held to the tasks that read the
     workflow documents; a step's own documents to every task of that step.
+
+    ``read_in_parts`` are spreadsheets, which an Extraction task reads in
+    parts of rows when they do not fit (#1280). They are left out of the
+    trigger's group when every task reading the workflow documents is an
+    Extraction task, and out of a step's group when the step holds only
+    Extraction tasks. Any other reader still counts them.
     """
+    read_in_parts = read_in_parts or set()
     trigger_uuids: set[str] = set()
     for step in steps_data:
         if step.get("name") != "Document":
@@ -618,8 +644,12 @@ def _document_context_checks(
             if u:
                 trigger_uuids.add(u)
 
+    readers = _workflow_documents_readers(steps_data)
+    alone = set(trigger_uuids)
+    if readers and all(name == "Extraction" for name, _ in readers):
+        alone -= read_in_parts
     checks: list[tuple[set[str], list[int | None]]] = (
-        [(set(trigger_uuids), _workflow_documents_caps(steps_data))] if trigger_uuids else []
+        [(alone, [cap for _, cap in readers])] if alone else []
     )
     for step in steps_data:
         if step.get("name") == "Document":
@@ -633,7 +663,11 @@ def _document_context_checks(
             if u:
                 own.add(u)
         if own:
-            checks.append((own | trigger_uuids, [cap for _, cap in _task_output_caps(step)]))
+            group = own | trigger_uuids
+            if _extraction_only(step):
+                group -= read_in_parts
+            if group:
+                checks.append((group, [cap for _, cap in _task_output_caps(step)]))
     return checks
 
 
@@ -643,13 +677,14 @@ def _document_token_counts(db: Database[dict], uuids: set[str]) -> dict[str, dic
         return {}
     docs = db.smart_document.find(
         {"uuid": {"$in": list(uuids)}},
-        {"uuid": 1, "title": 1, "token_count": 1},
+        {"uuid": 1, "title": 1, "token_count": 1, "extension": 1},
     )
     return {
         d["uuid"]: {
             "uuid": d.get("uuid"),
             "title": d.get("title") or d.get("uuid"),
             "token_count": d.get("token_count") or 0,
+            "extension": d.get("extension") or "",
         }
         for d in docs
         if d.get("uuid")
@@ -696,9 +731,12 @@ def context_overflow_failure(
             model_cfg = m
             break
 
-    checks = _document_context_checks(steps_data)
-    groups = [group for group, _ in checks]
-    token_counts = _document_token_counts(db, set().union(*groups) if groups else set())
+    from app.services.spreadsheet_parts import is_spreadsheet
+
+    every = _document_context_checks(steps_data)
+    token_counts = _document_token_counts(db, set().union(*(group for group, _ in every)) if every else set())
+    spreadsheets = {u for u, d in token_counts.items() if is_spreadsheet(d.get("extension"))}
+    checks = _document_context_checks(steps_data, spreadsheets)
 
     # Score every group; report the worst. Groups are per-step, so docs that
     # never share a prompt are never summed together.
@@ -725,6 +763,27 @@ def context_overflow_failure(
     titles = ", ".join(o.title for o in docs[:3])
     if len(docs) > 3:
         titles += f", and {len(docs) - 3} more"
+    if overflow.kind == "single" and all(o.uuid in spreadsheets for o in docs):
+        # A Knowledge Base is the wrong advice for a table: retrieval hands
+        # the model rows without their headers and cannot total or look up
+        # across them (#1280). Reaching here means a
+        # task other than an Extraction task reads the file and would be
+        # sent all of it.
+        error_msg = (
+            f"{titles} is a spreadsheet too large for the selected model to read in one piece. "
+            "An Extraction task reads a spreadsheet this size in parts of rows, but in this workflow "
+            "a task of another kind (a Prompt, Formatter and so on) reads it too, and that task would "
+            "be sent the whole file. Have only Extraction tasks read the file (run the extraction on "
+            "its own, or give the other tasks the extraction's output instead), remove the sheets, "
+            "rows or columns you don't need, or choose a model with a larger context window."
+        )
+        return error_msg, {
+            "code": "context_over_budget_spreadsheet",
+            "oversize_documents": [o.to_dict() for o in docs],
+            "overflow_kind": overflow.kind,
+            "total_tokens": overflow.total_tokens,
+            "input_budget": overflow.budget,
+        }
     if overflow.kind == "single":
         error_msg = (
             f"{titles} is too large to read inline with the selected model. "

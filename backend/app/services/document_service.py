@@ -35,6 +35,10 @@ INGESTION_WARNING_LABELS = {
     # The pdf_hidden_text scrub could not inspect the file, so text the page
     # never displays may have reached the stored content unfiltered.
     "hidden_text_unchecked": "the hidden-text safety check could not run on this document",
+    # Emitted by an extraction run for a spreadsheet too large for the model
+    # (#1280). The run composes its own text, naming the sheets and parts;
+    # this is the wording for anything that holds only the code.
+    "spreadsheet_read_in_parts": "this spreadsheet was too large to read in one piece and was read in parts",
 }
 
 

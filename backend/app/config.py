@@ -291,6 +291,19 @@ class Settings(BaseSettings):
     # second attempt. 0 switches the budget off.
     llm_call_deadline_seconds: int = 600
 
+    # The most model calls an extraction may plan for one sheet of a
+    # spreadsheet that is too large for the model and is read in parts of
+    # rows (#1280). A part costs one call per pass (two with the default
+    # two-pass strategy), times the field chunks, times up to three with
+    # repetition on. A sheet that needs more fails before any call is made,
+    # with a message naming the sheet. 0 switches the limit off.
+    extraction_spreadsheet_max_calls_per_sheet: int = 60
+    # The same limit for a whole file, so a workbook of many sheets that each
+    # stay under the per-sheet limit is still bounded. Neither limit counts
+    # the calls a failed answer adds when it is asked for again. 0 switches
+    # it off.
+    extraction_spreadsheet_max_calls_per_document: int = 120
+
     # How many of a workflow step's tasks run at once. 0 keeps the historical
     # sizing (one per CPU the worker host reports), which on a small host runs
     # a ten-prompt step two at a time. The calls are network-bound, so raise

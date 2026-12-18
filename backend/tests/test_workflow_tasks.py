@@ -1507,12 +1507,12 @@ def test_document_token_counts_maps_by_uuid():
 
     db = MagicMock()
     db.smart_document.find.return_value = [
-        {"uuid": "a", "title": "A.pdf", "token_count": 12_000},
-        {"uuid": "b", "token_count": None},  # missing title/count
+        {"uuid": "a", "title": "A.pdf", "token_count": 12_000, "extension": "pdf"},
+        {"uuid": "b", "token_count": None},  # missing title/count/extension
     ]
     counts = _document_token_counts(db, {"a", "b"})
-    assert counts["a"] == {"uuid": "a", "title": "A.pdf", "token_count": 12_000}
-    assert counts["b"] == {"uuid": "b", "title": "b", "token_count": 0}
+    assert counts["a"] == {"uuid": "a", "title": "A.pdf", "token_count": 12_000, "extension": "pdf"}
+    assert counts["b"] == {"uuid": "b", "title": "b", "token_count": 0, "extension": ""}
 
 
 def test_document_token_counts_skips_query_when_empty():
