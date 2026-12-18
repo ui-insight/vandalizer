@@ -5,6 +5,7 @@ import type { OnboardingStatus } from '../../api/config'
 import type { CertificationProgress } from '../../types/certification'
 import { CertificationPanelProvider, useCertificationPanelOptional } from '../../contexts/CertificationPanelContext'
 import { FirstSessionHome, ReturningHome } from './HomeExperience'
+import { WorkspaceTourProvider } from '../../contexts/WorkspaceTourContext'
 
 // The certification CTA reads the shared cert progress. Mock the API the
 // provider fetches from so tests control what "progress" the home sees.
@@ -142,6 +143,32 @@ describe('FirstSessionHome', () => {
     expect(onSendMessage).toHaveBeenCalledWith(
       'Start the Vandalizer certification course — show me where to begin.',
     )
+  })
+})
+
+describe("the What's where overview on the home", () => {
+  const home = { orgName: 'Vandalizer', brandIcon: null, onRunDemo: vi.fn(), onAttachFiles: vi.fn(), onChooseKnowledgeBase: vi.fn(), onFocusComposer: vi.fn(), onSendMessage: vi.fn() }
+  const offer = () => screen.queryByRole('complementary', { name: 'Overview of the workspace' })
+
+  it('is offered on a first session without opening, and stays linked under Learn the basics once declined', () => {
+    localStorage.clear()
+    const view = render(<WorkspaceTourProvider><FirstSessionHome {...home} /></WorkspaceTourProvider>)
+    expect(offer()).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    view.unmount()
+    render(<WorkspaceTourProvider><FirstSessionHome {...home} /></WorkspaceTourProvider>)
+    expect(offer()).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: "See what's where" }))
+    expect(screen.getByRole('heading', { name: "What's where in Vandalizer" })).toBeInTheDocument()
+  })
+
+  it('is not offered to a returning user', () => {
+    localStorage.clear()
+    render(<WorkspaceTourProvider><ReturningHome {...home} onOpenActivity={vi.fn()} status={baseStatus} suggestionPills={[]} /></WorkspaceTourProvider>)
+    expect(offer()).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 
