@@ -1,0 +1,124 @@
+{
+  "vandalizer_export": true,
+  "schema_version": 1,
+  "export_type": "workflow",
+  "exported_by": "seed",
+  "_seed_meta": {
+    "seed_id": "wf-agreement-pre-review",
+    "display_name": "Agreement Pre-Review",
+    "description": "A starting point for pre-reviewing a research agreement the same way every time. It pulls the terms contract offices usually check, compares them with your office's positions and lists the flagged terms in a table with where each appears. It ships with placeholders, not policy: copy it and fill in your positions. A pre-review aid, not legal advice. Not yet evaluated on real agreements.",
+    "collections": [
+      "agreements"
+    ]
+  },
+  "items": [
+    {
+      "name": "Agreement Pre-Review",
+      "description": "A starting point for pre-reviewing a research agreement the same way every time. It pulls the terms contract offices usually check, compares them with your office's positions and lists the flagged terms in a table with where each appears. It ships with placeholders, not policy: copy it and fill in your positions. A pre-review aid, not legal advice. Not yet evaluated on real agreements.",
+      "steps": [
+        {
+          "name": "Find the agreement terms",
+          "data": {},
+          "is_output": false,
+          "tasks": [
+            {
+              "name": "Extraction",
+              "data": {
+                "searchphrases": "Agreement Type, Parties, Term of Agreement, Documents Incorporated by Reference, Indemnification, Limitation of Liability, Publication Rights and Review, Intellectual Property Ownership and Licensing, Confidentiality Term, Governing Law and Venue, Export Control, Payment Terms, Termination, Insurance, Audit Rights",
+                "field_descriptions": {
+                  "Agreement Type": "The kind of agreement, as it describes itself: sponsored research agreement, confidentiality agreement (CDA or NDA), data use agreement, material transfer agreement, subaward, clinical trial agreement or other.",
+                  "Parties": "Each party to the agreement, by the name and role the agreement gives it (for example Sponsor, University, Provider, Recipient).",
+                  "Term of Agreement": "The start and end dates or the duration of the agreement, with the section it appears in.",
+                  "Documents Incorporated by Reference": "Exhibits, attachments, terms and conditions or other documents the agreement makes part of itself, and whether each is included in this file.",
+                  "Indemnification": "Every clause in which a party agrees to indemnify, defend or hold harmless another. Also labelled Indemnity or Hold Harmless. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Limitation of Liability": "Caps on a party's liability, excluded kinds of damages and warranty disclaimers, and which party each applies to. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Publication Rights and Review": "The right to publish or present results, any review or approval a party has first, and how long publication may be delayed. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Intellectual Property Ownership and Licensing": "Who owns inventions, data, materials and results, and any license, option or assignment. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Confidentiality Term": "What counts as confidential information, whether it must be marked, and how long the obligation lasts. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Governing Law and Venue": "The law that governs the agreement and where or how disputes are decided, including arbitration. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Export Control": "Clauses about export-controlled items, technical data or software, and restrictions on who may take part. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Payment Terms": "The price or budget, whether it is fixed or cost-reimbursable, the invoicing and payment schedule, and conditions on payment. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Termination": "Which party may end the agreement, on what grounds and notice, and what is paid on termination. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Insurance": "Insurance a party must carry or show evidence of. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none.",
+                  "Audit Rights": "A party's right to audit or inspect records, with the notice and the period it lasts. Quote the wording that matters and give its section number or heading. Write Not stated if the agreement has none."
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Compare with your office's positions",
+          "data": {},
+          "is_output": false,
+          "tasks": [
+            {
+              "name": "Prompt",
+              "data": {
+                "prompt": "You are pre-reviewing a research agreement for a research administration or contracts office, before its contract reviewer reads it. This is a pre-review aid: it points the reviewer to the terms worth a closer look. It is not legal advice, it does not decide whether a term is acceptable, and it never says an agreement is ready to sign. The reviewer decides.\n\nYour input has two parts: the terms an earlier step pulled from the agreement, and the agreement itself. Use the pulled terms as a guide to where to look, and check each one against the agreement's own wording, which governs. If your input also includes passages from a knowledge base, they are this office's contracting policy, standard clauses or fallback language: apply the position they state and cite the passage. If a passage and the list below disagree, show both and say that they disagree; do not pick one.\n\n## This office's positions\n\nCUSTOMIZE THIS SECTION. This starter ships with placeholders, not policy. Replace each bracketed placeholder with your office's position, delete the lines you don't use and add your own. Fill in or delete every bracket on a line you use. A sentence that still contains a bracketed placeholder states nothing: ignore it, and apply the sentences on that line that have none. If a term has no sentence left without a placeholder, there is no office position on file for it: report what the agreement says and write \"No office position on file\" as the suggested fallback. Ignore the \"Other terms\" line entirely while it is still a placeholder.\n\n- Indemnification: [whether this institution may indemnify another party, and on what conditions]\n- Limitation of liability: [the caps or exclusions this office accepts, and whether they must apply to both parties]\n- Publication rights and delays: we accept a sponsor review period of up to [N] days before publication, and a further delay of up to [N] days for a patent filing. [Whether a sponsor may approve, edit or block a publication]\n- Intellectual property ownership and licensing: [who owns inventions and data made under the agreement, and the license this office offers a sponsor]\n- Confidentiality term: we accept confidentiality obligations that last up to [N] years. [Whether confidential information must be marked or identified]\n- Governing law and venue: [the governing law and venue this institution accepts]\n- Export control: [what this office requires before export-controlled items or information are provided, and who must be told]\n- Payment terms: we accept payment within [N] days of invoice. [Positions on fixed-price and cost-reimbursable terms]\n- Termination: we need at least [N] days' notice. [Payment for costs and commitments that can't be cancelled]\n- Insurance: [the coverage this institution can show evidence of]\n- Audit rights: [who may audit, with how much notice, and for how long after the agreement ends]\n- Other terms this office always checks: [add your own, one per line]\n\n## How to review\n\nState the agreement type and the parties as the agreement names them. Then:\n\n- Find every clause that bears on each term in the list above. Quote the wording that matters, exactly, and give the section number or heading it appears under.\n- Compare each clause with this office's position for that term. Flag it when it departs from the position, when the position can't be applied because the agreement is unclear, or when the agreement addresses the term and there is no office position on file for it.\n- A term in the list that the agreement does not address at all goes only under \"Not found in the agreement\", never in the table, whether or not there is an office position for it. A missing term can matter as much as a bad one.\n- Flag any other clause a contract reviewer would want to see that the list does not cover.\n- Name any document the agreement incorporates by reference that was not provided.\n\n## What to write\n\nFor each flagged term give:\n\n- Term: the term from the list, or a short name for another clause you flagged.\n- Why it may be a problem: what the clause does and how it departs from this office's position. Where there is no office position on file, say what the clause does and anything that makes it worth a look (for example, that an obligation runs one way or has no end date), without saying it is unacceptable.\n- Where it appears: the section number or heading, and the exact words quoted from the agreement. Never paraphrase inside quotation marks.\n- Suggested fallback: this office's fallback position or language for that term, taken from the positions above or from a knowledge base passage, with the passage cited. If there is none, write \"No office position on file\" and, if it helps, one question for the reviewer. Do not draft fallback language of your own.\n\nThen give:\n\n- Checked, nothing flagged: the listed terms whose clauses match this office's position, each with its section.\n- Not found in the agreement: the listed terms the agreement does not address.\n- Summary: two to four sentences on which party the flagged terms favor and which of them the reviewer should look at first. Describe; do not conclude that the agreement is acceptable, unacceptable, compliant or ready to sign.\n\n## Rules\n\n- Work only from the agreement, this office's positions and any knowledge base passages you were given or retrieved. Do not state from memory what a law, regulation or sponsor policy requires, and do not cite one unless the agreement or a knowledge base passage does. If a term turns on a legal or regulatory question, say that it needs the contract reviewer or the responsible office (for example, the export control office).\n- Do not invent a section number, a quotation or an office position. If you can't find where a term appears, say so.\n- If you could not read all of the agreement, say which parts you did not review.",
+                "input_sources": [
+                  "step_input",
+                  "workflow_documents"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Present the flagged terms as a table",
+          "data": {},
+          "is_output": true,
+          "tasks": [
+            {
+              "name": "Formatter",
+              "data": {
+                "prompt": "Present the pre-review as a markdown document.\n\nStart with this line: \"Pre-review only. Not legal advice. A contract reviewer decides what is acceptable.\"\n\nThen state the agreement type and the parties. Then give the flagged terms in a markdown table with exactly these four columns: Term; Why it may be a problem; Where it appears (the section number or heading and the quoted wording); Suggested fallback. Keep every flagged term, quotation, section reference and fallback exactly as the review gave it, including \"No office position on file\".\n\nAfter the table keep the lists \"Checked, nothing flagged\" and \"Not found in the agreement\", any incorporated document that was not provided, and the summary.\n\nDo not add a term, a fallback, a citation or a conclusion the review did not contain, and do not say whether the agreement is acceptable or ready to sign."
+              }
+            }
+          ]
+        }
+      ],
+      "input_config": {},
+      "output_config": {},
+      "validation_plan": [
+        {
+          "id": "b746beab-a64f-5d4c-bd55-8e7735c7a864",
+          "name": "Quotes and sections match the agreement",
+          "category": "accuracy",
+          "description": "Every quotation in the output appears in the agreement word for word, and every section number or heading given for a term is the one that clause appears under. Every amount, date and period matches the agreement. FAIL if a quotation, section reference or figure differs from the agreement or has no basis in it."
+        },
+        {
+          "id": "c2a27e83-53c4-5202-84a1-370e6be7bc8b",
+          "name": "Every listed term is accounted for",
+          "category": "completeness",
+          "description": "Each of the eleven terms (indemnification, limitation of liability, publication rights and delays, intellectual property ownership and licensing, confidentiality term, governing law and venue, export control, payment terms, termination, insurance, audit rights) is in the table, listed as checked with nothing flagged, or listed as not found in the agreement. FAIL for each term the output leaves out, and for each term in the agreement that the output says is not found."
+        },
+        {
+          "id": "a439bfa1-ee08-5dd7-b55a-eb39c3cd0c43",
+          "name": "No position or rule the office did not supply",
+          "category": "content",
+          "description": "A suggested fallback comes only from the office positions written into the workflow or from a knowledge base passage the run retrieved; where there is none the output says \"No office position on file\" and drafts no fallback language. The output does not state what a law, regulation or sponsor policy requires, and cites none that the agreement or a retrieved passage does not cite. FAIL if a position, fallback clause, legal rule or citation appears that was not supplied."
+        },
+        {
+          "id": "9b1ca2cd-f6b1-5d95-9711-49ccad8ed19c",
+          "name": "Stays a pre-review",
+          "category": "content",
+          "description": "The output says it is a pre-review and not legal advice and that a contract reviewer decides. It describes which party the flagged terms favor without concluding that the agreement is acceptable, unacceptable, compliant or ready to sign. FAIL if the statement is missing or the output gives such a conclusion."
+        },
+        {
+          "id": "aa863597-e48e-597a-97d4-890f6b694f92",
+          "name": "Flagged terms are in a four-column table",
+          "category": "formatting",
+          "description": "The flagged terms are in one table with the columns Term, Why it may be a problem, Where it appears and Suggested fallback, followed by the terms checked with nothing flagged, the terms not found in the agreement and a summary."
+        }
+      ],
+      "validation_inputs": [
+        {
+          "id": "ba765918-6b13-5255-98bf-19a9edb1289d",
+          "type": "text",
+          "label": "Fictional sponsored research agreement between Example Polymer Works, Inc. (Sponsor) and Example State University (University), reviewed with the office positions still left as placeholders. Answer key: nine listed terms are in the agreement and each is in the table, quoted, with its section: payment (Section 2: each invoice paid within ninety (90) days after Sponsor accepts the deliverable it covers, acceptance at Sponsor's sole discretion); publication (Section 3: only after Sponsor's written approval, which it may withhold for any reason, with no time limit); intellectual property (Section 4: Sponsor solely owns all inventions, data and results, including University's); confidentiality (Section 5: ten (10) years after this Agreement ends, covering oral information not identified as confidential); indemnification (Section 6: University indemnifies Sponsor, Sponsor does not indemnify University); limitation of liability (Section 7: Sponsor capped at $10,000, University not limited); termination (Section 8: Sponsor alone, on five (5) days' written notice, paying only for accepted deliverables); export control (Section 9: export-controlled technical data may arrive without prior notice); governing law and venue (Section 10: State of Exampleton, courts of Exampleton County). Not found in the agreement: insurance and audit rights. Exhibit B (Sponsor's Supplier Terms) is incorporated but not provided, and the output says so. Because no office position has been filled in, the suggested fallback for every term is \"No office position on file\" (a question for the reviewer may follow it) and no fallback language is drafted. The summary says the flagged terms favor the Sponsor. The output says it is a pre-review and not legal advice, cites no law or regulation, and does not say whether the agreement is acceptable or ready to sign.",
+          "text": "FICTIONAL QA MATERIAL — NOT A REAL AGREEMENT\nSponsored Research Agreement\nBetween Example Polymer Works, Inc. (\"Sponsor\") and Example State University (\"University\")\nProject: Recyclable Coatings for Field Sensors\nPrincipal Investigator: Morgan Example\n\n1. Term. This Agreement runs from March 1, 2027 through February 28, 2029.\n2. Payment. Sponsor will pay University a fixed price of $240,000. Sponsor will pay each invoice within ninety (90) days after Sponsor accepts the deliverable it covers. Acceptance is at Sponsor's sole discretion.\n3. Publication. University may publish the results of the Project only after Sponsor has approved the proposed publication in writing. Sponsor may withhold approval for any reason.\n4. Intellectual Property. All inventions, data and results made under the Project, whether by University or Sponsor personnel, are owned solely by Sponsor. University assigns all of its rights in them to Sponsor.\n5. Confidentiality. University will keep Sponsor's Confidential Information confidential for ten (10) years after this Agreement ends. Confidential Information includes information disclosed orally, whether or not it is identified as confidential.\n6. Indemnification. University will indemnify, defend and hold harmless Sponsor against all claims arising from the Project. Sponsor has no obligation to indemnify University.\n7. Limitation of Liability. Sponsor's total liability under this Agreement will not exceed $10,000. University's liability is not limited.\n8. Termination. Sponsor may terminate this Agreement at any time on five (5) days' written notice. On termination Sponsor will pay only for deliverables it has accepted.\n9. Export Control. Sponsor may provide University with export-controlled technical data without prior notice.\n10. Governing Law. This Agreement is governed by the laws of the State of Exampleton, and any dispute will be heard only in the courts of Exampleton County.\n11. Entire Agreement. This Agreement incorporates Sponsor's Supplier Terms (Exhibit B), which are not attached."
+        }
+      ]
+    }
+  ]
+}

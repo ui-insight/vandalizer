@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     # lower-quality text.
     ocr_all_pdfs: bool = False
     max_upload_size_mb: int = 500
+    # The largest image (PNG/JPEG upload) that is decoded for OCR, in
+    # megapixels. The file-size limit above does not bound this: a small file
+    # can declare enormous dimensions. Reading an image at the bound costs a
+    # document worker about 0.35 GB, and up to 0.5 GB for a file built to be
+    # the worst case, so raise it only with memory to spare.
+    max_image_megapixels: int = Field(default=25, ge=1, le=200)
 
     # SSRF allowlist: comma-separated hostnames that outbound requests may hit
     # even when they resolve to private/campus IP ranges. For trusted

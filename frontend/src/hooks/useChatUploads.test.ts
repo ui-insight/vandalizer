@@ -67,3 +67,19 @@ it('rejects unsupported and oversized files before transfer while keeping valid 
   expect(result.current.uploads.map(item => item.error).join(' ')).toContain('Unsupported file type')
   expect(result.current.uploads.map(item => item.error).join(' ')).toContain('per-file limit')
 })
+
+it('attaches an image when the server accepts images, and refuses a Pages file with its export', async () => {
+  vi.mocked(getUploadPolicy).mockResolvedValue({ extensions: ['pdf', 'png', 'jpg', 'jpeg'], max_size_bytes: 1000 })
+  upload.mockReset().mockResolvedValue({ complete: true, uuid: 'chart' })
+  const attached = vi.fn()
+  const { result } = renderHook(() => useChatUploads(attached))
+  act(() => result.current.add([new File(['png'], 'chart.png'), new File(['zip'], 'Narrative.pages')]))
+  await waitFor(() => expect(result.current.uploading).toBe(false))
+  expect(upload).toHaveBeenCalledOnce()
+  expect(upload.mock.calls[0][0]).toMatchObject({ fileName: 'chart.png', extension: 'png' })
+  expect(attached).toHaveBeenCalledWith('chart', expect.objectContaining({ name: 'chart.png' }))
+  expect(result.current.uploads).toHaveLength(1)
+  expect(result.current.uploads[0].error).toBe(
+    "Apple Pages files can't be read. In Pages, choose File → Export To → PDF or Word, and upload the .pdf or .docx.",
+  )
+})

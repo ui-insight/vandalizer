@@ -34,6 +34,19 @@ describe('useUpload', () => {
     expect(result.current.uploads[0].error).toMatch(/Unsupported file type \(\.png\)/)
   })
 
+  it('refuses an Apple Numbers file with the export to use, without sending it', async () => {
+    const { result } = renderHook(() => useUpload(null, vi.fn()))
+
+    await act(async () => {
+      await result.current.upload([makeFile('Budget.numbers')])
+    })
+
+    expect(mockUploadFile).not.toHaveBeenCalled()
+    expect(result.current.uploads[0].error).toBe(
+      "Apple Numbers files can't be read. In Numbers, choose File → Export To → Excel, and upload the .xlsx.",
+    )
+  })
+
   it('auto-clears successes after 3s but keeps failures visible', async () => {
     mockUploadFile
       .mockResolvedValueOnce({ uuid: 'u1' })

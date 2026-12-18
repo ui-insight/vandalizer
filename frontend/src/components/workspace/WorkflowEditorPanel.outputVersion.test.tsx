@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkflowStatus } from '../../types/workflow'
 
@@ -28,6 +28,7 @@ describe('WorkflowOutputCard after the workflow changed version', () => {
     expect(screen.queryByRole('button', { name: /Download/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Save to folder/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Save as page/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Email workflow output' })).toBeNull()
     expect(screen.getByText('Three-line subaward summary')).toBeTruthy()
   })
 
@@ -37,6 +38,25 @@ describe('WorkflowOutputCard after the workflow changed version', () => {
       expect(screen.getByText('Output')).toBeTruthy()
       expect(screen.queryByRole('note')).toBeNull()
       expect(screen.getByRole('button', { name: /Save to folder/ })).toBeTruthy()
+      unmount()
+    }
+  })
+
+  // Issue #1286: a filled email template could only leave by copy and paste.
+  it('offers a text result as an email draft, named for the workflow', () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    card(completed(3), 3)
+    fireEvent.click(screen.getByRole('button', { name: 'Email workflow output' }))
+    expect(decodeURIComponent((click.mock.contexts[0] as HTMLAnchorElement).href))
+      .toBe('mailto:?subject=QA Subaward Quick Check&body=Three-line subaward summary')
+    click.mockRestore()
+  })
+
+  it('offers no email draft for a file or a structured result', () => {
+    const file = { type: 'file_download', filename: 'award.pdf', mime_type: 'application/pdf', data_b64: 'JVBERg==' }
+    for (const output of [file, { rate: '47%' }, '   ']) {
+      const { unmount } = card({ ...completed(3), final_output: { output } }, 3)
+      expect(screen.queryByRole('button', { name: 'Email workflow output' })).toBeNull()
       unmount()
     }
   })

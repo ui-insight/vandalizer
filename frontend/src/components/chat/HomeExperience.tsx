@@ -14,6 +14,7 @@ import type { OnboardingStatus, RecentActivityItem } from '../../api/config'
 import { useCertificationPanelOptional } from '../../contexts/CertificationPanelContext'
 import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspaceTour } from '../../contexts/WorkspaceTourContext'
+import { OrientationOffer } from '../workspace/OrientationOffer'
 import { ConceptStrip } from './ConceptTip'
 import { useUploadPolicy } from '../../hooks/useUploadPolicy'
 import type { IdeaSource } from './ideaPool'
@@ -367,6 +368,7 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
   const openTour = useWorkspaceTour()
   return (
     <div className="chat-home first-session-home">
+      <OrientationOffer />
       {!embedded && <div className="chat-home-heading">
         {brandIcon && <img src={brandIcon} alt="" />}
         <div><span className="home-eyebrow">Welcome to {orgName}</span><h2>What would you like to get done?</h2><p>Ask a question, upload a source, or try a sample.</p></div>
@@ -403,7 +405,7 @@ export function FirstSessionHome({ embedded, orgName, brandIcon, disabled, onRun
         </div>
         <p className="home-evidence-note">For document and knowledge-base answers, open the source references to check the original context. Missing or incomplete sources can limit an answer.</p>
         <GlossaryDisclosure />
-        {openTour && <button className="home-learning-link" type="button" onClick={openTour}>Take a quick tour</button>}
+        {openTour && <button className="home-learning-link" type="button" onClick={openTour}>See what&apos;s where</button>}
       </details>
       <CertificationHomeActions disabled={disabled} onSendMessage={onSendMessage} />
     </div>

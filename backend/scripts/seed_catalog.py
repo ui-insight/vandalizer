@@ -979,7 +979,12 @@ async def seed_search_set(
         print(f"    ! skipped {seed_id}: {problem}")
         return "skipped"
 
-    existing = await SearchSet.find_one({"extraction_config.seed_id": seed_id})
+    # Only the catalog's own row: a copy someone added to their library keeps
+    # the seed_id (clone_search_set copies extraction_config), and an upgrade
+    # must not retitle it, overwrite its "when to use" line or publish it.
+    existing = await SearchSet.find_one({
+        "extraction_config.seed_id": seed_id, "user_id": {"$in": [None, SYSTEM_USER]},
+    })
     if existing:
         await _refresh_search_set(existing, item, meta, seed_id, verified_lib, slug_to_collection)
         return "updated"

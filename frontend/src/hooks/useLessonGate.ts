@@ -23,7 +23,10 @@ export function useLessonGate(moduleId: string, lessons: LessonSection[], enroll
   const noteLessonsRead = certification?.noteLessonsRead
 
   const isRead = (index: number) => { const id = lessons[index]?.id; return !!id && read.has(id) }
-  const canOpen = (index: number) => !required || firstUnread === -1 || index <= firstUnread
+  // A lesson already read stays open to reread, even when a lesson added
+  // before it later is not passed yet (#1283). It is not read again: what is
+  // recorded read and what the module requires are unchanged.
+  const canOpen = (index: number) => !required || firstUnread === -1 || index <= firstUnread || isRead(index)
 
   const opened = useCallback((lessonId: string) => {
     markLessonRead(moduleId, lessonId, enrollmentId)
