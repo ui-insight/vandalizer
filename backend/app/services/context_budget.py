@@ -16,10 +16,12 @@ if TYPE_CHECKING:
 
 import logging
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -729,17 +731,64 @@ def _default_response_reserve(context_window: int) -> int:
     return max(1024, min(8192, context_window // 4))
 
 
+# A workflow task's own output cap ("Max output tokens" in the task editor).
+# Set by the workflow engine around one task's work, so every LLM call the task
+# makes — its main call, a post-process pass, extraction replicates — asks for
+# the same cap, and the input budget for those calls shrinks to match. A
+# contextvar rather than a parameter because the calls that read it are many
+# layers below the task, the same reason truncation capture is one.
+_task_output_cap: ContextVar[Optional[int]] = ContextVar("task_output_cap", default=None)
+
+# A task's cap may take at most this share of the model's context window. The
+# reserve comes out of the input budget, so a cap set for a 1M-token model and
+# then run on a 32K one would otherwise leave no room for the document at all.
+TASK_OUTPUT_CAP_MAX_WINDOW_SHARE = 0.5
+
+
+def coerce_output_cap(value: object) -> Optional[int]:
+    """A positive int from a task's stored ``max_output_tokens``, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: int(float("inf")). No cap, like any other bad value.
+        return None
+    return n if n > 0 else None
+
+
+@contextmanager
+def task_output_cap(value: object) -> Iterator[None]:
+    """Apply a workflow task's output cap to every LLM call made inside the block.
+
+    An unset or invalid value leaves the model's own reserve in force.
+    """
+    token = _task_output_cap.set(coerce_output_cap(value))
+    try:
+        yield
+    finally:
+        _task_output_cap.reset(token)
+
+
 def resolve_response_reserve(
     context_window: int, model_config: Optional[dict] = None
 ) -> int:
-    """Tokens reserved for the model's answer, honoring the per-model override.
+    """Tokens reserved for the model's answer, honoring the overrides.
 
     This is the single definition of the reserve. It doubles as the generation
     cap (llm_service sends it as ``max_tokens``) and as the slice the input
     budget gives up, so every caller must agree on it — a pre-flight that
     assumed the scaled default while the request used an admin's override would
     accept prompts the model then rejects.
+
+    Precedence: a workflow task's cap (see ``task_output_cap``), clamped to half
+    the window; then the model's ``response_reserve_tokens``; then the default
+    scaled to the window.
     """
+    task_cap = _task_output_cap.get()
+    if task_cap:
+        ceiling = max(1024, int(context_window * TASK_OUTPUT_CAP_MAX_WINDOW_SHARE))
+        return min(task_cap, ceiling)
     if model_config:
         try:
             override = int(model_config.get("response_reserve_tokens") or 0)

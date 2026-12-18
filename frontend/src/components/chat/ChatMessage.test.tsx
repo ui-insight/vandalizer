@@ -77,6 +77,21 @@ describe('ChatMessage source citations', () => {
     workspace.openDocumentUuid = null
   })
 
+  it('folds a long source trail while keeping unchecked citations visible', () => {
+    const message = messageWith({})
+    message.citations = Array.from({ length: 11 }, (_, i) => ({
+      ...messageWith({}).citations![0], document_id: String(i), chunk_id: String(i),
+      document_title: 'Document ' + i, grounding: i === 10 ? 'unchecked' : undefined,
+    }))
+    render(<ChatMessage message={message} />)
+    expect(screen.getByText(/Document 10.*not checked/)).toBeVisible()
+    expect(screen.queryByText(/Document 9/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more sources' }))
+    expect(screen.getByText(/Document 9/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer sources' }))
+    expect(screen.queryByText(/Document 9/)).toBeNull()
+  })
+
   it('offers Preview and Open when the cited document can be opened', () => {
     render(<ChatMessage message={messageWith({ document_uuid: 'doc-1' })} />)
 
@@ -310,10 +325,10 @@ describe('ChatMessage source citations', () => {
 
     expect(screen.getByRole('button', { name: 'Policy 8 · part 8' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Policy 9 · part 9' })).toBeNull()
-    const toggle = screen.getByRole('button', { name: 'Show 4 more' })
+    const toggle = screen.getByRole('button', { name: 'Show 4 more sources' })
     fireEvent.click(toggle)
     expect(screen.getByRole('button', { name: 'Policy 12 · part 12' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show fewer sources' })).toBeInTheDocument()
   })
 
   it('goes straight to Preview once that document is already open', () => {
