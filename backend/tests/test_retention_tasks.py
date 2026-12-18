@@ -458,10 +458,15 @@ def _days_ago(days, *, local=False):
     return now - datetime.timedelta(days=days)
 
 
-def _purge_patches(stack):
+def _purge_patches(stack, documents=None):
     """Patch what ``file_service.purge_document`` reaches outside MongoDB
-    documents: storage, the audit log, ChromaDB and (v5) earlier readings."""
+    documents: storage, the audit log, ChromaDB and (v5) earlier readings.
+    *documents* also stands in for the model it imported, which it asks
+    whether another record uses the same stored file."""
     import importlib.util
+
+    if documents is not None:
+        stack.enter_context(patch("app.services.file_service.SmartDocument", new=documents))
 
     storage = MagicMock()
     storage.delete = AsyncMock()
@@ -612,7 +617,7 @@ class TestRetentionQueryFields:
 
         with _Ancillary() as world, contextlib.ExitStack() as stack, \
              patch("app.models.document.SmartDocument", new=documents):
-            _purge_patches(stack)
+            _purge_patches(stack, documents)
             from app.tasks import retention_tasks
 
             await retention_tasks._schedule_deletions()
@@ -842,7 +847,7 @@ class TestDocumentRetentionQueries:
         config = stack.enter_context(patch("app.models.system_config.SystemConfig"))
         config.get_config = AsyncMock(return_value=_retention_config())
         stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
-        _purge_patches(stack)
+        _purge_patches(stack, documents)
         return stack
 
     async def test_only_documents_past_their_period_and_not_held_are_scheduled(self):
@@ -1256,7 +1261,7 @@ class TestHardDeleteOfTrashedDocuments:
             sysconf = stack.enter_context(patch("app.models.system_config.SystemConfig"))
             sysconf.get_config = AsyncMock(return_value=_retention_config(**config))
             stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
-            storage, audit, chunks = _purge_patches(stack)
+            storage, audit, chunks = _purge_patches(stack, documents)
             self.storage, self.audit, self.chunks, self.documents = storage, audit, chunks, documents
             from app.tasks.retention_tasks import _execute_hard_deletes
             await _execute_hard_deletes()
@@ -1317,7 +1322,7 @@ class TestHardDeleteOfTrashedDocuments:
             sysconf = stack.enter_context(patch("app.models.system_config.SystemConfig"))
             sysconf.get_config = AsyncMock(return_value=_retention_config())
             stack.enter_context(patch("app.models.document.SmartDocument", new=documents))
-            _purge_patches(stack)
+            _purge_patches(stack, documents)
             from app.tasks.retention_tasks import _execute_hard_deletes
             await _execute_hard_deletes()
 
@@ -1351,3 +1356,71 @@ class TestHardDeleteOfTrashedDocuments:
         with patch.object(file_service, "purge_document", side_effect=SoftTimeLimitExceeded()), \
              pytest.raises(SoftTimeLimitExceeded):
             await self._run([self._row("past", soft_deleted_at=_utc_naive(31))])
+
+
+class TestASharedStoredFile:
+    """Two records can name one stored file (a workflow's output saved twice
+    under one name, a project copy that fell back to the source's file).
+    Deleting one record keeps the file while another record uses it."""
+
+    async def test_a_held_twin_keeps_the_file_until_the_last_record_goes(self):
+        rows = [
+            TestHardDeleteOfTrashedDocuments._row("trashed", soft_deleted_at=_utc_naive(31), path="files/out.pdf"),
+            TestHardDeleteOfTrashedDocuments._row("held", soft_deleted_at=_utc_naive(31), path="files/out.pdf",
+                                                  retention_hold=True),
+        ]
+        run = TestHardDeleteOfTrashedDocuments()
+        assert await run._run(rows) == {"held"}
+        run.storage.delete.assert_not_awaited()
+        run.chunks.assert_awaited_once_with([("trashed", ("owner-1",))])  # its chunks still go
+
+        rows[1]["retention_hold"] = False
+        assert await run._run(rows) == set()
+        run.storage.delete.assert_awaited_once_with("files/out.pdf")
+
+    async def test_a_record_naming_the_file_as_its_download_path_keeps_it(self):
+        rows = [
+            TestHardDeleteOfTrashedDocuments._row("trashed", soft_deleted_at=_utc_naive(31), path="files/a.pdf"),
+            {"id": "live", "uuid": "live", "user_id": "owner-1", "title": "live", "path": "files/other.pdf",
+             "downloadpath": "files/a.pdf", "soft_deleted": False},
+        ]
+        run = TestHardDeleteOfTrashedDocuments()
+        assert await run._run(rows) == {"live"}
+        run.storage.delete.assert_not_awaited()
+
+    async def test_the_route_keeps_a_shared_file_too(self):
+        """``DELETE /api/files/{uuid}`` goes through the same purge."""
+        from app.models.document import SmartDocument
+        from app.services import file_service
+
+        documents = _FakeModel(SmartDocument, [
+            {"id": "twin", "uuid": "twin", "user_id": "u", "title": "t", "path": "files/out.pdf"},
+        ])
+        doc = MagicMock(uuid="mine", user_id="u", path="files/out.pdf", downloadpath="files/out.pdf",
+                        previous_version_uuid=None, superseded_by=None)
+        doc.delete = AsyncMock()
+        with contextlib.ExitStack() as stack:
+            storage, _audit, _chunks = _purge_patches(stack, documents)
+            stack.enter_context(patch.object(file_service.access_control, "get_authorized_document",
+                                             AsyncMock(return_value=doc)))
+            assert await file_service.delete_document("mine", MagicMock(), user=MagicMock(user_id="u"))
+
+        doc.delete.assert_awaited_once()
+        storage.delete.assert_not_awaited()
+
+
+async def test_purge_document_closes_the_version_chain_gap():
+    """v5: deleting a version (by the app or by retention) relinks its
+    neighbours, through the same purge."""
+    from app.models.document import SmartDocument
+    from app.services import file_service
+
+    doc = MagicMock(uuid="v2", user_id="u", path="files/v2.pdf", downloadpath="files/v2.pdf",
+                    previous_version_uuid="v1", superseded_by="v3")
+    doc.delete = AsyncMock()
+    with contextlib.ExitStack() as stack:
+        _purge_patches(stack, _FakeModel(SmartDocument, []))
+        unlink = stack.enter_context(patch.object(file_service, "_unlink_version", new_callable=AsyncMock))
+        await file_service.purge_document(doc, MagicMock(), actor_user_id="retention", chunk_owners=("u",))
+
+    unlink.assert_awaited_once_with(doc)

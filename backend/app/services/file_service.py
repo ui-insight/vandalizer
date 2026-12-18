@@ -407,9 +407,22 @@ async def purge_document(
     The one delete path: a user deleting a file and retention hard-deleting
     one past its grace period both come here, so they remove the same things.
     """
-    # Delete the stored file (best-effort — don't block DB cleanup)
+    # Delete the stored file (best-effort — don't block DB cleanup), unless
+    # another record uses it too: a workflow's output saved twice under the
+    # same name, or a project copy that fell back to the source's file, is
+    # one file with two records. Any other record, in any state (trashed or
+    # on hold included), keeps it.
     relative_path = doc.downloadpath or doc.path
+    paths = sorted({p for p in (doc.path, doc.downloadpath) if p})
+    shared = None
     if relative_path:
+        shared = await SmartDocument.find_one({
+            "uuid": {"$ne": doc.uuid},
+            "$or": [{field: {"$in": paths}} for field in ("path", "downloadpath")],
+        })
+    if shared is not None:
+        logger.info("Kept the file of document %s: document %s uses it too", doc.uuid, shared.uuid)
+    elif relative_path:
         from app.services.storage import get_storage
 
         storage = get_storage(settings)
