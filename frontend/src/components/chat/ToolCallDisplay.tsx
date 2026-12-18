@@ -40,6 +40,7 @@ import { WorkflowArtifactAction } from '../workspace/WorkflowArtifactAction'
 import { announceWorkflowEdited } from '../../lib/workflowEdits'
 import type { WorkflowCitation, WorkflowStatus } from '../../types/workflow'
 import { CitedHtml } from '../workspace/CitedMarkdown'
+import { EmailOutputButton } from '../workspace/EmailOutputButton'
 import { useAnnounceResize } from './announceResize'
 
 // ---------------------------------------------------------------------------
@@ -1292,8 +1293,9 @@ function WorkflowOutput({ content, sources = [] }: {
             background: '#fafafa', borderRadius: 'var(--workspace-radius-small)', border: '1px solid #f3f4f6',
           }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--workspace-space-2)' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 'var(--workspace-space-2)' }}>
           <CopyButton text={copyText} label="Copy workflow output" />
+          <EmailOutputButton text={output} variant="icon" />
         </div>
       </div>
     )
