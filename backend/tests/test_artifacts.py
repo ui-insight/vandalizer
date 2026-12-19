@@ -473,3 +473,29 @@ def test_checklist_allows_only_temporary_native_checkboxes():
     assert warnings
     assert not soup.select("form, script")
     assert [tag.attrs for tag in soup.select("input")] == [{"type": "checkbox"}]
+
+
+def test_label_for_time_datetime_and_aria_attrs_pass_without_warnings():
+    markup = (
+        '<section aria-labelledby="h1">'
+        '<h2 id="h1">Deadlines</h2>'
+        '<p><time datetime="2028-03-29">March 29, 2028</time><span aria-hidden="true"> · </span></p>'
+        '<input type="checkbox" id="c1"><label for="c1" aria-describedby="note1">Submit CV</label>'
+        '<p id="note1">Temporary check</p>'
+        '</section>'
+    )
+    html, warnings = artifacts.clean_html(markup, "Checklist")
+    soup = BeautifulSoup(html, "html.parser")
+    assert not warnings
+    assert soup.select_one("label")["for"] == "c1"
+    assert soup.select_one("label")["aria-describedby"] == "note1"
+    assert soup.select_one("time")["datetime"] == "2028-03-29"
+    assert soup.select_one("section")["aria-labelledby"] == "h1"
+    assert soup.select_one("span")["aria-hidden"] == "true"
+
+    # for and datetime are only allowed on <label> and <time>.
+    misplaced, bad_warnings = artifacts.clean_html('<div for="c1" datetime="2028-03-29">Hi</div>', "Test")
+    assert bad_warnings
+    bad_soup = BeautifulSoup(misplaced, "html.parser")
+    assert "for" not in bad_soup.select_one("div").attrs
+    assert "datetime" not in bad_soup.select_one("div").attrs

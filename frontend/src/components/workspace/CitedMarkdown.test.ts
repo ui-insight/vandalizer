@@ -257,6 +257,31 @@ describe('section references', () => {
     expect(out.match(/<button /g)).toHaveLength(1)
     expect(out).not.toContain('kb-cite-ref')
   })
+
+  it('deduplicates consecutive identical citation chips separated only by punctuation', () => {
+    const html = `<p>Submitted via Research.gov [Source: ${UG.label}]. [Source: ${UG.label}]</p>`
+    const out = injectCitationChips(html, SOURCES)
+    expect(out.match(/class="kb-cite"/g)).toHaveLength(1)
+  })
+
+  it('matches Source filename brackets carrying page-not-supplied notes', () => {
+    const html = '<p>Equipment rule [Source filename: Subpart E — Cost Principles; § 200.407; page not supplied in retrieved excerpt].</p>'
+    const out = injectCitationChips(html, [SEC_407])
+    expect(out.match(/class="kb-cite"/g)).toHaveLength(1)
+    expect(out).not.toContain('page not supplied')
+
+    const sec439: WorkflowCitation = {
+      document_title: 'Subpart E—Cost Principles',
+      kb_title: 'OMB Uniform Guidance (2 CFR 200)',
+      label: 'OMB Uniform Guidance (2 CFR 200) — Subpart E—Cost Principles · § 200.439',
+      chunk_id: 's439',
+      content: '§ 200.439 Equipment and other capital expenditures.',
+    }
+    const liveHtml = '<p>Special-purpose equipment [Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt].</p>'
+    const liveOut = injectCitationChips(liveHtml, [sec439])
+    expect(liveOut.match(/class="kb-cite"/g)).toHaveLength(1)
+    expect(liveOut).not.toContain('page not supplied')
+  })
 })
 
 describe('renderCitedMarkdown', () => {

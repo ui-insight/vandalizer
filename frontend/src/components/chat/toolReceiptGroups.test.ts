@@ -149,4 +149,22 @@ describe('toolReceiptGroups', () => {
     const doc2: ToolCallInfo = { tool_name: 'get_document_text', tool_call_id: 'd2', args: {} }
     expect(summarizeLookupReceipts([doc1, doc2], new Map())).toBe('Checked documents · 2 steps')
   })
+
+  it('folds transient read-only lookup failures into lookupReceipts once a settled turn recovers with prose', () => {
+    const failedFetch: ToolCallInfo = { tool_name: 'fetch_url', tool_call_id: 'f1', args: { url: 'https://nsf.gov/403' } }
+    const okSearch: ToolCallInfo = { tool_name: 'web_search', tool_call_id: 'w1', args: { query: 'NSF PAPPG' } }
+    const resultMap = new Map<string, ToolResultInfo>([
+      ['f1', { tool_name: 'fetch_url', tool_call_id: 'f1', quality: null, content: { error: 'Page returned HTTP 403.' } }],
+      ['w1', { tool_name: 'web_search', tool_call_id: 'w1', quality: null, content: { results: [{ title: 'NSF' }] } }],
+    ])
+    const segments: StreamSegment[] = [
+      { kind: 'tool_call', call: okSearch },
+      { kind: 'tool_call', call: failedFetch },
+      { kind: 'text', content: 'Here are the current NSF updates.' },
+    ]
+    const partitioned = partitionMessageSegments(segments, resultMap, new Set(), new Map(), { settled: true })
+    expect(partitioned.primary).toEqual([{ kind: 'text', content: 'Here are the current NSF updates.' }])
+    expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['w1', 'f1'])
+    expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)).toBe('Web research · 2 steps · 1 unavailable')
+  })
 })

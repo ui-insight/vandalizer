@@ -399,7 +399,9 @@ export function ChatMessage({
   // Partition inline (no memo): cheap O(n) over a turn's segments and stays in
   // sync even if a streaming test appends to the segments array in place.
   const partitioned = segments && segments.length > 0
-    ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds)
+    ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds, {
+        settled: !isStreamingProp && !message.ended_with_error,
+      })
     : null
   const workflowResultAlreadyShown = segments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
 

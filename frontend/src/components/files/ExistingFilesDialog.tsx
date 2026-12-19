@@ -109,7 +109,7 @@ export function ExistingFilesDialog({ attachedUuids = [], destination, onAttach,
         </div>
         <div className="flex justify-end gap-2 border-t px-5 py-3">
           <button type="button" disabled={busy} onClick={onClose} className="rounded px-3 py-2">Cancel</button>
-          <button type="button" disabled={busy || !selected.length} onClick={() => void submit()} className="rounded bg-gray-900 px-3 py-2 text-white disabled:opacity-50">{busy ? 'Moving files…' : destination ? `Move ${selected.length || ''} file${selected.length === 1 ? '' : 's'} here` : `Attach ${selected.length || ''} file${selected.length === 1 ? '' : 's'}`}</button>
+          <button type="button" disabled={busy || !selected.length} onClick={() => void submit()} className="rounded bg-gray-900 px-3 py-2 text-white disabled:opacity-50">{busy ? 'Moving files…' : destination ? (selected.length ? `Move ${selected.length} file${selected.length === 1 ? '' : 's'} here` : 'Move files here') : (selected.length ? `Attach ${selected.length} file${selected.length === 1 ? '' : 's'}` : 'Attach files')}</button>
         </div>
       </div>
     </FocusTrap>

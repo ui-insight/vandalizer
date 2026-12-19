@@ -36,7 +36,7 @@ CONTENT_CSP = (
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
 ALLOWED_TAGS = set("html head body title style label main section article header footer aside nav div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col pre code blockquote strong b em i u s del small sub sup mark br hr a img details summary figure figcaption time address".split())
-ALLOWED_ATTRS = {"class", "id", "style", "title", "lang", "dir", "role", "aria-label", "colspan", "rowspan", "scope", "width", "height", "alt", "open", "start", "value",
+ALLOWED_ATTRS = {"class", "id", "style", "title", "lang", "dir", "role", "aria-label", "aria-labelledby", "aria-describedby", "aria-hidden", "colspan", "rowspan", "scope", "width", "height", "alt", "open", "start", "value",
                  # A figure the user changed by hand carries what the source says (page_figures).
                  "data-source-value"}
 
@@ -86,6 +86,11 @@ def clean_html(html: str, title: str) -> tuple[str, list[str]]:
             elif attr == "src" and tag.name == "img" and isinstance(value, str):
                 if value.lower().startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/gif;base64,", "data:image/webp;base64,")):
                     continue
+            elif attr == "for" and tag.name == "label" and isinstance(value, str):
+                # Connects a <label for="id"> to its checkbox; no scripts or form submission.
+                continue
+            elif attr == "datetime" and tag.name == "time" and isinstance(value, str):
+                continue
             elif attr in ALLOWED_ATTRS:
                 continue
             del tag.attrs[attr]

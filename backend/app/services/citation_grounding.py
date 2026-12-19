@@ -64,7 +64,8 @@ _QUOTE_RE = re.compile(r"[\"“”]([^\"“”]{12,200})[\"“”]")
 _WORD_RE = re.compile(r"[a-z][a-z'-]{3,}")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])([\"')\]]*)\s+(?=[\"'(\[*_A-Z0-9-])|\n+")
 _ABBREVIATION_RE = re.compile(
-    r"\b(?:[ap]\.m|e\.g|i\.e|u\.s|no|nos|sec|secs|vs|etc|approx|dr|mr|ms|mrs|st|inc|corp|fig|vol)\.",
+    r"\b(?:[ap]\.m|e\.g|i\.e|u\.s|no|nos|sec|secs|vs|etc|approx|dr|mr|ms|mrs|st|inc|corp|fig|vol)\."
+    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.(?=\s+\d)",
     re.IGNORECASE,
 )
 # A lone capital letter before a period and a capitalised word is an initial

@@ -1695,7 +1695,17 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         )}
 
         {/* Live task checklist for multi-step agent work (Phase 8). */}
-        {planTasks && planTasks.length > 0 && <PlanChecklist tasks={planTasks} isStreaming={isStreaming} waitingApprovals={planWaiting} />}
+        {planTasks && planTasks.length > 0 && (() => {
+          const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant')
+          return (
+            <PlanChecklist
+              tasks={planTasks}
+              isStreaming={isStreaming}
+              waitingApprovals={planWaiting}
+              endedWithError={Boolean(lastAssistant?.ended_with_error || lastAssistant?.interruption)}
+            />
+          )
+        })()}
 
         {/* Auto-compaction can take a while — show progress instead of dead
             air; the context_notice that follows reports the outcome. */}

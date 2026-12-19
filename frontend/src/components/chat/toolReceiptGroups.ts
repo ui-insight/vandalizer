@@ -95,6 +95,7 @@ export function partitionMessageSegments(
   resultMap: ReadonlyMap<string, ToolResultInfo>,
   recoveredIds: ReadonlySet<string>,
   suppressedConfirmCallIds: ReadonlyMap<string, string>,
+  options?: { settled?: boolean },
 ): PartitionedSegments {
   const grouped = groupBrowserSegments(segments, resultMap)
   const primary: GroupedSegment[] = []
@@ -102,11 +103,28 @@ export function partitionMessageSegments(
   const lookupReceipts: ToolCallInfo[] = []
   let hasText = false
 
+  // Detect whether the turn already has visible answer prose and at least one
+  // successful background lookup, so a transient lookup failure (e.g. HTTP 403
+  // on one web page or a DB search timeout) doesn't sit as a giant red error
+  // card above a completely recovered answer.
+  let hasSuccessfulLookup = false
   for (const seg of grouped) {
-    if (seg.kind === 'tool_result') continue
     if (seg.kind === 'text') {
       const visible = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
       if (visible.trim()) hasText = true
+    } else if (seg.kind === 'tool_call') {
+      const result = resultMap.get(seg.call.tool_call_id)
+      const name = result?.tool_name || seg.call.tool_name
+      if (result && LOOKUP_TOOL_NAMES.has(name) && !toolResultFailed(name, result.content)) {
+        hasSuccessfulLookup = true
+      }
+    }
+  }
+  const foldSettledLookupErrors = Boolean(options?.settled && hasText && hasSuccessfulLookup)
+
+  for (const seg of grouped) {
+    if (seg.kind === 'tool_result') continue
+    if (seg.kind === 'text') {
       primary.push(seg)
       continue
     }
@@ -134,7 +152,12 @@ export function partitionMessageSegments(
       }
       const name = result.tool_name || seg.call.tool_name
       const failed = toolResultFailed(name, result.content)
+      const isInternalLookup = LOOKUP_TOOL_NAMES.has(name) && name !== OPEN_SOURCE && !seg.call.external_source && !externalSource(result.content)
       if (failed && !recoveredIds.has(seg.call.tool_call_id)) {
+        if (foldSettledLookupErrors && isInternalLookup) {
+          lookupReceipts.push(seg.call)
+          continue
+        }
         primary.push(seg)
         continue
       }
@@ -158,6 +181,11 @@ export function summarizeLookupReceipts(
   if (count === 0) return ''
 
   const names = calls.map(call => resultMap.get(call.tool_call_id)?.tool_name || call.tool_name)
+  const failedCount = calls.filter((call, index) => {
+    const res = resultMap.get(call.tool_call_id)
+    return Boolean(res && toolResultFailed(names[index], res.content))
+  }).length
+  const failedSuffix = failedCount > 0 ? ` · ${failedCount} unavailable` : ''
   const kbCalls = calls.filter((_call, index) => names[index] === 'search_knowledge_base')
 
   if (kbCalls.length === count) {
@@ -167,29 +195,29 @@ export function summarizeLookupReceipts(
     )
     if (count === 1) {
       return passages === 0
-        ? 'Searched knowledge base · no matching passages'
-        : `Searched knowledge base · ${passages} ${passages === 1 ? 'passage' : 'passages'}`
+        ? `Searched knowledge base · no matching passages${failedSuffix}`
+        : `Searched knowledge base · ${passages} ${passages === 1 ? 'passage' : 'passages'}${failedSuffix}`
     }
     const passagePart = passages > 0 ? ` · ${passages} ${passages === 1 ? 'passage' : 'passages'}` : ''
-    return `Searched knowledge base · ${count} searches${passagePart}`
+    return `Searched knowledge base · ${count} searches${passagePart}${failedSuffix}`
   }
 
   if (names.every(name => WEB_LOOKUP_TOOLS.has(name))) {
-    if (count === 1) return names[0] === 'web_search' ? 'Searched the web' : 'Read web page'
-    return `Web research · ${count} steps`
+    if (count === 1) return `${names[0] === 'web_search' ? 'Searched the web' : 'Read web page'}${failedSuffix}`
+    return `Web research · ${count} steps${failedSuffix}`
   }
 
   if (names.every(name => DOCUMENT_LOOKUP_TOOLS.has(name))) {
-    if (count === 1) return getToolMeta(names[0]).label
-    return `Checked documents · ${count} steps`
+    if (count === 1) return `${getToolMeta(names[0]).label}${failedSuffix}`
+    return `Checked documents · ${count} steps${failedSuffix}`
   }
 
   if (count === 1) {
-    return getToolMeta(names[0]).label
+    return `${getToolMeta(names[0]).label}${failedSuffix}`
   }
 
   if (kbCalls.length > 0) {
-    return `Research steps · ${count} lookups (${kbCalls.length} knowledge base ${kbCalls.length === 1 ? 'search' : 'searches'})`
+    return `Research steps · ${count} lookups (${kbCalls.length} knowledge base ${kbCalls.length === 1 ? 'search' : 'searches'})${failedSuffix}`
   }
-  return `Research steps · ${count} lookups`
+  return `Research steps · ${count} lookups${failedSuffix}`
 }

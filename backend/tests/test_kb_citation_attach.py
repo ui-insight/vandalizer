@@ -29,10 +29,27 @@ def test_an_uncited_claim_gets_the_passage_that_holds_it():
 
 def test_a_sentence_that_already_cites_is_left_alone():
     for answer in ("Promotional items and memorabilia are unallowable [Source: Subpart E—Cost Principles · § 200.421 · part 3].",
+                   "Promotional items and memorabilia are unallowable. [Source: Subpart E—Cost Principles · § 200.421 · part 3]",
+                   "Promotional items and memorabilia are unallowable. [Source filename: Subpart E—Cost Principles; § 200.421; page not supplied]",
                    "Promotional items and memorabilia, including gifts and souvenirs, are unallowable [S1].",
+                   "Promotional items and memorabilia, including gifts and souvenirs, are unallowable. [S1]",
                    "Promotional items and memorabilia, including gifts and souvenirs, are unallowable [S1, S3]."):
         text, rec = A.attach_citations(answer, POOL)
         assert text == answer and rec["claims"] == 0 and rec["changed"] is False
+
+
+def test_abbreviated_month_in_date_is_not_split_by_attached_citation():
+    pool = [{
+        "ref": 1,
+        "label": "NSF PAPPG — Supplement 2 · part 1",
+        "chunk_id": "s2",
+        "content": "Supplement 2 takes effect for awards made on or after Jan. 22, 2026.",
+    }]
+    answer = "Supplement 2 takes effect for awards made on or after Jan. 22, 2026."
+    text, rec = A.attach_citations(answer, pool)
+    assert "Jan [" not in text
+    assert text.endswith("Jan. 22, 2026 [Source: NSF PAPPG — Supplement 2 · part 1].")
+    assert rec["changed"] is True
 
 
 def test_a_claim_several_sources_hold_about_equally_is_not_attached():

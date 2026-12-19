@@ -290,3 +290,44 @@ class TestSuggestionsThatStateRules:
                          "guidelines—try naming that document (or an exact phrase from it) and re‑ask.",
                          message="Is a fabrication allegation from eight years ago too old to pursue?",
                          carried=[RCR])
+
+
+class TestProjectWorkspaceActions:
+    def test_unreadable_project_files_explanation_passes(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n- NOA_Signed_Original.pdf\n"
+        tool_err = '{"error": "You do not have access to this document."}'
+        answer = (
+            "I could not read the award files in this project because access was denied:\n"
+            "- NOA_G26AC00033-00.pdf\n"
+            "- NOA_Signed_Original.pdf\n\n"
+            "I will not infer obligations from the filenames. To supply a readable copy, upload the "
+            "award PDF directly in chat or ask the file owner to share access."
+        )
+        msg = (
+            "Read the award in my project and propose the obligations we need to track: reports, "
+            "deadlines and restrictions, each with its source. Check source access first. If access "
+            "fails, name the unreadable files and tell me how to supply a copy. Never infer obligations "
+            "from a filename."
+        )
+        assert not ne.leaked_statements(answer, message=msg, carried=[manifest, tool_err])
+
+    def test_unreadable_project_files_still_blocks_invented_obligations(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
+        answer = "Annual SF-425 financial reports must be submitted within 90 days after each budget period."
+        msg = "Read the award in my project and propose the obligations we need to track. Check source access first."
+        assert ne.leaked_statements(answer, message=msg, carried=[manifest])
+
+    def test_pin_tool_recommendation_passes(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
+        tools = '{"items": [{"name": "NOA Summary v1.0.1", "validation_status": "validated", "test_cases": 3}]}'
+        answer = (
+            "For this open project, I suggest pinning **NOA Summary v1.0.1** (validated across 3 test cases). "
+            "It would run on NOA_G26AC00033-00.pdf once readable access is confirmed. "
+            "Let me know if you want me to pin this workflow; I will ask for separate approval before running it."
+        )
+        msg = (
+            "For the open project, suggest a suitable extraction or workflow. Show its test coverage "
+            "and which project files it would use. Wait for me to choose before pinning. Ask for "
+            "separate approval before running it."
+        )
+        assert not ne.leaked_statements(answer, message=msg, carried=[manifest, tools])

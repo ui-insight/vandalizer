@@ -140,6 +140,15 @@ class TestSentenceSplit:
         from app.services import citation_grounding as cg
         text = "Pick option a. The cap is $180,000. Then it ends."
         assert len(cg._sentences(text)) == 3
+
+    def test_abbreviated_month_before_day_does_not_split_a_sentence(self):
+        from app.services import citation_grounding as cg
+        text = "Supplement 1 applies on or after Dec. 8, 2025; Supplement 2 applies on or after Jan. 22, 2026. Next sentence."
+        parts = [text[s:e] for s, e in cg._sentences(text)]
+        assert parts == [
+            "Supplement 1 applies on or after Dec. 8, 2025; Supplement 2 applies on or after Jan. 22, 2026.",
+            "Next sentence.",
+        ]
 @pytest.mark.parametrize("answer", [
     "It reflects the original sponsor deadline date found in the unamended notice (p. 2).",
     "The draft has not been updated to reflect the amendment (p. 2).",
