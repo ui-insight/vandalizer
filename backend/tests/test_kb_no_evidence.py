@@ -315,7 +315,20 @@ class TestProjectWorkspaceActions:
         manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
         answer = "Annual SF-425 financial reports must be submitted within 90 days after each budget period."
         msg = "Read the award in my project and propose the obligations we need to track. Check source access first."
-        assert ne.leaked_statements(answer, message=msg, carried=[manifest])
+        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest], kb_titles=["Test Project"])
+        assert leaks
+        assert "couldn't find this" in shown
+
+    def test_generic_policy_question_mentioning_tool_is_not_treated_as_workspace_action(self):
+        assert not ne.is_task_request("Can I choose a tool for data management plans under NSF rules?")
+        shown, leaks = ne.enforce(
+            "NSF uses DMPTool for standard data management plans.",
+            message="Can I choose a tool for data management plans under NSF rules?",
+            carried=[],
+            kb_titles=["NSF PAPPG Reference"],
+        )
+        assert leaks
+        assert "couldn't find this" in shown
 
     def test_pin_tool_recommendation_passes(self):
         manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
@@ -330,4 +343,6 @@ class TestProjectWorkspaceActions:
             "and which project files it would use. Wait for me to choose before pinning. Ask for "
             "separate approval before running it."
         )
-        assert not ne.leaked_statements(answer, message=msg, carried=[manifest, tools])
+        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest, tools], kb_titles=["Test Project"])
+        assert not leaks
+        assert shown == answer

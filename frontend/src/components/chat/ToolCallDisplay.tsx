@@ -1863,10 +1863,15 @@ export function ToolStatusLine({
     : { text: '' }
   const summaryText = isError ? humanizeToolErrorText(rawSummaryText, name) : rawSummaryText
   const visibleHint = userFacingHint(obj?.hint)
+  const approvalChangeText = name === 'edit_spreadsheet' && typeof obj?.destination === 'string'
+    ? obj.destination
+    : typeof obj?.preview === 'string'
+      ? obj.preview
+      : ''
   const approvalShowsPreview = needsConfirmation && !approvalHistory && !upNext
     && name !== 'propose_obligations' && name !== 'submit_catalog_evaluation'
-    && typeof obj?.preview === 'string' && obj.preview.trim().length > 0
-  const hideDuplicateSummary = approvalShowsPreview && summaryText.trim() === String(obj?.preview).trim()
+    && approvalChangeText.trim().length > 0
+  const hideDuplicateSummary = approvalShowsPreview && summaryText.trim() === approvalChangeText.trim()
   const proposedFields = name === 'create_extraction_from_document' && Array.isArray(obj?.proposed_fields)
     ? obj.proposed_fields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
     : []
@@ -2054,7 +2059,7 @@ export function ToolStatusLine({
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
             ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
               {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
-            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{name === 'edit_spreadsheet' && typeof obj?.destination === 'string' ? obj.destination : typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd>{proposedFields.length > 0 && <><dt>Fields ({proposedFields.length})</dt><dd>{proposedFields.join(', ')}</dd></>}</dl>}
+            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{approvalChangeText || 'Review the proposed action above before approving.'}</dd>{proposedFields.length > 0 && <><dt>Fields ({proposedFields.length})</dt><dd>{proposedFields.join(', ')}</dd></>}</dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {name === 'edit_spreadsheet' && obj && <SheetEditChanges content={obj} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

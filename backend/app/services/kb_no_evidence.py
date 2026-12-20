@@ -184,7 +184,8 @@ _BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 # (pinning/suggesting an extraction or workflow, checking unreadable files)
 # is not asking the knowledge base to recall a policy rule from memory.
 _WORKSPACE_ACTION_RE = re.compile(
-    r"\b(?:(?:pin|suggest|recommend|choose|pick|select|run)\b[^.!?\n]{0,80}\b(?:extraction|workflow|tool)s?\b|"
+    r"\b(?:(?:pin|suggest|recommend|choose|pick|select|run)\b[^.!?\n]{0,80}\b(?:extraction|workflow)s?\b|"
+    r"pin\b[^.!?\n]{0,80}\btools?\b|"
     r"(?:extraction|workflow|tool)s?\b[^.!?\n]{0,60}\b(?:to\s+(?:a|the|my|this)\s+project|for\s+the\s+open\s+project|pin|test\s+coverage)\b|"
     r"check\s+source\s+access|unreadable\s+files?|never\s+infer\s+obligations)",
     re.IGNORECASE,

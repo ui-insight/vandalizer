@@ -400,7 +400,7 @@ export function ChatMessage({
   // sync even if a streaming test appends to the segments array in place.
   const partitioned = segments && segments.length > 0
     ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds, {
-        settled: !isStreamingProp && !message.ended_with_error,
+        settled: !isStreamingProp && !message.ended_with_error && !message.interruption,
       })
     : null
   const workflowResultAlreadyShown = segments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
@@ -468,7 +468,7 @@ export function ChatMessage({
   ) ?? []
 
   const lookupSummary = partitioned && partitioned.lookupReceipts.length > 0
-    ? summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)
+    ? summarizeLookupReceipts(partitioned.lookupReceipts, resultMap, recoveredIds)
     : ''
 
   const renderLookupGroup = () => {

@@ -166,5 +166,6 @@ describe('toolReceiptGroups', () => {
     expect(partitioned.primary).toEqual([{ kind: 'text', content: 'Here are the current NSF updates.' }])
     expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['w1', 'f1'])
     expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)).toBe('Web research · 2 steps · 1 unavailable')
+    expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap, new Set(['f1']))).toBe('Web research · 2 steps')
   })
 })

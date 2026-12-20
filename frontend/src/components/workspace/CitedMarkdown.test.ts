@@ -262,6 +262,16 @@ describe('section references', () => {
     const html = `<p>Submitted via Research.gov [Source: ${UG.label}]. [Source: ${UG.label}]</p>`
     const out = injectCitationChips(html, SOURCES)
     expect(out.match(/class="kb-cite"/g)).toHaveLength(1)
+    expect(out).toMatch(/<\/button>\.<\/p>$/)
+  })
+
+  it('keeps the verified chip cleanly without leaving stray space before punctuation', () => {
+    const html = `<p>Audits are required above $1M <button type="button" class="kb-cite kb-cite-unverified" data-cite="0"><span class="kb-cite-n">?</span></button>. [Source: ${UG.label}]</p>`
+    const out = injectCitationChips(html, SOURCES)
+    expect(out.match(/<button /g)).toHaveLength(1)
+    expect(out).not.toContain('kb-cite-unverified')
+    expect(out).toContain('above $1M. <button ')
+    expect(out).not.toContain(' .')
   })
 
   it('matches Source filename brackets carrying page-not-supplied notes', () => {

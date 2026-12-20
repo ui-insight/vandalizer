@@ -670,6 +670,24 @@ describe('editing a spreadsheet from chat', () => {
     expect(screen.getByText('Sponsor, PI, Ceiling, Obligated, Period, Reporting')).toBeVisible()
   })
 
+  it('keeps distinct spreadsheet preview text visible when the Change row displays destination', () => {
+    const editCall: ToolCallInfo = { tool_name: 'edit_spreadsheet', tool_call_id: 'ed-1', args: {} }
+    const editResult: ToolResultInfo = {
+      tool_name: 'edit_spreadsheet',
+      tool_call_id: 'ed-1',
+      quality: null,
+      content: {
+        needs_confirmation: true,
+        approval_label: 'Save edited spreadsheet',
+        preview: 'Add Total column across 12 rows.',
+        destination: 'Save as version 2 of budget.xlsx',
+      },
+    }
+    render(<ToolStatusLine call={editCall} result={editResult} onConfirm={vi.fn()} />)
+    expect(screen.getByText('Add Total column across 12 rows.')).toBeVisible()
+    expect(screen.getByText('Save as version 2 of budget.xlsx')).toBeVisible()
+  })
+
   it('hides model-directed timeout hints and humanizes raw tool names in error cards', () => {
     const searchCall: ToolCallInfo = { tool_name: 'search_documents', tool_call_id: 'sd-1', args: { query: 'salary' } }
     const searchResult: ToolResultInfo = {

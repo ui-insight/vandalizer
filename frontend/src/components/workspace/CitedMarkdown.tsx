@@ -414,8 +414,16 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
       const nextUnverified = nextChip.classList.contains('kb-cite-unverified')
       const toRemove = firstUnverified && !nextUnverified ? chip : nextChip
       const prev = toRemove.previousSibling
-      if (prev && prev.nodeType === 3 && /^\s+$/.test(prev.nodeValue || '')) {
-        prev.parentNode?.removeChild(prev)
+      const after = toRemove.nextSibling
+      if (prev && prev.nodeType === 3) {
+        const val = prev.nodeValue || ''
+        if (/^\s+$/.test(val)) {
+          prev.parentNode?.removeChild(prev)
+        } else if (toRemove === chip && after && after.nodeType === 3 && /^[.,;:]/.test(after.nodeValue || '')) {
+          prev.nodeValue = val.replace(/\s+$/, '')
+        } else if (toRemove === nextChip && (!after || (after.nodeType === 3 && /^[\s.,;:]/.test(after.nodeValue || '')))) {
+          prev.nodeValue = val.replace(/\s+$/, '')
+        }
       }
       toRemove.parentNode?.removeChild(toRemove)
       if (toRemove === chip) break

@@ -176,12 +176,14 @@ export function partitionMessageSegments(
 export function summarizeLookupReceipts(
   calls: ToolCallInfo[],
   resultMap: ReadonlyMap<string, ToolResultInfo>,
+  recoveredIds?: ReadonlySet<string>,
 ): string {
   const count = calls.length
   if (count === 0) return ''
 
   const names = calls.map(call => resultMap.get(call.tool_call_id)?.tool_name || call.tool_name)
   const failedCount = calls.filter((call, index) => {
+    if (recoveredIds?.has(call.tool_call_id)) return false
     const res = resultMap.get(call.tool_call_id)
     return Boolean(res && toolResultFailed(names[index], res.content))
   }).length
