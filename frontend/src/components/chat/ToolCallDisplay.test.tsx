@@ -703,6 +703,18 @@ describe('editing a spreadsheet from chat', () => {
     expect(screen.getByText('Document search timed out waiting for the database.')).toBeVisible()
     expect(screen.queryByText(/Do not repeat the same call/)).toBeNull()
 
+    const tableFailResult: ToolResultInfo = {
+      tool_name: 'query_table',
+      tool_call_id: 'qt-1',
+      quality: null,
+      content: {
+        error: 'This sheet could not be computed: a cell in it could not be read.',
+        hint: 'Tell the user the tool could not read this sheet. Do not total it by reading the cells.',
+      },
+    }
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'qt-1', args: {} }} result={tableFailResult} />)
+    expect(screen.queryByText(/Do not total it by reading/)).toBeNull()
+
     const userHintResult: ToolResultInfo = {
       tool_name: 'search_documents',
       tool_call_id: 'sd-2',

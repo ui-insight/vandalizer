@@ -1712,7 +1712,7 @@ function userFacingHint(hint: unknown): string | null {
   if (typeof hint !== 'string') return null
   const trimmed = hint.trim()
   if (!trimmed) return null
-  if (/\b(?:do not repeat the same call|answer from what you already have|call [a-z]+_[a-z]+|retry with a returned)\b/i.test(trimmed)) {
+  if (/\b(?:do not repeat the same call|answer from what you already have|call [a-z]+_[a-z]+|retry with a returned|do not describe it as done|do not total it by reading|do not try another way|do not mention evaluations|carry on with the user's request|tell the user (?:the workbook|the edit|the tool|it is turned off))\b/i.test(trimmed)) {
     return null
   }
   return trimmed

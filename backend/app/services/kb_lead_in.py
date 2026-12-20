@@ -82,9 +82,8 @@ _SENTENCE_RE = re.compile(r"(?<=[.;])\s+(?=[A-Z(])")
 _NOTICE_KEY_RE = re.compile(r"^Supplement \d{1,2} item \d{1,2}$")
 _NOTICE_TITLE_RE = re.compile(
     r"^(?P<notice>.+?), for awards made on or after (?P<date>[^—\n]+?) — (?P<item>\d{1,2}\.[ \t][^\n]+)$")
-# The date's month is spelled out: an answer copies the date as it reads it, and the citation code
-# (citation_grounding._sentences) ends a sentence at "Dec." before "8, 2025", putting a source marker
-# inside the date.
+# The date's month is spelled out for readability (historically also avoided
+# sentence splits on "Dec. 8, 2025", which citation_grounding now handles too).
 _MONTH_ABBR_RE = re.compile(r"\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.(?=\s)")
 _MONTHS = {"Jan": "January", "Feb": "February", "Mar": "March", "Apr": "April", "Jun": "June", "Jul": "July",
            "Aug": "August", "Sep": "September", "Sept": "September", "Oct": "October", "Nov": "November",
