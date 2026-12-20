@@ -1863,13 +1863,15 @@ export function ToolStatusLine({
     : { text: '' }
   const summaryText = isError ? humanizeToolErrorText(rawSummaryText, name) : rawSummaryText
   const visibleHint = userFacingHint(obj?.hint)
-  const approvalChangeText = name === 'edit_spreadsheet' && typeof obj?.destination === 'string'
-    ? obj.destination
-    : typeof obj?.preview === 'string'
-      ? obj.preview
-      : ''
-  const approvalShowsPreview = needsConfirmation && !approvalHistory && !upNext
-    && name !== 'propose_obligations' && name !== 'submit_catalog_evaluation'
+  const approvalChangeText = upNext
+    ? (typeof obj?.preview === 'string' ? obj.preview : '')
+    : name === 'edit_spreadsheet' && typeof obj?.destination === 'string'
+      ? obj.destination
+      : typeof obj?.preview === 'string'
+        ? obj.preview
+        : ''
+  const approvalShowsPreview = needsConfirmation && !approvalHistory
+    && (upNext || (name !== 'propose_obligations' && name !== 'submit_catalog_evaluation'))
     && approvalChangeText.trim().length > 0
   const hideDuplicateSummary = approvalShowsPreview && summaryText.trim() === approvalChangeText.trim()
   const proposedFields = name === 'create_extraction_from_document' && Array.isArray(obj?.proposed_fields)

@@ -52,6 +52,25 @@ const DOCUMENT_LOOKUP_TOOLS = new Set([
 
 const WEB_LOOKUP_TOOLS = new Set(['web_search', 'fetch_url'])
 
+const PERSISTED_INTERRUPTED_RE = /_\((?:response interrupted|no response)\s+—\s+[^)]+\)_\s*$/
+
+/** Whether an assistant turn ended in error, cancellation, or a persisted server interruption. */
+export function isInterruptedAssistantMessage(
+  message?: { ended_with_error?: boolean | string; interruption?: string; content?: string } | null,
+): boolean {
+  if (!message) return false
+  return Boolean(
+    message.ended_with_error
+    || message.interruption
+    || PERSISTED_INTERRUPTED_RE.test(message.content || ''),
+  )
+}
+
+function isCanceledResult(result: ToolResultInfo): boolean {
+  const obj = result.content as Record<string, unknown> | null | undefined
+  return Boolean(obj && typeof obj === 'object' && obj.canceled === true)
+}
+
 function isAwaitingConfirmation(result: ToolResultInfo): boolean {
   const obj = (listErrorEntry(result.content) ?? result.content) as Record<string, unknown> | null | undefined
   return Boolean(obj && typeof obj === 'object' && (obj.needs_confirmation === true || obj.still_waiting === true))
@@ -115,7 +134,14 @@ export function partitionMessageSegments(
     } else if (seg.kind === 'tool_call') {
       const result = resultMap.get(seg.call.tool_call_id)
       const name = result?.tool_name || seg.call.tool_name
-      if (result && LOOKUP_TOOL_NAMES.has(name) && !toolResultFailed(name, result.content)) {
+      const isInternal = LOOKUP_TOOL_NAMES.has(name) && name !== OPEN_SOURCE && !seg.call.external_source && !externalSource(result?.content)
+      if (
+        result
+        && isInternal
+        && !isAwaitingConfirmation(result)
+        && !isCanceledResult(result)
+        && !toolResultFailed(name, result.content)
+      ) {
         hasSuccessfulLookup = true
       }
     }
@@ -195,6 +221,9 @@ export function summarizeLookupReceipts(
       (sum, call) => sum + kbPassages(resultMap.get(call.tool_call_id)?.content).length,
       0,
     )
+    if (failedCount === count) {
+      return `Searched knowledge base · ${failedCount} unavailable`
+    }
     if (count === 1) {
       return passages === 0
         ? `Searched knowledge base · no matching passages${failedSuffix}`

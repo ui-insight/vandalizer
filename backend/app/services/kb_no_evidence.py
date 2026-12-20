@@ -56,15 +56,15 @@ MAX_NEW_WORDS = 2
 # knowledge base does not state …"). The second kind needs a word for the
 # source in the clause: "is not included in MTDC" states a rule.
 _NOT_FOUND_RE = re.compile(
-    r"\b(?:(?:(?:could|did|was|were|is|are|have|has)\s*(?:n['’]t|\s+not)|ca(?:n['’]t|nnot|n\s+not)|am\s+not|"
-    r"(?:will\s+not|won['’]t))"
+    r"\b(?:(?:(?:could|did|was|were|is|are|have|has)\s*(?:n['’]t|\s+not)|ca(?:n['’]t|nnot|n\s+not)|am\s+not)"
     r"(?:\s+(?:been\s+)?able\s+to)?\s+"
     r"(?:find|locate|retrieve|match|see|pull|confirm|verify|identify|surface|return|turn\s+up|be\s+found|tell|"
-    r"say|determine|answer|point\s+to|quote|cite|read|open|access|inspect|extract|propose|infer)|"
-    r"i\s+do(?:n['’]t|\s+not)\s+have|(?:you\s+)?do(?:n['’]t|\s+not)\s+have\s+access|"
-    r"access\s+(?:was\s+)?(?:denied|failed|blocked|refused)|(?:is|are)\s+(?:unreadable|inaccessible)|"
-    r"never\s+infer|"
-    r"(?:not|n['’]t)\s+(?:seeing|finding|getting)|cannot\s+(?:find|locate|confirm|verify|read|open|access|propose|infer)|"
+    r"say|determine|answer|point\s+to|quote|cite)|"
+    r"i\s+(?:(?:could|can|will|do)\s*(?:n['’]t|\s+not)|cannot|am\s+(?:unable|not\s+able)\s+to)"
+    r"(?:\s+able\s+to)?\s+(?:read|open|access|inspect|extract|propose|infer)|"
+    r"i\s+do(?:n['’]t|\s+not)\s+have|you\s+do(?:n['’]t|\s+not)\s+have\s+access|"
+    r"access\s+was\s+(?:denied|refused)|(?:document|file|source)s?\s+(?:is|are)\s+(?:unreadable|inaccessible)|"
+    r"(?:not|n['’]t)\s+(?:seeing|finding|getting)|"
     r"(?:unable|not\s+able)\s+to|"
     r"nothing\s+(?:was\s+|came\s+up|in\b|there\b|matched|that\b|about\b|found|retrieved|relevant)|"
     r"no\s+(?:specific\s+|relevant\s+|matching\s+)?(?:policy\s+)?(?:passages?|snippets?|results?|match(?:es)?|"
@@ -132,14 +132,13 @@ _PROCESS_WORDS = _content_words(
     "rule rules requirement requirements approval approvals restriction restrictions limit limits deadline "
     "deadlines threshold thresholds condition conditions procedure procedures process step steps regulation "
     "regulations guideline guidelines general office officer contact "
-    # Workspace tooling and document-access recovery terms (project chats
-    # auto-attach the project KB even when listing tools or explaining 403s).
-    "access accessible inaccessible unreadable readable permission permissions denied owner share shared "
-    "grant granted copy copies supply supplied filename filenames infer inferred inferring extraction "
-    "extractions workflow workflows template templates pin pinning pinned tool tools validation validated "
-    "untested coverage test tests case cases run runs running score scores scored history suite pending "
-    "choose choice choosing separate separately before wait waiting folder folders inbox snapshot award "
-    "awards obligation obligations reupload re-upload export download"
+    # Narrow workspace-UI / unreadable-file vocabulary (domain policy nouns
+    # like grant, award, obligation, export, share, owner stay outside).
+    "accessible inaccessible unreadable readable denied filename filenames infer inferred inferring "
+    "extraction extractions workflow workflows template templates pin pinning pinned validation validated "
+    "untested coverage test tests case cases run runs running score scores scored history suite "
+    "choose choice choosing before wait waiting folder folders inbox snapshot copy copies "
+    "directly paste pasted reupload re-upload download"
 )
 # Periods a stale memory gets wrong ("30 days", "six years"). Money and
 # percentages are compared by value (kb_answer_grounding.unsupported_figures).
@@ -180,14 +179,13 @@ _QUOTED_RE = re.compile(r"\([^()]*\)|“[^”]*”|\"[^\"]*\"|‘[^’]*’")
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 
 
-# A workspace-tooling or source-access request inside a project chat
-# (pinning/suggesting an extraction or workflow, checking unreadable files)
-# is not asking the knowledge base to recall a policy rule from memory.
+# A workspace-tooling management request inside a project chat (pinning or
+# selecting a workspace extraction/workflow/tool for the open project) is not
+# asking the knowledge base to recall a policy rule from memory.
 _WORKSPACE_ACTION_RE = re.compile(
-    r"\b(?:(?:pin|suggest|recommend|choose|pick|select|run)\b[^.!?\n]{0,80}\b(?:extraction|workflow)s?\b|"
-    r"pin\b[^.!?\n]{0,80}\btools?\b|"
+    r"\b(?:pin\b[^.!?\n]{0,80}\b(?:extraction|workflow|tool)s?\b|"
     r"(?:extraction|workflow|tool)s?\b[^.!?\n]{0,60}\b(?:to\s+(?:a|the|my|this)\s+project|for\s+the\s+open\s+project|pin|test\s+coverage)\b|"
-    r"check\s+source\s+access|unreadable\s+files?|never\s+infer\s+obligations)",
+    r"(?:for\s+the\s+open\s+project|in\s+(?:my|this)\s+project)\b[^.!?\n]{0,80}\b(?:extraction|workflow)s?\b)",
     re.IGNORECASE,
 )
 
@@ -285,8 +283,8 @@ def leaked_statements(answer: str, *, message: str, carried: Iterable[str] = ())
             plain = _QUOTED_RE.sub(" ", clause)
             if not _RULE_RE.search(plain) and not (_content_words(plain) - _PROCESS_WORDS - vocab):
                 continue
-        if task and not _RULE_RE.search(clause):
-            continue
+            if task and not _RULE_RE.search(clause):
+                continue
         leaks.append(clause)
     return leaks
 

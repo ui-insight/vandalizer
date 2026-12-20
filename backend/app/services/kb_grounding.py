@@ -1201,8 +1201,14 @@ def _locator(normalized: str) -> Optional[str]:
 
 def _norm_citation(text: str) -> str:
     """Loose form of a citation for comparison; mirrors the run UI's matcher.
-    Chat's "Source: " prefix is not part of the label."""
-    t = re.sub(r"^\s*source\s*:\s*", "", text or "", flags=re.IGNORECASE).lower()
+    Chat's "Source: " / "Source filename: " prefix (optionally preceded by S<n>)
+    is not part of the label."""
+    t = re.sub(
+        r"^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*",
+        "",
+        text or "",
+        flags=re.IGNORECASE,
+    ).lower()
     t = re.sub(r"[‐‑‒–—―]", "-", t)
     t = re.sub(r"\s*--+\s*", " - ", t)
     t = re.sub(r"[·•|,]", "·", t)
@@ -1730,6 +1736,7 @@ def match_source_index(citation: str, sources: list[dict]) -> Optional[int]:
     # line; only the passage that is that part or that section answers to it.
     tail = _locator(n)
     title_only = _strip_locator(n)
+    candidates: list[int] = []
     for i, s in enumerate(sources):
         if not isinstance(s, dict):
             continue
@@ -1742,10 +1749,36 @@ def match_source_index(citation: str, sources: list[dict]) -> Optional[int]:
                 continue
         elif page:
             continue
-        if tail and _locator(_norm_citation(str(s.get("label") or ""))) != tail:
-            continue
-        return i
-    return None
+        candidates.append(i)
+    if not candidates:
+        return None
+    if tail:
+        exact = [i for i in candidates if _locator(_norm_citation(str(sources[i].get("label") or ""))) == tail]
+        if exact:
+            return exact[0]
+        sec_m = re.fullmatch(r"§\s*(\d{2,4}\.\d{1,4})", tail)
+        if sec_m:
+            esc = re.escape(sec_m.group(1))
+            heading_re = re.compile(rf"§\s*{esc}\s+[A-Z][a-z]")
+            mention_re = re.compile(rf"§\s*{esc}(?!\d)")
+            best: Optional[int] = None
+            best_score = -10**12
+            for i in candidates:
+                if _locator(_norm_citation(str(sources[i].get("label") or ""))) is not None:
+                    continue
+                content = str(sources[i].get("content") or "")
+                if not content:
+                    continue
+                h = heading_re.search(content)
+                m = h or mention_re.search(content)
+                if not m:
+                    continue
+                score = (1_000_000 if h else 0) - m.start()
+                if score > best_score:
+                    best, best_score = i, score
+            return best
+        return None
+    return candidates[0]
 
 
 def _strip_locator(normalized: str) -> str:

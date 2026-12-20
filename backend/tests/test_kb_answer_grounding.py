@@ -518,3 +518,12 @@ def test_a_kb_source_cited_for_text_it_lacks_is_still_flagged():
     texts = {"sponsor-notice.pdf, p. 3": "The maximum direct-cost request is $180,000."}
     answer = "Letters of commitment from every partner are due October fifth [sponsor-notice.pdf, p. 3]."
     assert unsupported_citations(answer, texts) == ["sponsor-notice.pdf, p. 3"]
+
+
+def test_source_filename_citation_is_checked_by_answer_grounding():
+    texts = {"Subpart E—Cost Principles": "Equipment requires prior written approval from the federal agency."}
+    answer = (
+        "Letters of commitment from every foreign partner must be notarized in triplicate "
+        "[Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt]."
+    )
+    assert unsupported_citations(answer, texts)

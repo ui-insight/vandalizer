@@ -119,18 +119,30 @@ class Claim:
     result: dict = field(default_factory=dict)
 
 
+_META_NOTE_RE = re.compile(r"^(?:page\s+not\s+(?:supplied|provided|stated|available)\b.*|unpaginated\b.*)$", re.I)
+_TRAILING_LOCATOR_PART_RE = re.compile(r"^(?:§\s*\d|part\s+\d|pp?\.\s*\d|pages?\s+\d|sheet\s+)", re.I)
+
+
 def _citation_targets(inner: str, sources: list[dict]) -> Optional[list[int]]:
-    """The passages one bracket names, or None when any part names none."""
-    parts = [p for p in re.split(r"\s*;\s*", inner) if p.strip()]
+    """The passages one bracket names, or None when any part names none.
+    Mirrors CitedMarkdown's handling of metadata notes ('page not supplied')
+    and semicolon-joined title + locator citations so no rendered chip escapes checking."""
+    raw_parts = [p.strip() for p in re.split(r"\s*;\s*", inner) if p.strip()]
+    if not raw_parts:
+        return None
+    parts = [p for p in raw_parts if not _META_NOTE_RE.match(p)]
+    if len(parts) > 1 and re.fullmatch(r"S\d{1,2}", parts[0], re.I) and re.match(r"source(?:\s+filename)?\s*:", parts[1], re.I):
+        parts = parts[1:]
     if not parts:
         return None
-    found: list[int] = []
-    for p in parts:
-        i = match_source_index(p, sources)
-        if i is None:
-            return None
-        found.append(i)
-    return found
+    found = [match_source_index(p, sources) for p in parts]
+    if any(i is None for i in found) and len(parts) > 1 and all(_TRAILING_LOCATOR_PART_RE.match(p) for p in parts[1:]):
+        combined = match_source_index(" · ".join(parts), sources)
+        if combined is not None:
+            return [combined]
+    if any(i is None for i in found):
+        return None
+    return [i for i in found if i is not None]
 
 
 def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamSegment, ToolCallInfo, ToolResultInfo } from '../../types/chat'
-import { isCompletedLookupReceipt, partitionMessageSegments, summarizeLookupReceipts } from './toolReceiptGroups'
+import { isCompletedLookupReceipt, isInterruptedAssistantMessage, partitionMessageSegments, summarizeLookupReceipts } from './toolReceiptGroups'
 
 const kbCall = (id: string, query = 'cost principles'): ToolCallInfo => ({
   tool_name: 'search_knowledge_base',
@@ -167,5 +167,29 @@ describe('toolReceiptGroups', () => {
     expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['w1', 'f1'])
     expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)).toBe('Web research · 2 steps · 1 unavailable')
     expect(summarizeLookupReceipts(partitioned.lookupReceipts, resultMap, new Set(['f1']))).toBe('Web research · 2 steps')
+
+    // Never fold when unsettled, when no internal lookup succeeded, or for external MCP errors.
+    const unsettled = partitionMessageSegments(segments, resultMap, new Set(), new Map(), { settled: false })
+    expect(unsettled.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'f1')).toBe(true)
+
+    const onlyFailed = partitionMessageSegments(
+      [{ kind: 'tool_call', call: failedFetch }, { kind: 'text', content: 'Could not read page.' }],
+      resultMap, new Set(), new Map(), { settled: true },
+    )
+    expect(onlyFailed.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'f1')).toBe(true)
+
+    const failedKb = kbCall('kb-err', 'equipment')
+    const failedKbMap = new Map<string, ToolResultInfo>([
+      ['kb-err', { tool_name: 'search_knowledge_base', tool_call_id: 'kb-err', quality: null, content: [{ error: 'KB unavailable' }] }],
+    ])
+    expect(summarizeLookupReceipts([failedKb], failedKbMap)).toBe('Searched knowledge base · 1 unavailable')
+  })
+
+  it('detects live error flags, interruption markers, and persisted interrupted bodies', () => {
+    expect(isInterruptedAssistantMessage({ ended_with_error: true })).toBe(true)
+    expect(isInterruptedAssistantMessage({ interruption: 'stopped' })).toBe(true)
+    expect(isInterruptedAssistantMessage({ content: 'Partial.\n\n_(response interrupted — usage limit)_' })).toBe(true)
+    expect(isInterruptedAssistantMessage({ content: '_(no response — connection dropped)_' })).toBe(true)
+    expect(isInterruptedAssistantMessage({ content: 'Please confirm this file list.' })).toBe(false)
   })
 })

@@ -5127,6 +5127,7 @@ async def create_extraction_from_document(
     pin_note = (
         f' It\'s pinned to project "{pinned_to_project}".' if pinned_to_project else ""
     )
+    created_field_noun = "field" if len(discovered_fields) == 1 else "fields"
     result = {
         "extraction_set_uuid": ss.uuid,
         "title": ss.title,
@@ -5136,7 +5137,7 @@ async def create_extraction_from_document(
         "document_titles": [d.title or d.uuid for d in docs],
         "pinned_to_project": pinned_to_project,
         "message": (
-            f'Created "{ss.title}" with {len(discovered_fields)} proposed field(s).'
+            f'Created "{ss.title}" with {len(discovered_fields)} proposed {created_field_noun}.'
             f"{pin_note} You can now run extraction on other documents, or propose "
             "this same document as the first test case to lock in ground truth."
         ),

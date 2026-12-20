@@ -52,6 +52,28 @@ def test_abbreviated_month_in_date_is_not_split_by_attached_citation():
     assert rec["changed"] is True
 
 
+def test_post_period_citation_does_not_suppress_citation_for_following_uncited_sentence():
+    answer = (
+        "Promotional items and memorabilia are unallowable. [Source: Subpart E—Cost Principles · § 200.421 · part 3] "
+        "Airfare above the basic least expensive unrestricted accommodations class is unallowable unless it "
+        "would require circuitous routing or excessively prolong travel."
+    )
+    text, rec = A.attach_citations(answer, POOL)
+    assert text.count("§ 200.421 · part 3") == 1
+    assert text.endswith("[Source: Subpart E—Cost Principles · § 200.475 · part 2].")
+    assert rec["changed"] is True and len(rec["attached"]) == 1
+
+
+def test_citation_used_as_subject_of_next_sentence_does_not_suppress_previous_claim():
+    answer = (
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "[Source: Subpart E—Cost Principles · § 200.475 · part 2] defines commercial airfare limits."
+    )
+    text, rec = A.attach_citations(answer, POOL)
+    assert "public relations costs [Source: Subpart E—Cost Principles · § 200.421 · part 3]." in text
+    assert rec["changed"] is True
+
+
 def test_a_claim_several_sources_hold_about_equally_is_not_attached():
     pool = POOL + [{"ref": 4, "label": "Subpart D · § 200.318 · part 1", "chunk_id": "c4",
                     "content": "Costs of promotional items and memorabilia, including gifts and souvenirs, are "

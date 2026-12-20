@@ -227,12 +227,23 @@ def attach_citations(answer: str, sources: list[dict], *, min_share: float = MIN
         return done(answer)
     inserts: list[tuple[int, str]] = []
     in_fence = False
+    claimed_until = 0
     for start, end in cg._sentences(answer, CITE_RE):
+        if start < claimed_until:
+            start = claimed_until
+        if start >= end:
+            continue
         seg = answer[start:end]
         if seg.strip().startswith("```"):
             in_fence = not in_fence
             continue
-        if in_fence or CITE_RE.search(seg) or _TRAILING_CITE_RE.match(answer[end:]):
+        if in_fence or CITE_RE.search(seg):
+            continue
+        trailing = _TRAILING_CITE_RE.match(answer[end:])
+        if trailing and not re.match(r"[ \t]+[a-z]", answer[end + trailing.end():]):
+            # Claim the post-period citation for this sentence so the next
+            # sentence starts after it and is still checked if uncited.
+            claimed_until = end + trailing.end()
             continue
         body = seg.strip()
         if not body or dpc._TABLE_SEP_RE.match(body) or dpc._HEADING_RE.match(body) or "?" in body:

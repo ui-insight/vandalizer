@@ -702,5 +702,17 @@ describe('editing a spreadsheet from chat', () => {
     render(<ToolStatusLine call={searchCall} result={searchResult} />)
     expect(screen.getByText('Document search timed out waiting for the database.')).toBeVisible()
     expect(screen.queryByText(/Do not repeat the same call/)).toBeNull()
+
+    const userHintResult: ToolResultInfo = {
+      tool_name: 'search_documents',
+      tool_call_id: 'sd-2',
+      quality: null,
+      content: {
+        error: 'search_documents timed out waiting for the database.',
+        hint: 'Try narrowing your query or attaching the document directly.',
+      },
+    }
+    render(<ToolStatusLine call={searchCall} result={userHintResult} />)
+    expect(screen.getByText('Try narrowing your query or attaching the document directly.')).toBeVisible()
   })
 })

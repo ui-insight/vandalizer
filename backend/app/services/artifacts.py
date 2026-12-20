@@ -61,9 +61,10 @@ def clean_html(html: str, title: str) -> tuple[str, list[str]]:
         # Local checklist state only. Never pass through an arbitrary input,
         # form association, submitted value, initial check, or event handler.
         if tag.name == "input" and str(tag.get("type", "")).lower() == "checkbox":
-            if any(key not in {"type", "aria-label", "class", "id"} for key in tag.attrs):
+            allowed_cb = {"type", "aria-label", "aria-labelledby", "aria-describedby", "class", "id"}
+            if any(key not in allowed_cb for key in tag.attrs):
                 removed = True
-            tag.attrs = {key: value for key, value in tag.attrs.items() if key in {"aria-label", "class", "id"}}
+            tag.attrs = {key: value for key, value in tag.attrs.items() if key in allowed_cb - {"type"}}
             tag["type"] = "checkbox"
             continue
         if tag.name not in ALLOWED_TAGS:

@@ -480,13 +480,15 @@ def test_label_for_time_datetime_and_aria_attrs_pass_without_warnings():
         '<section aria-labelledby="h1">'
         '<h2 id="h1">Deadlines</h2>'
         '<p><time datetime="2028-03-29">March 29, 2028</time><span aria-hidden="true"> · </span></p>'
-        '<input type="checkbox" id="c1"><label for="c1" aria-describedby="note1">Submit CV</label>'
+        '<input type="checkbox" id="c1" aria-describedby="note1" aria-labelledby="lbl1"><label id="lbl1" for="c1" aria-describedby="note1">Submit CV</label>'
         '<p id="note1">Temporary check</p>'
         '</section>'
     )
     html, warnings = artifacts.clean_html(markup, "Checklist")
     soup = BeautifulSoup(html, "html.parser")
     assert not warnings
+    assert soup.select_one("input")["aria-describedby"] == "note1"
+    assert soup.select_one("input")["aria-labelledby"] == "lbl1"
     assert soup.select_one("label")["for"] == "c1"
     assert soup.select_one("label")["aria-describedby"] == "note1"
     assert soup.select_one("time")["datetime"] == "2028-03-29"

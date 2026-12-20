@@ -196,7 +196,7 @@
 .chat-upload-item span { color: #555e68; margin-top: 3px; }
 .chat-upload-item button, .agent-approval button { min-height: 36px; border: 1px solid #c9ced4; border-radius: 7px; background: white; padding: 6px 12px; cursor: pointer; color: #30363d; }
 .agent-approval { margin: 10px 0 10px 20px; padding: 14px; border: 1px solid #d2d6dc; border-radius: 10px; background: #f8f9fa; font-size: var(--workspace-font-control); color: #30363d; }
-.agent-approval dl { margin: 10px 0; display: grid; grid-template-columns: minmax(96px, 136px) minmax(0, 1fr); gap: 8px 12px; }
+.agent-approval dl { margin: 10px 0; display: grid; grid-template-columns: fit-content(136px) minmax(0, 1fr); gap: 8px 12px; }
 .agent-approval dt { color: #555e68; overflow-wrap: break-word; }
 .agent-approval dd { margin: 0; overflow-wrap: anywhere; }
 .agent-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }

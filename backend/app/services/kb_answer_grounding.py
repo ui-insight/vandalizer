@@ -383,7 +383,7 @@ def calculated_only(figures: list[str], answer: str, calculate_outputs: list[str
 # behind it, so it is flagged once it attributes enough words.
 # ---------------------------------------------------------------------------
 
-_CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_CITATION_RE = re.compile(r"\[(?:S\d{1,2}\s*[,;]\s*)?Source(?:\s+filename)?:\s*([^\]]+)\]", re.IGNORECASE)
 _DIRECT_SOURCE_CITATION_RE = re.compile(
     r"\[\s*((?!Source:|S\d+\b)[^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
     re.IGNORECASE,
@@ -579,7 +579,7 @@ _SNIPPET_NUMBER_RE = re.compile(r"(?:\bS|[,;]\s*S?)(\d+)\b", re.IGNORECASE)
 _HYBRID_SNIPPET_REF_RE = re.compile(r"\[\s*(S\d+):\s*[^\]]+\]", re.IGNORECASE)
 # The filename form the prompt asked for before snippets were numbered, which
 # a model can still fall back on, e.g. after seeing it in earlier turns.
-_FILENAME_CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_FILENAME_CITATION_RE = re.compile(r"\[(?:S\d{1,2}\s*[,;]\s*)?Source(?:\s+filename)?:\s*([^\]]+)\]", re.IGNORECASE)
 _DIRECT_FILENAME_CITATION_RE = re.compile(
     r"\[\s*([^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
     re.IGNORECASE,

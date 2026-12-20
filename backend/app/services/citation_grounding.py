@@ -65,7 +65,7 @@ _WORD_RE = re.compile(r"[a-z][a-z'-]{3,}")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])([\"')\]]*)\s+(?=[\"'(\[*_A-Z0-9-])|\n+")
 _ABBREVIATION_RE = re.compile(
     r"\b(?:[ap]\.m|e\.g|i\.e|u\.s|no|nos|sec|secs|vs|etc|approx|dr|mr|ms|mrs|st|inc|corp|fig|vol)\."
-    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.(?=\s+\d)",
+    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.(?=[ \t]+(?:[1-3]?\d(?:\b|,)(?![ \t]*CFR\b)|(?:19|20)\d{2}\b))",
     re.IGNORECASE,
 )
 # A lone capital letter before a period and a capitalised word is an initial

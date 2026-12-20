@@ -3,6 +3,8 @@
 eval (2026-10-23) saw when retrieval returned nothing, and the shapes a
 legitimate no-evidence turn takes."""
 
+import pytest
+
 from app.services import kb_no_evidence as ne
 
 STATUS = (
@@ -309,18 +311,50 @@ class TestProjectWorkspaceActions:
             "fails, name the unreadable files and tell me how to supply a copy. Never infer obligations "
             "from a filename."
         )
-        assert not ne.leaked_statements(answer, message=msg, carried=[manifest, tool_err])
+        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest, tool_err], kb_titles=["Test Project"])
+        assert not leaks
+        assert shown == answer
 
     def test_unreadable_project_files_still_blocks_invented_obligations(self):
         manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
-        answer = "Annual SF-425 financial reports must be submitted within 90 days after each budget period."
-        msg = "Read the award in my project and propose the obligations we need to track. Check source access first."
-        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest], kb_titles=["Test Project"])
-        assert leaks
+        msg = (
+            "Read the award in my project and propose the obligations we need to track. "
+            "Check source access first. Never infer obligations from a filename."
+        )
+        for answer in (
+            "Annual SF-425 financial reports must be submitted within 90 days after each budget period.",
+            # No figures and no _RULE_RE keywords ("must"/"required") — still blocked!
+            "The award carries a cost-sharing commitment, quarterly progress reporting to the USGS program officer, "
+            "and a publication acknowledgment clause.",
+        ):
+            shown, leaks = ne.enforce(answer, message=msg, carried=[manifest], kb_titles=["Test Project"])
+            assert leaks, answer
+            assert "couldn't find this" in shown
+
+    @pytest.mark.parametrize("answer,question", [
+        ("Foreign nationals cannot access export-controlled EAR technical data without a BIS license.",
+         "What are the EAR rules for foreign nationals?"),
+        ("Postdocs cannot propose independent NIH R01 projects as sole PI without institutional waiver.",
+         "Can postdocs be PI on an NIH R01?"),
+        ("External collaborators do not have access to restricted human subjects datasets without an executed DUA.",
+         "What rules govern external collaborators on human subjects data?"),
+        ("NSF will not return proposals submitted after the deadline and declines late applications.",
+         "What happens if an NSF proposal is late?"),
+        ("Subrecipients cannot access federal drawdown systems directly and must invoice the prime recipient.",
+         "How do subrecipients draw down funds?"),
+        ("Export permissions are granted before award share pending owner approval.",
+         "How do export controls work?"),
+        ("Usually the Office of Sponsored Programs handles routing via Cayuse SP, and the department chair signs off.",
+         "Can you suggest a workflow for routing IRB protocol amendments under university policy?"),
+    ])
+    def test_third_party_policy_rules_never_bypass_no_evidence_guard(self, answer, question):
+        shown, leaks = ne.enforce(answer, message=question, carried=[], kb_titles=["Uniform Guidance"])
+        assert leaks, answer
         assert "couldn't find this" in shown
 
-    def test_generic_policy_question_mentioning_tool_is_not_treated_as_workspace_action(self):
+    def test_generic_policy_question_mentioning_tool_or_workflow_is_not_treated_as_workspace_action(self):
         assert not ne.is_task_request("Can I choose a tool for data management plans under NSF rules?")
+        assert not ne.is_task_request("Can you suggest a workflow for routing IRB protocol amendments under university policy?")
         shown, leaks = ne.enforce(
             "NSF uses DMPTool for standard data management plans.",
             message="Can I choose a tool for data management plans under NSF rules?",

@@ -258,26 +258,44 @@ describe('section references', () => {
     expect(out).not.toContain('kb-cite-ref')
   })
 
-  it('deduplicates consecutive identical citation chips separated only by punctuation', () => {
+  it('deduplicates consecutive identical citation chips separated by period or comma cleanly', () => {
     const html = `<p>Submitted via Research.gov [Source: ${UG.label}]. [Source: ${UG.label}]</p>`
     const out = injectCitationChips(html, SOURCES)
     expect(out.match(/class="kb-cite"/g)).toHaveLength(1)
     expect(out).toMatch(/<\/button>\.<\/p>$/)
+
+    const commaHtml = `<p>Audits apply [Source: ${UG.label}], [Source: ${UG.label}].</p>`
+    const commaOut = injectCitationChips(commaHtml, SOURCES)
+    expect(commaOut.match(/<button /g)).toHaveLength(1)
+    expect(commaOut).not.toContain(',.')
+    expect(commaOut).toMatch(/<\/button>\.<\/p>$/)
   })
 
-  it('keeps the verified chip cleanly without leaving stray space before punctuation', () => {
-    const html = `<p>Audits are required above $1M <button type="button" class="kb-cite kb-cite-unverified" data-cite="0"><span class="kb-cite-n">?</span></button>. [Source: ${UG.label}]</p>`
+  it('preserves unverified warnings and checked chips over unchecked duplicates', () => {
+    const html = `<p>Audits are required above $1M <button type="button" class="kb-cite kb-cite-unverified" data-cite="0" data-check="0"><span class="kb-cite-n">?</span></button>. [Source: ${UG.label}]</p>`
     const out = injectCitationChips(html, SOURCES)
     expect(out.match(/<button /g)).toHaveLength(1)
-    expect(out).not.toContain('kb-cite-unverified')
-    expect(out).toContain('above $1M. <button ')
-    expect(out).not.toContain(' .')
+    expect(out).toContain('kb-cite-unverified')
+
+    const reverseHtml = `<p>Audits are required above $1M [Source: ${UG.label}]. <button type="button" class="kb-cite kb-cite-unverified" data-cite="0" data-check="0"><span class="kb-cite-n">?</span></button></p>`
+    const reverseOut = injectCitationChips(reverseHtml, SOURCES)
+    expect(reverseOut.match(/<button /g)).toHaveLength(1)
+    expect(reverseOut).toContain('kb-cite-unverified')
+    expect(reverseOut).toContain('above $1M. <button ')
+    expect(reverseOut).not.toContain(' .')
   })
 
-  it('matches Source filename brackets carrying page-not-supplied notes', () => {
+  it('matches Source filename brackets carrying page-not-supplied notes without dropping unknown S-refs', () => {
+    const mentionFirst: WorkflowCitation = {
+      document_title: 'Subpart E—Cost Principles', page: 10, kb_title: 'OMB Uniform Guidance (2 CFR 200)',
+      label: 'OMB Uniform Guidance (2 CFR 200) — Subpart E—Cost Principles · p. 10', chunk_id: 'm407',
+      content: 'See § 200.407 for prior approval rules.',
+    }
     const html = '<p>Equipment rule [Source filename: Subpart E — Cost Principles; § 200.407; page not supplied in retrieved excerpt].</p>'
-    const out = injectCitationChips(html, [SEC_407])
+    // Heading passage (SEC_407, index 1) beats mention-only passage (mentionFirst, index 0).
+    const out = injectCitationChips(html, [mentionFirst, SEC_407])
     expect(out.match(/class="kb-cite"/g)).toHaveLength(1)
+    expect(out).toContain('data-cite="1"')
     expect(out).not.toContain('page not supplied')
 
     const sec439: WorkflowCitation = {
@@ -287,10 +305,14 @@ describe('section references', () => {
       chunk_id: 's439',
       content: '§ 200.439 Equipment and other capital expenditures.',
     }
-    const liveHtml = '<p>Special-purpose equipment [Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt].</p>'
+    const liveHtml = '<p>Special-purpose equipment [S11; source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt].</p>'
     const liveOut = injectCitationChips(liveHtml, [sec439])
     expect(liveOut.match(/class="kb-cite"/g)).toHaveLength(1)
     expect(liveOut).not.toContain('page not supplied')
+
+    // Never silently drop a stray unknown S-ref in a multi-source bracket.
+    const unknownRef = `<p>[Source: ${UG.label}; S99]</p>`
+    expect(injectCitationChips(unknownRef, SOURCES)).toBe(unknownRef)
   })
 })
 
