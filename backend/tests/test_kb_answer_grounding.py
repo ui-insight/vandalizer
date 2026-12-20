@@ -521,9 +521,19 @@ def test_a_kb_source_cited_for_text_it_lacks_is_still_flagged():
 
 
 def test_source_filename_citation_is_checked_by_answer_grounding():
-    texts = {"Subpart E—Cost Principles": "Equipment requires prior written approval from the federal agency."}
-    answer = (
+    texts = {
+        "Subpart E—Cost Principles": (
+            "§ 200.439 Equipment. General purpose equipment requires prior written approval from the federal agency."
+        ),
+    }
+    supported = (
+        "General purpose equipment requires prior written approval from the federal agency "
+        "[Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt]."
+    )
+    assert unsupported_citations(supported, texts) == []
+
+    unsupported = (
         "Letters of commitment from every foreign partner must be notarized in triplicate "
         "[Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt]."
     )
-    assert unsupported_citations(answer, texts)
+    assert unsupported_citations(unsupported, texts)

@@ -822,7 +822,7 @@ export const SOURCING_CSS = `
 `
 
 const CITATION_CHIP_CSS = `
-button.kb-cite.kb-cite, .kb-cite {
+button.kb-cite, .kb-cite {
   display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
   margin: 0 2px; padding: 0 7px 0 3px; max-width: min(100%, 16rem);
   min-width: 0; min-height: 0; height: 20px;
@@ -831,11 +831,11 @@ button.kb-cite.kb-cite, .kb-cite {
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-button.kb-cite.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
-button.kb-cite.kb-cite:hover, .kb-cite:hover, button.kb-cite.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
-button.kb-cite-ref.kb-cite-ref, .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; min-width: 0; min-height: 0; height: 16px; vertical-align: super; font-size: 9px; line-height: 14px; }
-.kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
-.kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
+button.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
+button.kb-cite:hover, .kb-cite:hover, button.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
+button.kb-cite-ref, .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; min-width: 0; min-height: 0; height: 16px; vertical-align: super; font-size: 9px; line-height: 14px; }
+button.kb-cite.kb-cite-unverified, .kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
+button.kb-cite.kb-cite-unverified:hover, button.kb-cite.kb-cite-unverified:focus-visible, .kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
 .kb-cite-unverified .kb-cite-n { background: #b45309; }
 .kb-cite-n {
   display: inline-flex; align-items: center; justify-content: center;

@@ -63,9 +63,9 @@ CITE_RE = re.compile(
     r"\[(?:(?:S\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?:\s*[^\[\]]{3,300}|S\d{1,2}(?:\s*[,;]\s*S?\d{1,2})*)\]",
     re.IGNORECASE,
 )
-# A citation placed right after the sentence's closing period on the same line
-# (e.g. "...are unallowable. [Source: Subpart E]") still cites that sentence.
-_TRAILING_CITE_RE = re.compile(r"[ \t]*" + CITE_RE.pattern, re.IGNORECASE)
+# One or more citations placed right after the sentence's closing period on the
+# same line (e.g. "...are unallowable. [Source: Subpart E]") still cite it.
+_TRAILING_CITE_RE = re.compile(r"(?:[ \t]*" + CITE_RE.pattern + r")+", re.IGNORECASE)
 _PART_RE = re.compile(r"\s*·\s*part\s+\d+\s*$", re.IGNORECASE)
 _REF_PREFIX_RE = re.compile(r"^S\d+\s*·\s*")
 _COUNT_RE = re.compile(r"\s*\(\d+\)\s*$")

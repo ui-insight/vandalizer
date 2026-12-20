@@ -52,7 +52,7 @@ const DOCUMENT_LOOKUP_TOOLS = new Set([
 
 const WEB_LOOKUP_TOOLS = new Set(['web_search', 'fetch_url'])
 
-const PERSISTED_INTERRUPTED_RE = /_\((?:response interrupted|no response)\s+—\s+[^)]+\)_\s*$/
+const PERSISTED_INTERRUPTED_RE = /(?:^|\n)_\((?:response interrupted|no response)\s+—\s+[^\n]+\)_\s*$/
 
 /** Whether an assistant turn ended in error, cancellation, or a persisted server interruption. */
 export function isInterruptedAssistantMessage(
@@ -68,7 +68,10 @@ export function isInterruptedAssistantMessage(
 
 function isCanceledResult(result: ToolResultInfo): boolean {
   const obj = result.content as Record<string, unknown> | null | undefined
-  return Boolean(obj && typeof obj === 'object' && obj.canceled === true)
+  return Boolean(
+    obj && typeof obj === 'object'
+    && (obj.canceled === true || obj.status === 'canceled' || obj.status === 'cancelled'),
+  )
 }
 
 function isAwaitingConfirmation(result: ToolResultInfo): boolean {

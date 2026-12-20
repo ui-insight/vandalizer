@@ -178,6 +178,14 @@ describe('toolReceiptGroups', () => {
     )
     expect(onlyFailed.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'f1')).toBe(true)
 
+    const canceledCall: ToolCallInfo = { tool_name: 'web_search', tool_call_id: 'c1', args: { query: 'NSF' } }
+    const withCanceledOnly = partitionMessageSegments(
+      [{ kind: 'tool_call', call: canceledCall }, { kind: 'tool_call', call: failedFetch }, { kind: 'text', content: 'Stopped.' }],
+      new Map([...resultMap, ['c1', { tool_name: 'web_search', tool_call_id: 'c1', quality: null, content: { status: 'canceled' } }]]),
+      new Set(), new Map(), { settled: true },
+    )
+    expect(withCanceledOnly.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'f1')).toBe(true)
+
     const failedKb = kbCall('kb-err', 'equipment')
     const failedKbMap = new Map<string, ToolResultInfo>([
       ['kb-err', { tool_name: 'search_knowledge_base', tool_call_id: 'kb-err', quality: null, content: [{ error: 'KB unavailable' }] }],
@@ -189,6 +197,7 @@ describe('toolReceiptGroups', () => {
     expect(isInterruptedAssistantMessage({ ended_with_error: true })).toBe(true)
     expect(isInterruptedAssistantMessage({ interruption: 'stopped' })).toBe(true)
     expect(isInterruptedAssistantMessage({ content: 'Partial.\n\n_(response interrupted — usage limit)_' })).toBe(true)
+    expect(isInterruptedAssistantMessage({ content: 'Partial.\n\n_(response interrupted — Gateway timeout (504))_' })).toBe(true)
     expect(isInterruptedAssistantMessage({ content: '_(no response — connection dropped)_' })).toBe(true)
     expect(isInterruptedAssistantMessage({ content: 'Please confirm this file list.' })).toBe(false)
   })
