@@ -44,4 +44,25 @@ describe('PlanChecklist', () => {
     expect(container.querySelector('.animate-spin')).toBeNull()
     expect(screen.getByText('Run extraction')).toBeInTheDocument()
   })
+
+  it('labels cleanly paused plans as waiting for your reply instead of response ended', () => {
+    const paused: PlanTask[] = [
+      { content: 'Confirm file list and name', active_form: 'Confirming', status: 'pending' },
+      { content: 'Create knowledge base', active_form: 'Creating', status: 'pending' },
+    ]
+    render(<PlanChecklist tasks={paused} isStreaming={false} />)
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 2 done · waiting for your reply')
+    expect(screen.getByText('Next')).toBeInTheDocument()
+    expect(screen.getByText('Planned')).toBeInTheDocument()
+    expect(screen.queryByText('Not confirmed')).not.toBeInTheDocument()
+  })
+
+  it('still reports response ended when endedWithError is true', () => {
+    const paused: PlanTask[] = [
+      { content: 'Confirm file list', active_form: 'Confirming', status: 'pending' },
+    ]
+    render(<PlanChecklist tasks={paused} isStreaming={false} endedWithError />)
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 1 done · response ended')
+    expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+  })
 })

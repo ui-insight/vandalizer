@@ -196,8 +196,8 @@
 .chat-upload-item span { color: #555e68; margin-top: 3px; }
 .chat-upload-item button, .agent-approval button { min-height: 36px; border: 1px solid #c9ced4; border-radius: 7px; background: white; padding: 6px 12px; cursor: pointer; color: #30363d; }
 .agent-approval { margin: 10px 0 10px 20px; padding: 14px; border: 1px solid #d2d6dc; border-radius: 10px; background: #f8f9fa; font-size: var(--workspace-font-control); color: #30363d; }
-.agent-approval dl { margin: 10px 0; display: grid; grid-template-columns: 65px minmax(0, 1fr); gap: 8px; }
-.agent-approval dt { color: #555e68; }
+.agent-approval dl { margin: 10px 0; display: grid; grid-template-columns: fit-content(136px) minmax(0, 1fr); gap: 8px 12px; }
+.agent-approval dt { color: #555e68; overflow-wrap: break-word; }
 .agent-approval dd { margin: 0; overflow-wrap: anywhere; }
 .agent-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .agent-approval button:first-child { background: var(--highlight-color); color: var(--highlight-text-color); border-color: transparent; }
@@ -305,7 +305,7 @@
 .agent-tool-result { min-width: 0; overflow-wrap: anywhere; container-type: inline-size; }
 .agent-tool-state { margin: 6px 0 4px; color: #374151; font-size: var(--workspace-font-meta); font-weight: 600; }
 .agent-tool-recovery { margin: 8px 0; font-size: var(--workspace-font-control); color: #4b5563; }
-.agent-tool-result .chat-action-btn, .agent-workflow-progress button { min-height: 36px; white-space: normal; }
+.agent-tool-result .chat-action-btn, .agent-workflow-progress button:not(.kb-cite) { min-height: 36px; white-space: normal; }
 .agent-workflow-progress { margin: 10px 0; padding: 12px; border: 1px solid #d1d5db; border-radius: 8px; background: #f9fafb; font-size: var(--workspace-font-control); line-height: 1.5; color: #374151; overflow-wrap: anywhere; }
 .agent-workflow-progress p { margin: 8px 0; }
 .agent-run-status { display: flex; align-items: center; gap: 6px; font-weight: 600; }

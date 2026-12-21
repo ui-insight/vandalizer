@@ -24,6 +24,7 @@ beforeEach(() => {
 
 it('attaches existing UUIDs without moving them and marks attached files', async () => {
   const { attach, close } = setup({ attachedUuids: ['budget'] })
+  expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
   fireEvent.click(await screen.findByRole('checkbox', { name: 'award.pdf' }))
   expect(screen.getByRole('checkbox', { name: /budget.pdf/ })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Attach 1 file' }))

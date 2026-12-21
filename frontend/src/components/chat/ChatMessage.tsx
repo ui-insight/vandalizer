@@ -12,7 +12,7 @@ import { certificationChatEntry } from '../../lib/certificationChat'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { ToolCallDisplay, ToolStatusLine, recoveredCallIds, supersededCallIds } from './ToolCallDisplay'
 import { BrowserRun } from './BrowserRun'
-import { partitionMessageSegments, summarizeLookupReceipts, type GroupedSegment } from './toolReceiptGroups'
+import { isInterruptedAssistantMessage, partitionMessageSegments, summarizeLookupReceipts, type GroupedSegment } from './toolReceiptGroups'
 import { renderMarkdown, THINK_BLOCK_RE, THINK_TRAILING_RE } from './markdown'
 import { CitedHtml } from '../workspace/CitedMarkdown'
 import type { WorkflowCitation } from '../../types/workflow'
@@ -399,7 +399,9 @@ export function ChatMessage({
   // Partition inline (no memo): cheap O(n) over a turn's segments and stays in
   // sync even if a streaming test appends to the segments array in place.
   const partitioned = segments && segments.length > 0
-    ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds)
+    ? partitionMessageSegments(segments, resultMap, recoveredIds, suppressedConfirmCallIds, {
+        settled: !isStreamingProp && !isInterruptedAssistantMessage(message),
+      })
     : null
   const workflowResultAlreadyShown = segments?.some(seg => seg.kind === 'tool_call' && seg.call.tool_name === 'run_workflow') ?? false
 
@@ -466,7 +468,7 @@ export function ChatMessage({
   ) ?? []
 
   const lookupSummary = partitioned && partitioned.lookupReceipts.length > 0
-    ? summarizeLookupReceipts(partitioned.lookupReceipts, resultMap)
+    ? summarizeLookupReceipts(partitioned.lookupReceipts, resultMap, recoveredIds)
     : ''
 
   const renderLookupGroup = () => {

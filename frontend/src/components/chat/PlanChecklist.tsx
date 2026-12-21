@@ -6,6 +6,8 @@ interface PlanChecklistProps {
   isStreaming?: boolean
   /** Approval cards the reply left waiting; the plan can't read as done while any are. */
   waitingApprovals?: number
+  /** True when the turn was cut short or ended with an error rather than pausing cleanly for user input. */
+  endedWithError?: boolean
 }
 
 /** "1 of 4 done · 3 waiting for your approval": never "completed" while a
@@ -31,12 +33,17 @@ export function planFinishLine(tasks: readonly PlanTask[]): string {
 /** Pinned live checklist for multi-step agent work (uplift plan Phase 8).
  * Driven by plan_update stream chunks from the update_plan tool. Collapses
  * to a single done-line once every task is completed and nothing waits. */
-export function PlanChecklist({ tasks, isStreaming = true, waitingApprovals = 0 }: PlanChecklistProps) {
+export function PlanChecklist({ tasks, isStreaming = true, waitingApprovals = 0, endedWithError = false }: PlanChecklistProps) {
   if (!tasks.length) return null
 
   const completed = tasks.filter((t) => t.status === 'completed').length
   const awaiting = tasks.filter((t) => t.status === 'awaiting_approval').length
   const allDone = completed === tasks.length && !waitingApprovals && !awaiting
+  // A response that stopped while a step was still running (or ended in error)
+  // was interrupted; one with only pending steps left paused cleanly for the user.
+  const interrupted = !isStreaming && (endedWithError || tasks.some(t => t.status === 'in_progress'))
+  const waitingForReply = !isStreaming && !interrupted && !awaiting && !waitingApprovals && !allDone
+  const firstPendingIndex = tasks.findIndex(t => t.status === 'pending')
 
   if (allDone) {
     return (
@@ -56,7 +63,9 @@ export function PlanChecklist({ tasks, isStreaming = true, waitingApprovals = 0 
   return (
     <div className="mt-2 rounded-md bg-gray-50 px-3 py-2 border border-gray-200">
       <div role="status" className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-500">
-        Plan · {planSummary(tasks, waitingApprovals)}{!isStreaming && !awaiting && !waitingApprovals && ' · response ended'}
+        Plan · {planSummary(tasks, waitingApprovals)}
+        {interrupted && !awaiting && !waitingApprovals && ' · response ended'}
+        {waitingForReply && ' · waiting for your reply'}
       </div>
       <ul className="space-y-2" aria-label="Plan steps">
         {tasks.map((task, i) => (
@@ -82,7 +91,19 @@ export function PlanChecklist({ tasks, isStreaming = true, waitingApprovals = 0 
               {task.status === 'in_progress' && isStreaming ? task.active_form : task.content}
               {task.status === 'completed' && task.result && <span className="text-gray-500"> · {task.result}</span>}
             </span>
-            <span className="text-gray-600">{task.status === 'completed' ? 'Completed' : task.status === 'awaiting_approval' ? 'Waiting for your approval' : !isStreaming ? 'Not confirmed' : task.status === 'in_progress' ? 'Running' : 'Planned'}</span>
+            <span className="text-gray-600">
+              {task.status === 'completed'
+                ? 'Completed'
+                : task.status === 'awaiting_approval'
+                  ? 'Waiting for your approval'
+                  : interrupted
+                    ? 'Not confirmed'
+                    : waitingForReply
+                      ? (i === firstPendingIndex ? 'Next' : 'Planned')
+                      : task.status === 'in_progress'
+                        ? 'Running'
+                        : 'Planned'}
+            </span>
           </li>
         ))}
       </ul>

@@ -1706,6 +1706,30 @@ export function supersededCallIds(order: string[], results: Map<string, ToolResu
   return superseded
 }
 
+/** Filter out internal tool hints directed at the LLM (e.g. "Do not repeat the
+ *  same call... tell the user...") so only user-relevant hints appear in UI cards. */
+function userFacingHint(hint: unknown): string | null {
+  if (typeof hint !== 'string') return null
+  const trimmed = hint.trim()
+  if (!trimmed) return null
+  if (/\b(?:do not repeat the same call|answer from what you already have|call [a-z]+_[a-z]+|retry with a returned|do not describe it as done|do not total it by reading|do not try another way|do not mention evaluations|carry on with the user's request|tell the user (?:the workbook|the edit|the tool|it is turned off))\b/i.test(trimmed)) {
+    return null
+  }
+  return trimmed
+}
+
+/** Humanize raw snake_case tool names when a backend timeout error starts with one. */
+function humanizeToolErrorText(text: string, toolName: string): string {
+  if (!text) return text
+  if (text.startsWith(`${toolName} `)) {
+    const label = getMeta(toolName).label.replace(/^(?:Running|Listing|Checking|Searching|Reading)\s+/i, '')
+    const nice = toolName === 'search_documents' ? 'Document search'
+      : label ? label[0].toUpperCase() + label.slice(1) : toolName.replaceAll('_', ' ')
+    return `${nice}${text.slice(toolName.length)}`
+  }
+  return text
+}
+
 export function ToolStatusLine({
   call,
   result,
@@ -1830,10 +1854,29 @@ export function ToolStatusLine({
   // A chat saved before the server sent the source with the call still names the tool beside it.
   const sourceTarget = call ? toolTarget(source && !call.external_source ? { ...call, external_source: source } : call, names) : ''
   const activeHint = isActive && !sourceTarget ? getActiveHint(name, args) : ''
-  const idleToolLabel = meta.label.replace(/^(?:Running|Listing|Checking)\s+/i, '')
-  const { text: summaryText } = certificationIssue ? { text: certificationIssue } : result
+  const strippedLabel = meta.label.replace(/^(?:Running|Listing|Checking)\s+/i, '')
+  const idleToolLabel = needsConfirmation && name === 'run_workflow'
+    ? actionLabel
+    : strippedLabel ? strippedLabel[0].toUpperCase() + strippedLabel.slice(1) : meta.label
+  const { text: rawSummaryText } = certificationIssue ? { text: certificationIssue } : result
     ? summarizeResult(name, result.content, result.quality ?? null)
     : { text: '' }
+  const summaryText = isError ? humanizeToolErrorText(rawSummaryText, name) : rawSummaryText
+  const visibleHint = userFacingHint(obj?.hint)
+  const approvalChangeText = upNext
+    ? (typeof obj?.preview === 'string' ? obj.preview : '')
+    : name === 'edit_spreadsheet' && typeof obj?.destination === 'string'
+      ? obj.destination
+      : typeof obj?.preview === 'string'
+        ? obj.preview
+        : ''
+  const approvalShowsPreview = needsConfirmation && !approvalHistory
+    && (upNext || (name !== 'propose_obligations' && name !== 'submit_catalog_evaluation'))
+    && approvalChangeText.trim().length > 0
+  const hideDuplicateSummary = approvalShowsPreview && summaryText.trim() === approvalChangeText.trim()
+  const proposedFields = name === 'create_extraction_from_document' && Array.isArray(obj?.proposed_fields)
+    ? obj.proposed_fields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    : []
 
   const kbActions: KBSourceActions = { viewDocument, setHighlightTerms, setWorkspaceMode }
 
@@ -1914,7 +1957,7 @@ export function ToolStatusLine({
           {(sourceTarget || activeHint) && <p className="agent-tool-target">{sourceTarget || activeHint}</p>}
         </div>
       </div>
-      {!(needsConfirmation && name === 'propose_obligations') && (!isActive || activeHint) && (summaryText || unconfirmed) && <p className="agent-tool-summary">{unconfirmed ? 'No result was received for this call.' : summaryText}</p>}
+      {!(needsConfirmation && name === 'propose_obligations') && !hideDuplicateSummary && (!isActive || activeHint) && (summaryText || unconfirmed) && <p className="agent-tool-summary">{unconfirmed ? 'No result was received for this call.' : summaryText}</p>}
       {result && name === 'use_core_skill' && !isError && <CoreSkillDetails value={obj?.skill} />}
       {debriefOffer && <DebriefOffer offer={debriefOffer} />}
       {result && !isActive && !isError && !needsConfirmation && !canceled && result.quality && (
@@ -1971,7 +2014,7 @@ export function ToolStatusLine({
       {certificationIssue && <CertificationResponseRecovery />}
       {external && !isError && obj?.truncated === true && <div className="agent-tool-recovery"><p>This result was cut off because it was long. Ask for something narrower to see the rest.</p></div>}
       {isError && !certificationIssue && !external && <div className="agent-tool-recovery">
-        {typeof obj?.hint === 'string' && <p>{obj.hint}</p>}
+        {visibleHint && <p>{visibleHint}</p>}
         {typeof obj?.error_detail === 'string' && <p>{obj.error_detail}</p>}
         {onConfirm ? <button type="button" className="chat-action-btn" onClick={() => onConfirm(`Help me recover the failed ${name.replaceAll('_', ' ')} step. Review the existing results and explain the next action. Do not repeat completed changes without my approval.`)}>Review recovery options</button> : <p>Ask the Assistant to review this failed step. Keep completed results when deciding what to retry.</p>}
       </div>}
@@ -2018,7 +2061,7 @@ export function ToolStatusLine({
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
             ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
               {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
-            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{name === 'edit_spreadsheet' && typeof obj?.destination === 'string' ? obj.destination : typeof obj?.preview === 'string' ? obj.preview : 'Review the proposed action above before approving.'}</dd></dl>}
+            : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{approvalChangeText || 'Review the proposed action above before approving.'}</dd>{proposedFields.length > 0 && <><dt>Fields ({proposedFields.length})</dt><dd>{proposedFields.join(', ')}</dd></>}</dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}
           {name === 'edit_spreadsheet' && obj && <SheetEditChanges content={obj} />}
           {decision && <p>Check the Assistant’s next response for the outcome.</p>}

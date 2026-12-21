@@ -228,7 +228,7 @@ describe('ChatMessage source citations', () => {
     expect(await screen.findByText('View workflow result')).toBeInTheDocument()
     expect(screen.getAllByText('View workflow result')).toHaveLength(1)
     const text = container.textContent || ''
-    expect(text.indexOf('Readiness summary')).toBeLessThan(text.indexOf('workflow · Run accepted'))
+    expect(text.indexOf('Readiness summary')).toBeLessThan(text.indexOf('Workflow · Run accepted'))
   })
 
   it('keeps notices and Sources directly below the answer, with multi-search KB receipts collapsed underneath', () => {

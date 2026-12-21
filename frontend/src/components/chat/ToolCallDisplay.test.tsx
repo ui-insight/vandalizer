@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallDisplay, ToolStatusLine, WorkflowProgress, supersededCallIds, toolResultExportText, toolResultToText } from './ToolCallDisplay'
 import { getWorkflowStatus } from '../../api/workflows'
 import { getSheetEditChanges } from '../../api/chat'
+import type { ToolCallInfo, ToolResultInfo } from '../../types/chat'
 import type { WorkflowStatus } from '../../types/workflow'
 
 const workspace = { openWorkflow: vi.fn() }
@@ -646,5 +647,84 @@ describe('editing a spreadsheet from chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText(/Cells 101–150 of 150/)).toBeVisible()
     expect(screen.getByRole('table', { name: 'Every cell in this edit' }).querySelectorAll('tbody tr')).toHaveLength(50)
+  })
+
+  it('avoids repeating identical preview text and lists all proposed extraction fields on approval cards', () => {
+    const previewText = 'Create a new extraction set "Award Terms" from "award.md" with 6 proposed fields: "Sponsor", "PI", "Ceiling", "Obligated", "Period" + 1 more.'
+    const extractCall: ToolCallInfo = { tool_name: 'create_extraction_from_document', tool_call_id: 'ext-1', args: {} }
+    const extractResult: ToolResultInfo = {
+      tool_name: 'create_extraction_from_document',
+      tool_call_id: 'ext-1',
+      quality: null,
+      content: {
+        needs_confirmation: true,
+        approval_label: 'Create extraction',
+        default_title: 'Award Terms',
+        preview: previewText,
+        proposed_fields: ['Sponsor', 'PI', 'Ceiling', 'Obligated', 'Period', 'Reporting'],
+      },
+    }
+    render(<ToolStatusLine call={extractCall} result={extractResult} onConfirm={vi.fn()} />)
+    expect(screen.getAllByText(previewText)).toHaveLength(1)
+    expect(screen.getByText('Fields (6)')).toBeVisible()
+    expect(screen.getByText('Sponsor, PI, Ceiling, Obligated, Period, Reporting')).toBeVisible()
+  })
+
+  it('keeps distinct spreadsheet preview text visible when the Change row displays destination', () => {
+    const editCall: ToolCallInfo = { tool_name: 'edit_spreadsheet', tool_call_id: 'ed-1', args: {} }
+    const editResult: ToolResultInfo = {
+      tool_name: 'edit_spreadsheet',
+      tool_call_id: 'ed-1',
+      quality: null,
+      content: {
+        needs_confirmation: true,
+        approval_label: 'Save edited spreadsheet',
+        preview: 'Add Total column across 12 rows.',
+        destination: 'Save as version 2 of budget.xlsx',
+      },
+    }
+    render(<ToolStatusLine call={editCall} result={editResult} onConfirm={vi.fn()} />)
+    expect(screen.getByText('Add Total column across 12 rows.')).toBeVisible()
+    expect(screen.getByText('Save as version 2 of budget.xlsx')).toBeVisible()
+  })
+
+  it('hides model-directed timeout hints and humanizes raw tool names in error cards', () => {
+    const searchCall: ToolCallInfo = { tool_name: 'search_documents', tool_call_id: 'sd-1', args: { query: 'salary' } }
+    const searchResult: ToolResultInfo = {
+      tool_name: 'search_documents',
+      tool_call_id: 'sd-1',
+      quality: null,
+      content: {
+        error: 'search_documents timed out waiting for the database.',
+        hint: 'Do not repeat the same call. Answer from what you already have, or tell the user the lookup timed out and to try again in a moment.',
+      },
+    }
+    render(<ToolStatusLine call={searchCall} result={searchResult} />)
+    expect(screen.getByText('Document search timed out waiting for the database.')).toBeVisible()
+    expect(screen.queryByText(/Do not repeat the same call/)).toBeNull()
+
+    const tableFailResult: ToolResultInfo = {
+      tool_name: 'query_table',
+      tool_call_id: 'qt-1',
+      quality: null,
+      content: {
+        error: 'This sheet could not be computed: a cell in it could not be read.',
+        hint: 'Tell the user the tool could not read this sheet. Do not total it by reading the cells.',
+      },
+    }
+    render(<ToolStatusLine call={{ tool_name: 'query_table', tool_call_id: 'qt-1', args: {} }} result={tableFailResult} />)
+    expect(screen.queryByText(/Do not total it by reading/)).toBeNull()
+
+    const userHintResult: ToolResultInfo = {
+      tool_name: 'search_documents',
+      tool_call_id: 'sd-2',
+      quality: null,
+      content: {
+        error: 'search_documents timed out waiting for the database.',
+        hint: 'Try narrowing your query or attaching the document directly.',
+      },
+    }
+    render(<ToolStatusLine call={searchCall} result={userHintResult} />)
+    expect(screen.getByText('Try narrowing your query or attaching the document directly.')).toBeVisible()
   })
 })

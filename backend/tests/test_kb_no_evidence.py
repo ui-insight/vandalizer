@@ -3,6 +3,8 @@
 eval (2026-10-23) saw when retrieval returned nothing, and the shapes a
 legitimate no-evidence turn takes."""
 
+import pytest
+
 from app.services import kb_no_evidence as ne
 
 STATUS = (
@@ -290,3 +292,91 @@ class TestSuggestionsThatStateRules:
                          "guidelines—try naming that document (or an exact phrase from it) and re‑ask.",
                          message="Is a fabrication allegation from eight years ago too old to pursue?",
                          carried=[RCR])
+
+
+class TestProjectWorkspaceActions:
+    def test_unreadable_project_files_explanation_passes(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n- NOA_Signed_Original.pdf\n"
+        tool_err = '{"error": "You do not have access to this document."}'
+        answer = (
+            "I could not read the award files in this project because access was denied:\n"
+            "- NOA_G26AC00033-00.pdf\n"
+            "- NOA_Signed_Original.pdf\n\n"
+            "I will not infer obligations from the filenames. To supply a readable copy, upload the "
+            "award PDF directly in chat or ask the file owner to share access."
+        )
+        msg = (
+            "Read the award in my project and propose the obligations we need to track: reports, "
+            "deadlines and restrictions, each with its source. Check source access first. If access "
+            "fails, name the unreadable files and tell me how to supply a copy. Never infer obligations "
+            "from a filename."
+        )
+        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest, tool_err], kb_titles=["Test Project"])
+        assert not leaks
+        assert shown == answer
+
+    def test_unreadable_project_files_still_blocks_invented_obligations(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
+        msg = (
+            "Read the award in my project and propose the obligations we need to track. "
+            "Check source access first. Never infer obligations from a filename."
+        )
+        for answer in (
+            "Annual SF-425 financial reports must be submitted within 90 days after each budget period.",
+            # No figures and no _RULE_RE keywords ("must"/"required") — still blocked!
+            "The award carries a cost-sharing commitment, quarterly progress reporting to the USGS program officer, "
+            "and a publication acknowledgment clause.",
+        ):
+            shown, leaks = ne.enforce(answer, message=msg, carried=[manifest], kb_titles=["Test Project"])
+            assert leaks, answer
+            assert "couldn't find this" in shown
+
+    @pytest.mark.parametrize("answer,question", [
+        ("Foreign nationals cannot access export-controlled EAR technical data without a BIS license.",
+         "What are the EAR rules for foreign nationals?"),
+        ("Postdocs cannot propose independent NIH R01 projects as sole PI without institutional waiver.",
+         "Can postdocs be PI on an NIH R01?"),
+        ("External collaborators do not have access to restricted human subjects datasets without an executed DUA.",
+         "What rules govern external collaborators on human subjects data?"),
+        ("NSF will not return proposals submitted after the deadline and declines late applications.",
+         "What happens if an NSF proposal is late?"),
+        ("Subrecipients cannot access federal drawdown systems directly and must invoice the prime recipient.",
+         "How do subrecipients draw down funds?"),
+        ("Export permissions are granted before award share pending owner approval.",
+         "How do export controls work?"),
+        ("Usually the Office of Sponsored Programs handles routing via Cayuse SP, and the department chair signs off.",
+         "Can you suggest a workflow for routing IRB protocol amendments under university policy?"),
+    ])
+    def test_third_party_policy_rules_never_bypass_no_evidence_guard(self, answer, question):
+        shown, leaks = ne.enforce(answer, message=question, carried=[], kb_titles=["Uniform Guidance"])
+        assert leaks, answer
+        assert "couldn't find this" in shown
+
+    def test_generic_policy_question_mentioning_tool_or_workflow_is_not_treated_as_workspace_action(self):
+        assert not ne.is_task_request("Can I choose a tool for data management plans under NSF rules?")
+        assert not ne.is_task_request("Can you suggest a workflow for routing IRB protocol amendments under university policy?")
+        shown, leaks = ne.enforce(
+            "NSF uses DMPTool for standard data management plans.",
+            message="Can I choose a tool for data management plans under NSF rules?",
+            carried=[],
+            kb_titles=["NSF PAPPG Reference"],
+        )
+        assert leaks
+        assert "couldn't find this" in shown
+
+    def test_pin_tool_recommendation_passes(self):
+        manifest = "## Project Document Manifest\n- NOA_G26AC00033-00.pdf\n"
+        tools = '{"items": [{"name": "NOA Summary v1.0.1", "validation_status": "validated", "test_cases": 3}]}'
+        answer = (
+            "For this open project, I suggest pinning **NOA Summary v1.0.1** (validated across 3 test cases). "
+            "It would run on NOA_G26AC00033-00.pdf once readable access is confirmed. "
+            "Let me know if you want me to pin this workflow; I will ask for separate approval before running it."
+        )
+        msg = (
+            "For the open project, suggest a suitable extraction or workflow. Show its test coverage "
+            "and which project files it would use. Wait for me to choose before pinning. Ask for "
+            "separate approval before running it."
+        )
+        shown, leaks = ne.enforce(answer, message=msg, carried=[manifest, tools], kb_titles=["Test Project"])
+        assert not leaks
+        assert shown == answer

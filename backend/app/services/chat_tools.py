@@ -3860,10 +3860,11 @@ async def run_workflow(
             return {"error": f"Workflow \"{wf.name}\" runs on text input — give me the text to run it on (for example, the bed name or the details to process)."}
         return {"error": f"Give me at least one document to run \"{wf.name}\" on."}
 
+    doc_noun = "document" if len(document_uuids) == 1 else "documents"
     run_label = (
         "typed input" if text and not document_uuids
-        else f"typed input + {len(document_uuids)} document(s)" if text
-        else f"{len(document_uuids)} document(s)" if document_uuids
+        else f"typed input + {len(document_uuids)} {doc_noun}" if text
+        else f"{len(document_uuids)} {doc_noun}" if document_uuids
         else "its pinned inputs"
     )
     run_model, model_source = _workflow_run_model(context, wf, requested_model)
@@ -5048,7 +5049,8 @@ async def create_extraction_from_document(
         shown = ", ".join(f'"{f}"' for f in proposed_fields[:5])
         if len(proposed_fields) > 5:
             shown += f" + {len(proposed_fields) - 5} more"
-        fields_text = f"with {len(proposed_fields)} proposed field(s): {shown}."
+        field_noun = "field" if len(proposed_fields) == 1 else "fields"
+        fields_text = f"with {len(proposed_fields)} proposed {field_noun}: {shown}."
     else:
         fields_text = "with no fields — no clear fields were found; you can add them manually."
     preview_text = f'Create a new extraction set "{default_title}" from {doc_names} {fields_text}'
@@ -5125,6 +5127,7 @@ async def create_extraction_from_document(
     pin_note = (
         f' It\'s pinned to project "{pinned_to_project}".' if pinned_to_project else ""
     )
+    created_field_noun = "field" if len(discovered_fields) == 1 else "fields"
     result = {
         "extraction_set_uuid": ss.uuid,
         "title": ss.title,
@@ -5134,7 +5137,7 @@ async def create_extraction_from_document(
         "document_titles": [d.title or d.uuid for d in docs],
         "pinned_to_project": pinned_to_project,
         "message": (
-            f'Created "{ss.title}" with {len(discovered_fields)} proposed field(s).'
+            f'Created "{ss.title}" with {len(discovered_fields)} proposed {created_field_noun}.'
             f"{pin_note} You can now run extraction on other documents, or propose "
             "this same document as the first test case to lock in ground truth."
         ),

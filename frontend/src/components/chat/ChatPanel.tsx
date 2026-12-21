@@ -32,6 +32,7 @@ import { ConceptStrip } from './ConceptTip'
 import { ContextMeter } from './ContextMeter'
 import { ContextLimitDialog } from './ContextLimitDialog'
 import { PlanChecklist } from './PlanChecklist'
+import { isInterruptedAssistantMessage } from './toolReceiptGroups'
 import { MemoryPanel } from './MemoryPanel'
 import { ChatActivityPanel } from './ChatActivityPanel'
 import { ProjectChatBadge } from './ProjectChatBadge'
@@ -1695,7 +1696,23 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         )}
 
         {/* Live task checklist for multi-step agent work (Phase 8). */}
-        {planTasks && planTasks.length > 0 && <PlanChecklist tasks={planTasks} isStreaming={isStreaming} waitingApprovals={planWaiting} />}
+        {planTasks && planTasks.length > 0 && (() => {
+          const lastMsg = messages[messages.length - 1]
+          const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant')
+          const endedWithError = Boolean(
+            error
+            || (!isStreaming && lastMsg && lastMsg.role !== 'assistant')
+            || isInterruptedAssistantMessage(lastAssistant),
+          )
+          return (
+            <PlanChecklist
+              tasks={planTasks}
+              isStreaming={isStreaming}
+              waitingApprovals={planWaiting}
+              endedWithError={endedWithError}
+            />
+          )
+        })()}
 
         {/* Auto-compaction can take a while — show progress instead of dead
             air; the context_notice that follows reports the outcome. */}

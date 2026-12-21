@@ -383,7 +383,33 @@ def calculated_only(figures: list[str], answer: str, calculate_outputs: list[str
 # behind it, so it is flagged once it attributes enough words.
 # ---------------------------------------------------------------------------
 
-_CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_CITATION_RE = re.compile(r"\[(?:S\d{1,2}\s*[,;]\s*)?Source(?:\s+filename)?:\s*([^\]]+)\]", re.IGNORECASE)
+_CITATION_META_NOTE_RE = re.compile(
+    r"^(?:page\s+not\s+(?:supplied|provided|stated|available)\b.*|unpaginated\b.*)$",
+    re.IGNORECASE,
+)
+_CITATION_LOCATOR_PART_RE = re.compile(
+    r"^(?:§\s*\d|part\s+\d|pp?\.\s*\d|pages?\s+\d|sheet\s+)",
+    re.IGNORECASE,
+)
+
+
+def _split_citation_group(raw: str) -> list[str]:
+    """Split a bracket body on ';', dropping 'page not supplied' metadata notes
+    and recombining semicolon-separated locators ('Subpart E; § 200.439') onto
+    the citation they qualify."""
+    out: list[str] = []
+    for part in raw.split(";"):
+        p = part.strip()
+        if not p or _CITATION_META_NOTE_RE.match(p):
+            continue
+        if out and _CITATION_LOCATOR_PART_RE.match(p):
+            out[-1] = f"{out[-1]} · {p}"
+        else:
+            out.append(p)
+    return out
+
+
 _DIRECT_SOURCE_CITATION_RE = re.compile(
     r"\[\s*((?!Source:|S\d+\b)[^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
     re.IGNORECASE,
@@ -511,7 +537,7 @@ def unsupported_citations(
     span_start = 0
     for m in _CITATION_RE.finditer(answer):
         between = answer[span_start:m.start()]
-        cited = [c.strip() for c in m.group(1).split(";") if c.strip()]
+        cited = _split_citation_group(m.group(1))
         if groups and not _content_words(between):
             groups[-1][1].extend(cited)
         else:
@@ -579,7 +605,7 @@ _SNIPPET_NUMBER_RE = re.compile(r"(?:\bS|[,;]\s*S?)(\d+)\b", re.IGNORECASE)
 _HYBRID_SNIPPET_REF_RE = re.compile(r"\[\s*(S\d+):\s*[^\]]+\]", re.IGNORECASE)
 # The filename form the prompt asked for before snippets were numbered, which
 # a model can still fall back on, e.g. after seeing it in earlier turns.
-_FILENAME_CITATION_RE = re.compile(r"\[Source:\s*([^\]]+)\]", re.IGNORECASE)
+_FILENAME_CITATION_RE = re.compile(r"\[(?:S\d{1,2}\s*[,;]\s*)?Source(?:\s+filename)?:\s*([^\]]+)\]", re.IGNORECASE)
 _DIRECT_FILENAME_CITATION_RE = re.compile(
     r"\[\s*([^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
     re.IGNORECASE,
@@ -709,7 +735,7 @@ def used_snippet_refs(
         # A page-less source's passages are told apart by where they sit
         # ("§ 200.307 · part 2", kb_grounding._passage_label): a citation
         # naming the place one is labelled with used that passage only.
-        where = {w for one in m.group(1).split(";") if (w := _locator(_norm_citation(one)))}
+        where = {w for one in _split_citation_group(m.group(1)) if (w := _locator(_norm_citation(one)))}
         located = {
             ref for ref, s in titled.items()
             if where and _locator(_norm_citation(s.get("label") or "")) in where

@@ -41,7 +41,7 @@ export function citationLabel(c: WorkflowCitation): string {
  *  the label. */
 export function normalizeCitation(text: string): string {
   return text
-    .replace(/^\s*source\s*:\s*/i, '')
+    .replace(/^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*/i, '')
     .toLowerCase()
     .replace(/[‒–—―]/g, '-')
     .replace(/\s*--+\s*/g, ' - ')
@@ -114,7 +114,17 @@ export function matchCitation(text: string, sources: WorkflowCitation[]): number
   }
   if (page != null) candidates = candidates.filter(i => coversPage(sources[i], page))
   if (tail != null) {
-    candidates = candidates.filter(i => locatorOf(normalizeCitation(citationLabel(sources[i]))) === tail)
+    const exactLocator = candidates.filter(i => locatorOf(normalizeCitation(citationLabel(sources[i]))) === tail)
+    if (exactLocator.length > 0) {
+      candidates = exactLocator
+    } else if (/^§\s*\d{2,4}\.\d{1,4}$/.test(tail)) {
+      const unlocated = candidates.filter(i => locatorOf(normalizeCitation(citationLabel(sources[i]))) === null)
+      const secNum = tail.replace(/^§\s*/, '')
+      const bestRel = matchSectionReference(secNum, unlocated.map(i => sources[i]), { requireMarker: true })
+      candidates = bestRel !== null ? [unlocated[bestRel]] : []
+    } else {
+      candidates = []
+    }
   }
   if (candidates.length === 0) return null
   // Several tasks can retrieve the same passage; any of them is the same text.
@@ -328,14 +338,28 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
 
     BRACKET_RE.lastIndex = 0
     for (let m = BRACKET_RE.exec(text); m; m = BRACKET_RE.exec(text)) {
-      // A bracket may hold several citations separated by semicolons.
-      const parts = m[1].split(/\s*;\s*/).filter(Boolean)
-      const matches = parts.map(p => matchCitation(p, sources))
+      // A bracket may hold several citations separated by semicolons, or one
+      // citation followed by metadata notes like "page not supplied in retrieved excerpt".
+      const rawParts = m[1].split(/\s*;\s*/).filter(Boolean)
+      let cleanedParts = rawParts.filter(p => !/^(?:page\s+not\s+(?:supplied|provided|stated|available)\b.*|unpaginated\b.*)$/i.test(p.trim()))
+      // Drop a leading snippet tag (e.g. "S11; source filename: ...") only when
+      // paired directly with a Source / Source filename label, never dropping
+      // arbitrary S-refs in multi-citation brackets.
+      if (cleanedParts.length > 1 && /^S\d{1,2}$/i.test(cleanedParts[0].trim()) && /^source(?:\s+filename)?\s*:/i.test(cleanedParts[1].trim())) {
+        cleanedParts = cleanedParts.slice(1)
+      }
+      let matches = (cleanedParts.length ? cleanedParts : rawParts).map(p => matchCitation(p, sources))
+      if (matches.some(i => i === null) && cleanedParts.length > 1 && cleanedParts.slice(1).every(p => /^(?:§\s*\d|part\s+\d|pp?\.\s*\d|pages?\s+\d|sheet\s+)/i.test(p.trim()))) {
+        // Semicolons sometimes join a title and its section/part locator in one citation.
+        const combined = matchCitation(cleanedParts.join(' · '), sources)
+        if (combined !== null) matches = [combined]
+      }
       if (matches.some(i => i === null)) continue
+      const uniqueMatches = [...new Set(matches as number[])]
       const check = claimCheckFor(doc, node, m.index, m[1], checks)
       spans.push({
         start: m.index, end: m.index + m[0].length,
-        chips: matches.map(i => makeChip(i as number, false, undefined, check)), keep: false,
+        chips: uniqueMatches.map(i => makeChip(i, false, undefined, check)), keep: false,
       })
     }
     // Section references stay as written and get a compact numbered chip
@@ -366,6 +390,63 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
     }
     if (last < text.length) frag.appendChild(doc.createTextNode(text.slice(last)))
     node.parentNode?.replaceChild(frag, node)
+  }
+
+  // Deduplicate identical consecutive inline chips separated only by whitespace
+  // or sentence punctuation (e.g. "[chip 14]. [chip 14]" -> "[chip 14].").
+  for (const chip of Array.from(root.querySelectorAll('button.kb-cite'))) {
+    while (chip.parentNode) {
+      const citeId = chip.getAttribute('data-cite')
+      const section = chip.getAttribute('data-section') || ''
+      let sib: Node | null = chip.nextSibling
+      let onlyPunct = true
+      while (sib && sib.nodeType === 3) {
+        if (!/^[\s.,;:]*$/.test(sib.nodeValue || '')) { onlyPunct = false; break }
+        sib = sib.nextSibling
+      }
+      if (
+        !onlyPunct ||
+        !sib ||
+        sib.nodeType !== 1 ||
+        !(sib as Element).matches('button.kb-cite') ||
+        (sib as Element).getAttribute('data-cite') !== citeId ||
+        ((sib as Element).getAttribute('data-section') || '') !== section
+      ) {
+        break
+      }
+      const nextChip = sib as Element
+      // Never let an unchecked chip overwrite an unverified warning or a
+      // verified/checked chip carrying passage highlights.
+      const chipPriority = (el: Element): number => {
+        if (el.classList.contains('kb-cite-unverified')) return 3
+        if (el.hasAttribute('data-check')) return 2
+        return 1
+      }
+      const toRemove = chipPriority(nextChip) > chipPriority(chip) ? chip : nextChip
+      const prev = toRemove.previousSibling
+      const after = toRemove.nextSibling
+      if (toRemove === nextChip && prev && prev.nodeType === 3) {
+        const val = prev.nodeValue || ''
+        if (/^\s*[,;]?\s*$/.test(val)) {
+          prev.parentNode?.removeChild(prev)
+        } else if (!after || (after.nodeType === 3 && /^[\s.,;:]/.test(after.nodeValue || ''))) {
+          prev.nodeValue = val.replace(/\s+$/, '')
+        }
+      } else if (toRemove === chip) {
+        if (after && after.nodeType === 3 && /^\s*[,;]\s*$/.test(after.nodeValue || '')) {
+          after.parentNode?.removeChild(after)
+        } else if (prev && prev.nodeType === 3) {
+          const val = prev.nodeValue || ''
+          if (/^\s+$/.test(val)) {
+            prev.parentNode?.removeChild(prev)
+          } else if (after && after.nodeType === 3 && /^[.,;:]/.test(after.nodeValue || '')) {
+            prev.nodeValue = val.replace(/\s+$/, '')
+          }
+        }
+      }
+      toRemove.parentNode?.removeChild(toRemove)
+      if (toRemove === chip) break
+    }
   }
   return root.innerHTML
 }
@@ -741,19 +822,20 @@ export const SOURCING_CSS = `
 `
 
 const CITATION_CHIP_CSS = `
-.kb-cite {
-  display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline;
-  margin: 0 2px; padding: 0 7px 0 3px; max-width: min(100%, 16rem); height: 18px;
+button.kb-cite, .kb-cite {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
+  margin: 0 2px; padding: 0 7px 0 3px; max-width: min(100%, 16rem);
+  min-width: 0; min-height: 0; height: 20px;
   font: inherit; font-size: 11px; font-weight: 500; line-height: 18px;
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
-.kb-cite:hover, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
-.kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; height: 16px; vertical-align: super; font-size: 9px; line-height: 16px; }
-.kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
-.kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
+button.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
+button.kb-cite:hover, .kb-cite:hover, button.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
+button.kb-cite-ref, .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; min-width: 0; min-height: 0; height: 16px; vertical-align: super; font-size: 9px; line-height: 14px; }
+button.kb-cite.kb-cite-unverified, .kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
+button.kb-cite.kb-cite-unverified:hover, button.kb-cite.kb-cite-unverified:focus-visible, .kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
 .kb-cite-unverified .kb-cite-n { background: #b45309; }
 .kb-cite-n {
   display: inline-flex; align-items: center; justify-content: center;

@@ -318,3 +318,24 @@ def test_a_snippet_number_bolded_or_in_parentheses_is_still_expanded(written):
 def test_parentheses_that_hold_no_snippet_number_stay():
     sources = [{"ref": 2, "cite_label": LABEL_5}]
     assert expand_snippet_refs("Form SF-424 (S9) and (see 2).", sources) == "Form SF-424 (S9) and (see 2)."
+
+
+def test_source_filename_brackets_with_page_not_supplied_are_still_checked():
+    sources = [{
+        "document_title": "Subpart E—Cost Principles",
+        "kb_title": "OMB Uniform Guidance (2 CFR 200)",
+        "label": "OMB Uniform Guidance (2 CFR 200) — Subpart E—Cost Principles · § 200.439",
+        "content": "§ 200.439 Equipment. General purpose equipment requires prior written approval.",
+    }]
+    answer = (
+        "Special-purpose equipment needs no prior approval "
+        "[Source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt]."
+    )
+    claims = C.cited_claims(answer, sources)
+    assert len(claims) == 1
+    assert claims[0].sources == [0]
+
+    # Leading S-ref paired with source filename is checked; stray unknown S99 is NOT silently dropped.
+    prefixed = "Rule [S11; source filename: Subpart E—Cost Principles; § 200.439; page not supplied in retrieved excerpt]."
+    assert len(C.cited_claims(prefixed, sources)) == 1
+    assert C._citation_targets("Source: Subpart E—Cost Principles · § 200.439; S99", sources) is None

@@ -232,14 +232,14 @@ class TestNoticeScope:
             assert "lead_in" not in passage, p["metadata"]["section_key"]
 
     def test_the_date_is_written_out_so_a_copied_date_stays_one_sentence(self):
-        # citation_grounding ends a sentence at "Dec." before "8, 2025"; an answer copying "Dec. 8, 2025"
-        # got a source marker inside the date ("on or after Dec [Source: …]. 8, 2025").
+        # The notice date is spelled out for readability; citation_grounding also
+        # keeps both abbreviated ("Jan. 22, 2026") and spelled-out dates in one sentence.
         jan = f"{NOTICE}, for awards made on or after Jan. 22, 2026 — 1. Public Access"
         passage = dict(_revision(40, 1, "Chapter XI.D.4 is revised as follows:", key="Supplement 2 item 1", title=jan))
         attach_lead_ins(FakeDM([]), "kb", [passage])
         assert passage["lead_in"].endswith("on or after January 22, 2026: 1. Public Access")
         date = passage["lead_in"].split("on or after ")[1].split(":")[0]
-        assert len(cg._sentences("It applies to awards made on or after Jan. 22, 2026.")) == 2
+        assert len(cg._sentences("It applies to awards made on or after Jan. 22, 2026.")) == 1
         assert len(cg._sentences(f"It applies to awards made on or after {date}.")) == 1
 
     def test_the_model_reads_it_above_the_revision(self):

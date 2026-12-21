@@ -58,8 +58,14 @@ ANCHORED_MIN_SHARE = 0.6  # an anchored claim: every anchor there, and this shar
 MARGIN = 0.2              # over the best passage of any other source
 MIN_STEMS = dpc.MIN_ATTACH_STEMS
 
-# "[Source: PAPPG.pdf, p. 54]", "[Source: A; B]", "[S3]", "[S1, S3]".
-CITE_RE = re.compile(r"\[(?:Source:\s*[^\[\]]{3,300}|S\d{1,2}(?:\s*[,;]\s*S?\d{1,2})*)\]")
+# "[Source: PAPPG.pdf, p. 54]", "[Source filename: ...]", "[Source: A; B]", "[S3]", "[S1, S3]".
+CITE_RE = re.compile(
+    r"\[(?:(?:S\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?:\s*[^\[\]]{3,300}|S\d{1,2}(?:\s*[,;]\s*S?\d{1,2})*)\]",
+    re.IGNORECASE,
+)
+# One or more citations placed right after the sentence's closing period on the
+# same line (e.g. "...are unallowable. [Source: Subpart E]") still cite it.
+_TRAILING_CITE_RE = re.compile(r"(?:[ \t]*" + CITE_RE.pattern + r")+", re.IGNORECASE)
 _PART_RE = re.compile(r"\s*·\s*part\s+\d+\s*$", re.IGNORECASE)
 _REF_PREFIX_RE = re.compile(r"^S\d+\s*·\s*")
 _COUNT_RE = re.compile(r"\s*\(\d+\)\s*$")
@@ -221,12 +227,23 @@ def attach_citations(answer: str, sources: list[dict], *, min_share: float = MIN
         return done(answer)
     inserts: list[tuple[int, str]] = []
     in_fence = False
+    claimed_until = 0
     for start, end in cg._sentences(answer, CITE_RE):
+        if start < claimed_until:
+            start = claimed_until
+        if start >= end:
+            continue
         seg = answer[start:end]
         if seg.strip().startswith("```"):
             in_fence = not in_fence
             continue
         if in_fence or CITE_RE.search(seg):
+            continue
+        trailing = _TRAILING_CITE_RE.match(answer[end:])
+        if trailing and not re.match(r"[ \t]+[a-z]", answer[end + trailing.end():]):
+            # Claim the post-period citation for this sentence so the next
+            # sentence starts after it and is still checked if uncited.
+            claimed_until = end + trailing.end()
             continue
         body = seg.strip()
         if not body or dpc._TABLE_SEP_RE.match(body) or dpc._HEADING_RE.match(body) or "?" in body:
