@@ -35,16 +35,27 @@ export function citationLabel(c: WorkflowCitation): string {
   return c.kb_title ? `${c.kb_title} — ${base}` : base
 }
 
+/** Remove markdown emphasis underscores in O(n) linear time while preserving
+ *  internal snake_case underscores flanked by alphanumeric characters. */
+function stripEmphasisUnderscores(text: string): string {
+  return text.replace(/_+/g, (m, off: number, str: string) => (
+    off > 0 && off + m.length < str.length
+    && /[\p{L}\p{N}]/u.test(str[off - 1]) && /[\p{L}\p{N}]/u.test(str[off + m.length])
+      ? m
+      : ''
+  ))
+}
+
 /** Normalize a citation string so small variations in how the model copies
  *  a label (dash style, "p." vs "page", spacing, a dropped tilde) still match.
  *  Chat writes a citation as "[Source: <label>]"; the prefix is not part of
  *  the label. */
 export function normalizeCitation(text: string): string {
-  return text
-    // Strip markdown bold/italic markers (preserving internal snake_case
-    // underscores in filenames) before removing any leading "Source:" prefix.
-    .replace(/\*+/g, '')
-    .replace(/(^|[\s([{:;,\-·•|‐‑‒–—―])_+|_+([\s)\]}.,;:!?\-·•|‐‑‒–—―]|$)/g, '$1$2')
+  return stripEmphasisUnderscores(
+    text
+      .replace(/[“”"'‘’]/g, '')
+      .replace(/\*+/g, ''),
+  )
     .replace(/^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*/i, '')
     .toLowerCase()
     .replace(/[‒–—―]/g, '-')
@@ -56,7 +67,6 @@ export function normalizeCitation(text: string): string {
     .replace(/\bpp?\.\s*~?\s*/g, 'p. ')
     .replace(/\s*·\s*/g, ' · ')
     .replace(/\s*-\s*/g, ' - ')
-    .replace(/[“”"']/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -131,7 +141,7 @@ export function matchCitation(text: string, sources: WorkflowCitation[]): number
       const title = normalizeCitation(sources[i].document_title || '')
       const stripped = stripParentheticals(title)
       if (stripped.length < 4 || stripped === title) continue
-      if (titleOnly === stripped || stripped.includes(titleOnly) || titleOnly.includes(stripped)) {
+      if (titleOnly === stripped) {
         loose.push(i)
         matchedTitles.add(title)
       }
@@ -339,6 +349,7 @@ function matchBracketCitations(bracketInner: string, sources: WorkflowCitation[]
 function unwrapCitationFormatting(root: Element, sources: WorkflowCitation[]): void {
   const parents = [root, ...Array.from(root.querySelectorAll('*'))]
   for (const parent of parents) {
+    if (!parent.isConnected) continue
     let skip = false
     for (let p: Element | null = parent; p && p !== root; p = p.parentElement) {
       if (SKIP_TAGS.has(p.tagName)) { skip = true; break }
@@ -956,8 +967,8 @@ button.kb-cite, .kb-cite {
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.chat-markdown table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
-.chat-markdown table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(100%, 11.5rem); }
+table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
+table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(100%, 11.5rem); }
 .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 button.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
 button.kb-cite:hover, .kb-cite:hover, button.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }

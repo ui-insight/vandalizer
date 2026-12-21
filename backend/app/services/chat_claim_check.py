@@ -55,7 +55,7 @@ from typing import Any, Awaitable, Callable, Iterable, Optional, cast
 from app.services import output_sourcing as osrc
 from app.services import regulation_quotes
 from app.services.kb_grounding import match_source_index
-from app.services.output_statements import Statement, markdown_statements
+from app.services.output_statements import Statement, markdown_statements, plain as plain_statement
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +109,14 @@ _BRACKET_RE = re.compile(r"\[([^\[\]\n]{3,400})\](?!\()")
 # steal a citation from a following line or paragraph.
 _TRAILING_RE = re.compile(r"[ \t.,;:!?*_)]*")
 # Disjoint, bounded locator code matching kb_citation_attach._LOCATOR_CODE.
-_TRAILING_LOCATOR_CODE = r"(?:[IVXLC]{1,6}|\d{1,4})(?:[.\-–—](?:\d{1,4}|[A-Za-z]{1,2}|[IVXLC]{3,6})){0,6}(?:\([a-z0-9ivx]{1,4}\)){0,4}"
+# Starts with 1-2 letters (e.g. "Subpart E", "Appendix A"), 3-6 Roman chars
+# ("Ch. VII.A.1"), or 1-4 digits ("§ 200.475").
+_TRAILING_LOCATOR_CODE = r"(?:[A-Za-z]{1,2}|[IVXLC]{3,6}|\d{1,4})(?:[.\-–—](?:\d{1,4}|[A-Za-z]{1,2}|[IVXLC]{3,6})){0,6}(?:\([a-z0-9ivx]{1,4}\)){0,4}"
 _TRAILING_LOCATOR_RE = re.compile(
     r"[ \t]*[*_]{0,3}(?:"
     r"(?:Source|Ref\.?|Citation)s?[*_]{0,3}[ \t]*:[*_]{0,3}[ \t]*|"
-    r"(?:Ch\.?|Chapter|Sec\.?|Section|§+|Art\.?|Article|Part|Subpart|App\.?|Appendix)"
-    r"[ \t]*" + _TRAILING_LOCATOR_CODE + r"[*_]{0,3}[ \t]*[·•—–:-][*_]{0,3}[ \t]*"
+    r"(?:(?:§+|(?:Ch|Sec|Art|App)\.)[ \t]*|(?:Chapter|Section|Article|Part|Subpart|Appendix|Ch|Sec|Art|App)[ \t]+)"
+    + _TRAILING_LOCATOR_CODE + r"[*_]{0,3}[ \t]*[·•—–:-][*_]{0,3}[ \t]*"
     r")(?=\[)",
     re.I,
 )
@@ -143,8 +145,11 @@ def _citation_targets(inner: str, sources: list[dict]) -> Optional[list[int]]:
     if not raw_parts:
         return None
     parts = [p for p in raw_parts if not _META_NOTE_RE.match(p)]
-    if len(parts) > 1 and re.fullmatch(r"S\d{1,2}", parts[0], re.I) and re.match(r"source(?:\s+filename)?\s*:", parts[1], re.I):
-        parts = parts[1:]
+    if len(parts) > 1:
+        p0 = parts[0].strip("*_ \t")
+        p1 = parts[1].strip("*_ \t")
+        if re.fullmatch(r"S\d{1,2}", p0, re.I) and re.match(r"source(?:\s+filename)?[*_]*\s*:", p1, re.I):
+            parts = parts[1:]
     if not parts:
         return None
     found = [match_source_index(p, sources) for p in parts]
@@ -160,14 +165,25 @@ def _citation_targets(inner: str, sources: list[dict]) -> Optional[list[int]]:
 def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:
     """The statements of ``answer`` that cite a retrieved passage — inside
     the statement or right after it — with the passages they cite."""
+    from dataclasses import replace as _dc_replace
+
     out: list[Claim] = []
     claimed_until = 0
     for st in markdown_statements(answer or ""):
         if st.kind != "claim" or st.start is None or st.end is None:
             continue
-        if st.end <= claimed_until:
+        st_start = max(st.start, claimed_until)
+        if st_start >= st.end:
             continue
-        brackets = [m for m in _BRACKET_RE.finditer(answer, st.start, st.end)]
+        effective_st = st
+        if st_start > st.start:
+            # Trim sentence 1's already-claimed trailing locator/citation so
+            # neither its text nor its brackets leak onto sentence 2.
+            trimmed = plain_statement(_BRACKET_RE.sub("", answer[st_start:st.end])).strip()
+            if not trimmed:
+                continue
+            effective_st = _dc_replace(st, text=trimmed, start=st_start)
+        brackets = [m for m in _BRACKET_RE.finditer(answer, st_start, st.end)]
         # The citations right after the statement: the splitter ends a
         # statement before them, and before the sentence's full stop.
         at = st.end
@@ -183,10 +199,18 @@ def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:
             m = _BRACKET_RE.match(answer, at)
             if not m:
                 break
-            # Do not steal a citation that opens the next sentence as its subject
-            # (e.g. "...unallowable. [Source: § 200.475] limits airfare.").
-            if re.match(r"[ \t]+[a-z]", answer[m.end():]):
+            after = answer[m.end():]
+            # Do not steal a citation that opens or continues the next sentence
+            # (e.g. "[Source: ...] defines...", "[Source: ...], OMB limits...",
+            # or plain colon-headed "Section 200.475: [Source: ...] NSF limits...").
+            if re.match(r"[ \t]+[a-z]|,[ \t]+[A-Za-z]", after):
                 break
+            if loc:
+                lead_text = loc.group(0).strip()
+                is_source_prefix = bool(re.match(r"(?:source|ref\.?|citation)s?:", lead_text, re.I))
+                is_plain_colon_heading = lead_text.endswith(":") and not lead_text.startswith(("*", "_")) and not is_source_prefix
+                if is_plain_colon_heading and re.match(r"[ \t]+[A-Za-z]", after):
+                    break
             brackets.append(m)
             at = m.end()
             trailing_end = at
@@ -199,7 +223,7 @@ def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:
             cites.append(m.group(1))
             targets.extend(i for i in hit if i not in targets)
         if targets:
-            out.append(Claim(st, cites, targets))
+            out.append(Claim(effective_st, cites, targets))
             if trailing_end > claimed_until:
                 claimed_until = trailing_end
     return out

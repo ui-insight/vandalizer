@@ -62,11 +62,11 @@ _NOT_FOUND_RE = re.compile(
     r"(?:find|locate|retrieve|match|see|pull|confirm|verify|identify|surface|return|turn\s+up|be\s+found|tell|"
     r"say|determine|answer|point\s+to|quote|cite)|"
     r"i\s+(?:(?:could|can|will|do)\s*(?:n['’]t|\s+not)|won['’]t|cannot|am\s+(?:unable|not\s+able)\s+to)"
-    r"(?:\s+able\s+to)?\s+(?:read|open|access|inspect|extract|propose|infer)|"
+    r"(?:\s+able\s+to)?\s+(?:read|open|access|inspect|extract|propose|infer)"
+    r"(?![^.!?\n]{0,200}\b(?:because|since)\b[^.!?\n]{0,200}\b(?:must|shall|requires?|required|mandatory|prohibit\w*|allowable|unallowable|prior\s+(?:written\s+)?approval)\b)|"
     r"i\s+have\s*(?:n['’]t|\s+not)\s+(?:inferred|proposed)\s+(?:any\s+)?(?:obligations?|deadlines?|reports?|restrictions?)\s+from\s+(?:the\s+|their\s+)?filenames?|"
     r"i\s+do(?:n['’]t|\s+not)\s+have|you\s+do(?:n['’]t|\s+not)\s+have\s+access|"
     r"access\s+was\s+(?:denied|refused)|(?:document|file|source)s?\s+(?:is|are)\s+(?:unreadable|inaccessible)|"
-    r"(?:neither\s+(?:award\s+)?(?:file|document|award)s?\s+(?:could|can)|(?:file|document|award)s?\s+(?:could|can)\s*(?:n['’]t|\s+not))\s+be\s+(?:read|opened|inspected)(?:\s+due\s+to\s+(?:missing\s+)?(?:document\s+)?(?:access|permission)s?)?[.!?]?\s*$|"
     r"(?:not|n['’]t)\s+(?:seeing|finding|getting)|"
     r"(?:unable|not\s+able)\s+to|"
     r"nothing\s+(?:was\s+|came\s+up|in\b|there\b|matched|that\b|about\b|found|retrieved|relevant)|"
@@ -98,6 +98,14 @@ _SOURCE_WORD_RE = re.compile(
 # "… generally, NSF requires …" in a clause about the search is content
 # again. ("But …" opens a clause of its own, see _CLAUSE_RE.)
 _CONTRAST_RE = re.compile(
+    r"\b(?:generally|typically|usually|commonly|normally|in\s+general|often|standard|common\s+practice|"
+    r"most\s+(?:agencies|sponsors|institutions|universities))\b",
+    re.IGNORECASE,
+)
+# Used ONLY on workspace-catalog turns (never normal KB turns) so tool
+# descriptions like "standard Notices of Award" do not falsely trip contrast,
+# while still requiring no _RULE_RE policy claim in the clause.
+_WORKSPACE_CONTRAST_RE = re.compile(
     r"\b(?:generally|typically|usually|commonly|normally|in\s+general|often|"
     r"standard(?!\s+(?:notices?|noas?|forms?|templates?|extractions?|workflows?)\b)|"
     r"common\s+practice|most\s+(?:agencies|sponsors|institutions|universities))\b",
@@ -202,7 +210,8 @@ _DOC_ACCESS_TOOLS = frozenset({
 })
 
 _ACCESS_DENIED_TOOL_RE = re.compile(
-    r"\b(?:do\s+not\s+have\s+access\s+to\s+this\s+document|access\s+(?:denied|forbidden)|permission\s+denied)\b",
+    r"\b(?:do\s+not\s+have\s+access\s+to\s+this\s+document|access\s+(?:denied|forbidden)|"
+    r"permission\s+denied|none\s+of\s+the\s+requested\s+documents\s+are\s+readable)\b",
     re.IGNORECASE,
 )
 
@@ -213,7 +222,23 @@ _WORKSPACE_CATALOG_TOOLS = frozenset({
     "get_workflow_definition",
     "list_test_cases",
     "get_catalog_evaluation",
+    "search_library",
 })
+
+# Strictly anchored unreadable-file notice evaluated ONLY when a document-read
+# tool returned an explicit access error this turn.
+_UNREADABLE_FILES_RE = re.compile(
+    r"^\s*(?:(?:and|so)\s+)?"
+    r"(?:no\s+(?:obligations?|deadlines?|reports?|restrictions?)\s+"
+    r"(?:are|were|have\s+been|can\s+be)\s+(?:proposed|inferred|extracted|identified|confirmed)\s+"
+    r"(?:yet\s+)?(?:because|since)\s+)?"
+    r"(?:(?:neither|none\s+of\s+the)\s+(?:project\s+|award\s+)?(?:file|document|award)s?\s+(?:could|can)"
+    r"|(?:(?:the|these|those|both)\s+)?(?:project\s+|award\s+)?(?:file|document|award)s?\s+"
+    r"(?:couldn['’]t|could\s+not|can['’]t|cannot|can\s+not))"
+    r"\s+be\s+(?:read|opened|inspected)"
+    r"(?:\s+due\s+to\s+(?:missing\s+)?(?:document\s+)?(?:access|permission)s?)?[.!?]?\s*$",
+    re.IGNORECASE,
+)
 
 # Pure UI upload/access-recovery words allowed ONLY inside imperative/meta
 # _suggests clauses when a document-read tool returned an explicit access error.
@@ -225,7 +250,7 @@ _ACCESS_UI_SUGGEST_WORDS = _content_words(
 
 # Narrow first-person promise after the user supplies a readable file, allowed
 # only when a document-read tool failed with access denied and no policy rule
-# is stated.
+# is stated anywhere in the clause.
 _ONCE_SUPPLIED_PROMISE_RE = re.compile(
     r"^\s*(?:once|when)\s+you\s+(?:upload|attach|provide|share|supply)\b[^.!?\n]{0,60}"
     r"\bi\s+(?:can|will)\s+(?:read|extract|propose|identify|review|check)\b",
@@ -233,10 +258,13 @@ _ONCE_SUPPLIED_PROMISE_RE = re.compile(
 )
 
 # Narrow Vandalizer approval-UX confirmation allowed only on workspace-tooling
-# turns where catalog tools ran successfully (never matches sponsor/policy rules).
+# turns where catalog tools ran successfully (never matches arbitrary domain
+# activities like "Running a clinical trial requires approval").
 _WORKSPACE_APPROVAL_RE = re.compile(
-    r"\b(?:pin(?:ning|ned)?|running(?:\s+(?:it|this|them|the\s+(?:extraction|workflow|tool)))?)\b"
-    r"[^.!?\n]{0,40}\b(?:requires?|needs?)\s+(?:your\s+)?(?:separate\s+)?(?:approval|confirmation|choice|selection)\b",
+    r"\b(?:pin(?:ning|ned)?|running)"
+    r"(?:\s+(?:it|this|that|them|one|(?:(?:the|this|that|a)\s+)?(?:extraction|workflow|tool|template|option|set)s?))?"
+    r"(?:\s+(?:to\s+(?:(?:the|this|your)\s+)?project|first|separately|later))?"
+    r"\s+(?:requires?|needs?)\s+(?:your\s+)?(?:separate\s+)?(?:approval|confirmation|choice|selection)\b",
     re.IGNORECASE,
 )
 
@@ -245,25 +273,28 @@ _BENIGN_REQUIRED_OBJ_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DEADLINE_STEMS = _content_words("deadline deadlines")
+_OBLIGATION_STEMS = _content_words("obligation obligations")
+
 
 def _once_supplied_promise(clause: str, own: set[str], asked: set[str]) -> bool:
     """Whether *clause* is strictly a promise to read/extract once the user
-    supplies a readable copy, with no appended policy rules or extra content."""
-    m = _ONCE_SUPPLIED_PROMISE_RE.search(clause)
-    if not m:
+    supplies a readable copy, with no policy rules anywhere in the clause."""
+    if not _ONCE_SUPPLIED_PROMISE_RE.search(clause):
         return False
-    rest_clean = _BENIGN_REQUIRED_OBJ_RE.sub("", clause[m.end():])
+    check_text = _BENIGN_REQUIRED_OBJ_RE.sub("", clause)
     # Allow repeating "deadlines"/"obligations" only when echoed from the user's request.
-    if "deadline" in asked or "deadlines" in asked:
-        rest_clean = re.sub(r"\bdeadlines?\b", "", rest_clean, flags=re.IGNORECASE)
-    if "obligation" in asked or "obligations" in asked:
-        rest_clean = re.sub(r"\bobligations?\b", "", rest_clean, flags=re.IGNORECASE)
-    return not _RULE_RE.search(rest_clean) and len(_content_words(clause) & own) <= MAX_NEW_WORDS
+    if _DEADLINE_STEMS & asked:
+        check_text = re.sub(r"\bdeadlines?\b", "", check_text, flags=re.IGNORECASE)
+    if _OBLIGATION_STEMS & asked:
+        check_text = re.sub(r"\bobligations?\b", "", check_text, flags=re.IGNORECASE)
+    return not _RULE_RE.search(check_text) and len(_content_words(clause) & own) <= MAX_NEW_WORDS
 
 
 def _workspace_approval_clause(clause: str, own: set[str]) -> bool:
     """Whether *clause* strictly states that pinning/running a workspace tool
-    needs user confirmation/approval, with no appended policy rules."""
+    needs user confirmation/approval, with no policy rules anywhere outside the
+    matched approval phrase."""
     m = _WORKSPACE_APPROVAL_RE.search(clause)
     if not m:
         return False
@@ -275,7 +306,7 @@ def _extract_score_tokens(obj: Any, out: list[str], depth: int = 0) -> None:
     if depth > 4:
         return
     if isinstance(obj, dict):
-        for key in ("score", "quality_score", "latest_run_score"):
+        for key in ("score", "quality_score", "latest_run_score", "avg_score"):
             val = obj.get(key)
             if isinstance(val, (int, float)) and not isinstance(val, bool) and 0 <= val <= 100:
                 num = str(int(val)) if float(val).is_integer() else str(round(val, 1))
@@ -285,7 +316,7 @@ def _extract_score_tokens(obj: Any, out: list[str], depth: int = 0) -> None:
             if isinstance(val, (int, float)) and not isinstance(val, bool) and 0 <= val <= 1:
                 pct = round(val * 100, 1)
                 num = str(int(pct)) if float(pct).is_integer() else str(pct)
-                out.append(f"{num}%")
+                out.append(f"{num}% {round(val * 100)}%")
         for v in obj.values():
             if isinstance(v, (dict, list)):
                 _extract_score_tokens(v, out, depth + 1)
@@ -297,7 +328,7 @@ def _extract_score_tokens(obj: Any, out: list[str], depth: int = 0) -> None:
 
 def tool_result_signals(tool_results: Iterable[dict]) -> tuple[bool, bool, list[str]]:
     """Inspect a turn's tool results for explicit document-access errors,
-    successful workspace catalog lookups, and quality score figures."""
+    successful workspace catalog lookups, and catalog quality score figures."""
     access_denied = False
     workspace_tools_used = False
     extra_carried: list[str] = []
@@ -311,15 +342,21 @@ def tool_result_signals(tool_results: Iterable[dict]) -> tuple[bool, bool, list[
             if isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err):
                 access_denied = True
         if name in _WORKSPACE_CATALOG_TOOLS:
-            if isinstance(content, dict) and not content.get("error"):
+            is_valid_dict = isinstance(content, dict) and not content.get("error")
+            is_valid_list = isinstance(content, list) and all(
+                not (isinstance(x, dict) and x.get("error")) for x in content
+            )
+            if is_valid_dict or is_valid_list:
                 workspace_tools_used = True
                 _extract_score_tokens(content, extra_carried)
-        quality = r.get("quality")
-        if quality:
-            extra_carried.append(
-                quality if isinstance(quality, str) else json.dumps(quality, default=str)
-            )
-            _extract_score_tokens(quality, extra_carried)
+                # Only carry quality sidecars for catalog/quality tools (never
+                # hidden UI sidecars stripped before the model sees run_workflow).
+                quality = r.get("quality")
+                if quality:
+                    extra_carried.append(
+                        quality if isinstance(quality, str) else json.dumps(quality, default=str)
+                    )
+                    _extract_score_tokens(quality, extra_carried)
     return access_denied, workspace_tools_used, extra_carried
 
 
@@ -431,12 +468,14 @@ def leaked_statements(
             plain = _QUOTED_RE.sub(" ", clause)
             if not _RULE_RE.search(plain) and not (_content_words(plain) - _PROCESS_WORDS - vocab):
                 continue
-            if access_denied and _once_supplied_promise(clause, suggest_own, asked):
+            if access_denied and (_UNREADABLE_FILES_RE.match(clause) or _once_supplied_promise(clause, suggest_own, asked)):
                 continue
             if workspace_turn and _workspace_approval_clause(clause, words - _PROCESS_WORDS - asked - vocab):
                 continue
             if task and not _RULE_RE.search(clause):
                 continue
+        elif workspace_turn and not _WORKSPACE_CONTRAST_RE.search(clause) and not _RULE_RE.search(clause):
+            continue
         leaks.append(clause)
     return leaks
 

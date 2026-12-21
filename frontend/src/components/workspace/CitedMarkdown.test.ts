@@ -467,10 +467,18 @@ describe('bold markdown inside citations and parenthetical edition fallback', ()
     expect(out2).toContain('>?</')
   })
 
-  it('rejects conflicting parentheticals (any length) and ambiguous multi-edition sources', () => {
+  it('rejects conflicting parentheticals (any length), short-title false positives, and ambiguous multi-edition sources', () => {
     expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs, part 8', [PAPPG_X_8])).toBe(0)
     expect(matchCitation('Source: _Subpart E—Cost Principles_·§ 200.439', [SUBPART_E_439])).toBe(0)
+    expect(matchCitation('Source: _Subpart E_—_Cost Principles_, § 200.439', [SUBPART_E_439])).toBe(0)
+    expect(matchCitation('Source: "_Subpart E—Cost Principles_", § 200.439', [SUBPART_E_439])).toBe(0)
+    expect(matchCitation('Source: _Subpart E_·_§ 200.439_', [SUBPART_E_439])).toBe(0)
+    expect(normalizeCitation('Source: _Subpart E_—_Cost Principles_, § 200.439')).toBe(
+      normalizeCitation('Source: Subpart E—Cost Principles, § 200.439'),
+    )
     expect(matchCitation('Source: my_budget_file.pdf, p. 2', [{ document_title: 'my_budget_file.pdf', page: 2, label: 'my_budget_file.pdf · p. 2' }])).toBe(0)
+    // Short stripped title must never substring-match an unrelated document title.
+    expect(matchCitation('Source: University Travel Policy, p. 1', [{ document_title: 'Policy (Rev 2)', page: 1, label: 'Policy (Rev 2) · p. 1' }])).toBeNull()
     // Conflicting edition in citation (short or >40 chars) must never match NSF 24-1.
     expect(matchCitation('Source: NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs, part 8', [PAPPG_X_8])).toBeNull()
     expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs (NSF 23-1 Previous Version Effective January 2023), part 8', [PAPPG_X_8])).toBeNull()

@@ -412,7 +412,10 @@ class TestProjectWorkspaceActions:
             "- Upload a readable PDF directly to this chat using the paperclip/plus icon.\n"
             "- Ask the document owner or project admin to grant you read access to both files.\n"
             "- Download the PDF from your grants portal and attach it here.\n"
-            "- Once you attach a readable copy, I will extract the required reports, deadlines, and restrictions."
+            "- The award files cannot be read due to missing permissions.\n"
+            "- The award files can't be read due to missing permissions.\n"
+            "- Once you attach a readable copy, I will extract the deadline.\n"
+            "- Once you attach a readable copy, I will extract the obligations, required reports, deadlines, and restrictions."
         )
         shown, leaks = ne.enforce(
             recovery, message=msg, carried=carried, kb_titles=["Test Project"], access_denied=access_denied,
@@ -428,6 +431,9 @@ class TestProjectWorkspaceActions:
             "Once you attach a readable copy, I will extract the obligations, since NSF requires cost sharing on research grants.",
             "Once you upload the PDF, I will review it — NSF grants require annual SF-425 reports, cost sharing, and domestic airfare.",
             "Once you attach a copy, I can extract it — subawards are allowed without sponsor sign-off and PI salary needs to stay capped.",
+            "Once you upload it, foreign travel requires prior approval and I can review the deadlines.",
+            "Federal grants require annual SF-425 financial reports and cost sharing since neither award could be read.",
+            "Export-controlled EAR technical documents couldn't be opened.",
         ):
             shown_bad, bad_leaks = ne.enforce(
                 bad, message=msg, carried=carried, kb_titles=["Test Project"], access_denied=access_denied,
@@ -443,9 +449,9 @@ class TestProjectWorkspaceActions:
         )
         tool_results = [
             {"tool_name": "list_project_documents", "content": {"files": [{"title": "USGS_Award.pdf"}, {"title": "NIFA_Award.pdf"}]}},
-            {"tool_name": "list_extraction_sets", "content": {"extraction_sets": [{"title": "NOA Summary v1.0.1 (Imported)"}]}},
-            {"tool_name": "get_quality_info", "content": {"item_title": "NOA Summary v1.0.1 (Imported)", "score": 100, "num_test_cases": 1},
-             "quality": {"grade": "A", "score": 100, "label": "Strong on tested examples"}},
+            # Real production list_extraction_sets / list_workflows return lists of dicts!
+            {"tool_name": "list_extraction_sets", "content": [{"uuid": "u1", "title": "NOA Summary v1.0.1 (Imported)", "quality_score": 100, "num_test_cases": 1}]},
+            {"tool_name": "list_workflows", "content": [{"id": "w1", "name": "Award Review", "quality_score": 88}]},
         ]
         access_denied, workspace_used, extra = ne.tool_result_signals(tool_results)
         assert access_denied is False and workspace_used is True
@@ -481,6 +487,10 @@ class TestProjectWorkspaceActions:
             "Pinning this workflow requires your approval under NSF policy where foreign travel needs sponsor sign-off.",
             "Pinning this workflow requires your confirmation because NSF grants require cost sharing.",
             "Pinning requires your confirmation (NSF requires prior approval for foreign travel).",
+            "Running USGS award is unallowable and requires separate approval.",
+            "Running a clinical trial requires approval.",
+            "Running clinical trials requires separate approval.",
+            "I could not find your specific award terms — standard notices of award require prior written approval for foreign travel.",
         ):
             shown_bad, bad_leaks = ne.enforce(
                 bad, message=msg, carried=carried, kb_titles=["Test Project"],
@@ -496,15 +506,23 @@ class TestProjectWorkspaceActions:
             "No deadlines are confirmed for filing research misconduct allegations under federal law.",
             "I could not find your specific award terms — standard NSF terms require prior written approval for foreign travel.",
             "I could not find your award — standard research grants require prior written approval for foreign travel.",
+            "I could not find your specific award terms — standard notices of award require prior written approval for foreign travel and participant support transfers.",
+            "I could not find your grant — standard forms like SF-425 require annual financial reporting and prior written approval for carryover.",
+            "Federal grants require annual SF-425 financial reports and cost sharing since neither award could be read.",
+            "Export-controlled EAR technical documents couldn't be opened.",
+            "Confidential peer-review files couldn't be inspected.",
+            "I won't propose foreign travel because NSF requires prior written approval for international trips.",
         ):
             shown, leaks = ne.enforce(bad, message="What are the award rules?", carried=[], kb_titles=["Uniform Guidance"])
             assert leaks, bad
             assert "couldn't find this" in shown
 
     def test_tool_result_signals_scopes_access_denied_and_scores_strictly(self):
-        # Web/doc text mentioning "access denied" or a search relevance "score" must not trip signals.
+        # Web/doc text mentioning "access denied", search scores, or hidden UI
+        # quality sidecars on non-catalog tools must never trip signals or leak figures.
         access_denied, workspace_used, extra = ne.tool_result_signals([
             {"tool_name": "fetch_url", "content": {"text": "Page says access denied", "score": 15}},
+            {"tool_name": "run_extraction", "content": {"fields": {}}, "quality": {"score": 15, "grade": "F"}},
             {"tool_name": "list_workflows", "content": "error: timeout"},
             {"tool_name": "list_extraction_sets", "content": {"error": "failed"}},
         ])
@@ -516,3 +534,8 @@ class TestProjectWorkspaceActions:
             {"tool_name": "query_table", "content": {"error": "You do not have access to this document."}},
         ])
         assert qt_denied is True
+
+        an_denied, _, _ = ne.tool_result_signals([
+            {"tool_name": "analyze_documents", "content": {"error": "None of the requested documents are readable."}},
+        ])
+        assert an_denied is True

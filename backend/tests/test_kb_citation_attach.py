@@ -250,6 +250,10 @@ def test_post_period_short_locator_before_citation_is_not_duplicated():
         "§ 200.421(e) · [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
         "The recipient has full responsibility for conducting the project and for its results. "
         "**Source:** [**Source:** NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "Subpart E · [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "Appendix A · [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
     ):
         text, rec = A.attach_citations(answer, pool)
         assert text == answer and rec["changed"] is False and rec["claims"] == 0
@@ -261,6 +265,12 @@ def test_prose_sentence_and_appositive_subject_are_not_mistaken_for_trailing_loc
         "Section 200.475 limits airfare costs [Source: Subpart E—Cost Principles · § 200.475 · part 2].",
         "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
         "Part 200, [Source: Subpart E—Cost Principles · § 200.475 · part 2], sets airfare limits.",
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Section 200.475: [Source: Subpart E—Cost Principles · § 200.475 · part 2], OMB limits airfare.",
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Section 200.475: [Source: Subpart E—Cost Principles · § 200.475 · part 2] NSF limits airfare.",
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Parts — [Source: Subpart E—Cost Principles · § 200.475 · part 2]",
     ):
         text, rec = A.attach_citations(answer, POOL)
         assert "public relations costs [Source: Subpart E—Cost Principles · § 200.421 · part 3]." in text
@@ -271,11 +281,14 @@ def test_trailing_locator_regex_is_linear_time_and_does_not_steal_across_lines()
     import time
     from app.services import chat_claim_check as cc
 
-    # Adversarial ReDoS input must complete in well under 50ms even at n=40.
+    # Adversarial ReDoS inputs must complete in well under 50ms even at n=40 / N=30000.
+    from app.services import kb_grounding as kg
     adversarial = " Sec. 1" + ".I" * 40 + " foo"
+    long_underscores = "a" + "_" * 30000 + "b"
     t0 = time.monotonic()
     assert A._TRAILING_CITE_RE.match(adversarial) is None
     assert cc._TRAILING_LOCATOR_RE.match(adversarial) is None
+    assert kg._norm_citation(long_underscores) == long_underscores
     assert (time.monotonic() - t0) < 0.05
 
     sources = [
@@ -290,38 +303,93 @@ def test_trailing_locator_regex_is_linear_time_and_does_not_steal_across_lines()
     claims = cc.cited_claims(cross_line, sources)
     assert all("full responsibility" not in c.statement.text for c in claims)
 
-    same_line_subj = (
+    for same_line_subj in (
         "Promotional items are unallowable. Section 200.475 — "
-        "[Source: Subpart E—Cost Principles · § 200.475 · part 2] defines airfare limits."
+        "[Source: Subpart E—Cost Principles · § 200.475 · part 2] defines airfare limits.",
+        "Promotional items are unallowable. Section 200.475: "
+        "[Source: Subpart E—Cost Principles · § 200.475 · part 2], OMB limits airfare.",
+        "Promotional items are unallowable. Section 200.475: "
+        "[Source: Subpart E—Cost Principles · § 200.475 · part 2] NSF limits airfare.",
+    ):
+        claims_subj = cc.cited_claims(same_line_subj, sources)
+        assert all("Promotional items" not in c.statement.text for c in claims_subj), same_line_subj
+
+    # Sentence 1's post-period citation (with or without locator) must never leak onto uncited sentence 2.
+    for two_sent in (
+        "Promotional items and memorabilia are unallowable. "
+        "*Ch. VII.A.1:* [Source: Subpart E—Cost Principles · § 200.421 · part 3] "
+        "Airfare costs in excess of basic economy are unallowable.",
+        "Promotional items and memorabilia are unallowable. "
+        "[Source: Subpart E—Cost Principles · § 200.421 · part 3] "
+        "Airfare costs in excess of basic economy are unallowable.",
+    ):
+        two_claims = cc.cited_claims(two_sent, sources)
+        assert len(two_claims) == 1 and "Promotional items" in two_claims[0].statement.text, two_sent
+        assert two_claims[0].sources == [0]
+        assert all("Airfare" not in c.statement.text for c in two_claims)
+
+    # Same-line second sentence with its own citation keeps ONLY its own source and preserves snake_case filenames.
+    both_cited = (
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Source: [Source: Subpart E—Cost Principles · § 200.421 · part 3] "
+        "See my_budget_policy.pdf for airfare limits [Source: Subpart E—Cost Principles · § 200.475 · part 2]."
     )
-    claims_subj = cc.cited_claims(same_line_subj, sources)
-    assert all("Promotional items" not in c.statement.text for c in claims_subj)
+    both_claims = cc.cited_claims(both_cited, sources)
+    assert len(both_claims) == 2
+    assert both_claims[0].sources == [0]
+    assert both_claims[1].sources == [1] and "my_budget_policy.pdf" in both_claims[1].statement.text
+
+    # Source: [Source: ...] followed by a second sentence on the same line must not be duplicated by attach_citations.
+    source_two_text, source_two_rec = A.attach_citations(both_cited, POOL)
+    assert source_two_text == both_cited and source_two_rec["changed"] is False
+
+    # Subpart E trailing locator at end of line attaches cleanly to the claim without creating a garbage claim.
+    subpart_e = (
+        "Airfare costs in excess of basic economy are unallowable. "
+        "Subpart E · [Source: Subpart E—Cost Principles · § 200.475 · part 2]"
+    )
+    subpart_claims = cc.cited_claims(subpart_e, sources)
+    assert len(subpart_claims) == 1 and "Airfare" in subpart_claims[0].statement.text
+    assert subpart_claims[0].sources == [1]
 
 
 def test_claim_check_and_grounding_match_bold_italic_and_parenthetical_omission():
     from app.services import chat_claim_check as cc
+    from app.services import kb_answer_grounding as kag
     from app.services import kb_grounding as kg
 
     sources = [
         {
+            "ref": 1,
             "document_title": "NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration",
             "label": "NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration · part 1",
             "content": "The recipient has full responsibility for conducting the project and for its results.",
         },
         {
+            "ref": 2,
             "document_title": "NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs",
             "label": "NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs · part 8",
             "content": "Equipment identified in the approved NSF budget is authorized.",
         },
         {
+            "ref": 3,
             "document_title": "my_budget_policy.pdf",
             "label": "my_budget_policy.pdf · p. 2",
             "page": 2,
             "content": "Budget policy page 2.",
         },
+        {
+            "ref": 4,
+            "document_title": "Subpart E—Cost Principles",
+            "label": "Subpart E—Cost Principles · § 200.439",
+            "content": "§ 200.439 Equipment and other capital expenditures.",
+        },
     ]
     assert kg.match_source_index("**Source:** **NSF PAPPG — Chapter X: Allowability of Costs**, part 8", sources) == 1
     assert kg.match_source_index("Source: _NSF PAPPG — Chapter X: Allowability of Costs_, part 8", sources) == 1
+    assert kg.match_source_index("Source: _Subpart E_—_Cost Principles_, § 200.439", sources) == 3
+    assert kg.match_source_index('Source: "_Subpart E—Cost Principles_", § 200.439', sources) == 3
+    assert kg.match_source_index("Source: _Subpart E_·_§ 200.439_", sources) == 3
     assert kg.match_source_index("Source: my_budget_policy.pdf, p. 2", sources) == 2
     assert kg.match_source_index("Source: NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs, part 8", sources) is None
     # Long (>40 char) conflicting parenthetical must also be rejected.
@@ -329,12 +397,31 @@ def test_claim_check_and_grounding_match_bold_italic_and_parenthetical_omission(
         "Source: NSF PAPPG — Chapter X: Allowability of Costs (NSF 23-1 Previous Version Effective January 2023), part 8",
         sources,
     ) is None
+    # Short stripped title must never substring-match an unrelated document title.
+    short_title_src = [{"document_title": "Policy (Rev 2)", "label": "Policy (Rev 2) · p. 1", "page": 1}]
+    assert kg.match_source_index("Source: University Travel Policy, p. 1", short_title_src) is None
+    # Page-filter parity: primary title match on wrong page must not fall back to a parenthesized edition.
+    page_parity_src = [
+        {"document_title": "NSF PAPPG — Chapter X", "label": "NSF PAPPG — Chapter X · p. 5", "page": 5},
+        {"document_title": "NSF PAPPG (NSF 24-1) — Chapter X", "label": "NSF PAPPG (NSF 24-1) — Chapter X · p. 12", "page": 12},
+    ]
+    assert kg.match_source_index("Source: NSF PAPPG — Chapter X · p. 12", page_parity_src) is None
     # Ambiguous when two editions of the same chapter are present (even on different pages).
     paged_editions = [
         {"document_title": "NSF PAPPG (NSF 24-1) — Chapter X", "label": "NSF PAPPG (NSF 24-1) — Chapter X · p. 12", "page": 12},
         {"document_title": "NSF PAPPG (NSF 23-1) — Chapter X", "label": "NSF PAPPG (NSF 23-1) — Chapter X · p. 5", "page": 5},
     ]
     assert kg.match_source_index("Source: NSF PAPPG — Chapter X · p. 12", paged_editions) is None
+
+    # Parity with unmatched_citations, used_snippet_refs (including mixed multi-citation brackets), and [S11; **Source filename:** ...].
+    assert kg.unmatched_citations("Claim [NSF PAPPG — Chapter VII: Award Administration · part 1].", sources) == []
+    assert kag.used_snippet_refs("Claim [**Source:** **NSF PAPPG — Chapter VII: Award Administration**, part 1].", sources) == [1]
+    assert kag.used_snippet_refs("Claim [Source: NSF PAPPG — Chapter VII: Award Administration, part 1].", sources) == [1]
+    assert kag.used_snippet_refs(
+        "Both apply [Source: Subpart E—Cost Principles · § 200.439; **NSF PAPPG — Chapter VII: Award Administration**, part 1].",
+        sources,
+    ) == [1, 4]
+    assert cc._citation_targets("S11; **Source filename:** Subpart E—Cost Principles; § 200.439", sources) == [3]
 
     faq = (
         "The recipient has full responsibility for conducting the project and for its results. "
