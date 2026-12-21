@@ -79,6 +79,23 @@ describe('inline citation chips in chat answers', () => {
   it('keeps an answer with no retrieved passages exactly as rendered before', () => {
     const { container } = render(<ChatMessage message={answer('No sources here [Source: Notes.pdf].', [])} />)
     expect(container.querySelector('.kb-cite')).toBeNull()
+    expect(container.querySelector('.kb-cited-root')).toBeNull()
     expect(container.querySelector('.chat-markdown')).toHaveTextContent('[Source: Notes.pdf]')
+  })
+
+  it('mounts kb-cited-root and marks only dedicated citation cells in rendered 4-column tables', () => {
+    const md = [
+      '| Topic | Question | Brief finding | Short citation |',
+      '|---|---|---|---|',
+      `| Participant support | Rebudgeting? | Requires approval under 2 CFR 200.308 [Source: ${LABEL}]. | [Source: ${LABEL}] |`,
+      '| Campus policy | Local rate? | Not covered. | None in KB |',
+    ].join('\n')
+    const { container } = render(<ChatMessage message={answer(md, [section])} />)
+    expect(container.querySelector('.kb-cited-root')).not.toBeNull()
+    const rows = Array.from(container.querySelectorAll('tbody tr'))
+    expect(rows).toHaveLength(2)
+    expect(rows[0].children[2].classList.contains('kb-cite-cell')).toBe(false)
+    expect(rows[0].children[3].classList.contains('kb-cite-cell')).toBe(true)
+    expect(rows[1].children[3].classList.contains('kb-cite-cell')).toBe(false)
   })
 })

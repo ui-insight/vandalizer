@@ -139,6 +139,14 @@ class TestAnalyzeDocumentsTool:
                 uuid="empty", title="Empty", raw_text="",
                 team_id="t1", user_id="u1",
             ),
+            "deleted_mine": types.SimpleNamespace(
+                uuid="deleted_mine", title="Deleted Mine", raw_text="old text",
+                team_id="t1", user_id="u1", soft_deleted=True,
+            ),
+            "deleted_theirs": types.SimpleNamespace(
+                uuid="deleted_theirs", title="Deleted Theirs", raw_text="secret",
+                team_id="t2", user_id="u2", soft_deleted=True,
+            ),
         }
 
         class _FakeSmartDocument:
@@ -175,3 +183,26 @@ class TestAnalyzeDocumentsTool:
         assert reasons["theirs"] == "no access"
         assert "no text yet" in reasons["empty"]
         assert reasons["ghost"] == "not found"
+
+        # Unscoped cross-tenant probes with zero readable docs must mask "no access"
+        # as "not found" (preventing a 20-UUID cross-tenant existence oracle).
+        probe = await analyze_documents(context, "summarize", ["theirs", "deleted_theirs", "deleted_mine"])
+        assert probe["error"] == "None of the requested documents are readable."
+        assert probe["skipped"] == [
+            {"uuid": "theirs", "reason": "not found"},
+            {"uuid": "deleted_theirs", "reason": "not found"},
+            {"uuid": "deleted_mine", "reason": "not found"},
+        ]
+
+        # When the denied document IS in the caller's known conversation context,
+        # "no access" is preserved so access-denied recovery can name it cleanly.
+        ctx_known = _ctx(doc_uuids=["theirs"])
+        no_access_only = await analyze_documents(ctx_known, "summarize", ["theirs"])
+        assert "do not have access" in no_access_only["error"].lower()
+        assert no_access_only["skipped"] == [{"uuid": "theirs", "reason": "no access"}]
+
+        processing_only = await analyze_documents(context, "summarize", ["empty", "ghost"])
+        assert processing_only["error"] == "None of the requested documents are readable."
+        proc_reasons = {s["uuid"]: s["reason"] for s in processing_only["skipped"]}
+        assert "no text yet" in proc_reasons["empty"]
+        assert proc_reasons["ghost"] == "not found"
