@@ -585,6 +585,19 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
       if (toRemove === chip) break
     }
   }
+  // Mark table cells whose only meaningful content is full citation chip(s)
+  // so 4+-column tables can size dedicated citation columns cleanly without
+  // narrowing prose columns that contain inline citations or section refs.
+  for (const td of Array.from(root.querySelectorAll('td'))) {
+    if (!td.querySelector('button.kb-cite:not(.kb-cite-ref)')) continue
+    const clone = td.cloneNode(true) as Element
+    for (const chip of Array.from(clone.querySelectorAll('button.kb-cite'))) {
+      chip.remove()
+    }
+    if (clone.querySelector('a, button, img, input, select, textarea, svg, table')) continue
+    const residual = (clone.textContent || '').replace(/[\s.,;·/—–-]+/g, '')
+    if (!residual) td.classList.add('kb-cite-cell')
+  }
   return root.innerHTML
 }
 
@@ -958,8 +971,8 @@ export const SOURCING_CSS = `
 .show-untraced .src-x { background-color: rgba(251, 113, 133, 0.16); border-radius: 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 `
 
-const CITATION_CHIP_CSS = `
-button.kb-cite, .kb-cite {
+export const CITATION_CHIP_CSS = `
+.kb-cited-root button.kb-cite, .kb-cited-root .kb-cite {
   display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
   margin: 0 2px; padding: 0 7px 0 3px; max-width: min(100%, 16rem);
   min-width: 0; min-height: 0; height: 20px;
@@ -967,16 +980,19 @@ button.kb-cite, .kb-cite {
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
-table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(100%, 11.5rem); }
-.kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-button.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
-button.kb-cite:hover, .kb-cite:hover, button.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
-button.kb-cite-ref, .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; min-width: 0; min-height: 0; height: 16px; vertical-align: super; font-size: 9px; line-height: 14px; }
-button.kb-cite.kb-cite-unverified, .kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
-button.kb-cite.kb-cite-unverified:hover, button.kb-cite.kb-cite-unverified:focus-visible, .kb-cite.kb-cite-unverified:hover, .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
-.kb-cite-unverified .kb-cite-n { background: #b45309; }
-.kb-cite-n {
+.kb-cited-root table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
+.kb-cited-root table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(calc(100% - 4px), 11.5rem); }
+.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell { max-width: 13.25rem; }
+.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell button.kb-cite,
+.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell .kb-cite { max-width: 11.5rem; }
+.kb-cited-root .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kb-cited-root button.kb-cite:focus-visible, .kb-cited-root .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
+.kb-cited-root button.kb-cite:hover, .kb-cited-root .kb-cite:hover, .kb-cited-root button.kb-cite:focus-visible, .kb-cited-root .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
+.kb-cited-root button.kb-cite-ref, .kb-cited-root .kb-cite-ref { padding: 0 2px; margin: 0 1px 0 3px; min-width: 0; min-height: 0; height: 16px; vertical-align: super; font-size: 9px; line-height: 14px; }
+.kb-cited-root button.kb-cite.kb-cite-unverified, .kb-cited-root .kb-cite.kb-cite-unverified { color: #92400e; background: #fffbeb; border: 1px dashed #d97706; }
+.kb-cited-root button.kb-cite.kb-cite-unverified:hover, .kb-cited-root button.kb-cite.kb-cite-unverified:focus-visible, .kb-cited-root .kb-cite.kb-cite-unverified:hover, .kb-cited-root .kb-cite.kb-cite-unverified:focus-visible { background: #fef3c7; border-color: #b45309; }
+.kb-cited-root .kb-cite-unverified .kb-cite-n { background: #b45309; }
+.kb-cited-root .kb-cite-n {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px;
   background: #0369a1; color: #fff; font-size: 9.5px; font-weight: 700; line-height: 14px;
@@ -1041,7 +1057,7 @@ export function CitedMarkdown({ markdown, sources, format = 'markdown', classNam
     if (openSource(e.target as Element | null)) e.preventDefault()
   }
 
-  const classes = [className, showUntraced ? 'show-untraced' : null].filter(Boolean).join(' ') || undefined
+  const classes = ['kb-cited-root', className, showUntraced ? 'show-untraced' : null].filter(Boolean).join(' ')
   return (
     <>
       <style>{CITATION_CHIP_CSS}</style>
@@ -1080,10 +1096,11 @@ export function CitedHtml({ html, sources, checks, className, style }: {
     openAt(idx, chip)
   }
 
+  const classes = ['kb-cited-root', className].filter(Boolean).join(' ')
   return (
     <>
       {sources.length > 0 && <style>{CITATION_CHIP_CSS}</style>}
-      <div className={className} style={style} onClick={onClick} dangerouslySetInnerHTML={{ __html: chipped }} />
+      <div className={classes} style={style} onClick={onClick} dangerouslySetInnerHTML={{ __html: chipped }} />
       {popover}
     </>
   )

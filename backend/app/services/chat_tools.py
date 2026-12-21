@@ -7702,13 +7702,24 @@ async def analyze_documents(
         })
 
     if not ready:
-        return _err(
-            "None of the requested documents are readable.",
+        all_no_access = bool(skipped) and all(s.get("reason") == "no access" for s in skipped)
+        err = _err(
+            (
+                "You do not have access to any of the requested documents."
+                if all_no_access
+                else "None of the requested documents are readable."
+            ),
             hint=(
-                "Check the skipped reasons: documents may still be "
-                "processing, or belong to another team."
+                "Ask the file owner to share access or have the user upload a readable copy."
+                if all_no_access
+                else (
+                    "Check the skipped reasons: documents may still be "
+                    "processing, failed extraction, or belong to another team."
+                )
             ),
         )
+        err["skipped"] = skipped
+        return err
 
     from app.services.chat_subagents import fan_out_analyses
 

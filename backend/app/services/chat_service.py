@@ -2120,6 +2120,26 @@ def _browser_own_sites(settings: Settings | None, site_origin: str | None) -> fr
     return browser_policy.own_sites(getattr(settings, "frontend_url", None), site_origin)
 
 
+def _settle_access_paused_plan(
+    plan_state: Optional[list[dict]],
+    *,
+    access_blocked: bool,
+    waiting_cards: list[str],
+) -> bool:
+    """When a completed turn could not read any requested document due to
+    missing access (and no approval cards are waiting), settle remaining
+    ``in_progress`` tasks to ``pending`` so PlanChecklist reads
+    "waiting for your reply" instead of "response ended"."""
+    if not access_blocked or waiting_cards or not plan_state:
+        return False
+    settled = False
+    for task_item in plan_state:
+        if isinstance(task_item, dict) and task_item.get("status") == "in_progress":
+            task_item["status"] = "pending"
+            settled = True
+    return settled
+
+
 async def chat_stream(
     message: str,
     document_uuids: list[str],
@@ -3632,7 +3652,7 @@ async def chat_stream(
                 # search found some, the answer may carry over what the
                 # conversation and the tools gave it, and report what was not
                 # found, but nothing recalled from memory (kb_no_evidence).
-                if no_kb_evidence and answer and not kb_no_evidence.kb_evidence(streamed_citations):
+                if no_kb_evidence and not kb_no_evidence.kb_evidence(streamed_citations):
                     web_ok = kb_no_evidence.asks_for_web(message)
                     allowed_tool_results = [
                         r for r in streamed_tool_results
@@ -3641,27 +3661,37 @@ async def chat_stream(
                     access_denied, workspace_tools_used, extra_carried = kb_no_evidence.tool_result_signals(
                         allowed_tool_results,
                     )
-                    carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
-                    carried += [
-                        r["content"] if isinstance(r["content"], str)
-                        else json.dumps(r["content"], default=str)
-                        for r in allowed_tool_results
-                    ]
-                    carried += extra_carried
-                    carried += [kb_status_block, _build_manifest_block(kb_manifest)]
-                    refused, leaks = kb_no_evidence.enforce(
-                        answer, message=message, carried=carried,
-                        kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
-                        access_denied=access_denied,
-                        workspace_tools_used=workspace_tools_used,
-                    )
-                    if refused != answer:
-                        logger.info(
-                            "No-evidence KB turn answered from memory; refused instead "
-                            "(kb_uuids=%s, leaked=%r)",
-                            [u for u, _ in active_kbs], leaks[:3],
+                    from app.services.chat_tools import _cards_waiting_this_turn
+                    has_waiting_cards = bool(deps is not None and _cards_waiting_this_turn(deps))
+                    if answer.strip() or (access_denied and not has_waiting_cards):
+                        unreadable_files = (
+                            kb_no_evidence.unreadable_document_titles(streamed_tool_calls, allowed_tool_results)
+                            if access_denied
+                            else []
                         )
-                        answer = refused
+                        carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
+                        carried += [
+                            r["content"] if isinstance(r["content"], str)
+                            else json.dumps(r["content"], default=str)
+                            for r in allowed_tool_results
+                        ]
+                        carried += extra_carried
+                        carried += [kb_status_block, _build_manifest_block(kb_manifest)]
+                        refused, leaks = kb_no_evidence.enforce(
+                            answer, message=message, carried=carried,
+                            kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
+                            access_denied=access_denied,
+                            workspace_tools_used=workspace_tools_used,
+                            unreadable_files=unreadable_files,
+                            in_project=bool(project_uuid),
+                        )
+                        if refused != answer:
+                            logger.info(
+                                "No-evidence KB turn replaced with deterministic refusal "
+                                "(kb_uuids=%s, access_denied=%s, leaked=%r)",
+                                [u for u, _ in active_kbs], access_denied, leaks[:3],
+                            )
+                            answer = refused
                 # Every sentence checked against all the passages the model
                 # was given, and rewritten where two checkers find one
                 # contradicted or a point a passage states left out
@@ -4043,7 +4073,13 @@ async def chat_stream(
                 if deps is not None and deps.plan_state:
                     from app.services.chat_tools import _cards_waiting_this_turn
                     waiting_cards = _cards_waiting_this_turn(deps)
-                    if waiting_cards:
+                    turn_access_blocked, _, _ = kb_no_evidence.tool_result_signals(streamed_tool_results)
+                    plan_paused_for_input = _settle_access_paused_plan(
+                        deps.plan_state,
+                        access_blocked=turn_access_blocked,
+                        waiting_cards=waiting_cards,
+                    )
+                    if waiting_cards or plan_paused_for_input:
                         yield json.dumps({"kind": "plan_update", "content": "", "plan_tasks": deps.plan_state,
                                           "waiting_approvals": len(waiting_cards)}) + "\n"
                 await _finalize(

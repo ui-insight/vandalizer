@@ -175,3 +175,15 @@ class TestAnalyzeDocumentsTool:
         assert reasons["theirs"] == "no access"
         assert "no text yet" in reasons["empty"]
         assert reasons["ghost"] == "not found"
+
+        # When every requested document is unreadable, skipped reasons are still returned
+        # and access-only failures are distinguished from processing/not-found failures.
+        no_access_only = await analyze_documents(context, "summarize", ["theirs"])
+        assert "do not have access" in no_access_only["error"].lower()
+        assert no_access_only["skipped"] == [{"uuid": "theirs", "reason": "no access"}]
+
+        processing_only = await analyze_documents(context, "summarize", ["empty", "ghost"])
+        assert processing_only["error"] == "None of the requested documents are readable."
+        proc_reasons = {s["uuid"]: s["reason"] for s in processing_only["skipped"]}
+        assert "no text yet" in proc_reasons["empty"]
+        assert proc_reasons["ghost"] == "not found"

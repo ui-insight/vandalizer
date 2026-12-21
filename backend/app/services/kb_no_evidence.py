@@ -210,10 +210,37 @@ _DOC_ACCESS_TOOLS = frozenset({
 })
 
 _ACCESS_DENIED_TOOL_RE = re.compile(
-    r"\b(?:do\s+not\s+have\s+access\s+to\s+this\s+document|access\s+(?:denied|forbidden)|"
-    r"permission\s+denied|none\s+of\s+the\s+requested\s+documents\s+are\s+readable)\b",
+    r"\b(?:do\s+not\s+have\s+access\s+to\s+(?:this\s+document|any\s+of\s+the\s+requested\s+documents)|"
+    r"access\s+(?:denied|forbidden)|permission\s+denied)\b",
     re.IGNORECASE,
 )
+
+# Characters that could break inline code spans or trigger pre-Markdown chat
+# UI parsers ([ACTION:...], [Title](doc:uuid), <think>, 【...】) when echoed
+# from untrusted document or knowledge-base titles.
+_UNSAFE_DISPLAY_NAME_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029`\[\]<>【】\\]+")
+
+
+def _sanitize_display_name(value: Any) -> str:
+    """Make an untrusted document or KB title inert inside Markdown prose/code."""
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", _UNSAFE_DISPLAY_NAME_RE.sub(" ", value)).strip()
+
+
+def _analyze_access_denied_uuids(content: dict) -> list[str]:
+    """UUIDs explicitly skipped for ``no access`` by ``analyze_documents``."""
+    skipped = content.get("skipped")
+    if not isinstance(skipped, list):
+        return []
+    out: list[str] = []
+    for item in skipped:
+        if not isinstance(item, dict) or item.get("reason") != "no access":
+            continue
+        uid = item.get("uuid")
+        if isinstance(uid, str) and uid.strip():
+            out.append(uid.strip())
+    return out
 
 _WORKSPACE_CATALOG_TOOLS = frozenset({
     "list_extraction_sets",
@@ -327,9 +354,16 @@ def _extract_score_tokens(obj: Any, out: list[str], depth: int = 0) -> None:
 
 
 def tool_result_signals(tool_results: Iterable[dict]) -> tuple[bool, bool, list[str]]:
-    """Inspect a turn's tool results for explicit document-access errors,
-    successful workspace catalog lookups, and catalog quality score figures."""
-    access_denied = False
+    """Inspect a turn's tool results for unrecovered document-access errors,
+    successful workspace catalog lookups, and catalog quality score figures.
+
+    ``access_denied`` is ``True`` only when at least one document-access tool
+    returned an explicit access-denied error and **no** document-access tool
+    succeeded in reading a document this turn (partial reads do not block the
+    turn or route to an access-denied refusal).
+    """
+    saw_access_denied = False
+    saw_doc_read_success = False
     workspace_tools_used = False
     extra_carried: list[str] = []
     for r in tool_results or ():
@@ -339,8 +373,17 @@ def tool_result_signals(tool_results: Iterable[dict]) -> tuple[bool, bool, list[
         content = r.get("content")
         if name in _DOC_ACCESS_TOOLS and isinstance(content, dict):
             err = content.get("error")
-            if isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err):
-                access_denied = True
+            if name == "analyze_documents":
+                analyzed = content.get("analyzed")
+                if not err and isinstance(analyzed, int) and not isinstance(analyzed, bool) and analyzed > 0:
+                    saw_doc_read_success = True
+                if (isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err)) or _analyze_access_denied_uuids(content):
+                    saw_access_denied = True
+            else:
+                if isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err):
+                    saw_access_denied = True
+                elif not err:
+                    saw_doc_read_success = True
         if name in _WORKSPACE_CATALOG_TOOLS:
             is_valid_dict = isinstance(content, dict) and not content.get("error")
             is_valid_list = isinstance(content, list) and all(
@@ -357,7 +400,7 @@ def tool_result_signals(tool_results: Iterable[dict]) -> tuple[bool, bool, list[
                         quality if isinstance(quality, str) else json.dumps(quality, default=str)
                     )
                     _extract_score_tokens(quality, extra_carried)
-    return access_denied, workspace_tools_used, extra_carried
+    return saw_access_denied and not saw_doc_read_success, workspace_tools_used, extra_carried
 
 
 def is_workspace_action(message: str) -> bool:
@@ -481,7 +524,10 @@ def leaked_statements(
 
 
 def _names(kb_titles: list[str]) -> str:
-    titles = [f"“{t}”" for t in dict.fromkeys(t.strip() for t in kb_titles if t and t.strip())]
+    clean_titles = list(dict.fromkeys(
+        n for t in (kb_titles or []) if (n := _sanitize_display_name(t))
+    ))
+    titles = [f"“{t}”" for t in clean_titles]
     if not titles:
         return "the attached knowledge base"
     if len(titles) == 1:
@@ -489,9 +535,141 @@ def _names(kb_titles: list[str]) -> str:
     return "the knowledge bases " + ", ".join(titles[:-1]) + f" and {titles[-1]}"
 
 
+def _index_doc_titles(
+    obj: Any,
+    titles_by_uuid: dict[str, str],
+    titles_by_lower: dict[str, str],
+    depth: int = 0,
+) -> None:
+    """Collect ``{uuid: title}`` and ``{title.lower(): title}`` pairs returned
+    by document-listing tools, skipping folder listings."""
+    if depth > 4:
+        return
+    if isinstance(obj, dict):
+        uid = obj.get("uuid") or obj.get("document_uuid")
+        title = obj.get("title") or obj.get("filename") or obj.get("name")
+        if isinstance(uid, str) and uid.strip() and isinstance(title, str) and title.strip() and title.strip() != uid.strip():
+            raw_title = title.strip()
+            titles_by_uuid.setdefault(uid.strip(), raw_title)
+            titles_by_lower.setdefault(raw_title.lower(), raw_title)
+        for k, v in obj.items():
+            if k == "folders":
+                continue
+            if isinstance(v, (dict, list)):
+                _index_doc_titles(v, titles_by_uuid, titles_by_lower, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj[:100]:
+            if isinstance(item, (dict, list)):
+                _index_doc_titles(item, titles_by_uuid, titles_by_lower, depth + 1)
+
+
+def unreadable_document_titles(
+    tool_calls: Iterable[dict],
+    tool_results: Iterable[dict],
+) -> list[str]:
+    """Human-readable filenames of documents whose read tool returned an
+    access-denied error this turn, mapped strictly from listing tool outputs."""
+    calls_by_id: dict[str, dict] = {}
+    for c in tool_calls or ():
+        if isinstance(c, dict):
+            cid = c.get("tool_call_id")
+            if isinstance(cid, str) and cid:
+                calls_by_id[cid] = c
+
+    titles_by_uuid: dict[str, str] = {}
+    titles_by_lower: dict[str, str] = {}
+    denied_refs: list[tuple[str, bool]] = []  # (ref, allow_title_lookup)
+    for r in tool_results or ():
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("tool_name") or "")
+        content = r.get("content")
+        if name in ("list_project_documents", "list_documents", "search_documents"):
+            _index_doc_titles(content, titles_by_uuid, titles_by_lower)
+        if name in _DOC_ACCESS_TOOLS and isinstance(content, dict):
+            err = content.get("error")
+            cid = r.get("tool_call_id")
+            call = calls_by_id.get(cid) if isinstance(cid, str) and cid else None
+            args = call.get("args") if isinstance(call, dict) else None
+            if name == "analyze_documents":
+                if isinstance(content.get("skipped"), list):
+                    for uid in _analyze_access_denied_uuids(content):
+                        denied_refs.append((uid, False))
+                elif isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err) and isinstance(args, dict):
+                    many = args.get("document_uuids")
+                    if isinstance(many, list):
+                        for u in many:
+                            if isinstance(u, str) and u.strip():
+                                denied_refs.append((u.strip(), False))
+            elif isinstance(err, str) and _ACCESS_DENIED_TOOL_RE.search(err) and isinstance(args, dict):
+                if name in ("query_table", "edit_spreadsheet"):
+                    ref = args.get("document") or args.get("document_uuid")
+                    if isinstance(ref, str) and ref.strip():
+                        denied_refs.append((ref.strip(), True))
+                else:
+                    ref = args.get("document_uuid")
+                    if isinstance(ref, str) and ref.strip():
+                        denied_refs.append((ref.strip(), False))
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for ref, allow_title in denied_refs:
+        title = titles_by_uuid.get(ref)
+        if not title and allow_title:
+            title = titles_by_lower.get(ref.lower())
+        if not title:
+            continue
+        clean = _sanitize_display_name(title)
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def access_denied_refusal(
+    unreadable_files: list[str],
+    kb_titles: Optional[list[str]] = None,
+    *,
+    in_project: bool = False,
+) -> str:
+    """Deterministic recovery reply when document-read tools failed with
+    access denied and no grounded evidence was available. Never recalls
+    obligations, deadlines, or policy rules from memory, and never blames a
+    knowledge base for document-level permissions."""
+    del kb_titles  # kept optional for callers; document 403s are never KB permission errors
+    files = list(dict.fromkeys(
+        clean
+        for f in (unreadable_files or [])
+        if (clean := _sanitize_display_name(f))
+    ))
+    if files:
+        bullets = "\n".join(f"- `{name}`" for name in files)
+        plural = len(files) != 1
+        noun = "project file" if in_project else "file"
+        lead = (
+            f"I couldn't read the following {noun}{'s' if plural else ''} because your account "
+            f"does not have access to {'them' if plural else 'it'}:\n\n{bullets}"
+        )
+    else:
+        noun = "project file(s)" if in_project else "document(s)"
+        lead = (
+            f"I couldn't read the requested {noun} because your account "
+            "does not have access to them."
+        )
+    return (
+        f"{lead}\n\n"
+        "Because the file contents are unreadable, I won't infer obligations, deadlines, or terms "
+        "from filenames or from general knowledge.\n\n"
+        "How to supply a readable copy:\n"
+        "- Attach a PDF or text copy directly to this chat using the `+` button.\n"
+        "- Or upload a copy you own to **Files** (or ask the file owner to share access with your account) "
+        "and try again."
+    )
+
+
 def refusal(kb_titles: list[str]) -> str:
     """What a no-evidence turn says when the model's own answer leaked."""
-    several = len({t for t in kb_titles if t and t.strip()}) > 1
+    several = len({n for t in (kb_titles or []) if (n := _sanitize_display_name(t))}) > 1
     return (
         f"I couldn't find this in {_names(kb_titles)}. Nothing there matched the question, so I won't "
         "answer it from general knowledge: a rule or figure recalled from memory can be out of date or wrong.\n\n"
@@ -515,9 +693,12 @@ def enforce(
     kb_titles: list[str],
     access_denied: bool = False,
     workspace_tools_used: bool = False,
+    unreadable_files: Optional[list[str]] = None,
+    in_project: bool = False,
 ) -> tuple[str, list[str]]:
     """``(answer to show, leaked clauses)``: the model's answer when it
-    leaked nothing, else :func:`refusal`."""
+    leaked nothing, else :func:`access_denied_refusal` (when document-read
+    tools were blocked by missing access) or :func:`refusal`."""
     leaks = leaked_statements(
         answer,
         message=message,
@@ -525,7 +706,17 @@ def enforce(
         access_denied=access_denied,
         workspace_tools_used=workspace_tools_used,
     )
-    return (refusal(kb_titles) if leaks or not (answer or "").strip() else answer), leaks
+    if leaks or not (answer or "").strip():
+        clean_files = [n for f in (unreadable_files or []) if (n := _sanitize_display_name(f))]
+        has_kb = any(_sanitize_display_name(t) for t in (kb_titles or []))
+        use_access_refusal = access_denied and (in_project or bool(clean_files) or not has_kb)
+        fallback = (
+            access_denied_refusal(clean_files, in_project=in_project)
+            if use_access_refusal
+            else refusal(kb_titles)
+        )
+        return fallback, leaks
+    return answer, leaks
 
 
 def kb_titles_of(entries: Optional[list[dict]], active_kbs: list[tuple[str, str]]) -> list[str]:
