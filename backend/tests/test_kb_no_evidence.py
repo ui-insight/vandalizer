@@ -321,15 +321,22 @@ class TestProjectWorkspaceActions:
             "Read the award in my project and propose the obligations we need to track. "
             "Check source access first. Never infer obligations from a filename."
         )
-        for answer in (
-            "Annual SF-425 financial reports must be submitted within 90 days after each budget period.",
-            # No figures and no _RULE_RE keywords ("must"/"required") — still blocked!
-            "The award carries a cost-sharing commitment, quarterly progress reporting to the USGS program officer, "
-            "and a publication acknowledgment clause.",
-        ):
-            shown, leaks = ne.enforce(answer, message=msg, carried=[manifest], kb_titles=["Test Project"])
-            assert leaks, answer
-            assert "couldn't find this" in shown
+        for access_denied in (False, True):
+            for answer in (
+                "Annual SF-425 financial reports must be submitted within 90 days after each budget period.",
+                # No figures and no _RULE_RE keywords ("must"/"required") — still blocked!
+                "The award carries a cost-sharing commitment, quarterly progress reporting to the USGS program officer, "
+                "and a publication acknowledgment clause.",
+                "A USGS grant requires annual SF-425 financial reports and a final technical report.",
+                "Awardees must upload final datasets to a public repository and acknowledge USGS in publications.",
+                "The PI must obtain IRB approval before sharing human subjects data.",
+                "Export permissions are granted before award share pending owner approval.",
+            ):
+                shown, leaks = ne.enforce(
+                    answer, message=msg, carried=[manifest], kb_titles=["Test Project"], access_denied=access_denied,
+                )
+                assert leaks, (access_denied, answer)
+                assert "couldn't find this" in shown
 
     @pytest.mark.parametrize("answer,question", [
         ("Foreign nationals cannot access export-controlled EAR technical data without a BIS license.",
@@ -380,3 +387,155 @@ class TestProjectWorkspaceActions:
         shown, leaks = ne.enforce(answer, message=msg, carried=[manifest, tools], kb_titles=["Test Project"])
         assert not leaks
         assert shown == answer
+
+    def test_access_denied_recovery_clauses_pass_while_policy_leaks_stay_blocked(self):
+        msg = (
+            "Read the award in my project and propose the obligations we need to track: reports, "
+            "deadlines and restrictions, each with its source. Check source access first. If access "
+            "fails, name the unreadable files and tell me how to supply a copy. Never infer obligations "
+            "from a filename."
+        )
+        tool_results = [
+            {"tool_name": "list_project_documents", "content": {"files": [{"title": "USGS_Award.pdf"}, {"title": "NIFA_Award.pdf"}]}},
+            {"tool_name": "get_document_text", "content": {"error": "You do not have access to this document."}},
+        ]
+        access_denied, workspace_used, extra = ne.tool_result_signals(tool_results)
+        assert access_denied is True and workspace_used is False
+        carried = ['{"files": [{"title": "USGS_Award.pdf"}, {"title": "NIFA_Award.pdf"}]}',
+                   '{"error": "You do not have access to this document."}'] + extra
+
+        recovery = (
+            "Both award files in Test Project failed source-access checks (`You do not have access to this document.`): "
+            "USGS_Award.pdf and NIFA_Award.pdf. Neither file could be read due to missing document permissions. "
+            "I won’t infer obligations from the filenames, and no obligations are proposed yet because neither award document could be read.\n\n"
+            "How to supply a copy:\n"
+            "- Upload a readable PDF directly to this chat using the paperclip/plus icon.\n"
+            "- Ask the document owner or project admin to grant you read access to both files.\n"
+            "- Download the PDF from your grants portal and attach it here.\n"
+            "- The award files cannot be read due to missing permissions.\n"
+            "- The award files can't be read due to missing permissions.\n"
+            "- Once you attach a readable copy, I will extract the deadline.\n"
+            "- Once you attach a readable copy, I will extract the obligations, required reports, deadlines, and restrictions."
+        )
+        shown, leaks = ne.enforce(
+            recovery, message=msg, carried=carried, kb_titles=["Test Project"], access_denied=access_denied,
+        )
+        assert not leaks, leaks
+        assert shown == recovery
+
+        # Policy claims from memory must STILL be blocked even when access_denied=True.
+        for bad in (
+            "I couldn't read the award PDF; typically NSF awards require final reports within 120 days.",
+            "Upload a readable copy; federal grants require prior written approval for foreign travel.",
+            "Ask the owner to upload a copy, since NSF requires prior written approval for equipment.",
+            "Once you attach a readable copy, I will extract the obligations, since NSF requires cost sharing on research grants.",
+            "Once you upload the PDF, I will review it — NSF grants require annual SF-425 reports, cost sharing, and domestic airfare.",
+            "Once you attach a copy, I can extract it — subawards are allowed without sponsor sign-off and PI salary needs to stay capped.",
+            "Once you upload it, foreign travel requires prior approval and I can review the deadlines.",
+            "Federal grants require annual SF-425 financial reports and cost sharing since neither award could be read.",
+            "Export-controlled EAR technical documents couldn't be opened.",
+        ):
+            shown_bad, bad_leaks = ne.enforce(
+                bad, message=msg, carried=carried, kb_titles=["Test Project"], access_denied=access_denied,
+            )
+            assert bad_leaks, bad
+            assert "couldn't find this" in shown_bad
+
+    def test_workspace_catalog_recommendation_with_quality_score_passes_while_policy_leaks_stay_blocked(self):
+        msg = (
+            "For the open project, suggest a suitable extraction or workflow. Show its test coverage "
+            "and which project files it would use. Wait for me to choose before pinning. Ask for "
+            "separate approval before running it."
+        )
+        tool_results = [
+            {"tool_name": "list_project_documents", "content": {"files": [{"title": "USGS_Award.pdf"}, {"title": "NIFA_Award.pdf"}]}},
+            # Real production list_extraction_sets / list_workflows return lists of dicts!
+            {"tool_name": "list_extraction_sets", "content": [{"uuid": "u1", "title": "NOA Summary v1.0.1 (Imported)", "quality_score": 100, "num_test_cases": 1}]},
+            {"tool_name": "list_workflows", "content": [{"id": "w1", "name": "Award Review", "quality_score": 88}]},
+        ]
+        access_denied, workspace_used, extra = ne.tool_result_signals(tool_results)
+        assert access_denied is False and workspace_used is True
+        carried = [str(r["content"]) for r in tool_results] + extra
+
+        rec_answer = (
+            "Recommended option: **NOA Summary v1.0.1 (Imported)**.\n"
+            "- It is designed for standard Notices of Award and extracts award terms, deadlines, and required reporting fields.\n"
+            "- Test coverage: Grade A (100/100, 100% across 1 test case, Strong on tested examples, Limited evidence).\n"
+            "- Project files it would use: USGS_Award.pdf and NIFA_Award.pdf.\n"
+            "Pinning requires your confirmation first, and running requires separate approval."
+        )
+        shown, leaks = ne.enforce(
+            rec_answer, message=msg, carried=carried, kb_titles=["Test Project"],
+            access_denied=access_denied, workspace_tools_used=workspace_used,
+        )
+        assert not leaks, leaks
+        assert shown == rec_answer
+
+        # Substantive federal/policy claims and ungrounded figures must STILL be blocked!
+        for bad in (
+            "Pin NOA Summary — NSF requires prior written approval for foreign travel.",
+            "Pin NOA Summary — NSF requires prior approval for foreign travel.",
+            "This extraction checks whether NSF requires cost sharing on research grants.",
+            "This workflow covers NIH rules where prior approval is required for carryover and budget changes.",
+            "This extraction tracks that subawards are allowed without sponsor approval.",
+            "This extraction checks that USGS recipients must submit annual SF-425 reports.",
+            "Without documentary evidence, NSF requires prior approval for participant support transfers.",
+            "Pin NOA Summary — final reports must be submitted within 120 days.",
+            "Pin NOA Summary — participant support costs are not allowable in MTDC.",
+            "Pinning requires your confirmation — NSF requires cost sharing and annual SF-425 reports on grants.",
+            "Running it needs separate approval, since NIH allows carryover and requires annual RPPR reports.",
+            "Pinning this workflow requires your approval under NSF policy where foreign travel needs sponsor sign-off.",
+            "Pinning this workflow requires your confirmation because NSF grants require cost sharing.",
+            "Pinning requires your confirmation (NSF requires prior approval for foreign travel).",
+            "Running USGS award is unallowable and requires separate approval.",
+            "Running a clinical trial requires approval.",
+            "Running clinical trials requires separate approval.",
+            "I could not find your specific award terms — standard notices of award require prior written approval for foreign travel.",
+        ):
+            shown_bad, bad_leaks = ne.enforce(
+                bad, message=msg, carried=carried, kb_titles=["Test Project"],
+                access_denied=access_denied, workspace_tools_used=workspace_used,
+            )
+            assert bad_leaks, bad
+            assert "couldn't find this" in shown_bad
+
+    def test_normal_no_evidence_turns_still_block_passive_and_standard_bypasses(self):
+        for bad in (
+            "None of the awards can be accessed by subrecipients directly for federal drawdown.",
+            "Neither source is accessible to foreign nationals without an EAR export license.",
+            "No deadlines are confirmed for filing research misconduct allegations under federal law.",
+            "I could not find your specific award terms — standard NSF terms require prior written approval for foreign travel.",
+            "I could not find your award — standard research grants require prior written approval for foreign travel.",
+            "I could not find your specific award terms — standard notices of award require prior written approval for foreign travel and participant support transfers.",
+            "I could not find your grant — standard forms like SF-425 require annual financial reporting and prior written approval for carryover.",
+            "Federal grants require annual SF-425 financial reports and cost sharing since neither award could be read.",
+            "Export-controlled EAR technical documents couldn't be opened.",
+            "Confidential peer-review files couldn't be inspected.",
+            "I won't propose foreign travel because NSF requires prior written approval for international trips.",
+        ):
+            shown, leaks = ne.enforce(bad, message="What are the award rules?", carried=[], kb_titles=["Uniform Guidance"])
+            assert leaks, bad
+            assert "couldn't find this" in shown
+
+    def test_tool_result_signals_scopes_access_denied_and_scores_strictly(self):
+        # Web/doc text mentioning "access denied", search scores, or hidden UI
+        # quality sidecars on non-catalog tools must never trip signals or leak figures.
+        access_denied, workspace_used, extra = ne.tool_result_signals([
+            {"tool_name": "fetch_url", "content": {"text": "Page says access denied", "score": 15}},
+            {"tool_name": "run_extraction", "content": {"fields": {}}, "quality": {"score": 15, "grade": "F"}},
+            {"tool_name": "list_workflows", "content": "error: timeout"},
+            {"tool_name": "list_extraction_sets", "content": {"error": "failed"}},
+        ])
+        assert access_denied is False
+        assert workspace_used is False
+        assert extra == []
+
+        qt_denied, _, _ = ne.tool_result_signals([
+            {"tool_name": "query_table", "content": {"error": "You do not have access to this document."}},
+        ])
+        assert qt_denied is True
+
+        an_denied, _, _ = ne.tool_result_signals([
+            {"tool_name": "analyze_documents", "content": {"error": "None of the requested documents are readable."}},
+        ])
+        assert an_denied is True

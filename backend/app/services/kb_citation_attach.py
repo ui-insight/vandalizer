@@ -58,14 +58,28 @@ ANCHORED_MIN_SHARE = 0.6  # an anchored claim: every anchor there, and this shar
 MARGIN = 0.2              # over the best passage of any other source
 MIN_STEMS = dpc.MIN_ATTACH_STEMS
 
-# "[Source: PAPPG.pdf, p. 54]", "[Source filename: ...]", "[Source: A; B]", "[S3]", "[S1, S3]".
+# "[Source: PAPPG.pdf, p. 54]", "[**Source:** ...]", "[Source filename: ...]", "[Source: A; B]", "[S3]", "[S1, S3]".
 CITE_RE = re.compile(
-    r"\[(?:(?:S\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?:\s*[^\[\]]{3,300}|S\d{1,2}(?:\s*[,;]\s*S?\d{1,2})*)\]",
+    r"\[(?:(?:S\d{1,2}\s*[,;]\s*)?[*_]{0,3}source(?:\s+filename)?[*_]{0,3}:[*_]{0,3}\s*[^\[\]]{3,300}|S\d{1,2}(?:\s*[,;]\s*S?\d{1,2})*)\]",
     re.IGNORECASE,
 )
 # One or more citations placed right after the sentence's closing period on the
-# same line (e.g. "...are unallowable. [Source: Subpart E]") still cite it.
-_TRAILING_CITE_RE = re.compile(r"(?:[ \t]*" + CITE_RE.pattern + r")+", re.IGNORECASE)
+# same line (e.g. "...are unallowable. [Source: Subpart E]" or "...for its
+# results. *Ch. VII.A.1* · [Source: NSF PAPPG ...]") still cite it.
+# Segment branches are strictly disjoint (1-2 letters vs 3-6 Roman chars vs
+# 1-4 digits) with bounded repetitions to prevent catastrophic backtracking.
+_LOCATOR_CODE = r"(?:[A-Za-z]{1,2}|[IVXLC]{3,6}|\d{1,4})(?:[.\-–—](?:\d{1,4}|[A-Za-z]{1,2}|[IVXLC]{3,6})){0,6}(?:\([a-z0-9ivx]{1,4}\)){0,4}"
+_TRAILING_LOCATOR_LEAD = (
+    r"[ \t]+[*_]{0,3}(?:"
+    r"(?:Source|Ref\.?|Citation)s?[*_]{0,3}[ \t]*:[*_]{0,3}[ \t]*|"
+    r"(?:(?:§+|(?:Ch|Sec|Art|App)\.)[ \t]*|(?:Chapter|Section|Article|Part|Subpart|Appendix|Ch|Sec|Art|App)[ \t]+)"
+    + _LOCATOR_CODE + r"[*_]{0,3}[ \t]*[·•—–:-][*_]{0,3}[ \t]*"
+    r")"
+)
+_TRAILING_CITE_RE = re.compile(
+    r"(?P<lead>" + _TRAILING_LOCATOR_LEAD + r")?(?:[ \t]*" + CITE_RE.pattern + r")+",
+    re.IGNORECASE,
+)
 _PART_RE = re.compile(r"\s*·\s*part\s+\d+\s*$", re.IGNORECASE)
 _REF_PREFIX_RE = re.compile(r"^S\d+\s*·\s*")
 _COUNT_RE = re.compile(r"\s*\(\d+\)\s*$")
@@ -240,11 +254,20 @@ def attach_citations(answer: str, sources: list[dict], *, min_share: float = MIN
         if in_fence or CITE_RE.search(seg):
             continue
         trailing = _TRAILING_CITE_RE.match(answer[end:])
-        if trailing and not re.match(r"[ \t]+[a-z]", answer[end + trailing.end():]):
-            # Claim the post-period citation for this sentence so the next
-            # sentence starts after it and is still checked if uncited.
-            claimed_until = end + trailing.end()
-            continue
+        if trailing:
+            after_trailing = answer[end + trailing.end():]
+            lead_text = (trailing.group("lead") or "").strip()
+            is_source_prefix = bool(re.match(r"(?:source|ref\.?|citation)s?:", lead_text, re.I))
+            is_plain_colon_heading = lead_text.endswith(":") and not lead_text.startswith(("*", "_")) and not is_source_prefix
+            is_next_sentence_subject = bool(
+                re.match(r"[ \t]+[a-z]|,[ \t]+[A-Za-z]", after_trailing)
+                or (is_plain_colon_heading and re.match(r"[ \t]+[A-Za-z]", after_trailing))
+            )
+            if not is_next_sentence_subject:
+                # Claim the post-period citation for this sentence so the next
+                # sentence starts after it and is still checked if uncited.
+                claimed_until = end + trailing.end()
+                continue
         body = seg.strip()
         if not body or dpc._TABLE_SEP_RE.match(body) or dpc._HEADING_RE.match(body) or "?" in body:
             continue

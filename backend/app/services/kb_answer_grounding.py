@@ -605,7 +605,10 @@ _SNIPPET_NUMBER_RE = re.compile(r"(?:\bS|[,;]\s*S?)(\d+)\b", re.IGNORECASE)
 _HYBRID_SNIPPET_REF_RE = re.compile(r"\[\s*(S\d+):\s*[^\]]+\]", re.IGNORECASE)
 # The filename form the prompt asked for before snippets were numbered, which
 # a model can still fall back on, e.g. after seeing it in earlier turns.
-_FILENAME_CITATION_RE = re.compile(r"\[(?:S\d{1,2}\s*[,;]\s*)?Source(?:\s+filename)?:\s*([^\]]+)\]", re.IGNORECASE)
+_FILENAME_CITATION_RE = re.compile(
+    r"\[(?:[*_]{0,3}S\d{1,2}[*_]{0,3}\s*[,;]\s*)?[*_]{0,3}Source(?:\s+filename)?[*_]{0,3}:[*_]{0,3}\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
 _DIRECT_FILENAME_CITATION_RE = re.compile(
     r"\[\s*([^\]]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|html?|md)\b[^\]]*)\]",
     re.IGNORECASE,
@@ -710,10 +713,12 @@ def used_snippet_refs(
     the model saying it used the file. An answer that cites nothing used
     nothing — which is what "the sources don't cover this" should look like.
     """
-    from app.services.kb_grounding import _locator, _norm_citation
+    from app.services.kb_grounding import _locator, _norm_citation, match_source_index
 
     answer = _normalize_hybrid_snippet_refs(answer)
     by_ref = _by_ref(sources)
+    ref_list = list(by_ref.items())
+    ref_sources = [s for _, s in ref_list]
     texts = texts or {}
     used: set[int] = set()
     for m in _SNIPPET_REF_RE.finditer(answer):
@@ -735,7 +740,8 @@ def used_snippet_refs(
         # A page-less source's passages are told apart by where they sit
         # ("§ 200.307 · part 2", kb_grounding._passage_label): a citation
         # naming the place one is labelled with used that passage only.
-        where = {w for one in _split_citation_group(m.group(1)) if (w := _locator(_norm_citation(one)))}
+        parts = _split_citation_group(m.group(1))
+        where = {w for one in parts if (w := _locator(_norm_citation(one)))}
         located = {
             ref for ref, s in titled.items()
             if where and _locator(_norm_citation(s.get("label") or "")) in where
@@ -743,6 +749,11 @@ def used_snippet_refs(
         matched = located or {
             ref for ref, s in titled.items() if not pages or _covers_page(s, pages)
         }
+        if ref_sources:
+            for one in parts:
+                idx = match_source_index(one, ref_sources)
+                if idx is not None:
+                    matched.add(ref_list[idx][0])
         known = {ref: texts[ref] for ref in matched if texts.get(ref)}
         # Citations in a row share the claim before the first of them.
         between = answer[claim_start:m.start()]

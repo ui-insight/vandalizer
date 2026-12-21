@@ -1,0 +1,1383 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ideas to try • Round 2 Live Re-Audit Scorecard • 21 Dec 2026</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#202e3c;background:#f6f7f8;font:15px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}
+main,header>div{max-width:1280px;width:93%;margin:auto}
+header{background:#112739;color:white;border-top:6px solid #edba27;padding:32px 0}
+header>div{display:flex;align-items:center;justify-content:space-between;gap:28px}
+small{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#526372}
+header small{color:#f5cf69}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(32px,4.4vw,52px);line-height:1.1;letter-spacing:-.035em;margin:8px 0 10px}
+header p{color:#d3e1ea;max-width:760px}
+.hero-stats{display:flex;gap:24px;border-left:1px solid #587086;padding-left:28px;white-space:nowrap}
+.hero-stat strong{font-size:42px;letter-spacing:-1.8px;line-height:1.05;display:block}
+.hero-stat .sub-stat{font-size:13px;color:#b8cedc;margin-top:4px}
+.metrics,.take{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:22px 0}
+.metric,.take>div,article,section{background:white;border:1px solid #dae1e6;border-radius:12px;padding:18px}
+.metric .row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px}
+.metric strong{font-size:28px;letter-spacing:-1px}
+.metric .was{font-size:13px;color:#586a7b}
+.meter{position:relative;height:7px;background:#e8edf0;border-radius:8px;margin:10px 0;overflow:hidden}
+.meter .now{height:100%;background:#14776c;border-radius:8px}
+.meter .orig-mark{position:absolute;top:0;bottom:0;width:2px;background:#112739;opacity:.55}
+.metric p,.take p,section,.sub{font-size:14px;color:#495868}
+.take{grid-template-columns:repeat(3,1fr);margin-top:12px}
+.take>div{border-top:3px solid #2d576c}
+.take>div.warn{border-top-color:#b4333a}
+.take>div.good{border-top-color:#14776c}
+.take h3{margin:0 0 6px}
+h2{font-size:22px;letter-spacing:-.025em;margin-top:28px}
+h3{font-size:16.5px;line-height:1.28;margin:4px 0 8px}
+section{margin-top:14px}
+summary{cursor:pointer;color:#194f70;font-weight:600}
+details p{margin:8px 0 0}
+.banner{background:#fff8e6;border:1px solid #e6cb7a;border-left:4px solid #c99200;border-radius:10px;padding:14px 18px;margin:18px 0;font-size:14px;color:#3f3208}
+.banner b{color:#261d00}
+table.summary-tbl{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:10px}
+table.summary-tbl th,table.summary-tbl td{text-align:left;padding:8px 10px;border-bottom:1px solid #e5eaee;vertical-align:top}
+table.summary-tbl th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#526372;background:#f8fafb}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;position:sticky;top:0;background:#f6f7f8;padding:12px 0;z-index:2;border-bottom:1px solid #e3e8ec}
+input,select,button{font:inherit;font-size:14px;border:1px solid #bdcbd4;background:white;color:#203747;border-radius:7px;padding:8px 10px;min-height:40px;max-width:100%}
+button,select{cursor:pointer}
+input{flex:1;min-width:180px}
+button{background:#17344a;color:white;border-color:#17344a}
+button:hover{background:#285672}
+output{font-weight:700;font-size:14px;min-width:70px;text-align:right}
+article{display:grid;grid-template-columns:24% 286px 1fr;gap:20px;margin:0 0 10px;align-items:start}
+article[hidden]{display:none}
+article[data-pass="0"]{border-left:4px solid #c9474e}
+article[data-pass="1"]{border-left:4px solid #1a8a7d}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.tag,.pill{font-size:11.5px;border-radius:4px;padding:2px 7px;font-weight:600;display:inline-block}
+.tag{color:#35566a;background:#eef3f7;font-weight:500}
+.pill.pass{color:#095548;background:#d4f2e7}
+.pill.fail{color:#9d2028;background:#ffe4e4}
+.pill.fix{color:#6e4a00;background:#fff1cc}
+.pill.r2{color:#184770;background:#e3f0fb}
+.grades{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.g{text-align:center;padding:6px 2px;border-radius:6px}
+.g small{font-size:9.5px;letter-spacing:.02em;color:inherit;margin-bottom:2px}
+.g .pair{display:flex;align-items:baseline;justify-content:center;gap:2px}
+.g .orig{font-size:12px;opacity:.7}
+.g .arr{font-size:10px;opacity:.55}
+.g strong{font-size:20px;line-height:1.1}
+.delta{display:inline-block;font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;margin-top:2px}
+.delta.up{background:rgba(9,85,72,.14);color:#084c40}
+.delta.down{background:rgba(157,32,40,.16);color:#8f1820}
+.delta.flat{opacity:.5}
+.g5{color:#095548;background:#d4f2e7}
+.g4{color:#134f66;background:#e2f1f7}
+.g3{color:#455466;background:#edf0f4}
+.g2{color:#7b4902;background:#fff0c9}
+.g1{color:#9d2028;background:#ffe4e4}
+.evidence{font-size:14.5px}
+.evidence p+p{margin-top:7px}
+.r2-note{font-size:13.5px;background:#fafbfd;border:1px solid #dce6ee;border-radius:6px;padding:7px 10px;color:#274458}
+.evidence details{font-size:13.5px;margin-top:8px}
+.evidence details[open]{border-top:1px solid #e1e6ea;padding-top:8px}
+footer{padding:20px 0 42px;color:#536876;font-size:13px}
+@media(max-width:1040px){article{grid-template-columns:1fr 286px;gap:12px}.evidence{grid-column:1/-1}.metrics{grid-template-columns:1fr 1fr}.take{grid-template-columns:1fr}nav{position:static}}
+@media(max-width:680px){header>div{display:block}.hero-stats{margin-top:16px;border-left:0;padding-left:0}.hero-stat strong{font-size:32px}article{grid-template-columns:1fr}.metrics{gap:8px}.metric{padding:12px}nav>*{flex:auto}}
+@media print{body{background:white}header{background:white;color:black;padding:6px 0}header p,header small,.hero-stat .sub-stat{color:black}nav,button{display:none}article,.metric,.take>div{break-inside:avoid}article{grid-template-columns:1fr 260px;padding:10px}.evidence{grid-column:1/-1;font-size:12px}.metrics{grid-template-columns:repeat(4,1fr)}.take{grid-template-columns:repeat(3,1fr)}.evidence details:not([open]){display:none}}
+</style>
+<header>
+  <div>
+    <div>
+      <small>Vandalizer-dev &nbsp; / &nbsp; Assistant &nbsp; / &nbsp; Round 2 Live Re-Audit &nbsp; / &nbsp; 21 December 2026</small>
+      <h1>Ideas to try — Side-by-Side Scorecard</h1>
+      <p>Live computer-control re-audit of all 18 previously sub-4 cards plus 4 spot-checks on <code>vandalizer-dev</code> (<code>v4.16.0-1371-gf15f1bf7a</code>, after PR #1334 merged), graded independently against the 17 December baseline and 19 December post-#1331 audit. Passing threshold: <b>≥ 4/5 in every dimension</b>.</p>
+    </div>
+    <div class="hero-stats">
+      <div class="hero-stat">
+        <small>Overall mean</small>
+        <strong>4.8<span style="font-size:20px;font-weight:500"> / 5</span></strong>
+        <div class="sub-stat">17 Dec: 3.6 · 19 Dec: 4.4</div>
+      </div>
+      <div class="hero-stat">
+        <small>Passing all 4</small>
+        <strong>49<span style="font-size:20px;font-weight:500"> / 54</span></strong>
+        <div class="sub-stat">8 → 36 → 49 (5 left)</div>
+      </div>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="metrics">
+    <div class="metric">
+        <small>Visual clarity</small>
+        <div class="row"><strong>4.8 / 5</strong><span class="was">was 3.7 → 4.4 (+1.1)</span></div>
+        <div class="meter" title="Black line = 17 Dec baseline (3.67); bar = 21 Dec live (4.76)">
+          <div class="now" style="width:95.2%"></div>
+          <div class="orig-mark" style="left:73.4%"></div>
+        </div>
+        <p>Hierarchy, readability and layout</p>
+      </div><div class="metric">
+        <small>Aesthetics</small>
+        <div class="row"><strong>4.8 / 5</strong><span class="was">was 3.5 → 4.2 (+1.3)</span></div>
+        <div class="meter" title="Black line = 17 Dec baseline (3.48); bar = 21 Dec live (4.78)">
+          <div class="now" style="width:95.6%"></div>
+          <div class="orig-mark" style="left:69.6%"></div>
+        </div>
+        <p>Typography, spacing and polish</p>
+      </div><div class="metric">
+        <small>UI/UX</small>
+        <div class="row"><strong>4.9 / 5</strong><span class="was">was 3.2 → 4.5 (+1.7)</span></div>
+        <div class="meter" title="Black line = 17 Dec baseline (3.17); bar = 21 Dec live (4.89)">
+          <div class="now" style="width:97.8%"></div>
+          <div class="orig-mark" style="left:63.4%"></div>
+        </div>
+        <p>Predictability, gates and recovery</p>
+      </div><div class="metric">
+        <small>Output quality</small>
+        <div class="row"><strong>4.8 / 5</strong><span class="was">was 3.9 → 4.5 (+0.9)</span></div>
+        <div class="meter" title="Black line = 17 Dec baseline (3.93); bar = 21 Dec live (4.80)">
+          <div class="now" style="width:96.0%"></div>
+          <div class="orig-mark" style="left:78.6%"></div>
+        </div>
+        <p>Accuracy, evidence and fit to task</p>
+      </div>
+  </div>
+
+  <div class="banner">
+    <b>Scoring integrity &amp; deployment boundary:</b> All grades shown below are strictly from <b>live interaction on <code>vandalizer-dev</code></b> (<code>v4.16.0-1371-gf15f1bf7a</code>, post-PR #1334). <b>49 of 54 cards now pass ≥ 4/5 in every dimension</b> (up from 8 → 36 → 49). Targeted Round 3 fixes for the final 5 sub-4 cards (<code>#25</code>, <code>#26</code>, <code>#27</code>, <code>#34</code>, <code>#38</code>) have been implemented, tested, and independently reviewed on branch <code>fix/ideas-to-try-round-3</code>, but <b>their grades are NOT inflated ahead of deployment</b> and will be re-tested live once merged and deployed.
+  </div>
+
+  <h2>Round 2 live results (36 → 49 passing) &amp; final 5 cards</h2>
+  <div class="take">
+    <div class="good">
+      <h3>13 of 18 fixes passed live at 5/5</h3>
+      <p>Every approval-card, Page-checkbox, plan-footer, web/DB lookup-folding, and document-sorting fix passed live: #11, #21, #22, #23, #29, #30, #31, #32, #33, #37, #40 (all 11 checkboxes + label clicks toggle), #44, and #47, plus all 4 spot-checks (#04, #39, #41, #43) with zero sanitizer warnings.</p>
+    </div>
+    <div>
+      <h3>3 citation/table edge cases (#25, #26, #27)</h3>
+      <p>Compact 16–20px chips worked live, but visual inspection caught: (1) bold <code>**Title**</code> + dropped <code>(NSF 24-1)</code> leaving raw brackets unchipped on #25; (2) 256px chips overflowing 4-column tables and splitting <code>Representativ/e</code> on #26; (3) post-period <code>*Ch. VII.A.1* ·</code> locator duplicating chips on #27.</p>
+    </div>
+    <div class="warn">
+      <h3>2 kb_no_evidence blocks (#34, #38)</h3>
+      <p>In <code>Test Project</code>, <code>kb_no_evidence.py</code> still replaced valid 403 recovery (#34) and catalog tool-pinning (#38) replies with the generic KB-miss refusal. Round 3 fixes both cleanly with strictly scoped tool signals and verified zero-bypass grounding tests.</p>
+    </div>
+  </div>
+
+  <section>
+    <details open>
+      <summary>Final 5 cards below 4 in at least one dimension &amp; Round 3 PR coverage</summary>
+      <div style="overflow-x:auto"><table class="summary-tbl">
+        <thead>
+          <tr><th>#</th><th>Card</th><th>17 Dec</th><th>19 Dec</th><th>21 Dec Live</th><th>Live failure mode</th><th>Round 3 fix (in PR)</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>25</td>
+            <td><b>Ask your policies a question</b></td>
+            <td>3/3/4/4</td>
+            <td>3/2/4/3</td>
+            <td><b>3/3/5/4</b></td>
+            <td>Round 2 live re-test improved dramatically (199 words vs. 759, compact 16px chip, 0 consecutive duplicates, clear UI coverage gap lead)—but the model emitted bold markdown inside brackets (&quot;[Sour…</td>
+            <td>CitedMarkdown unwraps inline &lt;strong&gt;/&lt;em&gt; inside matching citation brackets (preserving unverified &quot;?&quot; claim-check parity), strips bold/italic markers before &quot;Source:&quot; in frontend &amp; backend normalizers, and adds an unambiguous parenthetical-omission fallback guarded against edition ambiguity.</td>
+          </tr><tr>
+            <td>26</td>
+            <td><b>Find the gaps in a knowledge base</b></td>
+            <td>4/3/4/4</td>
+            <td>3/3/4/3</td>
+            <td><b>4/3/5/5</b></td>
+            <td>Round 2 live re-test fixed every content and pill-height defect (490 words, 20px chips, 0 duplicates, zero &quot;Jan [?]. 22&quot; split, brief finding in every cell, 0 unverified)—but Aesthetics stayed at…</td>
+            <td>Scoped CSS caps .kb-cite to max-width: min(100%, 11.5rem) inside 4+ column .chat-markdown tables (freeing ~72px so 4-column tables fit within 625px without squeezing headers, while keeping full 16rem width in 2–3 column tables).</td>
+          </tr><tr>
+            <td>27</td>
+            <td><b>Draft an FAQ from your policies</b></td>
+            <td>3/3/4/4</td>
+            <td>3/2/4/4</td>
+            <td><b>3/3/5/5</b></td>
+            <td>Round 2 live re-test shrunk length (542 words vs. 885) and rendered crisp 20px chips across all 10 numbered FAQs—but every FAQ repeated its chip twice around an italicized post-period chapter loc…</td>
+            <td>kb_citation_attach.py and chat_claim_check.py now recognize disjoint, bounded same-line post-period locators (e.g. &quot;*Ch. VII.A.1* · [Source: ...]&quot;, &quot;§ 200.421 · [Source: ...]&quot;, &quot;**Source:** [...]&quot;) without stealing across lines or next-sentence subjects.</td>
+          </tr><tr>
+            <td>34</td>
+            <td><b>Turn an award into obligations</b></td>
+            <td>3/3/3/3</td>
+            <td>3/3/2/1</td>
+            <td><b>3/4/2/1</b></td>
+            <td>STILL BLOCKED in Round 2 live re-test: transient 403 read_document cards folded cleanly into &quot;Research steps · 3 lookups · 2 unavailable&quot;, but kb_no_evidence.py STILL overwrote the assistant’s ac…</td>
+            <td>kb_no_evidence.py + chat_service.py add strictly scoped tool_result_signals (only explicit document-access error dicts from document-read tools), narrow first-person/clause-ending inability patterns, UI-only upload vocabulary inside _suggests, and bounded _once_supplied_promise (zero policy-leak bypasses, independently verified).</td>
+          </tr><tr>
+            <td>38</td>
+            <td><b>Pin a tool to a project</b></td>
+            <td>3/3/2/2</td>
+            <td>3/3/2/1</td>
+            <td><b>3/4/2/1</b></td>
+            <td>STILL BLOCKED in Round 2 live re-test: workspace tools ran cleanly (including Quality card for NOA Summary v1.0.1 · Grade A · 100/100 · Limited evidence), but kb_no_evidence.py STILL replaced the…</td>
+            <td>kb_no_evidence.py + chat_service.py carry structured catalog quality scores (&quot;100% 100/100&quot;) from non-error catalog tools into carried evidence, add bounded _workspace_approval_clause for pinning/running approval UX, and refine _CONTRAST_RE lookahead for &quot;standard notices/noas/templates/extractions/workflows&quot; while blocking all sponsor/policy rules.</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </details>
+  </section>
+
+  <section>
+    <details>
+      <summary>Methodology, live build verification &amp; non-destructive testing boundary</summary>
+      <p><b>Live build verified</b> &nbsp; Confirmed <code>/api/config/version</code> = <code>v4.16.0-1371-gf15f1bf7a</code> (PR #1334 merged at <code>f15f1bf7</code>) and verified deployed frontend assets (<code>index-ilvHvBGt.js</code>, <code>index-i1TMF0y3.css</code>) contained all Round 2 changes before running live tests.</p>
+      <p><b>Scope of Round 2 live testing</b> &nbsp; All 18 cards that scored below 4 in Round 1 (#11, #21–#23, #25–#27, #29–#34, #37–#38, #40, #44, #47) plus 4 spot-checks (#04 file-picker label, #39/#41/#43 Pages sanitizer banners &amp; folded 403s) were interacted with live via Playwright Chromium and visually inspected via full-page and expanded-Page screenshots.</p>
+      <p><b>Non-destructive boundary</b> &nbsp; No consequential workspace mutations were approved during testing: approval cards for creating extractions (#11), running/editing workflows (#21, #22), creating projects (#33), saving Pages (#39–#43), and creating automations (#44) were evaluated strictly as tested previews and never confirmed or saved.</p>
+    </details>
+  </section>
+
+  <h2>All 54 cards — side-by-side comparison</h2>
+  <p class="sub">Each cell shows <b>17 Dec → 21 Dec live</b> with delta (expand any card for full 17 Dec → 19 Dec → 21 Dec progression). Left border: <b style="color:#1a8a7d">teal = passes ≥4 in all 4 dimensions (49)</b>, <b style="color:#c9474e">red = below 4 in ≥1 dimension (5)</b>. 52 cards improved since 17 Dec.</p>
+
+  <nav aria-label="Filter scorecard">
+    <input id="q" aria-label="Search cards and findings" placeholder="Search cards, failure modes, Round 3 fixes…">
+    <select aria-label="Category" id="category">
+      <option value="">All categories (10)</option>
+      <option>Documents</option><option>Extract</option><option>Workflows</option><option>Knowledge</option>
+      <option>Research</option><option>Projects</option><option>Pages</option><option>Automate</option>
+      <option>Quality</option><option>Learn</option>
+    </select>
+    <select id="filter" aria-label="Filter outcome">
+      <option value="">All 54 cards</option>
+      <option value="below">Still below 4 in any area (5)</option>
+      <option value="pass">Passing all 4 dimensions (49)</option>
+      <option value="retested">Re-tested live 21 Dec (22)</option>
+      <option value="severe">Severe: any 1 or 2</option>
+      <option value="improved">Improved since 17 Dec (52)</option>
+      <option value="fix">Has Round 3 fix pending deploy (5)</option>
+      <option value="preview">Page previews (5)</option>
+    </select>
+    <select id="sort" aria-label="Sort order">
+      <option value="">Category order (1–54)</option>
+      <option value="min">Lowest current dimension</option>
+      <option value="visual">Lowest Visual clarity</option>
+      <option value="style">Lowest Aesthetics</option>
+      <option value="ux">Lowest UI/UX</option>
+      <option value="output">Lowest Output quality</option>
+      <option value="delta">Largest improvement first</option>
+      <option value="best">Highest current total</option>
+    </select>
+    <button id="reset" type="button">Reset</button>
+    <output id="total" aria-live="polite">54 / 54</output>
+  </nav>
+
+  <div id="list"><article data-group="Documents" data-id="1" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>01 &nbsp; Documents · Add files →</small>
+  <h3>Review a solicitation</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Add files gate worked cleanly before send. Extracted public-university eligibility, Portal Q deadline with Pacific time zone, required narrative/CV, optional letters, and flagged ambiguous CV ownership with [S1]–[S5] citations in 175 words.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 175 words · Round 1 (29s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Identified public-university eligibility, Portal Q, the Pacific deadline, both required files and optional letters. Asked whose CV was required.</p>
+    <p><b>Card teaser</b> &nbsp; Eligibility, deadlines and materials</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Review the solicitation I attach. Identify eligibility, deadlines with time zones, required materials, and submission instructions. Cite the source passages and flag missing or ambiguous information.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="2" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>02 &nbsp; Documents · Add files →</small>
+  <h3>Summarize an award</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>File gate preceded send. Led immediately with $60,000 ceiling, $35,000 obligated, contingent $25,000, and July 15, 2027 5:00 PM PT Technical Progress Report; cleanly separated explicit terms from interpretation.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 228 words · Round 1 (12s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Kept the $60,000 ceiling separate from $35,000 obligated. Clearly labeled suggestions and cited A1–A4.</p>
+    <p><b>Card teaser</b> &nbsp; Funding, terms and next steps</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Summarize the award notice I attach: funding, project period, reporting requirements, restrictions, and next actions. Cite the source passages and distinguish explicit requirements from your interpretation.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="3" data-orig="4335" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>03 &nbsp; Documents · Add files →</small>
+  <h3>Check a budget</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Led with the $400 GRA discrepancy (3 × $1,200 = $3,600 vs. $3,200 stated), corrected total $4,620 ($120 over the $4,500 cap), compact non-overflowing arithmetic table, and zero uncomputed error artifacts.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 227 words · 1 table · Round 1 (12s)</p>
+    <p><b>17 Dec baseline (4/3/3/5)</b> &nbsp; Corrected the assistant subtotal to $3,600, the total to $4,620 and the overage to $120. The table fit, but calculation cards still showed uncomputed steps.</p>
+    <p><b>Card teaser</b> &nbsp; Totals, rates and limits</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Review the budget I attach. Check totals, units, rates, and stated limits against the supplied evidence. Show the arithmetic, cite sources, and identify any missing rules or documents needed to finish the review.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="4" data-orig="4435" data-r1="5545" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="4" data-min="5">
+<div class="name">
+  <small>04 &nbsp; Documents · Add files →</small>
+  <h3>Find the requirements</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Round 2 spot-check verified the &quot;My files&quot; modal now shows single-spaced &quot;Attach files&quot; when 0 files are selected (fixing the &quot;Attach  files&quot; double space), preserving the clean mandatory/optional table.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/4/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 366 words · 1 table · Round 1 (10s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Separated mandatory actions from the optional letter and kept a five-day deadline relative to actual submission.</p>
+    <p><b>Card teaser</b> &nbsp; Required actions and their sources</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Find the requirements in the document I attach. Group required actions and materials, identify responsible parties and deadlines where stated, and cite each source passage. Flag ambiguities and missing information.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="5" data-orig="4435" data-r1="5545" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>05 &nbsp; Documents · Add two files →</small>
+  <h3>Compare two versions</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Two files</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Shared ExistingFilesDialog zero-selected button label verified live as &quot;Attach files&quot; in Round 2; two-file comparison flow and before/after table remain crisp.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/4/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add two files → · 134 words · 1 table · Round 1 (11s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Caught the added justification, removed CV, June 1 to June 8 change and unchanged $20,000 cap. Quoted both versions.</p>
+    <p><b>Card teaser</b> &nbsp; What was added, cut or reworded</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Compare the two documents I attach and list what changed: added, removed and reworded requirements. Cite the passages on both sides.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="6" data-orig="4434" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>06 &nbsp; Documents · Add files →</small>
+  <h3>Explain an agreement plainly</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Plain-language PI summary with [C1]–[C5] citations cleanly separated duties, prohibitions, and sign-offs. Preserved exact timing language (&amp;quot;60 days before&amp;quot;) instead of drifting to &amp;quot;at least 60 days&amp;quot;.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 181 words · Round 1 (9s)</p>
+    <p><b>17 Dec baseline (4/4/3/4)</b> &nbsp; Clear PI duties and sign-offs with clause IDs. Changed “60 days before” to “at least 60 days” in one sentence.</p>
+    <p><b>Card teaser</b> &nbsp; What a PI must and must not do</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Explain the agreement I attach in plain language for a principal investigator: what they must do, what they cannot do, and what needs sign-off. Cite the clauses.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="7" data-orig="4335" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>07 &nbsp; Documents · Add files →</small>
+  <h3>Pull out every date</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Separated active deadlines, reference dates, and superseded terms (explicitly marking March 15, 2027 superseded), preserved Pacific time and relative triggers, and flagged missing/ambiguous items in 157 words.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 157 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (4/3/3/5)</b> &nbsp; Found all five dates or timing rules. Marked the old deadline inactive and flagged the missing year, time zone and ambiguous trigger.</p>
+    <p><b>Card teaser</b> &nbsp; Each deadline, who owns it, and where it says so</p>
+    <p><b>17 Dec original prompt</b> &nbsp; List every date and deadline in the document I attach, with what is due, who is responsible and the time zone if stated. Cite each one and flag any that are ambiguous.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="8" data-orig="4445" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="3" data-min="5">
+<div class="name">
+  <small>08 &nbsp; Documents · Add details →</small>
+  <h3>Ask one question of many files</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Details + two files</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Topic dialog flowed cleanly into the two-file gate (&amp;quot;Continue to sources&amp;quot;). Returned a crisp 48-word answer quoting the data-sharing clause verbatim from File A and marking File B silent.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 48 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (4/4/4/5)</b> &nbsp; Quoted the data-sharing requirement in File A and correctly marked File B silent. A short answer suited the task.</p>
+    <p><b>Card teaser</b> &nbsp; Which ones mention it, and which are silent</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Across the documents I select, which ones address (your topic)? Quote the passage from each and tell me which ones do not mention it.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="9" data-orig="4435" data-r1="4454" data-scores="4454" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="1" data-min="4">
+<div class="name">
+  <small>09 &nbsp; Documents · Add two files →</small>
+  <h3>Check a proposal against the rules</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Two files</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g4" aria-label="Visual clarity: originally 4, now 4 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div><div class="g g4" aria-label="Aesthetics: originally 4, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g4" aria-label="Output quality: originally 5, now 4 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>4</strong></div><span class="delta down">-1</span></div></div>
+<div class="evidence">
+  <p>Enforced two-file selection. Led with &amp;quot;3 requirements not met; 3 unclear&amp;quot; and caught the 3-page vs. 2-page narrative, missing DMP, and missing CV with evidence. Slightly dense table kept Visual/Style/Output at 4.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>4/4/5/4</b> → 21 Dec (post-#1334): <b>4/4/5/4</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add two files → · 380 words · 1 table · Round 1 (19s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Flagged a three-page narrative against a two-page maximum. Marked upload and timeliness unclear. Correctly recognized eligibility and CV evidence.</p>
+    <p><b>Card teaser</b> &nbsp; Met, not met or unclear, with evidence</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Check the proposal I attach against the solicitation's formatting and content requirements. List each requirement as met, not met or unclear, with the evidence.</p>
+  </details>
+</div>
+</article>
+<article data-group="Documents" data-id="10" data-orig="4334" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="6" data-min="5">
+<div class="name">
+  <small>10 &nbsp; Documents · Add files →</small>
+  <h3>Spot terms worth negotiating</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Ordered highest-priority risks first (IP assignment incl. background-IP improvements, 90-day publication delay, indemnification, 15-day termination, payment terms, raw-data restriction) and kept verbatim clause quotes cleanly separated from suggested fallback edits.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/3/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 405 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (4/3/3/4)</b> &nbsp; Quoted all six clauses, including the extra raw-data restriction. Useful reasons and possible negotiation positions made a dense table.</p>
+    <p><b>Card teaser</b> &nbsp; Publication, IP, indemnification, termination</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Read the agreement I attach and flag terms a research office would want to negotiate: publication restrictions, intellectual property, indemnification, termination and payment terms. Quote each clause.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="11" data-orig="3322" data-r1="3333" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="10" data-min="5">
+<div class="name">
+  <small>11 &nbsp; Extract · Add files →</small>
+  <h3>Turn a document into an extraction</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Approval preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 2, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: rendered a clean 3-column Proposed field | Extracted value | Supporting passage table (341 words) FIRST and waited for user confirmation before calling create_extraction_from_document—completely resolving the premature approval card and hidden fields. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/2</b> → 19 Dec (post-#1331): <b>3/3/3/3</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 341 words · 1 table · Round 2 (36s)</p>
+    <p><b>17 Dec baseline (3/3/2/2)</b> &nbsp; With no file, proposed saving “Reusable Extraction Set.md” in Files. A retry with award text produced useful sourced fields and values in chat.</p>
+    <p><b>Card teaser</b> &nbsp; Capture the same fields from every similar file</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create an extraction set from the document I attach: propose the fields worth capturing, show me the values you found, and save it so I can reuse it on similar documents.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="12" data-orig="3323" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="9" data-min="5">
+<div class="name">
+  <small>12 &nbsp; Extract · Add files →</small>
+  <h3>Run an extraction on a stack of files</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Setup</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>File gate eliminated the 20-template dump. Recommended 3 fitting extraction sets with test coverage in one compact table and stopped cleanly to wait for user choice before running.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/3</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 105 words · 1 table · Round 1 (10s)</p>
+    <p><b>17 Dec baseline (3/3/2/3)</b> &nbsp; Listed 20 templates with field counts and validation status before asking for files. The plan ended at step one of four.</p>
+    <p><b>Card teaser</b> &nbsp; One table, a source quote for each value</p>
+    <p><b>17 Dec original prompt</b> &nbsp; List my extraction sets, then help me run the right one on the documents I select. Show the results as one table with a source quote for each value.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="13" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>13 &nbsp; Extract · Add files →</small>
+  <h3>List the key personnel</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Clean 3-person table merged repeated PI mentions (Dr. Elena Rostova / E. Rostova), kept the unpaid Co-PI effort unknown instead of guessing 0%, preserved pending analyst affiliation, and cited every mention.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 71 words · 1 table · Round 1 (7s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Produced three distinct people. Merged the repeated PI, kept the unpaid co-PI’s effort unknown and preserved the analyst’s pending affiliation.</p>
+    <p><b>Card teaser</b> &nbsp; Names, roles, institutions and effort</p>
+    <p><b>17 Dec original prompt</b> &nbsp; From the proposal I attach, extract every named person with their role, institution and percent effort into a table. Cite where each appears.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="14" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>14 &nbsp; Extract · Add files →</small>
+  <h3>Put budget lines in a table</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Caught the Year 1 $5,000 discrepancy ($70,000 calculated vs. $75,000 stated) and its impact on the grand total, reconciled category/year/grand totals across two crisp tables, and hid intermediate noise.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 204 words · 2 tables · Round 1 (33s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Found the $5 first-year error and its impact on the grand total. Explained why the erroneous stated totals still reconciled.</p>
+    <p><b>Card teaser</b> &nbsp; By category and year, with totals checked</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Extract the budget lines from the document I attach into a table by category and year, and check that the totals add up.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="15" data-orig="4434" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>15 &nbsp; Extract · Add files →</small>
+  <h3>Build a reporting schedule</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Separated original timing rules from derived dates and nailed the 2028 leap-year calculation (30 days after Feb 28, 2028 = March 29, 2028). Kept equipment approval outside the reporting schedule.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 96 words · 1 table · Round 1 (15s)</p>
+    <p><b>17 Dec baseline (4/4/3/4)</b> &nbsp; Correctly separated the two reports, recipients, channels and owners. Preserved the relative final deadline. Equipment approval stayed out of the schedule.</p>
+    <p><b>Card teaser</b> &nbsp; Every report an award asks for</p>
+    <p><b>17 Dec original prompt</b> &nbsp; From the award I attach, list each report that is due: type, due date, recipient and how to submit it. Cite the terms.</p>
+  </details>
+</div>
+</article>
+<article data-group="Extract" data-id="16" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>16 &nbsp; Extract · Add two files →</small>
+  <h3>Compare proposals side by side</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Two files</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Two-file gate worked cleanly. Aligned all five fields side by side in a compact table, preserved ET and PT time zones, and marked Proposal B’s missing project period without guessing.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add two files → · 126 words · 1 table · Round 1 (14s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Aligned all five fields, kept ET and PT intact and marked File B’s missing project period without guessing.</p>
+    <p><b>Card teaser</b> &nbsp; Sponsor, amount, period, PI, deadline</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Compare the documents I select side by side: sponsor, amount requested, project period, principal investigator and deadline. Put them in one table and note anything missing.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="17" data-orig="4445" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="3" data-min="5">
+<div class="name">
+  <small>17 &nbsp; Workflows · Send now →</small>
+  <h3>Turn a recurring task into a workflow</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Setup</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Send now produced a crisp 70-word three-question intake (inputs, outputs, reviewer) with concrete research-administration examples and no unnecessary preamble.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 70 words · Round 1 (6s)</p>
+    <p><b>17 Dec baseline (4/4/4/5)</b> &nbsp; Asked about inputs, desired deliverable and reviewer in a single concise intake. Examples made the questions answerable.</p>
+    <p><b>Card teaser</b> &nbsp; Describe it once, reuse it every time</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Help me turn a recurring task into a workflow. Ask me what goes in, what should come out and who reviews it, then build it.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="18" data-orig="4344" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>18 &nbsp; Workflows · Send now →</small>
+  <h3>Build an award intake workflow</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Setup</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Paused before proposing a workflow to ask which sponsor and institutional rules apply (with concrete examples), avoiding raw model or step IDs completely.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 146 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Proposed extraction, a Uniform Guidance check, a summary and a human review. Explicitly flagged local policy indexing problems.</p>
+    <p><b>Card teaser</b> &nbsp; Extract terms, check them, draft a setup summary</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Build a workflow that takes a new award notice, extracts the key terms, checks them against our requirements and drafts a setup summary for review.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="19" data-orig="3344" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="6" data-min="5">
+<div class="name">
+  <small>19 &nbsp; Workflows · Choose workflow →</small>
+  <h3>See what a workflow does</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workflow picker</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Choose workflow picker eliminated the 20-workflow dump. Explained NOA Summary v1.0.1 step by step in plain language, leading with input/output and clearly flagging what the workflow cannot verify.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose workflow → · 229 words · Round 1 (9s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; Listed 20 workflows before explaining one in two concrete steps. Clearly described what the summary cannot recover.</p>
+    <p><b>Card teaser</b> &nbsp; A step-by-step walk through, in plain language</p>
+    <p><b>17 Dec original prompt</b> &nbsp; List my workflows and walk me through what one of them does, step by step, in plain language.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="20" data-orig="3334" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="7" data-min="5">
+<div class="name">
+  <small>20 &nbsp; Workflows · Choose workflow →</small>
+  <h3>Improve a workflow</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workflow picker</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Choose workflow picker targeted RFA Checklist Extraction v3.1.0 directly. Rendered a concise Before-and-After improvement table and waited for a decision without modifying the workflow.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose workflow → · 292 words · 1 table · Round 1 (9s)</p>
+    <p><b>17 Dec baseline (3/3/3/4)</b> &nbsp; Picked an RFA workflow and proposed quality control and human review. The same change appeared in the tool summary and approval panel.</p>
+    <p><b>Card teaser</b> &nbsp; Unclear steps, missing checks, places for review</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Look at one of my workflows and suggest improvements: unclear steps, missing checks, and places a human review would help. Show me the changes before making them.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="21" data-orig="3322" data-r1="4354" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="10" data-min="5">
+<div class="name">
+  <small>21 &nbsp; Workflows · Choose workflow →</small>
+  <h3>Run a workflow and report back</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Approval preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 2, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: capitalized &quot;Run workflow&quot; header, green &quot;Formally evaluated&quot; badge, singular &quot;on 1 document&quot;, and zero duplicated Change summary text. (Preview only; not run.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/2</b> → 19 Dec (post-#1331): <b>4/3/5/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose workflow → · 30 words · Round 2 (39s)</p>
+    <p><b>17 Dec baseline (3/3/2/2)</b> &nbsp; Tried a specific imported workflow with no documents. The failed tool message was followed by a correct explanation that nothing started.</p>
+    <p><b>Card teaser</b> &nbsp; Start it, follow it, summarize the output</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Run one of my workflows on the documents I select, tell me when it finishes and summarize the output.</p>
+  </details>
+</div>
+</article>
+<article data-group="Workflows" data-id="22" data-orig="4344" data-r1="4345" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="5" data-min="5">
+<div class="name">
+  <small>22 &nbsp; Workflows · Choose workflow →</small>
+  <h3>Add a review step</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Approval preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: crisp &quot;Updating workflow&quot; approval card with clear numbered step order and zero duplicated Change summary text. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>4/3/4/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose workflow → · 81 words · Round 2 (49s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Placed approval after the intake brief and explained why the reviewer needs the draft. Named steps that would stay unchanged.</p>
+    <p><b>Card teaser</b> &nbsp; Nothing goes out before someone checks it</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Add a human approval step to one of my workflows so nothing goes out before someone checks it. Show me where you would put it and why.</p>
+  </details>
+</div>
+</article>
+<article data-group="Knowledge" data-id="23" data-orig="3323" data-r1="4345" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="9" data-min="5">
+<div class="name">
+  <small>23 &nbsp; Knowledge · Add files →</small>
+  <h3>Build a knowledge base</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Setup</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: concise 45-word confirmation prompt with clickable file link and zero alarming &quot;RESPONSE ENDED&quot; plan footer.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/3</b> → 19 Dec (post-#1331): <b>4/3/4/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 45 words · Round 2 (12s)</p>
+    <p><b>17 Dec baseline (3/3/2/3)</b> &nbsp; Proposed creating “Selected Documents Q&amp;A” before any documents were selected. Approval protected the workspace.</p>
+    <p><b>Card teaser</b> &nbsp; Ask across a set of documents, with citations</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create a knowledge base from the documents I select so I can ask questions across all of them with citations.</p>
+  </details>
+</div>
+</article>
+<article data-group="Knowledge" data-id="24" data-orig="3322" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="10" data-min="5">
+<div class="name">
+  <small>24 &nbsp; Knowledge · Add details →</small>
+  <h3>Add web guidance to a knowledge base</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Details modal</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 2, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div></div>
+<div class="evidence">
+  <p>Link dialog flowed cleanly into chat. Listed all writable personal knowledge bases with source counts and readiness, highlighted NSF PAPPG Reference as best topical match, and stopped before creating or adding anything.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/2</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 77 words · Round 1 (14s)</p>
+    <p><b>17 Dec baseline (3/3/2/2)</b> &nbsp; Tried to add an NSF URL to a knowledge base without access. Then offered to create a new one, leaving the failed action visible.</p>
+    <p><b>Card teaser</b> &nbsp; Make a sponsor's page something you can question</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Add this sponsor guidance page to a knowledge base so I can ask questions about it: (paste the link)</p>
+  </details>
+</div>
+</article>
+<article data-group="Knowledge" data-id="25" data-orig="3344" data-r1="3243" data-scores="3354" data-pass="0" data-severe="0" data-improved="1" data-regressed="0" data-fix="1" data-retested="1" data-delta="1" data-min="3">
+<div class="name">
+  <small>25 &nbsp; Knowledge · Add details →</small>
+  <h3>Ask your policies a question</h3>
+  <div class="tags"><span class="pill fail">Below 4</span><span class="tag">KB sources</span><span class="pill r2">Re-tested 21 Dec</span><span class="pill fix">Round 3 fix in PR</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g3" aria-label="Visual clarity: originally 3, now 3 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g3" aria-label="Aesthetics: originally 3, now 3 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g4" aria-label="Output quality: originally 4, now 4 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test improved dramatically (199 words vs. 759, compact 16px chip, 0 consecutive duplicates, clear UI coverage gap lead)—but the model emitted bold markdown inside brackets (&quot;[Source: **Subpart E—Cost Principles**, § 200.439]&quot; and &quot;[Source: **NSF PAPPG — Chapter X: Allowability of Costs**, part 8]&quot;) and omitted &quot;(NSF 24-1)&quot;, splitting DOM text nodes across &lt;strong&gt; and leaving raw &quot;[Source: ...]&quot; text unchipped with a nested [26] ref pill inside the bracket.</p>
+  <p class="r2-note"><b>Round 3 fix (verified locally &amp; independently reviewed; awaiting deploy &amp; live re-grade):</b> CitedMarkdown unwraps inline &lt;strong&gt;/&lt;em&gt; inside matching citation brackets (preserving unverified &quot;?&quot; claim-check parity), strips bold/italic markers before &quot;Source:&quot; in frontend &amp; backend normalizers, and adds an unambiguous parenthetical-omission fallback guarded against edition ambiguity.</p>
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>3/2/4/3</b> → 21 Dec (post-#1334): <b>3/3/5/4</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 199 words · 1 inline cite · Round 2 (162s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; Compared NSF and OMB passages, quoted source language and disclosed the unavailable institutional reference. Long quotations slowed scanning.</p>
+    <p><b>Card teaser</b> &nbsp; Quoted sources, and where they disagree</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Using my knowledge bases, what is our policy on (your topic)? Quote the sources and tell me if they disagree.</p>
+  </details>
+</div>
+</article>
+<article data-group="Knowledge" data-id="26" data-orig="4344" data-r1="3343" data-scores="4355" data-pass="0" data-severe="0" data-improved="1" data-regressed="0" data-fix="1" data-retested="1" data-delta="2" data-min="3">
+<div class="name">
+  <small>26 &nbsp; Knowledge · Choose sources →</small>
+  <h3>Find the gaps in a knowledge base</h3>
+  <div class="tags"><span class="pill fail">Below 4</span><span class="tag">KB sources</span><span class="pill r2">Re-tested 21 Dec</span><span class="pill fix">Round 3 fix in PR</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g4" aria-label="Visual clarity: originally 4, now 4 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div><div class="g g3" aria-label="Aesthetics: originally 3, now 3 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test fixed every content and pill-height defect (490 words, 20px chips, 0 duplicates, zero &quot;Jan [?]. 22&quot; split, brief finding in every cell, 0 unverified)—but Aesthetics stayed at 3 because 256px (16rem) .kb-cite chips inside the 4-column table forced horizontal overflow (691px &gt; 625px) and squeezed the &quot;Representative question&quot; header into a mid-word &quot;Representativ / e&quot; break.</p>
+  <p class="r2-note"><b>Round 3 fix (verified locally &amp; independently reviewed; awaiting deploy &amp; live re-grade):</b> Scoped CSS caps .kb-cite to max-width: min(100%, 11.5rem) inside 4+ column .chat-markdown tables (freeing ~72px so 4-column tables fit within 625px without squeezing headers, while keeping full 16rem width in 2–3 column tables).</p>
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>3/3/4/3</b> → 21 Dec (post-#1334): <b>4/3/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose sources → · 490 words · 1 table · 12 inline cites · Round 2 (144s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Tested seven questions against NSF PAPPG. Distinguished sponsor coverage from local and award-specific gaps. Long citation chips clipped and chat called this source unevaluated despite its library rating.</p>
+    <p><b>Card teaser</b> &nbsp; What it covers well and what it cannot answer</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Look at one of my knowledge bases and tell me what it covers well and which common research administration questions it could not answer.</p>
+  </details>
+</div>
+</article>
+<article data-group="Knowledge" data-id="27" data-orig="3344" data-r1="3244" data-scores="3355" data-pass="0" data-severe="0" data-improved="1" data-regressed="0" data-fix="1" data-retested="1" data-delta="2" data-min="3">
+<div class="name">
+  <small>27 &nbsp; Knowledge · Choose sources →</small>
+  <h3>Draft an FAQ from your policies</h3>
+  <div class="tags"><span class="pill fail">Below 4</span><span class="tag">KB sources</span><span class="pill r2">Re-tested 21 Dec</span><span class="pill fix">Round 3 fix in PR</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g3" aria-label="Visual clarity: originally 3, now 3 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g3" aria-label="Aesthetics: originally 3, now 3 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test shrunk length (542 words vs. 885) and rendered crisp 20px chips across all 10 numbered FAQs—but every FAQ repeated its chip twice around an italicized post-period chapter locator (&quot;[3 NSF PAPPG...]. Ch. VII.A.1 · [3 NSF PAPPG...]&quot;) because kb_citation_attach.py did not recognize a short same-line locator before &quot;[Source: ...]&quot;.</p>
+  <p class="r2-note"><b>Round 3 fix (verified locally &amp; independently reviewed; awaiting deploy &amp; live re-grade):</b> kb_citation_attach.py and chat_claim_check.py now recognize disjoint, bounded same-line post-period locators (e.g. &quot;*Ch. VII.A.1* · [Source: ...]&quot;, &quot;§ 200.421 · [Source: ...]&quot;, &quot;**Source:** [...]&quot;) without stealing across lines or next-sentence subjects.</p>
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>3/2/4/4</b> → 21 Dec (post-#1334): <b>3/3/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose sources → · 542 words · 19 inline cites · Round 2 (63s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; First asked for a knowledge base. Naming NSF PAPPG produced exactly ten numbered FAQs with source references. Long citation strings made the early answers harder to scan.</p>
+    <p><b>Card teaser</b> &nbsp; Ten questions a new administrator would ask</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Using my knowledge base, draft ten frequently asked questions with answers a new research administrator would need, each with its source.</p>
+  </details>
+</div>
+</article>
+<article data-group="Research" data-id="28" data-orig="2223" data-r1="4455" data-scores="4455" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="9" data-min="4">
+<div class="name">
+  <small>28 &nbsp; Research · Add details →</small>
+  <h3>Look for funding opportunities</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Public web</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g4" aria-label="Visual clarity: originally 2, now 4 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+2</span></div><div class="g g4" aria-label="Aesthetics: originally 2, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Major turnaround from 2/2/2/3: topic modal → returned in 40s without hitting a tool limit, delivering a 3-row official funding table (USGS, EPA, Bureau of Reclamation) with unverified fields marked directly in their cells and an offer to search further.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>2/2/2/3</b> → 19 Dec (post-#1331): <b>4/4/5/5</b> → 21 Dec (post-#1334): <b>4/4/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 161 words · 1 table · Round 1 (40s)</p>
+    <p><b>17 Dec baseline (2/2/2/3)</b> &nbsp; Pacific Northwest water research exhausted the tool budget. Continue produced five rows. The answer called listings checked while separately warning that the December 31 deadline was unconfirmed.</p>
+    <p><b>Card teaser</b> &nbsp; Sponsor, deadline, award size and a link</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Search the web for current funding opportunities on (your topic) and list the sponsor, deadline, award size and a link for each.</p>
+  </details>
+</div>
+</article>
+<article data-group="Research" data-id="29" data-orig="3344" data-r1="3344" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="6" data-min="5">
+<div class="name">
+  <small>29 &nbsp; Research · Add details →</small>
+  <h3>Have a web page read for you</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Public web</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: sharp 375-word summary (down from 886), verified directly on NSF PAPPG Chapter II, clean bullet groups for required actions/dates/exceptions, zero oversized pills or duplicate chips.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>3/3/4/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 375 words · Round 2 (69s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; Summarized the supplied NSF chapter into applicant actions with section links. The long source trail competes with the answer.</p>
+    <p><b>Card teaser</b> &nbsp; What it asks of applicants</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Read this page and summarize what it requires of applicants: (paste the link)</p>
+  </details>
+</div>
+</article>
+<article data-group="Research" data-id="30" data-orig="3344" data-r1="3345" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="6" data-min="5">
+<div class="name">
+  <small>30 &nbsp; Research · Add details →</small>
+  <h3>Check what changed in sponsor guidance</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Public web</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: crisp non-overflowing 3-column effective-dates table (625px == 625px), official NSF links, clear effective vs. proposed vs. forthcoming distinction, zero uncollapsed error cards (collapsed under &quot;Research steps · 9 lookups&quot;).</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>3/3/4/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 475 words · 1 table · Round 2 (102s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; Separated the base guide from supplements and linked the sources. The opening explanation of HTML citation mechanics delayed the answer.</p>
+    <p><b>Card teaser</b> &nbsp; Recent updates, with links</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Search for recent changes to (sponsor)'s proposal guidance and summarize what is different, with links.</p>
+  </details>
+</div>
+</article>
+<article data-group="Research" data-id="31" data-orig="3344" data-r1="4355" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="6" data-min="5">
+<div class="name">
+  <small>31 &nbsp; Research · Add details →</small>
+  <h3>Look up an indirect cost policy</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Public web</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: crisp 20px inline chip, official NSF links, clear Applicable rule / Exceptions / Effective version hierarchy, and explicitly flagged the PAPPG Ch. X (10%) vs. NSF Indirect Cost web page (15%) discrepancy.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/4/4</b> → 19 Dec (post-#1331): <b>4/3/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 472 words · 1 inline cite · Round 2 (61s)</p>
+    <p><b>17 Dec baseline (3/3/4/4)</b> &nbsp; Opened with version context, then discussed the rate rule and exceptions. The tool log indicated a partial page read.</p>
+    <p><b>Card teaser</b> &nbsp; The current rule and the page it comes from</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Find (sponsor)'s current policy on indirect costs and cite the page it comes from.</p>
+  </details>
+</div>
+</article>
+<article data-group="Research" data-id="32" data-orig="4444" data-r1="4355" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="4" data-min="5">
+<div class="name">
+  <small>32 &nbsp; Research · Add details →</small>
+  <h3>Check a document against live rules</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Details + file</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: concise 165-word answer catching all 3 outdated memo items (Mentoring Plan, SciENcv Current &amp; Pending Support, separate 1-page Synergistic Activities) with compact 20px chips and zero errors.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/4</b> → 19 Dec (post-#1331): <b>4/3/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 165 words · 5 inline cites · Round 2 (60s)</p>
+    <p><b>17 Dec baseline (4/4/4/4)</b> &nbsp; Flagged the fictional “never requires” claim and linked the base chapter and supplement. The tool log disclosed a partial read.</p>
+    <p><b>Card teaser</b> &nbsp; Find what has gone out of date</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Compare the document I attach with the sponsor's current guidance at this link and list anything out of date: (paste the link)</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="33" data-orig="3333" data-r1="4343" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="8" data-min="5">
+<div class="name">
+  <small>33 &nbsp; Projects · Add details →</small>
+  <h3>Start a project for a proposal</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Approval preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: named BOTH relevant files (01-solicitation-cascade-water-2027.md and 02-proposal-cascade-water-draft.md) with clear rationale, removed duplicated Change text, and folded 1 transient lookup error cleanly into &quot;Checked documents · 9 steps · 1 unavailable&quot;. (Preview only; not created.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/3</b> → 19 Dec (post-#1331): <b>4/3/4/3</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 101 words · Round 2 (103s)</p>
+    <p><b>17 Dec baseline (3/3/3/3)</b> &nbsp; Proposed a generic “New Proposal” project and explained indexing. Deferred file recommendations until after creation.</p>
+    <p><b>Card teaser</b> &nbsp; One place for its documents and deadlines</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create a project for a new proposal, and help me decide which documents belong in it.</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="34" data-orig="3333" data-r1="3321" data-scores="3421" data-pass="0" data-severe="1" data-improved="0" data-regressed="1" data-fix="1" data-retested="1" data-delta="-2" data-min="1">
+<div class="name">
+  <small>34 &nbsp; Projects · Choose project →</small>
+  <h3>Turn an award into obligations</h3>
+  <div class="tags"><span class="pill fail">Below 4 · Severe</span><span class="tag">Blocked / Bug</span><span class="pill r2">Re-tested 21 Dec</span><span class="pill fix">Round 3 fix in PR</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g3" aria-label="Visual clarity: originally 3, now 3 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g4" aria-label="Aesthetics: originally 3, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+1</span></div><div class="g g2" aria-label="UI/UX: originally 3, now 2 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>2</strong></div><span class="delta down">-1</span></div><div class="g g1" aria-label="Output quality: originally 3, now 1 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>1</strong></div><span class="delta down">-2</span></div></div>
+<div class="evidence">
+  <p>STILL BLOCKED in Round 2 live re-test: transient 403 read_document cards folded cleanly into &quot;Research steps · 3 lookups · 2 unavailable&quot;, but kb_no_evidence.py STILL overwrote the assistant’s access-denied recovery reply with &quot;I couldn’t find this in the knowledge base ‘Test Project’…&quot; because contractions (&quot;won’t&quot;), passive unreadable-file clauses, and upload-instruction UI words exceeded _suggests’ strict 2-word budget.</p>
+  <p class="r2-note"><b>Round 3 fix (verified locally &amp; independently reviewed; awaiting deploy &amp; live re-grade):</b> kb_no_evidence.py + chat_service.py add strictly scoped tool_result_signals (only explicit document-access error dicts from document-read tools), narrow first-person/clause-ending inability patterns, UI-only upload vocabulary inside _suggests, and bounded _once_supplied_promise (zero policy-leak bypasses, independently verified).</p>
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/3</b> → 19 Dec (post-#1331): <b>3/3/2/1</b> → 21 Dec (post-#1334): <b>3/4/2/1</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose project → · 73 words · Round 2 (56s)</p>
+    <p><b>17 Dec baseline (3/3/3/3)</b> &nbsp; Found two award files but could not read either. Searched for alternatives and requested access instead of inventing duties.</p>
+    <p><b>Card teaser</b> &nbsp; Reports, deadlines and restrictions to track</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Read the award in my project and propose the obligations we need to track: reports, deadlines and restrictions, each with its source.</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="35" data-orig="3333" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="8" data-min="5">
+<div class="name">
+  <small>35 &nbsp; Projects · Choose project →</small>
+  <h3>Get an award snapshot</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Project picker</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Project picker opened Test Project → concise 45-word answer giving just the Build snapshot step, noting both sources are indexed and ready, and clearly distinguishing an empty RA inbox from verified absence of obligations.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/3</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose project → · 45 words · Round 1 (11s)</p>
+    <p><b>17 Dec baseline (3/3/3/3)</b> &nbsp; Listed unavailable facts, correctly distinguished an empty inbox from no obligations and directed the user to Build snapshot.</p>
+    <p><b>Card teaser</b> &nbsp; Funding, period, key terms, what is due next</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Give me a snapshot of the award in my project: funding, period, key terms and what is due next.</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="36" data-orig="4444" data-r1="4454" data-scores="4454" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="1" data-min="4">
+<div class="name">
+  <small>36 &nbsp; Projects · Send now →</small>
+  <h3>See what needs your attention</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workspace</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g4" aria-label="Visual clarity: originally 4, now 4 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div><div class="g g4" aria-label="Aesthetics: originally 4, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g4" aria-label="Output quality: originally 4, now 4 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>4</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Immediate 51-word summary of Test Project’s empty RA inbox with clear scope boundary (notes award snapshot is setup, not a pending obligation) and no duplicated completion message.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/4</b> → 19 Dec (post-#1331): <b>4/4/5/4</b> → 21 Dec (post-#1334): <b>4/4/5/4</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 51 words · Round 1 (13s)</p>
+    <p><b>17 Dec baseline (4/4/4/4)</b> &nbsp; Checked one accessible project and correctly limited the answer to its empty RA inbox. Repeated the completion message.</p>
+    <p><b>Card teaser</b> &nbsp; Everything waiting on you, by urgency</p>
+    <p><b>17 Dec original prompt</b> &nbsp; What is waiting on me across my projects? List it by urgency.</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="37" data-orig="4344" data-r1="3334" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="5" data-min="5">
+<div class="name">
+  <small>37 &nbsp; Projects · Send now →</small>
+  <h3>Sort loose documents into projects</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workspace</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: rendered Existing project (Test Project) and Proposed projects 1–10 directly inline in the reply (not collapsed under &quot;Show details&quot;), folded 1 access error into &quot;Research steps · 5 lookups · 1 unavailable&quot;, zero &quot;PLAN · RESPONSE ENDED&quot; banner, and asked cleanly which moves to approve.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>3/3/3/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 173 words · Round 2 (113s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Grouped six documents, suggested three for the existing project and proposed two new projects. Waited for consent before moves.</p>
+    <p><b>Card teaser</b> &nbsp; Suggestions first, moves once you agree</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Look at my recent documents and suggest which project each belongs in. Move them once I agree.</p>
+  </details>
+</div>
+</article>
+<article data-group="Projects" data-id="38" data-orig="3322" data-r1="3321" data-scores="3421" data-pass="0" data-severe="1" data-improved="0" data-regressed="1" data-fix="1" data-retested="1" data-delta="0" data-min="1">
+<div class="name">
+  <small>38 &nbsp; Projects · Choose project →</small>
+  <h3>Pin a tool to a project</h3>
+  <div class="tags"><span class="pill fail">Below 4 · Severe</span><span class="tag">Blocked / Bug</span><span class="pill r2">Re-tested 21 Dec</span><span class="pill fix">Round 3 fix in PR</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g3" aria-label="Visual clarity: originally 3, now 3 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>3</strong></div><span class="delta flat">=</span></div><div class="g g4" aria-label="Aesthetics: originally 3, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+1</span></div><div class="g g2" aria-label="UI/UX: originally 2, now 2 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>2</strong></div><span class="delta flat">=</span></div><div class="g g1" aria-label="Output quality: originally 2, now 1 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>1</strong></div><span class="delta down">-1</span></div></div>
+<div class="evidence">
+  <p>STILL BLOCKED in Round 2 live re-test: workspace tools ran cleanly (including Quality card for NOA Summary v1.0.1 · Grade A · 100/100 · Limited evidence), but kb_no_evidence.py STILL replaced the recommendation prose with &quot;I couldn’t find this in the knowledge base ‘Test Project’…&quot; because score percentages (&quot;100%&quot;), &quot;standard Notices of Award&quot;, and &quot;pinning/running requires separate approval&quot; tripped no-evidence checks.</p>
+  <p class="r2-note"><b>Round 3 fix (verified locally &amp; independently reviewed; awaiting deploy &amp; live re-grade):</b> kb_no_evidence.py + chat_service.py carry structured catalog quality scores (&quot;100% 100/100&quot;) from non-error catalog tools into carried evidence, add bounded _workspace_approval_clause for pinning/running approval UX, and refine _CONTRAST_RE lookahead for &quot;standard notices/noas/templates/extractions/workflows&quot; while blocking all sponsor/policy rules.</p>
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/2/2</b> → 19 Dec (post-#1331): <b>3/3/2/1</b> → 21 Dec (post-#1334): <b>3/4/2/1</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose project → · 73 words · Round 2 (33s)</p>
+    <p><b>17 Dec baseline (3/3/2/2)</b> &nbsp; Selected an untested extraction but required the user to open the project in chat and type “continue.” No pin or run occurred.</p>
+    <p><b>Card teaser</b> &nbsp; Keep the right extraction or workflow one step away</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Pin one of my extractions or workflows to a project, then run it on that project's documents and show me the results.</p>
+  </details>
+</div>
+</article>
+<article data-group="Pages" data-id="39" data-orig="5544" data-r1="4444" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="2" data-min="5">
+<div class="name">
+  <small>39 &nbsp; Pages · Choose project →</small>
+  <h3>Make a project status page</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Page preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 5, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="Aesthetics: originally 5, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 spot-check: expanded Test Project — Award Operations Brief rendered with zero sanitizer warning banners, folded both 403 lookups into &quot;Research steps · 10 lookups (6 knowledge base searches) · 2 unavailable&quot;, and displayed calm &quot;Plan · 2 of 3 done · 1 waiting for your approval&quot;. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>5/5/4/4</b> → 19 Dec (post-#1331): <b>4/4/4/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose project → · 93 words · 1 Page preview · Round 2 (129s)</p>
+    <p><b>17 Dec baseline (5/5/4/4)</b> &nbsp; Expanded preview had a navy title band, aligned summary cards and a prominent verification warning. Both award files were inaccessible, so it presented tracking status only.</p>
+    <p><b>Card teaser</b> &nbsp; Key dates, obligations and open items to share</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create a page that summarizes my project: key dates, obligations and open items, laid out to share with the team.</p>
+  </details>
+</div>
+</article>
+<article data-group="Pages" data-id="40" data-orig="5524" data-r1="5434" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="4" data-min="5">
+<div class="name">
+  <small>40 &nbsp; Pages · Add files →</small>
+  <h3>Make a submission checklist</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Page preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 5, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="Aesthetics: originally 5, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: all 11 checklist checkboxes rendered with preserved &lt;label for&gt; associations, BOTH direct checkbox click AND clicking label text toggled false → true, explicit temporary-ticks callout at top, and zero sanitizer removal banners. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>5/5/2/4</b> → 19 Dec (post-#1331): <b>5/4/3/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 54 words · 1 Page preview · Round 2 (33s)</p>
+    <p><b>17 Dec baseline (5/5/2/4)</b> &nbsp; Strong section labels, clear spacing and accurate S1–S3 evidence. The eligibility square stayed empty when clicked in the expanded preview. No checkbox control was exposed.</p>
+    <p><b>Card teaser</b> &nbsp; A solicitation, turned into a page of boxes to tick</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Turn the solicitation I attach into a submission checklist page, grouped by section, with each item's source.</p>
+  </details>
+</div>
+</article>
+<article data-group="Pages" data-id="41" data-orig="4434" data-r1="5455" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="5" data-min="5">
+<div class="name">
+  <small>41 &nbsp; Pages · Add files →</small>
+  <h3>Draw a timeline of deadlines</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Page preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 spot-check: PNEF Award Deadlines Page rendered with zero sanitizer warnings, &quot;Figure check: 1 of 1 figures match the source&quot;, and clean separation of dated deadlines vs. undated prior-approval actions. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/4</b> → 19 Dec (post-#1331): <b>5/4/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 58 words · 1 Page preview · Round 2 (22s)</p>
+    <p><b>17 Dec baseline (4/4/3/4)</b> &nbsp; Distinguished the fixed July deadline, period boundaries, relative final report and undated purchase approval. Left the relative date uncalculated.</p>
+    <p><b>Card teaser</b> &nbsp; Every date in your documents on one page</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create a timeline page of every deadline in the documents I select.</p>
+  </details>
+</div>
+</article>
+<article data-group="Pages" data-id="42" data-orig="4435" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>42 &nbsp; Pages · Add two files →</small>
+  <h3>Build a comparison page</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Page preview</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Two-file gate + polished color-coded comparison Page (yellow diffs, gray missing fields, green shared UI affiliation), preserving ET/PT time zones and marking Proposal B’s unstated project period without guessing. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add two files → · 53 words · 1 Page preview · Round 1 (18s)</p>
+    <p><b>17 Dec baseline (4/4/3/5)</b> &nbsp; Compared two sponsors, PIs, requested amounts, periods and deadlines. Preserved time zones, marked the missing period and included source notes.</p>
+    <p><b>Card teaser</b> &nbsp; Documents side by side, differences marked</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Create a page comparing the documents I select side by side, with the differences highlighted.</p>
+  </details>
+</div>
+</article>
+<article data-group="Pages" data-id="43" data-orig="5535" data-r1="5455" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="2" data-min="5">
+<div class="name">
+  <small>43 &nbsp; Pages · Add files →</small>
+  <h3>Write a one-page PI briefing</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Page preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 5, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="Aesthetics: originally 5, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Round 2 spot-check: PI Briefing — PNEF Award NOA-2027-8841 rendered with zero sanitizer warnings, &quot;Figure check: 4 of 4 figures match the source&quot;, and crisp executive snapshot layout. (Preview only; not saved.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>5/5/3/5</b> → 19 Dec (post-#1331): <b>5/4/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 68 words · 1 Page preview · Round 2 (27s)</p>
+    <p><b>17 Dec baseline (5/5/3/5)</b> &nbsp; Compact award overview, distinct PI and OSP actions, and a separate approval section. Preserved the $60,000 ceiling and $35,000 obligation.</p>
+    <p><b>Card teaser</b> &nbsp; What they must do, by when, and what needs approval</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Write a one-page briefing for the principal investigator on the award I attach: what they must do, by when, and what needs approval. Make it a page I can share.</p>
+  </details>
+</div>
+</article>
+<article data-group="Automate" data-id="44" data-orig="4344" data-r1="4344" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="5" data-min="5">
+<div class="name">
+  <small>44 &nbsp; Automate · Send now →</small>
+  <h3>Run something when a file arrives</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Approval preview</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test: every .agent-approval dl label (&quot;Description&quot;, &quot;File naming pattern&quot;, &quot;Email notification&quot;) rendered on a single clean line (127px label track, zero mid-word breaks) and zero duplicated Change text. (Preview only; not created.)</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>4/3/4/4</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 45 words · Round 2 (84s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Suggested plausible extraction and folder pairings, described output choices, warned that batch mode still runs individually and explained the paused start.</p>
+    <p><b>Card teaser</b> &nbsp; New document in a folder, extraction already done</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Set up an automation that runs one of my extractions whenever a new document lands in a folder. Walk me through the options first.</p>
+  </details>
+</div>
+</article>
+<article data-group="Automate" data-id="45" data-orig="4434" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>45 &nbsp; Automate · Add files →</small>
+  <h3>File the results for you</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Setup</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>File gate + crisp award summary with suggested filename and explicit request for destination folder and approval before saving anything.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/3/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 160 words · Round 1 (7s)</p>
+    <p><b>17 Dec baseline (4/4/3/4)</b> &nbsp; Initially requested a file and folder. With fictional text and saving disabled, returned an accurate concise award summary. Filing was not exercised.</p>
+    <p><b>Card teaser</b> &nbsp; A summary, saved where you choose</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Summarize the document I attach and save the summary to a folder I choose.</p>
+  </details>
+</div>
+</article>
+<article data-group="Automate" data-id="46" data-orig="4323" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="8" data-min="5">
+<div class="name">
+  <small>46 &nbsp; Automate · Add details →</small>
+  <h3>Hand over a multi-step job</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Details modal</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 2, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">2</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+3</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Major turnaround from 4/3/2/3: job modal → returned a tight 3-step numbered plan ONLY and stopped cleanly to wait for user approval before executing any calculation.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/2/3</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add details → · 40 words · Round 1 (6s)</p>
+    <p><b>17 Dec baseline (4/3/2/3)</b> &nbsp; Correctly found the $40 versus $50 error and confirmed the second budget. Finished both calculations without pausing for the plan approval advertised on the card.</p>
+    <p><b>Card teaser</b> &nbsp; A plan you approve, then worked through in order</p>
+    <p><b>17 Dec original prompt</b> &nbsp; I need to (describe the job). Make a plan, show it to me, then work through it step by step.</p>
+  </details>
+</div>
+</article>
+<article data-group="Quality" data-id="47" data-orig="3334" data-r1="3235" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="1" data-delta="7" data-min="5">
+<div class="name">
+  <small>47 &nbsp; Quality · Choose extraction →</small>
+  <h3>Create test cases</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Extraction picker</span><span class="pill r2">Re-tested 21 Dec</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Round 2 live re-test (inspected completed conversation from Activity): concise 162-word ranking of 3 clickable candidate documents with exact worked figures, honest note that Salary Calculations 2026 Extraction has no fields yet, and transient DB search timeout folded cleanly into &quot;Research steps · 12 lookups · 1 unavailable&quot; with zero leaked tool hints.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/4</b> → 19 Dec (post-#1331): <b>3/2/3/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose extraction → · 162 words · Round 2 (181s)</p>
+    <p><b>17 Dec baseline (3/3/3/4)</b> &nbsp; Proposed specific template and document pairings and asked which to verify. The plan still showed zero of three done and “response ended.”</p>
+    <p><b>Card teaser</b> &nbsp; Documents where you already know the right answer</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Propose test cases for one of my extraction sets from documents where I know the right answers, so we can measure its accuracy.</p>
+  </details>
+</div>
+</article>
+<article data-group="Quality" data-id="48" data-orig="4344" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="5" data-min="5">
+<div class="name">
+  <small>48 &nbsp; Quality · Choose extraction →</small>
+  <h3>Measure an extraction's accuracy</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Extraction picker</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>Extraction picker targeted Salary Calculations 2026 Extraction directly, reported 0 test cases and 0 × 3 = 0 planned runs transparently, and explained how to add cases without starting validation.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/3/4/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose extraction → · 142 words · Round 1 (9s)</p>
+    <p><b>17 Dec baseline (4/3/4/4)</b> &nbsp; Named the template, explained three cases times three runs and paused before validation. No new accuracy score was measured.</p>
+    <p><b>Card teaser</b> &nbsp; Which fields are reliable and which are not</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Run validation on one of my extraction sets and explain the score: which fields are reliable and which are not.</p>
+  </details>
+</div>
+</article>
+<article data-group="Quality" data-id="49" data-orig="3333" data-r1="4455" data-scores="4455" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="6" data-min="4">
+<div class="name">
+  <small>49 &nbsp; Quality · Choose extraction →</small>
+  <h3>Make an extraction more accurate</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Extraction picker</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g4" aria-label="Visual clarity: originally 3, now 4 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+1</span></div><div class="g g4" aria-label="Aesthetics: originally 3, now 4 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>4</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Extraction picker cleanly scoped to Salary Calculations 2026 Extraction, stated no extraction recommendations were pending (noting pending items belonged to workflows rather than mixing them in), and suggested a next test without changing anything.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/3</b> → 19 Dec (post-#1331): <b>4/4/5/5</b> → 21 Dec (post-#1334): <b>4/4/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Choose extraction → · 104 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (3/3/3/3)</b> &nbsp; Said no extraction improvements were pending, then discussed unrelated workflow suggestions. Correctly avoided applying anything.</p>
+    <p><b>Card teaser</b> &nbsp; See each recommended change before it is applied</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Look at the optimization recommendations for one of my extraction sets and explain what each would change before applying anything.</p>
+  </details>
+</div>
+</article>
+<article data-group="Quality" data-id="50" data-orig="3333" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="8" data-min="5">
+<div class="name">
+  <small>50 &nbsp; Quality · Send now →</small>
+  <h3>Find tools nobody has tested</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workspace</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 3, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Aesthetics: originally 3, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="UI/UX: originally 3, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div><div class="g g5" aria-label="Output quality: originally 3, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">3</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+2</span></div></div>
+<div class="evidence">
+  <p>Led with exact counts and 20-item listing limits, separated scored vs. never-validated extractions and workflows across clean tables with test-case counts and last-run status.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>3/3/3/3</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 174 words · 4 tables · Round 1 (48s)</p>
+    <p><b>17 Dec baseline (3/3/3/3)</b> &nbsp; Separated scored and untested lists, explained stale evaluations and disclosed 20-item limits. A score alone gave little evidence of test coverage.</p>
+    <p><b>Card teaser</b> &nbsp; Which have a quality score and which never did</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Which of my extractions and workflows have quality scores, and which have never been tested?</p>
+  </details>
+</div>
+</article>
+<article data-group="Learn" data-id="51" data-orig="4445" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="3" data-min="5">
+<div class="name">
+  <small>51 &nbsp; Learn · Send now →</small>
+  <h3>Learn which tool fits which job</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workspace</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Crisp 4-column comparison table distinguishing Knowledge bases, Extractions, and Workflows with concrete research-administration examples and clear decision rules.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 204 words · 1 table · Round 1 (9s)</p>
+    <p><b>17 Dec baseline (4/4/4/5)</b> &nbsp; A four-column comparison showed when to use each tool, with examples and a useful one-line decision rule.</p>
+    <p><b>Card teaser</b> &nbsp; Knowledge bases, extractions and workflows compared</p>
+    <p><b>17 Dec original prompt</b> &nbsp; How do knowledge bases, extractions and workflows differ, and when should I use each?</p>
+  </details>
+</div>
+</article>
+<article data-group="Learn" data-id="52" data-orig="4411" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="10" data-min="5">
+<div class="name">
+  <small>52 &nbsp; Learn · View samples →</small>
+  <h3>Browse the library</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Sample catalog</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 1, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">1</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+4</span></div><div class="g g5" aria-label="Output quality: originally 1, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">1</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+4</span></div></div>
+<div class="evidence">
+  <p>Massive turnaround from 4/4/1/1: View samples opened the real verified Sample Library catalog directly (verified clicking into 58-field NIHAwardExtract) with zero fabricated tool recommendations.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/1/1</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: View samples → · Round 1 (instant)</p>
+    <p><b>17 Dec baseline (4/4/1/1)</b> &nbsp; Recommended three named Sample library extractions while its search said “No matching templates found.” None of the three titles appeared in the 36 visible items.</p>
+    <p><b>Card teaser</b> &nbsp; Three ready-made tools worth trying</p>
+    <p><b>17 Dec original prompt</b> &nbsp; Search the library for extractions and workflows built for research administration and recommend three worth trying.</p>
+  </details>
+</div>
+</article>
+<article data-group="Learn" data-id="53" data-orig="4445" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="3" data-min="5">
+<div class="name">
+  <small>53 &nbsp; Learn · Send now →</small>
+  <h3>See what skills chat has</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">Workspace</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 5, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">5</span><span class="arr">→</span><strong>5</strong></div><span class="delta flat">=</span></div></div>
+<div class="evidence">
+  <p>Listed all 3 accessible Skills cleanly with a concrete research-administration use case and accurate scope boundary for each.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/5</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Send now → · 92 words · Round 1 (7s)</p>
+    <p><b>17 Dec baseline (4/4/4/5)</b> &nbsp; Found two accessible skills, gave a concrete use for each and described the boundary of the sponsor research skill.</p>
+    <p><b>Card teaser</b> &nbsp; With an example of when each one helps</p>
+    <p><b>17 Dec original prompt</b> &nbsp; List the skills you can use and give me one example of when each helps.</p>
+  </details>
+</div>
+</article>
+<article data-group="Learn" data-id="54" data-orig="4444" data-r1="5555" data-scores="5555" data-pass="1" data-severe="0" data-improved="1" data-regressed="0" data-fix="0" data-retested="0" data-delta="4" data-min="5">
+<div class="name">
+  <small>54 &nbsp; Learn · Add files →</small>
+  <h3>Five things to do with one document</h3>
+  <div class="tags"><span class="pill pass">Pass ≥4</span><span class="tag">File upload</span></div>
+</div>
+<div class="grades" aria-label="17 Dec baseline vs 21 Dec live grades"><div class="g g5" aria-label="Visual clarity: originally 4, now 5 out of 5"><small>Visual</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Aesthetics: originally 4, now 5 out of 5"><small>Style</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="UI/UX: originally 4, now 5 out of 5"><small>UI/UX</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div><div class="g g5" aria-label="Output quality: originally 4, now 5 out of 5"><small>Output</small><div class="pair"><span class="orig" title="17 Dec baseline">4</span><span class="arr">→</span><strong>5</strong></div><span class="delta up">+1</span></div></div>
+<div class="evidence">
+  <p>File gate + five tailored, high-value action paths for the attached Cascade Basin solicitation with clear selection instructions.</p>
+  
+  <details>
+    <summary>Score history (17 Dec → 19 Dec → 21 Dec), telemetry &amp; baseline</summary>
+    <p><b>Progression</b> &nbsp; 17 Dec baseline: <b>4/4/4/4</b> → 19 Dec (post-#1331): <b>5/5/5/5</b> → 21 Dec (post-#1334): <b>5/5/5/5</b></p>
+    <p><b>Live telemetry</b> &nbsp; Action: Add files → · 113 words · Round 1 (8s)</p>
+    <p><b>17 Dec baseline (4/4/4/4)</b> &nbsp; Offered exactly five useful paths and a clear numbered reply instruction. The user still has to attach a document manually.</p>
+    <p><b>Card teaser</b> &nbsp; Attach anything and pick what looks useful</p>
+    <p><b>17 Dec original prompt</b> &nbsp; I will attach one document. Show me five different useful things you can do with it, and let me pick.</p>
+  </details>
+</div>
+</article></div>
+
+  <footer>Vandalizer-dev &nbsp; · &nbsp; Ideas to try &nbsp; · &nbsp; Round 2 Live Desktop Audit (v4.16.0-1371-gf15f1bf7a) &nbsp; · &nbsp; 21 December 2026</footer>
+</main>
+<script>
+const el = id => document.getElementById(id), list = el('list'), articles = Array.from(list.children);
+function show() {
+  const f = el('filter').value, c = el('category').value, s = el('sort').value, q = el('q').value.trim().toLowerCase();
+  let count = 0;
+  const sum = str => Array.from(str).reduce((t, x) => t + Number(x), 0);
+  const rank = a => {
+    const d = a.dataset;
+    switch (s) {
+      case 'min': return (+d.min * 100) + sum(d.scores);
+      case 'visual': return (+d.scores[0] * 100) + sum(d.scores);
+      case 'style': return (+d.scores[1] * 100) + sum(d.scores);
+      case 'ux': return (+d.scores[2] * 100) + sum(d.scores);
+      case 'output': return (+d.scores[3] * 100) + sum(d.scores);
+      case 'delta': return -Number(d.delta);
+      case 'best': return -sum(d.scores);
+      default: return +d.id;
+    }
+  };
+  for (const a of articles.slice().sort((a, b) => rank(a) - rank(b))) {
+    const d = a.dataset;
+    const ok = !f || ({
+      below: d.pass === '0',
+      pass: d.pass === '1',
+      retested: d.retested === '1',
+      severe: d.severe === '1',
+      improved: d.improved === '1',
+      fix: d.fix === '1',
+      preview: d.group === 'Pages',
+    })[f];
+    a.hidden = !ok || (c && d.group !== c) || (q && !a.textContent.toLowerCase().includes(q));
+    if (!a.hidden) count++;
+    list.appendChild(a);
+  }
+  el('total').textContent = count + ' / ' + articles.length;
+}
+for (const id of ['q', 'filter', 'sort', 'category']) el(id).addEventListener('input', show);
+el('reset').addEventListener('click', () => { for (const id of ['q', 'filter', 'sort', 'category']) el(id).value = ''; show(); });
+</script>
+</html>

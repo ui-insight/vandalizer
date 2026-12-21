@@ -35,12 +35,27 @@ export function citationLabel(c: WorkflowCitation): string {
   return c.kb_title ? `${c.kb_title} — ${base}` : base
 }
 
+/** Remove markdown emphasis underscores in O(n) linear time while preserving
+ *  internal snake_case underscores flanked by alphanumeric characters. */
+function stripEmphasisUnderscores(text: string): string {
+  return text.replace(/_+/g, (m, off: number, str: string) => (
+    off > 0 && off + m.length < str.length
+    && /[\p{L}\p{N}]/u.test(str[off - 1]) && /[\p{L}\p{N}]/u.test(str[off + m.length])
+      ? m
+      : ''
+  ))
+}
+
 /** Normalize a citation string so small variations in how the model copies
  *  a label (dash style, "p." vs "page", spacing, a dropped tilde) still match.
  *  Chat writes a citation as "[Source: <label>]"; the prefix is not part of
  *  the label. */
 export function normalizeCitation(text: string): string {
-  return text
+  return stripEmphasisUnderscores(
+    text
+      .replace(/[“”"'‘’]/g, '')
+      .replace(/\*+/g, ''),
+  )
     .replace(/^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*/i, '')
     .toLowerCase()
     .replace(/[‒–—―]/g, '-')
@@ -52,9 +67,12 @@ export function normalizeCitation(text: string): string {
     .replace(/\bpp?\.\s*~?\s*/g, 'p. ')
     .replace(/\s*·\s*/g, ' · ')
     .replace(/\s*-\s*/g, ' - ')
-    .replace(/[“”"']/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function stripParentheticals(text: string): string {
+  return text.replace(/\s*\([^()]{1,40}\)/g, '').replace(/\s+/g, ' ').trim()
 }
 
 // A section number as normalizeCitation leaves it ("31.205-6" → "31.205 - 6").
@@ -111,6 +129,24 @@ export function matchCitation(text: string, sources: WorkflowCitation[]): number
     const named = t.includes(title) || (titleOnly.length >= 4 && title.includes(titleOnly))
       || (kb.length >= 4 && titleOnly === kb)
     if (named) candidates.push(i)
+  }
+  // Fallback when a model drops an edition/code parenthetical from a source
+  // title (e.g. "NSF PAPPG — Chapter X" for "NSF PAPPG (NSF 24-1) — Chapter X"):
+  // only when the citation itself names no parenthetical and every matched
+  // candidate belongs to the same underlying document title.
+  if (candidates.length === 0 && titleOnly.length >= 4 && !/[()]/.test(titleOnly)) {
+    const matchedTitles = new Set<string>()
+    const loose: number[] = []
+    for (let i = 0; i < sources.length; i++) {
+      const title = normalizeCitation(sources[i].document_title || '')
+      const stripped = stripParentheticals(title)
+      if (stripped.length < 4 || stripped === title) continue
+      if (titleOnly === stripped) {
+        loose.push(i)
+        matchedTitles.add(title)
+      }
+    }
+    if (matchedTitles.size === 1) candidates = loose
   }
   if (page != null) candidates = candidates.filter(i => coversPage(sources[i], page))
   if (tail != null) {
@@ -269,6 +305,121 @@ function sectionHeading(text: string, section: string): string | null {
   return m ? m[0] : null
 }
 
+/** Inline emphasis elements a model may emit inside a bracketed citation
+ *  (e.g. "[Source: **Subpart E**, § 200.439]"). */
+const INLINE_EMPHASIS_TAGS = new Set(['STRONG', 'B', 'EM', 'I'])
+
+function isPureInlineEmphasis(node: Node): boolean {
+  if (node.nodeType === 3) return true
+  if (node.nodeType !== 1) return false
+  const el = node as Element
+  if (!INLINE_EMPHASIS_TAGS.has(el.tagName)) return false
+  for (let c = el.firstChild; c; c = c.nextSibling) {
+    if (!isPureInlineEmphasis(c)) return false
+  }
+  return true
+}
+
+/** Resolve all citation parts inside one "[...]" bracket, or null if any part
+ *  does not match a retrieved passage. */
+function matchBracketCitations(bracketInner: string, sources: WorkflowCitation[]): number[] | null {
+  // A bracket may hold several citations separated by semicolons, or one
+  // citation followed by metadata notes like "page not supplied in retrieved excerpt".
+  const rawParts = bracketInner.split(/\s*;\s*/).filter(Boolean)
+  let cleanedParts = rawParts.filter(p => !/^(?:page\s+not\s+(?:supplied|provided|stated|available)\b.*|unpaginated\b.*)$/i.test(p.trim()))
+  // Drop a leading snippet tag (e.g. "S11; source filename: ...") only when
+  // paired directly with a Source / Source filename label, never dropping
+  // arbitrary S-refs in multi-citation brackets.
+  if (cleanedParts.length > 1 && /^S\d{1,2}$/i.test(cleanedParts[0].trim()) && /^source(?:\s+filename)?\s*:/i.test(cleanedParts[1].trim())) {
+    cleanedParts = cleanedParts.slice(1)
+  }
+  let matches = (cleanedParts.length ? cleanedParts : rawParts).map(p => matchCitation(p, sources))
+  if (matches.some(i => i === null) && cleanedParts.length > 1 && cleanedParts.slice(1).every(p => /^(?:§\s*\d|part\s+\d|pp?\.\s*\d|pages?\s+\d|sheet\s+)/i.test(p.trim()))) {
+    // Semicolons sometimes join a title and its section/part locator in one citation.
+    const combined = matchCitation(cleanedParts.join(' · '), sources)
+    if (combined !== null) matches = [combined]
+  }
+  if (matches.some(i => i === null)) return null
+  return [...new Set(matches as number[])]
+}
+
+/** Flatten bold/italic tags that split a matching "[Source: **Title**, part 8]"
+ *  bracket across sibling DOM nodes so the bracket becomes one text node for
+ *  chip injection. Non-matching brackets keep their original emphasis untouched. */
+function unwrapCitationFormatting(root: Element, sources: WorkflowCitation[]): void {
+  const parents = [root, ...Array.from(root.querySelectorAll('*'))]
+  for (const parent of parents) {
+    if (!parent.isConnected) continue
+    let skip = false
+    for (let p: Element | null = parent; p && p !== root; p = p.parentElement) {
+      if (SKIP_TAGS.has(p.tagName)) { skip = true; break }
+    }
+    if (skip || !parent.querySelector('strong, b, em, i')) continue
+
+    let mutated = false
+    let node: Node | null = parent.firstChild
+    while (node) {
+      if (node.nodeType !== 3) { node = node.nextSibling; continue }
+      const val = node.nodeValue || ''
+      const openIdx = val.lastIndexOf('[')
+      if (openIdx === -1 || val.indexOf(']', openIdx) !== -1) {
+        node = node.nextSibling
+        continue
+      }
+      // Walk siblings across pure inline emphasis elements until a closing "]".
+      let inner = val.slice(openIdx + 1)
+      let cur: Node | null = node.nextSibling
+      const between: Node[] = []
+      let closeNode: Text | null = null
+      let closeIdx = -1
+      let sawEmphasis = false
+      while (cur) {
+        if (cur.nodeType === 3) {
+          const text = cur.nodeValue || ''
+          const idx = text.indexOf(']')
+          const segment = idx !== -1 ? text.slice(0, idx) : text
+          if (segment.includes('[') || segment.includes('\n')) break
+          if (idx !== -1) {
+            inner += segment
+            closeNode = cur as Text
+            closeIdx = idx
+            break
+          }
+          inner += text
+          between.push(cur)
+        } else if (isPureInlineEmphasis(cur)) {
+          const text = cur.textContent || ''
+          if (text.includes('[') || text.includes(']') || text.includes('\n')) break
+          sawEmphasis = true
+          inner += text
+          between.push(cur)
+        } else {
+          break
+        }
+        if (inner.length > 300) break
+        cur = cur.nextSibling
+      }
+      if (closeNode && sawEmphasis && inner.length >= 3 && inner.length <= 300 && !inner.includes('[') && !inner.includes('\n') && matchBracketCitations(inner, sources)) {
+        node.nodeValue = `${val.slice(0, openIdx)}[${inner}]`
+        for (const mid of between) mid.parentNode?.removeChild(mid)
+        const afterClose = (closeNode.nodeValue || '').slice(closeIdx + 1)
+        if (afterClose) {
+          closeNode.nodeValue = afterClose
+          node = closeNode
+        } else {
+          const next = closeNode.nextSibling
+          closeNode.parentNode?.removeChild(closeNode)
+          node = next
+        }
+        mutated = true
+        continue
+      }
+      node = closeNode ?? node.nextSibling
+    }
+    if (mutated) parent.normalize()
+  }
+}
+
 /**
  * Replace every bracketed citation in already-sanitized HTML that matches a
  * retrieved passage with a chip. Pure: takes HTML, returns HTML. The chips are
@@ -281,6 +432,8 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
   const doc = new DOMParser().parseFromString(`<div id="root">${html}</div>`, 'text/html')
   const root = doc.getElementById('root')
   if (!root) return html
+
+  unwrapCitationFormatting(root, sources)
 
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const textNodes: Text[] = []
@@ -338,24 +491,8 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
 
     BRACKET_RE.lastIndex = 0
     for (let m = BRACKET_RE.exec(text); m; m = BRACKET_RE.exec(text)) {
-      // A bracket may hold several citations separated by semicolons, or one
-      // citation followed by metadata notes like "page not supplied in retrieved excerpt".
-      const rawParts = m[1].split(/\s*;\s*/).filter(Boolean)
-      let cleanedParts = rawParts.filter(p => !/^(?:page\s+not\s+(?:supplied|provided|stated|available)\b.*|unpaginated\b.*)$/i.test(p.trim()))
-      // Drop a leading snippet tag (e.g. "S11; source filename: ...") only when
-      // paired directly with a Source / Source filename label, never dropping
-      // arbitrary S-refs in multi-citation brackets.
-      if (cleanedParts.length > 1 && /^S\d{1,2}$/i.test(cleanedParts[0].trim()) && /^source(?:\s+filename)?\s*:/i.test(cleanedParts[1].trim())) {
-        cleanedParts = cleanedParts.slice(1)
-      }
-      let matches = (cleanedParts.length ? cleanedParts : rawParts).map(p => matchCitation(p, sources))
-      if (matches.some(i => i === null) && cleanedParts.length > 1 && cleanedParts.slice(1).every(p => /^(?:§\s*\d|part\s+\d|pp?\.\s*\d|pages?\s+\d|sheet\s+)/i.test(p.trim()))) {
-        // Semicolons sometimes join a title and its section/part locator in one citation.
-        const combined = matchCitation(cleanedParts.join(' · '), sources)
-        if (combined !== null) matches = [combined]
-      }
-      if (matches.some(i => i === null)) continue
-      const uniqueMatches = [...new Set(matches as number[])]
+      const uniqueMatches = matchBracketCitations(m[1], sources)
+      if (!uniqueMatches) continue
       const check = claimCheckFor(doc, node, m.index, m[1], checks)
       spans.push({
         start: m.index, end: m.index + m[0].length,
@@ -830,6 +967,8 @@ button.kb-cite, .kb-cite {
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
+table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(100%, 11.5rem); }
 .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 button.kb-cite:focus-visible, .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
 button.kb-cite:hover, .kb-cite:hover, button.kb-cite:focus-visible, .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }

@@ -1199,14 +1199,28 @@ def _locator(normalized: str) -> Optional[str]:
     return re.sub(r"§\s*", "§ ", m.group(0).strip()) if m else None
 
 
+def _strip_emphasis_underscores(text: str) -> str:
+    """Remove markdown emphasis underscores in O(n) linear time while keeping
+    internal snake_case underscores flanked by alphanumeric characters."""
+    n = len(text)
+    return re.sub(
+        r"_+",
+        lambda m: m.group(0) if (m.start() > 0 and m.end() < n and text[m.start() - 1].isalnum() and text[m.end()].isalnum()) else "",
+        text,
+    )
+
+
 def _norm_citation(text: str) -> str:
     """Loose form of a citation for comparison; mirrors the run UI's matcher.
     Chat's "Source: " / "Source filename: " prefix (optionally preceded by S<n>)
     is not part of the label."""
+    t = re.sub(r"[\"'“”‘’]", "", text or "")
+    t = re.sub(r"\*+", "", t)
+    t = _strip_emphasis_underscores(t)
     t = re.sub(
         r"^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*",
         "",
-        text or "",
+        t,
         flags=re.IGNORECASE,
     ).lower()
     t = re.sub(r"[‐‑‒–—―]", "-", t)
@@ -1216,8 +1230,11 @@ def _norm_citation(text: str) -> str:
     t = re.sub(r"\bpp?\.\s*~?\s*", "p. ", t)
     t = re.sub(r"\s*·\s*", " · ", t)
     t = re.sub(r"\s*-\s*", " - ", t)
-    t = re.sub(r"[\"'“”]", "", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+def _strip_parentheticals(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\s*\([^()]{1,40}\)", "", text)).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -1743,13 +1760,34 @@ def match_source_index(citation: str, sources: list[dict]) -> Optional[int]:
         title = _norm_citation(str(s.get("document_title") or ""))
         if len(title) < 4 or not (title in n or (len(title_only) >= 4 and title_only in title)):
             continue
-        if page and s.get("page") is not None:
-            lo, hi = s["page"], s.get("page_end") or s["page"]
-            if not lo <= int(page.group(1)) <= hi:
-                continue
-        elif page:
-            continue
         candidates.append(i)
+    # Fallback when a model drops an edition/code parenthetical from a title
+    # (e.g. "NSF PAPPG — Chapter X" for "NSF PAPPG (NSF 24-1) — Chapter X"):
+    # only when primary title matching found nothing, the citation itself has no
+    # parenthetical, stripped title equals title_only exactly, and every matched
+    # candidate shares the same underlying document title.
+    if not candidates and len(title_only) >= 4 and "(" not in title_only and ")" not in title_only:
+        matched_titles: set[str] = set()
+        loose: list[int] = []
+        for i, s in enumerate(sources):
+            if not isinstance(s, dict):
+                continue
+            title = _norm_citation(str(s.get("document_title") or ""))
+            stripped = _strip_parentheticals(title)
+            if len(stripped) < 4 or stripped == title:
+                continue
+            if title_only != stripped:
+                continue
+            matched_titles.add(title)
+            loose.append(i)
+        if len(matched_titles) == 1:
+            candidates = loose
+    if page:
+        candidates = [
+            i for i in candidates
+            if sources[i].get("page") is not None
+            and sources[i]["page"] <= int(page.group(1)) <= (sources[i].get("page_end") or sources[i]["page"])
+        ]
     if not candidates:
         return None
     if tail:
@@ -1914,6 +1952,8 @@ def unmatched_citations(text: str, sources: list[dict]) -> list[str]:
                 continue
             title_only = _strip_locator(n)
             if any(t in n or (len(title_only) >= 4 and title_only in t) for t in titles):
+                continue
+            if match_source_index(part, sources) is not None:
                 continue
             if part not in bad:
                 bad.append(part)
