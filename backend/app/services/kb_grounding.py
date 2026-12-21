@@ -1203,10 +1203,14 @@ def _norm_citation(text: str) -> str:
     """Loose form of a citation for comparison; mirrors the run UI's matcher.
     Chat's "Source: " / "Source filename: " prefix (optionally preceded by S<n>)
     is not part of the label."""
+    t = re.sub(r"\*+", "", text or "")
+    # Strip markdown emphasis underscores at token boundaries while keeping
+    # internal snake_case underscores in filenames.
+    t = re.sub(r"(^|[\s(\[{:;,\-·•|‐‑‒–—―])_+|_+([\s)\]}.,;:!?\-·•|‐‑‒–—―]|$)", r"\1\2", t)
     t = re.sub(
         r"^\s*(?:s\d{1,2}\s*[,;]\s*)?source(?:\s+filename)?\s*:\s*",
         "",
-        text or "",
+        t,
         flags=re.IGNORECASE,
     ).lower()
     t = re.sub(r"[‐‑‒–—―]", "-", t)
@@ -1218,6 +1222,10 @@ def _norm_citation(text: str) -> str:
     t = re.sub(r"\s*-\s*", " - ", t)
     t = re.sub(r"[\"'“”]", "", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+def _strip_parentheticals(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\s*\([^()]{1,40}\)", "", text)).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -1750,6 +1758,33 @@ def match_source_index(citation: str, sources: list[dict]) -> Optional[int]:
         elif page:
             continue
         candidates.append(i)
+    # Fallback when a model drops an edition/code parenthetical from a title
+    # (e.g. "NSF PAPPG — Chapter X" for "NSF PAPPG (NSF 24-1) — Chapter X"):
+    # only when the citation itself has no parenthetical and every matched
+    # candidate shares the same underlying document title.
+    if not candidates and len(title_only) >= 4 and "(" not in title_only and ")" not in title_only:
+        matched_titles: set[str] = set()
+        loose: list[int] = []
+        for i, s in enumerate(sources):
+            if not isinstance(s, dict):
+                continue
+            title = _norm_citation(str(s.get("document_title") or ""))
+            stripped = _strip_parentheticals(title)
+            if len(stripped) < 4 or stripped == title:
+                continue
+            if not (title_only == stripped or title_only in stripped or stripped in title_only):
+                continue
+            matched_titles.add(title)
+            loose.append(i)
+        if len(matched_titles) == 1:
+            if page:
+                candidates = [
+                    i for i in loose
+                    if sources[i].get("page") is not None
+                    and sources[i]["page"] <= int(page.group(1)) <= (sources[i].get("page_end") or sources[i]["page"])
+                ]
+            else:
+                candidates = loose
     if not candidates:
         return None
     if tail:

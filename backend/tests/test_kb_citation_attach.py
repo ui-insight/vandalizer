@@ -232,3 +232,113 @@ def test_chat_uses_the_check_record_on_the_passages_it_numbered_unless_the_picks
     text, rec = chat_service._attach_kb_citations(PARAPHRASE, PREFETCHED, CITATIONS, TOOL_TEXTS, record, off)
     assert text == PARAPHRASE and rec["checker_picks"] == 0
     assert chat_service._attach_kb_citations(PARAPHRASE, PREFETCHED, CITATIONS, TOOL_TEXTS, None, None)[0] == PARAPHRASE
+
+
+def test_post_period_short_locator_before_citation_is_not_duplicated():
+    pool = [{
+        "ref": 1,
+        "label": "NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration · part 1",
+        "chunk_id": "pappg-7-1",
+        "content": "The recipient has full responsibility for conducting the project and for its results.",
+    }]
+    for answer in (
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "*Ch. VII.A.1* · [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "*Ch. VII.A.1:* [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "§ 200.421(e) · [Source: NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "**Source:** [**Source:** NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration, part 1]",
+    ):
+        text, rec = A.attach_citations(answer, pool)
+        assert text == answer and rec["changed"] is False and rec["claims"] == 0
+
+
+def test_prose_sentence_and_appositive_subject_are_not_mistaken_for_trailing_locator():
+    for answer in (
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Section 200.475 limits airfare costs [Source: Subpart E—Cost Principles · § 200.475 · part 2].",
+        "Costs of promotional items and memorabilia, including gifts and souvenirs, are unallowable public relations costs. "
+        "Part 200, [Source: Subpart E—Cost Principles · § 200.475 · part 2], sets airfare limits.",
+    ):
+        text, rec = A.attach_citations(answer, POOL)
+        assert "public relations costs [Source: Subpart E—Cost Principles · § 200.421 · part 3]." in text
+        assert rec["changed"] is True
+
+
+def test_trailing_locator_regex_is_linear_time_and_does_not_steal_across_lines():
+    import time
+    from app.services import chat_claim_check as cc
+
+    # Adversarial ReDoS input must complete in well under 50ms even at n=40.
+    adversarial = " Sec. 1" + ".I" * 40 + " foo"
+    t0 = time.monotonic()
+    assert A._TRAILING_CITE_RE.match(adversarial) is None
+    assert cc._TRAILING_LOCATOR_RE.match(adversarial) is None
+    assert (time.monotonic() - t0) < 0.05
+
+    sources = [
+        {"document_title": "Subpart E—Cost Principles", "label": "Subpart E—Cost Principles · § 200.421 · part 3", "content": "Promotional items"},
+        {"document_title": "Subpart E—Cost Principles", "label": "Subpart E—Cost Principles · § 200.475 · part 2", "content": "Airfare"},
+    ]
+    # Must never steal citations across lines/paragraphs or when opening next sentence as subject.
+    cross_line = (
+        "The recipient has full responsibility for conducting the project.\n"
+        "Section 200.475: [Source: Subpart E—Cost Principles · § 200.475 · part 2] limits airfare."
+    )
+    claims = cc.cited_claims(cross_line, sources)
+    assert all("full responsibility" not in c.statement.text for c in claims)
+
+    same_line_subj = (
+        "Promotional items are unallowable. Section 200.475 — "
+        "[Source: Subpart E—Cost Principles · § 200.475 · part 2] defines airfare limits."
+    )
+    claims_subj = cc.cited_claims(same_line_subj, sources)
+    assert all("Promotional items" not in c.statement.text for c in claims_subj)
+
+
+def test_claim_check_and_grounding_match_bold_italic_and_parenthetical_omission():
+    from app.services import chat_claim_check as cc
+    from app.services import kb_grounding as kg
+
+    sources = [
+        {
+            "document_title": "NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration",
+            "label": "NSF PAPPG (NSF 24-1) — Chapter VII: Award Administration · part 1",
+            "content": "The recipient has full responsibility for conducting the project and for its results.",
+        },
+        {
+            "document_title": "NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs",
+            "label": "NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs · part 8",
+            "content": "Equipment identified in the approved NSF budget is authorized.",
+        },
+        {
+            "document_title": "my_budget_policy.pdf",
+            "label": "my_budget_policy.pdf · p. 2",
+            "page": 2,
+            "content": "Budget policy page 2.",
+        },
+    ]
+    assert kg.match_source_index("**Source:** **NSF PAPPG — Chapter X: Allowability of Costs**, part 8", sources) == 1
+    assert kg.match_source_index("Source: _NSF PAPPG — Chapter X: Allowability of Costs_, part 8", sources) == 1
+    assert kg.match_source_index("Source: my_budget_policy.pdf, p. 2", sources) == 2
+    assert kg.match_source_index("Source: NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs, part 8", sources) is None
+    # Long (>40 char) conflicting parenthetical must also be rejected.
+    assert kg.match_source_index(
+        "Source: NSF PAPPG — Chapter X: Allowability of Costs (NSF 23-1 Previous Version Effective January 2023), part 8",
+        sources,
+    ) is None
+    # Ambiguous when two editions of the same chapter are present (even on different pages).
+    paged_editions = [
+        {"document_title": "NSF PAPPG (NSF 24-1) — Chapter X", "label": "NSF PAPPG (NSF 24-1) — Chapter X · p. 12", "page": 12},
+        {"document_title": "NSF PAPPG (NSF 23-1) — Chapter X", "label": "NSF PAPPG (NSF 23-1) — Chapter X · p. 5", "page": 5},
+    ]
+    assert kg.match_source_index("Source: NSF PAPPG — Chapter X · p. 12", paged_editions) is None
+
+    faq = (
+        "The recipient has full responsibility for conducting the project and for its results. "
+        "*Ch. VII.A.1:* [**Source:** _NSF PAPPG — Chapter VII: Award Administration_, part 1]"
+    )
+    claims = cc.cited_claims(faq, sources)
+    assert len(claims) == 1 and claims[0].sources == [0]

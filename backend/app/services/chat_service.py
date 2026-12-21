@@ -3634,17 +3634,26 @@ async def chat_stream(
                 # found, but nothing recalled from memory (kb_no_evidence).
                 if no_kb_evidence and answer and not kb_no_evidence.kb_evidence(streamed_citations):
                     web_ok = kb_no_evidence.asks_for_web(message)
+                    allowed_tool_results = [
+                        r for r in streamed_tool_results
+                        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
+                    ]
+                    access_denied, workspace_tools_used, extra_carried = kb_no_evidence.tool_result_signals(
+                        allowed_tool_results,
+                    )
                     carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
                     carried += [
                         r["content"] if isinstance(r["content"], str)
                         else json.dumps(r["content"], default=str)
-                        for r in streamed_tool_results
-                        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
+                        for r in allowed_tool_results
                     ]
+                    carried += extra_carried
                     carried += [kb_status_block, _build_manifest_block(kb_manifest)]
                     refused, leaks = kb_no_evidence.enforce(
                         answer, message=message, carried=carried,
                         kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
+                        access_denied=access_denied,
+                        workspace_tools_used=workspace_tools_used,
                     )
                     if refused != answer:
                         logger.info(

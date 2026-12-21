@@ -380,3 +380,101 @@ describe('renderCitedText', () => {
     expect(out).toContain('data-cite="1"')
   })
 })
+
+describe('bold markdown inside citations and parenthetical edition fallback', () => {
+  const PAPPG_X_8: WorkflowCitation = {
+    document_title: 'NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs',
+    label: 'NSF PAPPG (NSF 24-1) — Chapter X: Allowability of Costs · part 8',
+    chunk_id: 'pappg-x-8',
+    content: 'Equipment identified in the approved NSF budget...',
+  }
+  const PAPPG_IX_22: WorkflowCitation = {
+    document_title: 'NSF PAPPG (NSF 24-1) — Chapter IX: Recipient Standards',
+    label: 'NSF PAPPG (NSF 24-1) — Chapter IX: Recipient Standards · part 22',
+    chunk_id: 'pappg-ix-22',
+    content: 'Equipment must also be necessary...',
+  }
+  const SUBPART_E_439: WorkflowCitation = {
+    document_title: 'Subpart E—Cost Principles',
+    label: 'Subpart E—Cost Principles · § 200.439',
+    chunk_id: 'ug-439',
+    content: '§ 200.439 Equipment and other capital expenditures.',
+  }
+  const PAPPG_23_X_8: WorkflowCitation = {
+    document_title: 'NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs',
+    label: 'NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs · part 8',
+    chunk_id: 'pappg-23-x-8',
+    content: 'Prior edition text...',
+  }
+
+  it('chips bold-formatted bracketed citations without injecting a nested section chip', () => {
+    const md = (
+      'Special-purpose equipment needs approval [Source: **Subpart E—Cost Principles**, § 200.439].\n\n'
+      + 'Budget approval covers listed items [Source: **NSF PAPPG — Chapter X: Allowability of Costs**, part 8] '
+      + 'and equipment must be necessary [Source: **NSF PAPPG — Chapter IX: Recipient Standards**, part 22].'
+    )
+    const out = renderCitedMarkdown(md, [SUBPART_E_439, PAPPG_X_8, PAPPG_IX_22])
+    expect(out.match(/class="kb-cite"/g)).toHaveLength(3)
+    expect(out).not.toContain('kb-cite-ref')
+    expect(out).not.toContain('[Source:')
+    expect(out).toContain('data-cite="0"')
+    expect(out).toContain('data-cite="1"')
+    expect(out).toContain('data-cite="2"')
+  })
+
+  it('leaves non-matching bold brackets and prose before an unclosed bracket untouched', () => {
+    const out = renderCitedMarkdown('Keep [**not a source**] formatted.', [SUBPART_E_439])
+    expect(out).toContain('[<strong>not a source</strong>]')
+    expect(out).not.toContain('kb-cite')
+
+    const unclosed = injectCitationChips(
+      '<p>See [note <strong>important</strong> [Source: Subpart E—Cost Principles, § 200.439].</p>',
+      [SUBPART_E_439],
+    )
+    expect(unclosed).toContain('<strong>important</strong>')
+    expect(unclosed).toContain('data-cite="0"')
+  })
+
+  it('preserves unverified claim-check warnings for bold **Source:** and italic _Title_ citations', () => {
+    const checks = [
+      {
+        claim: 'Budget approval covers listed items',
+        citations: ['**Source:** NSF PAPPG — Chapter X: Allowability of Costs, part 8'],
+        cites: [0],
+        status: 'unverified' as const,
+      },
+      {
+        claim: 'Special-purpose equipment needs approval',
+        citations: ['Source: _Subpart E—Cost Principles_, § 200.439'],
+        cites: [0],
+        status: 'unverified' as const,
+      },
+    ]
+    const out1 = injectCitationChips(
+      '<p>Budget approval covers listed items [<strong>Source:</strong> NSF PAPPG — Chapter X: Allowability of Costs, part 8].</p>',
+      [PAPPG_X_8],
+      checks,
+    )
+    expect(out1).toContain('kb-cite-unverified')
+    expect(out1).toContain('>?</')
+
+    const out2 = injectCitationChips(
+      '<p>Special-purpose equipment needs approval [Source: <em>Subpart E—Cost Principles</em>, § 200.439].</p>',
+      [SUBPART_E_439],
+      checks,
+    )
+    expect(out2).toContain('kb-cite-unverified')
+    expect(out2).toContain('>?</')
+  })
+
+  it('rejects conflicting parentheticals (any length) and ambiguous multi-edition sources', () => {
+    expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs, part 8', [PAPPG_X_8])).toBe(0)
+    expect(matchCitation('Source: _Subpart E—Cost Principles_·§ 200.439', [SUBPART_E_439])).toBe(0)
+    expect(matchCitation('Source: my_budget_file.pdf, p. 2', [{ document_title: 'my_budget_file.pdf', page: 2, label: 'my_budget_file.pdf · p. 2' }])).toBe(0)
+    // Conflicting edition in citation (short or >40 chars) must never match NSF 24-1.
+    expect(matchCitation('Source: NSF PAPPG (NSF 23-1) — Chapter X: Allowability of Costs, part 8', [PAPPG_X_8])).toBeNull()
+    expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs (NSF 23-1 Previous Version Effective January 2023), part 8', [PAPPG_X_8])).toBeNull()
+    // Ambiguous when both NSF 23-1 and NSF 24-1 are present and citation omits edition.
+    expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs, part 8', [PAPPG_23_X_8, PAPPG_X_8])).toBeNull()
+  })
+})

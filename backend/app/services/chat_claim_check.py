@@ -105,7 +105,19 @@ CHECK_INSTRUCTIONS = (
 )
 
 _BRACKET_RE = re.compile(r"\[([^\[\]\n]{3,400})\](?!\()")
-_TRAILING_RE = re.compile(r"[\s.,;:!?*_)]*")
+# Horizontal whitespace and closing punctuation only: never cross newlines to
+# steal a citation from a following line or paragraph.
+_TRAILING_RE = re.compile(r"[ \t.,;:!?*_)]*")
+# Disjoint, bounded locator code matching kb_citation_attach._LOCATOR_CODE.
+_TRAILING_LOCATOR_CODE = r"(?:[IVXLC]{1,6}|\d{1,4})(?:[.\-–—](?:\d{1,4}|[A-Za-z]{1,2}|[IVXLC]{3,6})){0,6}(?:\([a-z0-9ivx]{1,4}\)){0,4}"
+_TRAILING_LOCATOR_RE = re.compile(
+    r"[ \t]*[*_]{0,3}(?:"
+    r"(?:Source|Ref\.?|Citation)s?[*_]{0,3}[ \t]*:[*_]{0,3}[ \t]*|"
+    r"(?:Ch\.?|Chapter|Sec\.?|Section|§+|Art\.?|Article|Part|Subpart|App\.?|Appendix)"
+    r"[ \t]*" + _TRAILING_LOCATOR_CODE + r"[*_]{0,3}[ \t]*[·•—–:-][*_]{0,3}[ \t]*"
+    r")(?=\[)",
+    re.I,
+)
 # Advice: "should", "encouraged", "recommended" — whatever figures it has.
 _ADVISED_ONLY_RE = re.compile(r"\bshould\b|\bencourag(?:e|es|ed|ing)\b|\brecommend(?:s|ed)?\b", re.I)
 _STRONG_RE = re.compile(r"\b(?:must|shall|required|requires?|mandatory)\b", re.I)
@@ -149,23 +161,35 @@ def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:
     """The statements of ``answer`` that cite a retrieved passage — inside
     the statement or right after it — with the passages they cite."""
     out: list[Claim] = []
+    claimed_until = 0
     for st in markdown_statements(answer or ""):
         if st.kind != "claim" or st.start is None or st.end is None:
+            continue
+        if st.end <= claimed_until:
             continue
         brackets = [m for m in _BRACKET_RE.finditer(answer, st.start, st.end)]
         # The citations right after the statement: the splitter ends a
         # statement before them, and before the sentence's full stop.
         at = st.end
+        trailing_end = st.end
         while True:
             # The pattern may match nothing, so it always matches.
             trailing = _TRAILING_RE.match(answer, at)
-            assert trailing is not None
-            at = trailing.end()
+            if trailing is not None:
+                at = trailing.end()
+            loc = _TRAILING_LOCATOR_RE.match(answer, at)
+            if loc:
+                at = loc.end()
             m = _BRACKET_RE.match(answer, at)
             if not m:
                 break
+            # Do not steal a citation that opens the next sentence as its subject
+            # (e.g. "...unallowable. [Source: § 200.475] limits airfare.").
+            if re.match(r"[ \t]+[a-z]", answer[m.end():]):
+                break
             brackets.append(m)
             at = m.end()
+            trailing_end = at
         cites: list[str] = []
         targets: list[int] = []
         for m in brackets:
@@ -176,6 +200,8 @@ def cited_claims(answer: str, sources: list[dict]) -> list[Claim]:
             targets.extend(i for i in hit if i not in targets)
         if targets:
             out.append(Claim(st, cites, targets))
+            if trailing_end > claimed_until:
+                claimed_until = trailing_end
     return out
 
 
