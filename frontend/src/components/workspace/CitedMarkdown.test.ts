@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CITATION_CHIP_CSS, SECTION_RE, citationLabel, citationLocator, findHighlights, injectCitationChips, matchCitation, matchSectionReference, normalizeCitation, renderCitedMarkdown, renderCitedText } from './CitedMarkdown'
+import { CITATION_CHIP_CSS, SECTION_RE, citationLabel, citationLocator, findHighlights, injectCitationChips, matchCitation, matchSectionReference, normalizeCitation, renderCitedMarkdown, renderCitedText, withCitationChips } from './CitedMarkdown'
 import type { WorkflowCitation } from '../../types/workflow'
 
 const UG: WorkflowCitation = {
@@ -486,19 +486,21 @@ describe('bold markdown inside citations and parenthetical edition fallback', ()
     expect(matchCitation('Source: NSF PAPPG — Chapter X: Allowability of Costs, part 8', [PAPPG_23_X_8, PAPPG_X_8])).toBeNull()
   })
 
-  it('marks only dedicated citation-only table cells with kb-cite-cell and scopes 4-column table CSS', () => {
+  it('marks only dedicated flat citation-only table cells through DOMPurify and scopes 4-column table CSS', () => {
     const html = [
       '<table><thead><tr><th>Topic</th><th>Question</th><th>Brief finding</th><th>Short citation</th></tr></thead><tbody>',
-      `<tr><td>Equipment</td><td>Prior approval?</td><td>Governed by 2 CFR 200.439 and [Source: ${SUBPART_E_439.label}].</td><td>[Source: ${SUBPART_E_439.label}]</td></tr>`,
+      `<tr><td>Equipment</td><td>Prior approval?</td><td class="kb-cite-cell">Governed by 2 CFR 200.439 and [Source: ${SUBPART_E_439.label}].</td><td>[Source: ${SUBPART_E_439.label}].</td></tr>`,
       `<tr><td>Multi</td><td>Two sources?</td><td>See 2 CFR 200.439 for details.</td><td>[Source: ${SUBPART_E_439.label}; ${PAPPG_X_8.label}]</td></tr>`,
       `<tr><td>Link</td><td>Mixed?</td><td>2 CFR 200.439</td><td><a href="#">Open</a> [Source: ${SUBPART_E_439.label}]</td></tr>`,
+      `<tr><td>List</td><td>Nested?</td><td>Indented list</td><td><ul><li>[Source: ${SUBPART_E_439.label}]</li></ul></td></tr>`,
       '<tr><td>Gap</td><td>Campus rate?</td><td>Not covered in KB.</td><td>None in KB</td></tr>',
       '</tbody></table>',
     ].join('')
-    const out = injectCitationChips(html, [SUBPART_E_439, PAPPG_X_8])
+    // Exercise full DOMPurify-sanitized entry points (withCitationChips & renderCitedMarkdown).
+    const out = withCitationChips(html, [SUBPART_E_439, PAPPG_X_8])
     const doc = new DOMParser().parseFromString(out, 'text/html')
     const rows = Array.from(doc.querySelectorAll('tbody tr'))
-    // Row 0: prose col 3 has both .kb-cite-ref and inline .kb-cite -> NOT kb-cite-cell; col 4 IS kb-cite-cell.
+    // Row 0: spoofed kb-cite-cell on prose col 3 is stripped; col 4 with trailing period IS kb-cite-cell.
     expect(rows[0].children[2].classList.contains('kb-cite-cell')).toBe(false)
     expect(rows[0].children[3].classList.contains('kb-cite-cell')).toBe(true)
     // Row 1: col 3 prose with .kb-cite-ref -> NOT kb-cite-cell; col 4 two full chips -> IS kb-cite-cell.
@@ -507,12 +509,28 @@ describe('bold markdown inside citations and parenthetical edition fallback', ()
     // Row 2: col 3 only section ref -> NOT kb-cite-cell; col 4 has an <a> link -> NOT kb-cite-cell.
     expect(rows[2].children[2].classList.contains('kb-cite-cell')).toBe(false)
     expect(rows[2].children[3].classList.contains('kb-cite-cell')).toBe(false)
-    // Row 3: plain text gap cell -> NOT kb-cite-cell.
+    // Row 3: indented <ul><li> inside td -> NOT kb-cite-cell (avoids horizontal overflow).
     expect(rows[3].children[3].classList.contains('kb-cite-cell')).toBe(false)
+    // Row 4: plain text gap cell -> NOT kb-cite-cell.
+    expect(rows[4].children[3].classList.contains('kb-cite-cell')).toBe(false)
 
-    // CSS must scope 4+-column cell narrowing strictly to .kb-cited-root td.kb-cite-cell
-    // (never matching arbitrary :is(td, th):has(.kb-cite) or forcing fixed cell width).
-    expect(CITATION_CHIP_CSS).toContain('.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell { max-width: 13.25rem; }')
+    // Pre-existing kb-cite-cell is stripped even when sources is empty.
+    const strippedEmpty = withCitationChips('<table><tbody><tr><td class="kb-cite-cell">Prose</td></tr></tbody></table>', [])
+    expect(strippedEmpty).not.toContain('kb-cite-cell')
+
+    // Markdown table path preserves kb-cite-cell through DOMPurify too.
+    const mdOut = renderCitedMarkdown(
+      `| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | Prose 2 CFR 200.439 | [Source: ${SUBPART_E_439.label}] |`,
+      [SUBPART_E_439],
+    )
+    expect(mdOut).toContain('<td class="kb-cite-cell"><button')
+
+    // CSS must scope 4+-column cell narrowing strictly to direct rows inside
+    // .kb-cited-root td.kb-cite-cell, with font-size-safe calc() max-width and
+    // vertical clearance for wrapped multi-chip cells.
+    expect(CITATION_CHIP_CSS).toContain('td.kb-cite-cell { max-width: calc(11.5rem + 28px); line-height: 1.85; }')
+    expect(CITATION_CHIP_CSS).toContain('margin: 2px 2px;')
+    expect(CITATION_CHIP_CSS).toContain('table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4))')
     expect(CITATION_CHIP_CSS).not.toContain(':has(.kb-cite)')
     expect(CITATION_CHIP_CSS).not.toMatch(/td\.kb-cite-cell\s*\{[^}]*(?<!-)\bwidth:/)
   })

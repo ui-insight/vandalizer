@@ -2125,12 +2125,18 @@ def _settle_access_paused_plan(
     *,
     access_blocked: bool,
     waiting_cards: list[str],
+    has_other_pending_cards: bool = False,
+    has_inline_context: bool = False,
+    replaced_with_refusal: bool = False,
 ) -> bool:
     """When a completed turn could not read any requested document due to
-    missing access (and no approval cards are waiting), settle remaining
+    missing access (and no approval cards are waiting, and inline-attached
+    documents did not already supply readable context), settle remaining
     ``in_progress`` tasks to ``pending`` so PlanChecklist reads
     "waiting for your reply" instead of "response ended"."""
-    if not access_blocked or waiting_cards or not plan_state:
+    if not access_blocked or waiting_cards or has_other_pending_cards or not plan_state:
+        return False
+    if has_inline_context and not replaced_with_refusal:
         return False
     settled = False
     for task_item in plan_state:
@@ -2138,6 +2144,101 @@ def _settle_access_paused_plan(
             task_item["status"] = "pending"
             settled = True
     return settled
+
+
+def _replayed_listing_tool_results(history: list[ModelMessage]) -> list[dict]:
+    """Earlier-turn document-listing tool results, so multi-turn 403 refusals
+    can still name files listed on an earlier turn."""
+    out: list[dict] = []
+    for msg in history:
+        for part in getattr(msg, "parts", ()):
+            if isinstance(part, ToolReturnPart) and (part.tool_name or "") in (
+                "list_project_documents",
+                "list_documents",
+                "search_documents",
+            ):
+                out.append({"tool_name": part.tool_name, "content": part.content})
+    return out
+
+
+def _enforce_no_evidence_turn(
+    answer: str,
+    *,
+    message: str,
+    streamed_tool_calls: list[dict],
+    streamed_tool_results: list[dict],
+    previous_messages: list[ModelMessage],
+    documents: Optional[list[Any]],
+    kb_status_block: str,
+    kb_manifest_block: str,
+    kb_titles: list[str],
+    active_kbs: list[tuple[str, str]],
+    in_project: bool,
+    waiting_cards: list[str],
+) -> tuple[str, bool, bool]:
+    """Run :mod:`kb_no_evidence` enforcement for a no-KB-evidence turn.
+
+    Returns ``(final_answer, replaced_with_refusal, access_denied)``.
+    Empty answers are routed into :func:`kb_no_evidence.enforce` ONLY when an
+    access-denied refusal will actually be emitted and no approval cards are
+    waiting, so non-project KB turns never misroute empty answers into a
+    KB-not-found refusal.
+    """
+    web_ok = kb_no_evidence.asks_for_web(message)
+    allowed_tool_results = [
+        r for r in streamed_tool_results
+        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
+    ]
+    access_denied, workspace_tools_used, extra_carried = kb_no_evidence.tool_result_signals(
+        allowed_tool_results,
+    )
+    context_doc_titles = {
+        str(d.uuid): str(d.title)
+        for d in (documents or [])
+        if getattr(d, "uuid", None) and getattr(d, "title", None)
+    }
+    unreadable_files = (
+        kb_no_evidence.unreadable_document_titles(
+            streamed_tool_calls,
+            allowed_tool_results,
+            prior_tool_results=_replayed_listing_tool_results(previous_messages),
+            context_doc_titles=context_doc_titles,
+        )
+        if access_denied
+        else []
+    )
+    use_access_refusal = kb_no_evidence.will_use_access_refusal(
+        access_denied=access_denied,
+        unreadable_files=unreadable_files,
+        kb_titles=kb_titles,
+        in_project=in_project,
+    )
+    if not (answer.strip() or (use_access_refusal and not waiting_cards)):
+        return answer, False, access_denied
+    carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
+    carried += [
+        r["content"] if isinstance(r["content"], str)
+        else json.dumps(r["content"], default=str)
+        for r in allowed_tool_results
+    ]
+    carried += extra_carried
+    carried += [kb_status_block, kb_manifest_block]
+    refused, leaks = kb_no_evidence.enforce(
+        answer, message=message, carried=carried,
+        kb_titles=kb_titles,
+        access_denied=access_denied,
+        workspace_tools_used=workspace_tools_used,
+        unreadable_files=unreadable_files,
+        in_project=in_project,
+    )
+    if refused != answer:
+        logger.info(
+            "No-evidence KB turn replaced with deterministic refusal "
+            "(kb_uuids=%s, access_denied=%s, leaked=%r)",
+            [u for u, _ in active_kbs], access_denied, leaks[:3],
+        )
+        return refused, True, access_denied
+    return answer, False, access_denied
 
 
 async def chat_stream(
@@ -3652,46 +3753,26 @@ async def chat_stream(
                 # search found some, the answer may carry over what the
                 # conversation and the tools gave it, and report what was not
                 # found, but nothing recalled from memory (kb_no_evidence).
+                from app.services.chat_tools import _cards_waiting_this_turn
+                waiting_cards_now = _cards_waiting_this_turn(deps) if deps is not None else []
+                replaced_with_refusal = False
                 if no_kb_evidence and not kb_no_evidence.kb_evidence(streamed_citations):
-                    web_ok = kb_no_evidence.asks_for_web(message)
-                    allowed_tool_results = [
-                        r for r in streamed_tool_results
-                        if web_ok or r.get("tool_name") not in ("web_search", "fetch_url")
-                    ]
-                    access_denied, workspace_tools_used, extra_carried = kb_no_evidence.tool_result_signals(
-                        allowed_tool_results,
+                    answer, replaced_with_refusal, turn_access_blocked = _enforce_no_evidence_turn(
+                        answer,
+                        message=message,
+                        streamed_tool_calls=streamed_tool_calls,
+                        streamed_tool_results=streamed_tool_results,
+                        previous_messages=previous_messages,
+                        documents=documents,
+                        kb_status_block=kb_status_block,
+                        kb_manifest_block=_build_manifest_block(kb_manifest),
+                        kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
+                        active_kbs=active_kbs,
+                        in_project=bool(project_uuid),
+                        waiting_cards=waiting_cards_now,
                     )
-                    from app.services.chat_tools import _cards_waiting_this_turn
-                    has_waiting_cards = bool(deps is not None and _cards_waiting_this_turn(deps))
-                    if answer.strip() or (access_denied and not has_waiting_cards):
-                        unreadable_files = (
-                            kb_no_evidence.unreadable_document_titles(streamed_tool_calls, allowed_tool_results)
-                            if access_denied
-                            else []
-                        )
-                        carried = [text for _, text in _recent_turns(previous_messages, max_turns=12)]
-                        carried += [
-                            r["content"] if isinstance(r["content"], str)
-                            else json.dumps(r["content"], default=str)
-                            for r in allowed_tool_results
-                        ]
-                        carried += extra_carried
-                        carried += [kb_status_block, _build_manifest_block(kb_manifest)]
-                        refused, leaks = kb_no_evidence.enforce(
-                            answer, message=message, carried=carried,
-                            kb_titles=kb_no_evidence.kb_titles_of(kb_status_entries, active_kbs),
-                            access_denied=access_denied,
-                            workspace_tools_used=workspace_tools_used,
-                            unreadable_files=unreadable_files,
-                            in_project=bool(project_uuid),
-                        )
-                        if refused != answer:
-                            logger.info(
-                                "No-evidence KB turn replaced with deterministic refusal "
-                                "(kb_uuids=%s, access_denied=%s, leaked=%r)",
-                                [u for u, _ in active_kbs], access_denied, leaks[:3],
-                            )
-                            answer = refused
+                else:
+                    turn_access_blocked, _, _ = kb_no_evidence.tool_result_signals(streamed_tool_results)
                 # Every sentence checked against all the passages the model
                 # was given, and rewritten where two checkers find one
                 # contradicted or a point a passage states left out
@@ -3764,7 +3845,7 @@ async def chat_stream(
                 # list them under it: each number is in the file somewhere, so
                 # the figure check below has nothing to flag. Checked on the
                 # text the user sees, not the model's raw output.
-                if answer:
+                if answer and not replaced_with_refusal:
                     answer += spreadsheet_figures_note(answer, [
                         *(getattr(d, "raw_text", None) or "" for d in documents or []),
                         *(a.content or "" for a in file_attachments),
@@ -3780,7 +3861,7 @@ async def chat_stream(
                             for r in streamed_tool_results
                         ],
                     )
-                if not getattr(deps, "inbox_read", False) and credits_inbox(answer):
+                if not replaced_with_refusal and not getattr(deps, "inbox_read", False) and credits_inbox(answer):
                     answer += "\n\n" + INBOX_REPLY_NOTE
                 # A regulation quoted or described with no citation is not
                 # covered by any check below, which read cited claims only:
@@ -3788,21 +3869,25 @@ async def chat_stream(
                 # which built-in knowledge base holds the text (#1279). Read
                 # before the threshold note is added, which states a rule
                 # itself.
-                unsourced_note = await _unsourced_regulation_note(
-                    answer, message,
-                    [
-                        *_texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
-                        # A follow-up ("turn that into an email") reads
-                        # nothing itself: what an earlier answer of this
-                        # chat already sourced is not unsourced now.
-                        *_earlier_sourced_answers(previous_messages),
-                    ],
-                    # A built-in knowledge base searched for this question
-                    # that returned nothing is no longer in ``active_kbs``.
-                    [*active_kbs, *((kb["uuid"], kb["title"]) for kb in auto_kbs)],
-                    kbs_enabled="knowledge_bases" not in capabilities_off,
+                unsourced_note = (
+                    ""
+                    if replaced_with_refusal
+                    else await _unsourced_regulation_note(
+                        answer, message,
+                        [
+                            *_texts_read(streamed_citations, kb_passages, streamed_tool_results, documents, file_attachments),
+                            # A follow-up ("turn that into an email") reads
+                            # nothing itself: what an earlier answer of this
+                            # chat already sourced is not unsourced now.
+                            *_earlier_sourced_answers(previous_messages),
+                        ],
+                        # A built-in knowledge base searched for this question
+                        # that returned nothing is no longer in ``active_kbs``.
+                        [*active_kbs, *((kb["uuid"], kb["title"]) for kb in auto_kbs)],
+                        kbs_enabled="knowledge_bases" not in capabilities_off,
+                    )
                 )
-                threshold_note = superseded_threshold_note(answer)
+                threshold_note = "" if replaced_with_refusal else superseded_threshold_note(answer)
                 if threshold_note:
                     answer += "\n\n" + threshold_note
                 if unsourced_note:
@@ -3838,18 +3923,19 @@ async def chat_stream(
                 # Likewise for an approved action the reply never carried
                 # out ("The project was created" with no project): the model
                 # had its retry; now the user is told it did not run.
-                for note in (
-                    unprepared_card_note("".join(full_response), deps),
-                    unrun_approval_note("".join(full_response), deps),
-                ):
-                    if not note:
-                        continue
-                    full_response.append(note)
-                    if streamed_segments and streamed_segments[-1].get("kind") == "text":
-                        streamed_segments[-1]["content"] += note
-                    else:
-                        streamed_segments.append({"kind": "text", "content": note})
-                    yield json.dumps({"kind": "text", "content": note}) + "\n"
+                if not replaced_with_refusal:
+                    for note in (
+                        unprepared_card_note("".join(full_response), deps),
+                        unrun_approval_note("".join(full_response), deps),
+                    ):
+                        if not note:
+                            continue
+                        full_response.append(note)
+                        if streamed_segments and streamed_segments[-1].get("kind") == "text":
+                            streamed_segments[-1]["content"] += note
+                        else:
+                            streamed_segments.append({"kind": "text", "content": note})
+                        yield json.dumps({"kind": "text", "content": note}) + "\n"
                 # A page read this turn may contradict a date or figure the
                 # previous answer took from a search snippet. The prompt asks
                 # for "Correction: …"; when the answer just states the new
@@ -3981,7 +4067,8 @@ async def chat_stream(
                         workspace_sources
                         + [tool_output_as_source(t) for name, t in named_outputs if name != "calculate"]
                     ))
-                    if active_kbs or documents or file_attachments or tool_outputs else ([], [])
+                    if not replaced_with_refusal and (active_kbs or documents or file_attachments or tool_outputs)
+                    else ([], [])
                 )
                 calculated_figures = [{"figure": d.label, "formula": d.formula} for d in calculated]
                 # A figure a calculate step produced was worked out from the
@@ -4026,14 +4113,15 @@ async def chat_stream(
                         ),
                         already_flagged=unsupported,
                     )
-                    if any(r.get("tool_name") == "web_search" for r in streamed_tool_results)
+                    if not replaced_with_refusal
+                    and any(r.get("tool_name") == "web_search" for r in streamed_tool_results)
                     else []
                 )
                 # A gap in the sources read as a rule ("may be any length")
                 # is flagged the same way (#1012).
                 silent = (
                     inferences_from_silence(assistant_message)
-                    if active_kbs or documents else []
+                    if not replaced_with_refusal and (active_kbs or documents) else []
                 )
                 # And a source it cites must contain what the answer credits
                 # to it — not just a title the model then answered around.
@@ -4042,11 +4130,15 @@ async def chat_stream(
                 # snippets alone, a correct citation of a searched passage
                 # was flagged, and an answer with no KB attached went
                 # unchecked however the agent searched.
-                miscited = _miscited_sources(
-                    assistant_message, message,
-                    [*doc_segments, *attachment_segments],
-                    streamed_tool_results, previous_messages,
-                    kbs_attached=bool(active_kbs),
+                miscited = (
+                    []
+                    if replaced_with_refusal
+                    else _miscited_sources(
+                        assistant_message, message,
+                        [*doc_segments, *attachment_segments],
+                        streamed_tool_results, previous_messages,
+                        kbs_attached=bool(active_kbs),
+                    )
                 )
                 # Each cited claim, checked against the passage it cites: a
                 # claim can share every word with its passage and still say
@@ -4071,17 +4163,18 @@ async def chat_stream(
                 # are still waiting, so it never reads "All steps completed"
                 # while nothing has been saved yet.
                 if deps is not None and deps.plan_state:
-                    from app.services.chat_tools import _cards_waiting_this_turn
-                    waiting_cards = _cards_waiting_this_turn(deps)
-                    turn_access_blocked, _, _ = kb_no_evidence.tool_result_signals(streamed_tool_results)
+                    all_pending_cards = getattr(conversation, "pending_confirmations", None) or []
                     plan_paused_for_input = _settle_access_paused_plan(
                         deps.plan_state,
                         access_blocked=turn_access_blocked,
-                        waiting_cards=waiting_cards,
+                        waiting_cards=waiting_cards_now,
+                        has_other_pending_cards=bool(all_pending_cards),
+                        has_inline_context=have_context,
+                        replaced_with_refusal=replaced_with_refusal,
                     )
-                    if waiting_cards or plan_paused_for_input:
+                    if waiting_cards_now or plan_paused_for_input:
                         yield json.dumps({"kind": "plan_update", "content": "", "plan_tasks": deps.plan_state,
-                                          "waiting_approvals": len(waiting_cards)}) + "\n"
+                                          "waiting_approvals": len(waiting_cards_now)}) + "\n"
                 await _finalize(
                     conversation, assistant_message, documents,
                     usage, activity_id, user_id,

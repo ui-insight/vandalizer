@@ -7671,7 +7671,7 @@ async def analyze_documents(
     skipped: list[dict] = []
     for doc_uuid in dict.fromkeys(document_uuids):  # de-dupe, keep order
         doc = await SmartDocument.find_one(SmartDocument.uuid == doc_uuid)
-        if not doc:
+        if not doc or getattr(doc, "soft_deleted", False):
             skipped.append({"uuid": doc_uuid, "reason": "not found"})
             continue
         if team_id:
@@ -7702,7 +7702,23 @@ async def analyze_documents(
         })
 
     if not ready:
-        all_no_access = bool(skipped) and all(s.get("reason") == "no access" for s in skipped)
+        # Avoid a 20-UUID cross-tenant existence oracle on completely
+        # unauthorized batches: only report "no access" for UUIDs already in
+        # the caller's conversation context or open authorized project; mask
+        # arbitrary out-of-scope tenant UUIDs as "not found".
+        known_uuids = set(getattr(context.deps, "context_document_uuids", None) or [])
+        if any(s.get("reason") == "no access" for s in skipped) and getattr(context.deps, "active_project_uuid", None):
+            project = await _resolve_active_project(context)
+            if project is not None:
+                from app.services import project_service
+                known_uuids.update(await project_service.get_project_document_uuids(project))
+        public_skipped = [
+            {"uuid": s["uuid"], "reason": "not found"}
+            if s.get("reason") == "no access" and s["uuid"] not in known_uuids
+            else s
+            for s in skipped
+        ]
+        all_no_access = bool(public_skipped) and all(s.get("reason") == "no access" for s in public_skipped)
         err = _err(
             (
                 "You do not have access to any of the requested documents."
@@ -7718,7 +7734,7 @@ async def analyze_documents(
                 )
             ),
         )
-        err["skipped"] = skipped
+        err["skipped"] = public_skipped
         return err
 
     from app.services.chat_subagents import fan_out_analyses

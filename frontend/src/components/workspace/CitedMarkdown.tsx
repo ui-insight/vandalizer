@@ -427,11 +427,18 @@ function unwrapCitationFormatting(root: Element, sources: WorkflowCitation[]): v
  * this runs after sanitization without reopening it.
  */
 export function injectCitationChips(html: string, sources: WorkflowCitation[], checks: ClaimCheck[] = []): string {
-  // Nothing to link unless there is a bracket or something section-shaped.
-  if (!sources.length || !/[[§]|\d\.\d/.test(html)) return html
+  // Nothing to link unless there is a bracket or something section-shaped
+  // (still parse if raw HTML injected a spoofed kb-cite-cell class).
+  const hasCiteCellClass = html.includes('kb-cite-cell')
+  if ((!sources.length || !/[[§]|\d\.\d/.test(html)) && !hasCiteCellClass) return html
   const doc = new DOMParser().parseFromString(`<div id="root">${html}</div>`, 'text/html')
   const root = doc.getElementById('root')
   if (!root) return html
+
+  for (const td of Array.from(root.querySelectorAll('td.kb-cite-cell'))) {
+    td.classList.remove('kb-cite-cell')
+  }
+  if (!sources.length || !/[[§]|\d\.\d/.test(html)) return root.innerHTML
 
   unwrapCitationFormatting(root, sources)
 
@@ -585,16 +592,16 @@ export function injectCitationChips(html: string, sources: WorkflowCitation[], c
       if (toRemove === chip) break
     }
   }
-  // Mark table cells whose only meaningful content is full citation chip(s)
-  // so 4+-column tables can size dedicated citation columns cleanly without
-  // narrowing prose columns that contain inline citations or section refs.
+  // Mark table cells whose only meaningful content is flat inline full citation
+  // chip(s) so 4+-column tables can size dedicated citation columns cleanly
+  // without narrowing prose columns or overflowing indented/nested containers.
   for (const td of Array.from(root.querySelectorAll('td'))) {
     if (!td.querySelector('button.kb-cite:not(.kb-cite-ref)')) continue
     const clone = td.cloneNode(true) as Element
     for (const chip of Array.from(clone.querySelectorAll('button.kb-cite'))) {
       chip.remove()
     }
-    if (clone.querySelector('a, button, img, input, select, textarea, svg, table')) continue
+    if (clone.querySelector('a, button, img, input, select, textarea, svg, table, ul, ol, blockquote, pre, details, hr')) continue
     const residual = (clone.textContent || '').replace(/[\s.,;·/—–-]+/g, '')
     if (!residual) td.classList.add('kb-cite-cell')
   }
@@ -634,7 +641,7 @@ export function renderCitedText(
  *  shown in chat — with its citations as chips, sanitized again after the
  *  round trip (chat's action and document buttons kept). Unchanged on error. */
 export function withCitationChips(html: string, sources: WorkflowCitation[], checks: ClaimCheck[] = []): string {
-  if (!sources.length) return html
+  if (!sources.length && !html.includes('kb-cite-cell')) return html
   try {
     return DOMPurify.sanitize(injectCitationChips(html, sources, checks), {
       ADD_TAGS: ['button'], ADD_ATTR: ['data-action', 'data-doc-uuid'],
@@ -980,11 +987,16 @@ export const CITATION_CHIP_CSS = `
   color: #075985; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px;
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.kb-cited-root table:has(tr > :nth-child(4)) :is(td, th) button.kb-cite,
-.kb-cited-root table:has(tr > :nth-child(4)) :is(td, th) .kb-cite { max-width: min(calc(100% - 4px), 11.5rem); }
-.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell { max-width: 13.25rem; }
-.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell button.kb-cite,
-.kb-cited-root table:has(tr > :nth-child(4)) td.kb-cite-cell .kb-cite { max-width: 11.5rem; }
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > :is(thead, tbody, tfoot) > tr > :is(td, th) button.kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > :is(thead, tbody, tfoot) > tr > :is(td, th) .kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > tr > :is(td, th) button.kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > tr > :is(td, th) .kb-cite { max-width: min(calc(100% - 4px), 11.5rem); }
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > :is(tbody, tfoot) > tr > td.kb-cite-cell,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > tr > td.kb-cite-cell { max-width: calc(11.5rem + 28px); line-height: 1.85; }
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > :is(tbody, tfoot) > tr > td.kb-cite-cell button.kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > :is(tbody, tfoot) > tr > td.kb-cite-cell .kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > tr > td.kb-cite-cell button.kb-cite,
+.kb-cited-root table:has(> :is(thead, tbody, tfoot) > tr > :nth-child(4), > tr > :nth-child(4)) > tr > td.kb-cite-cell .kb-cite { max-width: 11.5rem; margin: 2px 2px; }
 .kb-cited-root .kb-cite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kb-cited-root button.kb-cite:focus-visible, .kb-cited-root .kb-cite:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
 .kb-cited-root button.kb-cite:hover, .kb-cited-root .kb-cite:hover, .kb-cited-root button.kb-cite:focus-visible, .kb-cited-root .kb-cite:focus-visible { background: #bae6fd; border-color: #7dd3fc; }
@@ -1096,7 +1108,7 @@ export function CitedHtml({ html, sources, checks, className, style }: {
     openAt(idx, chip)
   }
 
-  const classes = ['kb-cited-root', className].filter(Boolean).join(' ')
+  const classes = [sources.length > 0 ? 'kb-cited-root' : null, className].filter(Boolean).join(' ') || undefined
   return (
     <>
       {sources.length > 0 && <style>{CITATION_CHIP_CSS}</style>}
