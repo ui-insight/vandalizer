@@ -74,6 +74,10 @@ async def test_discovery_description_uses_saved_instructions_not_title_or_librar
     assert len(result) == 1
     assert result[0]["title"] == "Award Review"
     assert result[0]["description"] == instructions.strip()[:400]
+    doc = " ".join((tools.list_skills.__doc__ or "").split())
+    assert "never quote raw second-person prompt" in doc
+    assert "When one or more Skills are returned" in doc
+    assert "preview its instructions for their approval first" in doc
 
 
 @pytest.mark.asyncio
@@ -252,6 +256,8 @@ def test_guidance_help_and_registry_distinguish_the_three_capabilities():
     assert "repeatable processing stages call for a workflow" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "List only the Skills returned by that call" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Descriptions must come from the Skill itself" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "never paste raw second-person prompt openings" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "turn any Skill on for this chat" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "no accessible Library Skills were found" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Skill availability is an exception" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Keep internal deliberation about user intent, approval rules, and tool selection out of" in AGENTIC_CHAT_SYSTEM_PROMPT

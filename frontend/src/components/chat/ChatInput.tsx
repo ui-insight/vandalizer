@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { ArrowUp, Square, X, Plus, FolderOpen, Globe, BookOpen, ChevronDown, Ellipsis, SquarePen, Paperclip, Search, Workflow, Table2, LayoutTemplate } from 'lucide-react'
 import { getModels } from '../../api/config'
@@ -25,6 +25,7 @@ interface Props {
   hasFolders?: boolean
   hasKnowledge?: boolean
   onDraftChange?: (draft: string) => void
+  onSourceNeedChange?: (needsSource: boolean) => void
   onSend: (message: string) => void | Promise<void>
   onAttachFile?: (files: File[]) => void
   onAddExistingFiles?: () => void
@@ -70,7 +71,7 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, onSourceNeedChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
@@ -119,7 +120,13 @@ export function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draftChangeRef = useRef(onDraftChange)
   draftChangeRef.current = onDraftChange
+  const sourceNeedChangeRef = useRef(onSourceNeedChange)
+  sourceNeedChangeRef.current = onSourceNeedChange
   const insertedDraft = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    sourceNeedChangeRef.current?.(needsSource)
+  }, [needsSource])
 
   useEffect(() => {
     if (!draftInsertion || insertedDraft.current === draftInsertion.id) return

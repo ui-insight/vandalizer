@@ -85,7 +85,7 @@ export const HOME_IDEAS: HomeIdea[] = [
   // Learn
   { id: 'which-tool', category: 'Learn', title: 'Learn which tool fits which job', teaser: 'Knowledge bases, extractions and workflows compared', prompt: 'How do knowledge bases, extractions and workflows differ, and when should I use each?' },
   { id: 'browse-library', category: 'Learn', title: 'Browse the library', teaser: 'Open up to three sample tools', prompt: 'Show up to three examples from the Sample library with their purpose and an option to open each one.' },
-  { id: 'list-skills', category: 'Learn', title: 'See what skills chat has', teaser: 'With an example of when each one helps', prompt: 'List the skills you can use and give me one example of when each helps.' },
+  { id: 'list-skills', category: 'Learn', title: 'See what skills chat has', teaser: 'With an example of when each one helps', prompt: 'List the Skills available to me in plain language. Briefly explain what Skills are, summarize what each one helps with from its saved scope or instructions without quoting raw prompt instructions, give one short concrete scenario of when to use each where its saved instructions support one without repeating the summary, and tell me how to turn one on in chat.' },
   { id: 'five-things', category: 'Learn', title: 'Five things to do with one document', teaser: 'Attach anything and pick what looks useful', prompt: 'I will attach one document. Show me five different useful things you can do with it, and let me pick.' },
 ]
 

@@ -4,7 +4,7 @@ import { conversationNearMemoryLimit } from '../../lib/contextNudge'
 import { approvalHistoryFor, hasWaitingCard } from './approvalHistory'
 import { ApprovalQueueContext, typedApprovalTarget, whichOneQuestion, type WaitingAction } from './approvalSteps'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, type DragEvent } from 'react'
-import { Loader2, BookOpen, X, ArrowDown, Upload, Zap, Sparkles, FolderKanban } from 'lucide-react'
+import { Loader2, BookOpen, X, ArrowDown, Upload, Zap, Sparkles, FolderKanban, AlertTriangle } from 'lucide-react'
 import { useQueryClient, useQueries } from '@tanstack/react-query'
 import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
@@ -27,8 +27,6 @@ import { UnverifiedEmailAction } from '../trial/UnverifiedEmailAction'
 import { FirstSessionHome, ReturningHome } from './HomeExperience'
 import { RAInbox } from './RAInbox'
 import { HomeWorkQueue } from './HomeWorkQueue'
-import { OnboardingStepper } from './WelcomeExperience'
-import { ConceptStrip } from './ConceptTip'
 import { ContextMeter } from './ContextMeter'
 import { ContextLimitDialog } from './ContextLimitDialog'
 import { PlanChecklist } from './PlanChecklist'
@@ -182,6 +180,8 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [skillDialog, setSkillDialog] = useState<'change' | 'inspect' | null>(null)
   const [draftInsertion, setDraftInsertion] = useState<DraftInsertion>()
   const [hasDraft, setHasDraft] = useState(!!initialDraft?.trim())
+  const [stagedDraft, setStagedDraft] = useState(!!initialDraft?.trim())
+  const [pendingSourceNeed, setPendingSourceNeed] = useState(false)
   const [showContextDialog, setShowContextDialog] = useState(false)
   const [showContextNudge, setShowContextNudge] = useState(false)
   const contextNudgeShownRef = useRef(false)
@@ -566,6 +566,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           draftAttach.current = { add: pendingMessage.documentUuids, names: pendingMessage.documentNames ?? {}, detach: pendingMessage.detachDocumentUuids ?? [] }
           applyDraftAttach()
         }
+        if (pendingMessage.message.trim()) setStagedDraft(true)
         setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: pendingMessage.message }))
         focusChat()
       } else if (pendingMessage.skillUuid && pendingMessage.skillSelectionOnly) {
@@ -977,6 +978,159 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     && !showReturningHome
     && !showSupportingHome
 
+  const attachedDocCount = new Set([...selectedDocUuids, ...fileAttachments.map(file => file.id)]).size
+  const isSingleDocOnly = attachedDocCount === 1 && selectedFolderUuids.length === 0 && urlAttachments.length === 0
+  const docTarget = isSingleDocOnly ? 'this document' : 'selected documents'
+  const failedDocCount = selectedDocUuids.filter(u => Boolean(documentErrors[u] || documentStates[u] === 'failed' || documentStates[u] === 'stopped')).length
+  const allAttachedDocsFailed = selectedDocUuids.length > 0
+    && fileAttachments.length === 0
+    && selectedFolderUuids.length === 0
+    && urlAttachments.length === 0
+    && !activeKBUuid
+    && !activeProjectUuid
+    && failedDocCount === selectedDocUuids.length
+  const allAttachedDocsStopped = allAttachedDocsFailed
+    && selectedDocUuids.every(u => !documentErrors[u] && documentStates[u] === 'stopped')
+  const hasStoppedAndFailed = allAttachedDocsFailed
+    && !allAttachedDocsStopped
+    && selectedDocUuids.some(u => !documentErrors[u] && documentStates[u] === 'stopped')
+  const partialFailedDocs = failedDocCount > 0 && !allAttachedDocsFailed
+  const attachedSourceKinds = [attachedDocCount > 0, selectedFolderUuids.length > 0, urlAttachments.length > 0].filter(Boolean).length
+  const hasLowerContent = Boolean(error || heldMessage || queuedMessages.length > 0 || contextNotices.length > 0 || (planTasks && planTasks.length > 0))
+  const centerStagedEmptyState = stagedDraft && !hasLowerContent
+  const emptyStateBanner: { title: string; message: string; attention?: boolean; alert?: boolean } = (() => {
+    if (bannerProcessingDoc) {
+      return {
+        title: processingCount > 1 ? `Preparing ${processingCount} documents…` : stageCopy(bannerProcessingDoc.status).title,
+        message: processingCount > 1
+          ? "We'll be ready as soon as each document finishes processing."
+          : stageCopy(bannerProcessingDoc.status).message,
+      }
+    }
+    if (attachLoading) {
+      return {
+        title: chatUploads.uploading ? 'Uploading attachment…' : 'Adding website…',
+        message: stagedDraft
+          ? `Wait for the ${chatUploads.uploading ? 'upload' : 'website'} to finish, then review your draft below and press Send.`
+          : `Your ${chatUploads.uploading ? 'attachment is transferring' : 'website is being added'}. Send becomes available once it finishes.`,
+      }
+    }
+    if (isSelectingSkill) {
+      return {
+        title: 'Loading Skill…',
+        message: 'Applying the selected Skill to this chat. Send becomes available in a moment.',
+      }
+    }
+    if (projectSkillBlocked) {
+      return {
+        title: 'Default Skill needs review',
+        message: 'Choose Retry default Skill or Continue without Skill below before sending.',
+        attention: true,
+        alert: true,
+      }
+    }
+    if (allAttachedDocsFailed) {
+      return {
+        title: isSingleDocOnly ? 'Document needs attention' : 'Documents need attention',
+        message: allAttachedDocsStopped
+          ? isSingleDocOnly
+            ? 'Text extraction was stopped for the attached file. Retry extraction in Files or attach a different copy before sending.'
+            : 'Text extraction was stopped for the attached files. Retry extraction in Files or attach different copies before sending.'
+          : hasStoppedAndFailed
+            ? 'Text extraction failed or was stopped for the attached files. Retry extraction in Files or attach different copies before sending.'
+            : isSingleDocOnly
+              ? 'Text extraction failed for the attached file. Retry extraction in Files or attach a different copy before sending.'
+              : 'Text extraction failed for the attached files. Retry extraction in Files or attach different copies before sending.',
+        attention: true,
+        alert: true,
+      }
+    }
+    if (stagedDraft) {
+      if (pendingSourceNeed) {
+        return {
+          title: 'Almost ready',
+          message: 'Finish adding your sources below, then review your draft and press Send.',
+        }
+      }
+      if (partialFailedDocs) {
+        return {
+          title: 'Review attached files before sending',
+          message: `${failedDocCount === 1 ? '1 attached file has' : `${failedDocCount} attached files have`} no readable text. Retry in Files or remove ${failedDocCount === 1 ? 'it' : 'them'} above before sending your draft.`,
+          attention: true,
+        }
+      }
+      let readyMessage = 'Review or edit your draft below, then press Enter or Send.'
+      if (activeProjectUuid) {
+        readyMessage = `Your draft is ready for ${activeProjectTitle || 'this project'}. Review or edit it below, then press Enter or Send.`
+      } else if (activeKBUuid && hasDocContext) {
+        readyMessage = 'Your sources are ready. Review or edit your draft below, then press Enter or Send.'
+      } else if (activeKBUuid) {
+        readyMessage = activeKBs.length === 1
+          ? `${activeKBTitle ? `“${activeKBTitle}”` : 'Your knowledge base'} is attached. Review or edit your draft below, then press Enter or Send.`
+          : `${activeKBs.length} knowledge bases are attached. Review or edit your draft below, then press Enter or Send.`
+      } else if (hasDocContext) {
+        if (attachedSourceKinds > 1) {
+          readyMessage = 'Your sources are ready. Review or edit your draft below, then press Enter or Send.'
+        } else if (selectedFolderUuids.length > 0) {
+          readyMessage = `${selectedFolderUuids.length === 1 ? 'Your folder is attached' : `Your ${selectedFolderUuids.length} folders are attached`}. Review or edit your draft below, then press Enter or Send.`
+        } else if (urlAttachments.length > 0) {
+          readyMessage = `${urlAttachments.length === 1 ? 'Your link is attached' : `Your ${urlAttachments.length} links are attached`}. Review or edit your draft below, then press Enter or Send.`
+        } else {
+          readyMessage = `${isSingleDocOnly ? 'Your document is ready' : 'Your documents are ready'}. Review or edit your draft below, then press Enter or Send.`
+        }
+      }
+      return { title: 'Ready to send', message: readyMessage }
+    }
+    if (activeProjectUuid) {
+      return {
+        title: 'Ask about this project',
+        message: projectEmpty
+          ? 'No files in this project yet. Add files in the Files tab and I’ll answer from them. You can still ask me anything.'
+          : projectIndexing
+            ? 'Indexing this project’s files. You can chat now; answers get better as indexing finishes.'
+            : `Ask questions across every file in this project (${projectFileCount} ${projectFileCount === 1 ? 'file' : 'files'}).`,
+      }
+    }
+    if (activeKBUuid) {
+      return {
+        title: activeKBs.length > 1
+          ? `${activeKBs.length} knowledge bases attached`
+          : activeKBTitle
+            ? `Knowledge Base: ${activeKBTitle}`
+            : 'Knowledge Base',
+        message: partialFailedDocs
+          ? `${failedDocCount === 1 ? '1 attached file has' : `${failedDocCount} attached files have`} no readable text. Retry in Files or remove ${failedDocCount === 1 ? 'it' : 'them'} above, or ask across your remaining sources.`
+          : 'Ask questions grounded in your indexed documents and sources.',
+        attention: partialFailedDocs,
+      }
+    }
+    if (hasDocContext) {
+      if (partialFailedDocs) {
+        return {
+          title: 'Some attached files need attention',
+          message: `${failedDocCount === 1 ? '1 attached file has' : `${failedDocCount} attached files have`} no readable text. Retry in Files or remove ${failedDocCount === 1 ? 'it' : 'them'} above, or ask about the remaining sources.`,
+          attention: true,
+        }
+      }
+      return {
+        title: isSingleDocOnly ? 'Document ready for analysis' : 'Documents ready for analysis',
+        message: isSingleDocOnly
+          ? 'Summarize, extract data, or ask anything about this document.'
+          : 'Summarize, extract data, compare, or ask anything about your selected documents.',
+      }
+    }
+    return {
+      title: onboardingStatus?.maturity_stage && onboardingStatus.maturity_stage !== 'newcomer'
+        ? 'Welcome back'
+        : 'What would you like to work on?',
+      message: (onboardingStatus?.recent_activity?.length ?? 0) > 0
+        ? 'Here\'s what\'s been happening in your workspace.'
+        : 'Select documents to analyze, activate a knowledge base, or ask me anything.',
+    }
+  })()
+  const quickActionsDisabled = !!bannerProcessingDoc || attachLoading || isSelectingSkill
+  const topExtractionName = onboardingStatus?.top_extraction_set_name?.trim() || ''
+  const topWorkflowName = onboardingStatus?.top_workflow_name?.trim() || ''
   const showHome = showFirstSessionHome || showReturningHome
 
   return (
@@ -1136,8 +1290,17 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         <ChatInput
           initialDraft={initialDraft}
           draftInsertion={draftInsertion}
-          onDraftChange={text => { setHasDraft(!!text.trim()); onDraftChange?.(text) }}
-          documentCount={new Set([...selectedDocUuids, ...fileAttachments.map(file => file.id)]).size}
+          onDraftChange={text => {
+            const nonEmpty = !!text.trim()
+            setHasDraft(nonEmpty)
+            if (!nonEmpty) {
+              setStagedDraft(false)
+              setPendingSourceNeed(false)
+            }
+            onDraftChange?.(text)
+          }}
+          onSourceNeedChange={setPendingSourceNeed}
+          documentCount={attachedDocCount}
           hasFolders={selectedFolderUuids.length > 0}
           hasKnowledge={activeKBs.length > 0}
           onSend={async (msg) => {
@@ -1241,6 +1404,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               onOpenProjects={() => setWorkspaceMode('projects')}
               hasDraft={hasDraft}
               onPrepareTask={(prompt, source) => {
+                if (prompt.trim()) setStagedDraft(true)
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt, replace: true, source }))
                 focusChat()
               }}
@@ -1248,22 +1412,34 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           </div>
         )}
 
-        {/* Empty state: banner + contextual pills for scoped/project/doc states */}
+        {/* Empty state: clean staged-draft confirmation when a prompt is already
+            in the composer; otherwise contextual banner + scoped actions. */}
         {showContextualEmptyState && (
-          <div style={{ maxWidth: 640, margin: '0 auto' }}>
+          <div
+            style={
+              centerStagedEmptyState
+                ? { maxWidth: 640, width: '100%', margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }
+                : { maxWidth: 640, margin: '0 auto' }
+            }
+          >
             <div
               className="relative overflow-hidden"
+              role={emptyStateBanner.alert ? 'alert' : undefined}
               style={{
                 padding: "var(--workspace-space-20) var(--workspace-space-20)",
                 borderRadius: 'var(--ui-radius, 12px)',
-                background: '#f6f8fa', color: '#30363d', border: "1px solid var(--workspace-border)",
+                background: emptyStateBanner.attention ? '#fffbeb' : '#f6f8fa',
+                color: '#30363d',
+                border: emptyStateBanner.attention ? '1px solid #fcd34d' : '1px solid var(--workspace-border)',
                 transition: 'filter 0.3s ease',
               }}
             >
               <div className="relative z-[1] flex items-center gap-4">
                 <div className="shrink-0">
-                  {bannerProcessingDoc ? (
-                    <Loader2 className="h-7 w-7 opacity-90 animate-spin" />
+                  {bannerProcessingDoc || attachLoading || isSelectingSkill ? (
+                    <Loader2 className="h-7 w-7 opacity-90 animate-spin" aria-hidden="true" />
+                  ) : emptyStateBanner.attention ? (
+                    <AlertTriangle className="h-7 w-7 text-amber-700" aria-hidden="true" />
                   ) : activeProjectUuid ? (
                     <FolderKanban className="h-7 w-7 opacity-90" />
                   ) : activeKBUuid ? (
@@ -1276,38 +1452,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                 </div>
                 <div>
                   <div style={{ fontSize: 'var(--workspace-font-card-title)', fontWeight: 600, lineHeight: 1.3 }}>
-                    {bannerProcessingDoc
-                      ? processingCount > 1
-                        ? `Preparing ${processingCount} documents…`
-                        : stageCopy(bannerProcessingDoc.status).title
-                      : activeProjectUuid
-                        ? 'Ask about this project'
-                        : activeKBUuid
-                          ? `Knowledge Base: ${activeKBTitle}`
-                          : hasDocContext
-                            ? 'Documents ready for analysis'
-                            : onboardingStatus?.maturity_stage && onboardingStatus.maturity_stage !== 'newcomer'
-                              ? 'Welcome back'
-                              : 'What would you like to work on?'}
+                    {emptyStateBanner.title}
                   </div>
                   <div style={{ fontSize: 'var(--workspace-font-control)', opacity: 0.8, marginTop: 'var(--workspace-space-2)', fontWeight: 400 }}>
-                    {bannerProcessingDoc
-                      ? processingCount > 1
-                        ? "We'll be ready as soon as each document finishes processing."
-                        : stageCopy(bannerProcessingDoc.status).message
-                      : activeProjectUuid
-                        ? projectEmpty
-                          ? 'No files in this project yet. Add files in the Files tab and I’ll answer from them. You can still ask me anything.'
-                          : projectIndexing
-                            ? 'Indexing this project’s files. You can chat now; answers get better as indexing finishes.'
-                            : `Ask questions across every file in this project (${projectFileCount} ${projectFileCount === 1 ? 'file' : 'files'}).`
-                        : activeKBUuid
-                          ? 'Ask questions grounded in your indexed documents and sources.'
-                          : hasDocContext
-                            ? 'Summarize, extract data, compare, or ask anything about your selected documents.'
-                            : (onboardingStatus?.recent_activity?.length ?? 0) > 0
-                              ? 'Here\'s what\'s been happening in your workspace.'
-                              : 'Select documents to analyze, activate a knowledge base, or ask me anything.'}
+                    {emptyStateBanner.message}
                   </div>
                 </div>
               </div>
@@ -1325,9 +1473,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               )}
             </div>
 
-            {/* What each proposal or award needs, from its documents (#999). */}
-            <RAInbox projectUuid={activeProjectUuid} />
+            {/* Project deadlines & materials inbox: only when a project is open and
+                no staged draft is replacing the workspace empty state (keeps inbox
+                visible while typing freehand questions about listed obligations). */}
+            {activeProjectUuid && !stagedDraft && <RAInbox projectUuid={activeProjectUuid} />}
 
+            {/* Suppress competing quick-send pills while a staged Idea-card draft is
+                waiting in the composer, or when sending/attached files are blocked. */}
+            {!stagedDraft && !allAttachedDocsFailed && !projectSkillBlocked && (
             <div style={{ marginTop: 'var(--workspace-space-16)', display: 'flex', flexWrap: 'wrap', gap: 'var(--workspace-space-8)' }}>
               {/* Inside a project, surface project-specific actions (run pinned
                   tools, summarize, gaps) instead of generic onboarding/demo. */}
@@ -1335,7 +1488,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                 <ProjectSuggestedActions
                   projectUuid={activeProjectUuid}
                   role={activeProjectRole}
-                  disabled={!!bannerProcessingDoc}
+                  disabled={quickActionsDisabled}
                   onSend={(msg) => handleSend(msg)}
                 />
               )}
@@ -1385,16 +1538,16 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                 // didn't know they could (support ticket).
                 ...(selectedDocUuids.some(uuid => looksLikeAward(selectedDocNames[uuid])) ? [LIST_PRIOR_APPROVALS] : []),
                 'Summarize this in 5 bullet points',
-                ...(onboardingStatus?.top_extraction_set_name
-                  ? [`Run ${onboardingStatus.top_extraction_set_name} on selected documents`]
+                ...(topExtractionName
+                  ? [`Run extraction “${topExtractionName}” on ${docTarget}`]
                   : ['Extract all names, dates, and numbers']),
-                ...(onboardingStatus?.top_workflow_name
-                  ? [`Run ${onboardingStatus.top_workflow_name} on selected documents`]
+                ...(topWorkflowName
+                  ? [`Run workflow “${topWorkflowName}” on ${docTarget}`]
                   : ['List every action item and deadline']),
               ] : onboardingPills).map(suggestion => (
                 <button
                   key={suggestion}
-                  disabled={!!bannerProcessingDoc}
+                  disabled={quickActionsDisabled}
                   onClick={() => {
                     // Server-generated action pills don't need onboarding context injection —
                     // the workspace inventory in the system prompt provides the context.
@@ -1411,12 +1564,12 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     borderRadius: 20,
                     backgroundColor: '#fff',
                     color: '#374151',
-                    cursor: bannerProcessingDoc ? 'default' : 'pointer',
+                    cursor: quickActionsDisabled ? 'default' : 'pointer',
                     transition: 'all 0.15s',
-                    opacity: bannerProcessingDoc ? 0.5 : 1,
+                    opacity: quickActionsDisabled ? 0.5 : 1,
                   }}
                   onMouseEnter={e => {
-                    if (bannerProcessingDoc) return
+                    if (quickActionsDisabled) return
                     e.currentTarget.style.borderColor = 'var(--highlight-color, #eab308)'
                     e.currentTarget.style.backgroundColor = 'color-mix(in srgb, var(--highlight-color, #eab308) 8%, white)'
                   }}
@@ -1429,26 +1582,6 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                 </button>
               ))}
             </div>
-
-            {/* Concept glossary — teach the core nouns to users still new to the
-                platform's vocabulary. Gated on maturity (newcomer/explorer) rather
-                than absence of context, so the definitions stay reachable even when
-                docs or a KB are selected — that's exactly when the jargon shows up.
-                Hidden inside projects (noisier) and for practitioners+ (who know it). */}
-            {!activeProjectUuid && ['newcomer', 'explorer'].includes(onboardingStatus?.maturity_stage ?? 'newcomer') && (
-              <div style={{ marginTop: 'var(--workspace-space-16)' }}>
-                <ConceptStrip />
-              </div>
-            )}
-
-            {/* Getting-started stepper for returning users who haven't finished basics */}
-            {onboardingStatus && !effectiveFirstSession && hasDocContext && (
-              <div style={{ marginTop: 'var(--workspace-space-12)' }}>
-                <OnboardingStepper
-                  status={onboardingStatus}
-                  hasChatAboutDocs={onboardingStatus.has_chatted_with_docs}
-                />
-              </div>
             )}
           </div>
         )}
