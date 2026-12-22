@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatPanel } from '../chat/ChatPanel'
+import type { IdeaSource } from '../chat/ideaPool'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { useTeams } from '../../hooks/useTeams'
 
@@ -20,6 +21,7 @@ function sessionStore(prefix: string) {
 }
 
 const sessionDrafts = sessionStore('vandalizer:chat-draft:')
+const sessionDraftStaged = sessionStore('vandalizer:chat-draft-staged:')
 // The conversation open in each scope. Web links and uploads attached before
 // sending live on that conversation, so reopening it on return restores them
 // along with the draft (#1014 item 50).
@@ -77,6 +79,7 @@ export function AssistantTab() {
       lastSignalRef.current = newChatSignal
       if (previousScope.current === draftScope) {
         drafts.current.delete(draftScope)
+        sessionDraftStaged.delete(draftScope)
         sessionConversations.delete(draftScope)
       }
       lastLoadedRef.current = null
@@ -106,13 +109,29 @@ export function AssistantTab() {
   if (!currentTeam && teamsLoading) return <p role="status" className="p-4 text-sm text-gray-600">Loading conversation workspace…</p>
   if (!currentTeam && teamError) return <div className="p-4 text-sm"><p role="alert">Could not load the conversation workspace. Your team context is unavailable.</p><button type="button" className="mt-2 rounded border px-3 py-2" onClick={() => { void refreshTeams() }}>Retry workspace</button></div>
 
+  const rawStaged = sessionDraftStaged.get(draftScope)
+  const initialDraftStaged = Boolean(rawStaged)
+  const initialDraftSource: IdeaSource | undefined =
+    rawStaged === 'file' || rawStaged === 'pair' || rawStaged === 'knowledge' ? rawStaged : undefined
+
   return (
     <div className="h-full">
       <ChatPanel
         key={`${draftScope}:${resetKey}`}
         workspaceLabel={currentTeam ? `Team: ${currentTeam.name}` : 'Personal workspace'}
         initialDraft={drafts.current.get(draftScope) ?? ''}
-        onDraftChange={draft => { if (draft) drafts.current.set(draftScope, draft); else drafts.current.delete(draftScope) }}
+        initialDraftStaged={initialDraftStaged}
+        initialDraftSource={initialDraftSource}
+        onDraftChange={(draft, staged, source) => {
+          if (draft) {
+            drafts.current.set(draftScope, draft)
+            if (staged) sessionDraftStaged.set(draftScope, source ?? 'plain')
+            else sessionDraftStaged.delete(draftScope)
+          } else {
+            drafts.current.delete(draftScope)
+            sessionDraftStaged.delete(draftScope)
+          }
+        }}
         conversationToLoad={lastLoadedRef.current ?? sessionConversations.get(draftScope) ?? null}
         // A template can request a fresh chat and send its first message in
         // one render. Let the reset complete before the old panel sees it.

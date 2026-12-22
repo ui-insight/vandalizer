@@ -18,7 +18,7 @@ interface Props {
 type Picker = NonNullable<IdeaPlan['picker']>
 interface Choice { id: string; name: string; detail?: string; kind?: 'workflow' | 'extraction' }
 
-async function choices(picker: Picker, search: string): Promise<Choice[]> {
+async function choices(picker: Picker, search: string, ideaId?: string): Promise<Choice[]> {
   if (picker === 'project') {
     return (await listProjects()).filter(p => p.title.toLowerCase().includes(search.toLowerCase()))
       .map(p => ({ id: p.uuid, name: p.title, detail: p.description || p.state }))
@@ -29,11 +29,24 @@ async function choices(picker: Picker, search: string): Promise<Choice[]> {
     return page.items.map(w => ({ id: w.id, name: w.name, detail: w.description || undefined }))
   }
   if (picker === 'extraction') {
-    return (await listSearchSets({ search })).filter(s => !s.set_type || s.set_type === 'extraction')
+    const sets = (await listSearchSets({ search })).filter(s => !s.set_type || s.set_type === 'extraction')
+    // Rank real extractions with fields (and for optimization, those with validation
+    // history or pending review) above empty 0-field stubs, keeping stable order within tiers.
+    const rank = (s: (typeof sets)[number]) => {
+      const hasFields = (s.item_count ?? 0) > 0 ? 1 : 0
+      if (ideaId === 'improve-accuracy') {
+        const needsReview = s.regression_pending_review ? 4 : 0
+        const hasRuns = (s.validation_run_count ?? 0) > 0 ? 2 : 0
+        return needsReview + hasRuns + hasFields
+      }
+      return hasFields
+    }
+    return [...sets]
+      .sort((a, b) => rank(b) - rank(a))
       .map(s => {
         const runs = s.validation_run_count
         const detail = [
-          `${s.item_count} field${s.item_count === 1 ? '' : 's'}`,
+          s.item_count != null && `${s.item_count} field${s.item_count === 1 ? '' : 's'}`,
           runs == null ? 'Test history unavailable' : `${runs} validation run${runs === 1 ? '' : 's'}`,
           s.regression_pending_review && 'Needs review',
         ].filter(Boolean).join(' · ')
@@ -70,7 +83,7 @@ function IdeaChoices({ picker, idea, disabled, onClose, onPrepare, hasDraft }: P
     return () => clearTimeout(timer)
   }, [search])
   const results = useQuery({
-    queryKey: ['idea-choices', picker, query], queryFn: () => choices(picker, query),
+    queryKey: ['idea-choices', picker, idea.id, query], queryFn: () => choices(picker, query, idea.id),
     retry: false, gcTime: 0,
   })
   const pick = (choice: Choice) => {
@@ -102,7 +115,7 @@ function IdeaChoices({ picker, idea, disabled, onClose, onPrepare, hasDraft }: P
         : results.isError ? <p role="alert">Could not load choices. <button type="button" className="home-text-action" onClick={() => void results.refetch()}>Retry</button></p>
         : !results.data.length ? <p role="status">No matching items available. {emptyHint}</p>
         : results.data.map(choice => <button key={choice.id} type="button" disabled={disabled} onClick={() => pick(choice)}>
-          <span><strong>{choice.name}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
+          <span className="idea-choice-copy"><strong>{choice.name}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
           <b>{opens ? 'Open' : 'Choose'} {choice.kind ?? picker}</b>
         </button>)}
     </div>

@@ -83,6 +83,48 @@ describe('ChatInput', () => {
     expect(onSend).not.toHaveBeenCalled()
   })
 
+  it('reports source-requirement changes as a boolean without redundant calls on intermediate pair counts', () => {
+    const onSourceNeedChange = vi.fn()
+    const props = {
+      onSend: vi.fn(),
+      onSourceNeedChange,
+      draftInsertion: { id: 1, text: 'Compare.', source: 'pair' as const },
+    }
+    const view = render(<ChatInput {...props} documentCount={0} />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(true)
+    const callsAtZero = onSourceNeedChange.mock.calls.length
+
+    // 0 -> 1 selected on a pair idea keeps needsSource === true, so no redundant callback.
+    view.rerender(<ChatInput {...props} documentCount={1} />)
+    expect(onSourceNeedChange.mock.calls.length).toBe(callsAtZero)
+
+    // 2nd file satisfies the pair requirement -> flips to false.
+    view.rerender(<ChatInput {...props} documentCount={2} />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(false)
+
+    // Removing a file flips back to true.
+    view.rerender(<ChatInput {...props} documentCount={1} />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(true)
+
+    // Attaching a folder satisfies a file/pair requirement.
+    view.rerender(<ChatInput {...props} documentCount={1} hasFolders />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(false)
+
+    // Switching to a knowledge requirement flips to true, then Edit as plain message flips to false.
+    view.rerender(<ChatInput {...props} documentCount={1} hasFolders={false} hasKnowledge={false}
+      draftInsertion={{ id: 2, text: 'Find gaps.', source: 'knowledge', replace: true }} />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByText('Edit as plain message'))
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(false)
+
+    // Clearing the draft also clears a pending source requirement.
+    view.rerender(<ChatInput {...props} documentCount={0}
+      draftInsertion={{ id: 3, text: 'Summarize.', source: 'file', replace: true }} />)
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(true)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message input' }), { target: { value: '' } })
+    expect(onSourceNeedChange).toHaveBeenLastCalledWith(false)
+  })
+
   it('keeps the one-line composer from producing a horizontal scrollbar', () => {
     render(<ChatInput onSend={vi.fn()} />)
 
@@ -94,6 +136,21 @@ describe('ChatInput', () => {
 
     fireEvent.change(input, { target: { value: 'Check the budget total.' } })
     expect(input).toHaveStyle({ height: '24px' })
+  })
+
+  it('uses singular placeholder for one attached document and plural for multiple', () => {
+    const view = render(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} singleDocument />)
+    expect(screen.getByPlaceholderText('Ask about this document…')).toBeInTheDocument()
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={2} singleDocument={false} />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
+    // Omitted singleDocument falls back to documentCount === 1 && !hasFolders
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} hasFolders={false} />)
+    expect(screen.getByPlaceholderText('Ask about this document…')).toBeInTheDocument()
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} hasFolders />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
+    // Explicit singleDocument={false} overrides documentCount={1} (e.g. 1 doc + 1 link)
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} singleDocument={false} />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
   })
 })
 

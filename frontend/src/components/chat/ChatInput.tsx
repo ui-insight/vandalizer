@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { ArrowUp, Square, X, Plus, FolderOpen, Globe, BookOpen, ChevronDown, Ellipsis, SquarePen, Paperclip, Search, Workflow, Table2, LayoutTemplate } from 'lucide-react'
 import { getModels } from '../../api/config'
@@ -18,13 +18,19 @@ export interface DraftInsertion {
 
 interface Props {
   initialDraft?: string
+  initialSource?: IdeaSource
   draftInsertion?: DraftInsertion
   documentCount?: number
+  singleDocument?: boolean
+  /** Optional override when non-document sources (links/folders) are attached without documents. */
+  sourcePlaceholder?: string
   /** An attached folder counts as files: its document count is not known
    *  here, and the model reads every document in it. */
   hasFolders?: boolean
   hasKnowledge?: boolean
   onDraftChange?: (draft: string) => void
+  onSourceNeedChange?: (needsSource: boolean) => void
+  onSourceChange?: (source: IdeaSource | undefined) => void
   onSend: (message: string) => void | Promise<void>
   onAttachFile?: (files: File[]) => void
   onAddExistingFiles?: () => void
@@ -70,22 +76,24 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', initialSource, onDraftChange, onSourceNeedChange, onSourceChange, draftInsertion, documentCount = 0, singleDocument, sourcePlaceholder, hasFolders = false, hasKnowledge,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
   const [message, setMessage] = useState(initialDraft)
   const messageRef = useRef(message)
-  const [source, setSource] = useState<IdeaSource>()
+  const [source, setSource] = useState<IdeaSource | undefined>(initialSource)
   const required = source === 'pair' ? 2 : 1
   const needsSource = !!source && (source === 'knowledge' ? !hasKnowledge : !hasFolders && documentCount < required)
   const sourceNeed = source === 'knowledge' ? 'Choose a knowledge base to continue'
     : required === 2 ? `Select at least two files · ${documentCount} selected` : 'Add a document to continue'
   const updateMessage = (value: string) => {
-    if (!value.trim()) setSource(undefined)
+    const empty = !value.trim()
+    if (empty) setSource(undefined)
     messageRef.current = value
     setMessage(value)
     onDraftChange?.(value)
+    if (empty) sourceChangeRef.current?.(undefined)
   }
   const [showAddMenu, setShowAddMenu] = useState(false)
   // Adds a starter request after whatever is already drafted, and waits for Send.
@@ -119,20 +127,31 @@ export function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draftChangeRef = useRef(onDraftChange)
   draftChangeRef.current = onDraftChange
+  const sourceNeedChangeRef = useRef(onSourceNeedChange)
+  sourceNeedChangeRef.current = onSourceNeedChange
+  const sourceChangeRef = useRef(onSourceChange)
+  sourceChangeRef.current = onSourceChange
   const insertedDraft = useRef<number | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    sourceNeedChangeRef.current?.(needsSource)
+  }, [needsSource])
+
+  useLayoutEffect(() => {
     if (!draftInsertion || insertedDraft.current === draftInsertion.id) return
     insertedDraft.current = draftInsertion.id
     setSource(draftInsertion.source)
+    sourceChangeRef.current?.(draftInsertion.source)
     const next = draftInsertion.replace ? draftInsertion.text : [messageRef.current, draftInsertion.text].filter(Boolean).join('\n\n')
     messageRef.current = next
     setMessage(next)
     draftChangeRef.current?.(next)
-    textareaRef.current?.focus()
-    // The request may have been chosen far up the page: bring the composer
-    // into view so it is clear where it went.
-    textareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (next) {
+      textareaRef.current?.focus()
+      // The request may have been chosen far up the page: bring the composer
+      // into view so it is clear where it went.
+      textareaRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    }
   }, [draftInsertion])
 
   // The source controls mount above the textarea, outside its focus target.
@@ -253,6 +272,7 @@ export function ChatInput({
           </>}
         <button type="button" className="idea-detach" onClick={() => {
           setSource(undefined)
+          sourceChangeRef.current?.(undefined)
           textareaRef.current?.focus()
         }}>Edit as plain message</button>
       </div>}
@@ -350,7 +370,9 @@ export function ChatInput({
             onKeyDown={handleKeyDown}
             placeholder={
               hasDocuments
-                ? 'Ask about these documents…'
+                ? sourcePlaceholder ?? ((singleDocument ?? (documentCount === 1 && !hasFolders))
+                  ? 'Ask about this document…'
+                  : 'Ask about these documents…')
                 : `Ask ${branding.appName}…`
             }
             aria-label="Message input"

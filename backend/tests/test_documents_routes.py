@@ -197,6 +197,51 @@ class TestDocumentSearch:
         resp = await client.get("/api/documents/search?q=test")
         assert resp.status_code == 401
 
+    @pytest.mark.asyncio
+    async def test_search_includes_extraction_stopped_flag(self, client):
+        from app.services.document_service import EXTRACTION_STOPPED_MESSAGE
+
+        user = _make_user("owner1")
+        stopped_doc = _make_document(doc_uuid="doc-stop", user_id="owner1", title="stopped.pdf", task_status="error")
+        stopped_doc.raw_text = ""
+        stopped_doc.num_pages = 2
+        stopped_doc.created_at = None
+        stopped_doc.valid = True
+        stopped_doc.validation_feedback = None
+        stopped_doc.folder = None
+        stopped_doc.token_count = 0
+        stopped_doc.error_message = EXTRACTION_STOPPED_MESSAGE
+
+        failed_doc = _make_document(doc_uuid="doc-fail", user_id="owner1", title="failed.pdf", task_status="error")
+        failed_doc.raw_text = ""
+        failed_doc.num_pages = 2
+        failed_doc.created_at = None
+        failed_doc.valid = True
+        failed_doc.validation_feedback = None
+        failed_doc.folder = None
+        failed_doc.token_count = 0
+        failed_doc.error_message = "OCR failed"
+
+        query = MagicMock()
+        query.sort.return_value = query
+        query.limit.return_value = query
+        query.to_list = AsyncMock(return_value=[stopped_doc, failed_doc])
+
+        cookies, headers = _auth("owner1")
+        with patch("app.dependencies.decode_token", return_value={"sub": "owner1", "type": "access"}), \
+             patch("app.dependencies.User") as MockUser, \
+             patch("app.routers.documents.access_control.get_team_access_context", new_callable=AsyncMock) as mock_team_access, \
+             patch("app.routers.documents.SmartDocument") as MockDocument:
+            MockUser.find_one = AsyncMock(return_value=user)
+            mock_team_access.return_value = _team_access()
+            MockDocument.find.return_value = query
+            resp = await client.get("/api/documents/search", cookies=cookies, headers=headers)
+
+        assert resp.status_code == 200
+        by_uuid = {item["uuid"]: item for item in resp.json()["items"]}
+        assert by_uuid["doc-stop"]["extraction_stopped"] is True
+        assert by_uuid["doc-fail"]["extraction_stopped"] is False
+
 
 class TestDocumentGovernanceAuth:
     @pytest.fixture(autouse=True)
