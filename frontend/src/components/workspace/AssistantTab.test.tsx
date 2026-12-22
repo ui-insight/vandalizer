@@ -4,10 +4,16 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({ project: 'project-a' as string | null, signal: 0, team: 'team-a' as string | null, loading: false, convo: null as string | null, pending: null as { message: string } | null, sent: vi.fn() }))
 vi.mock('../../contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ activeProjectUuid: state.project, newChatSignal: state.signal, currentConversationUuid: state.convo, pendingChatMessage: state.pending }) }))
 vi.mock('../../hooks/useTeams', () => ({ useTeams: () => ({ currentTeam: state.team ? { uuid: state.team } : null, loading: state.loading }) }))
-vi.mock('../chat/ChatPanel', () => ({ ChatPanel: ({ initialDraft, onDraftChange, conversationToLoad, pendingMessage }: { initialDraft: string; onDraftChange: (value: string) => void; conversationToLoad: string | null; pendingMessage?: { message: string } | null }) => {
+vi.mock('../chat/ChatPanel', () => ({ ChatPanel: ({ initialDraft, initialDraftStaged, initialDraftSource, onDraftChange, conversationToLoad, pendingMessage }: { initialDraft: string; initialDraftStaged?: boolean; initialDraftSource?: 'file' | 'pair' | 'knowledge'; onDraftChange: (value: string, staged?: boolean, source?: 'file' | 'pair' | 'knowledge') => void; conversationToLoad: string | null; pendingMessage?: { message: string } | null }) => {
   const [text, setText] = useState(initialDraft)
   useEffect(() => { if (pendingMessage) state.sent(pendingMessage.message, conversationToLoad) }, [pendingMessage, conversationToLoad])
-  return <><input aria-label="Draft" value={text} onChange={e => { setText(e.target.value); onDraftChange(e.target.value) }} /><output aria-label="Loads">{conversationToLoad ?? 'none'}</output></>
+  return <>
+    <input aria-label="Draft" value={text} onChange={e => { setText(e.target.value); onDraftChange(e.target.value) }} />
+    <button type="button" onClick={() => { setText('Compare two files.'); onDraftChange('Compare two files.', true, 'pair') }}>Stage pair</button>
+    <button type="button" onClick={() => { onDraftChange(text, true, undefined) }}>Detach source</button>
+    <output aria-label="Staged">{initialDraftStaged ? (initialDraftSource ?? 'plain') : 'none'}</output>
+    <output aria-label="Loads">{conversationToLoad ?? 'none'}</output>
+  </>
 } }))
 import { AssistantTab } from './AssistantTab'
 beforeEach(() => { state.project = 'project-a'; state.signal = 0; state.team = 'team-a'; state.loading = false; state.convo = null; state.pending = null; state.sent.mockClear(); sessionStorage.clear() })
@@ -88,4 +94,32 @@ it('sends a template handoff only after resetting the earlier conversation', () 
   state.pending = { message: 'Use this template with the new file' }
   rerender(<AssistantTab />)
   expect(state.sent).toHaveBeenCalledExactlyOnceWith('Use this template with the new file', null)
+})
+
+it('persists staged source mode across remounts and scope switches, updates on plain detach, and clears on New Chat', () => {
+  const first = render(<AssistantTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'Stage pair' }))
+  first.unmount()
+
+  // Remounting restores both the draft and its 'pair' source requirement.
+  const second = render(<AssistantTab />)
+  expect(screen.getByLabelText('Draft')).toHaveValue('Compare two files.')
+  expect(screen.getByLabelText('Staged')).toHaveTextContent('pair')
+
+  // Switching to another scope starts clean; switching back restores 'pair'.
+  state.project = null; state.signal++; second.rerender(<AssistantTab />)
+  expect(screen.getByLabelText('Staged')).toHaveTextContent('none')
+  state.project = 'project-a'; state.signal++; second.rerender(<AssistantTab />)
+  expect(screen.getByLabelText('Staged')).toHaveTextContent('pair')
+
+  // Detaching source ("Edit as plain message") persists 'plain' instead of resurrecting 'pair'.
+  fireEvent.click(screen.getByRole('button', { name: 'Detach source' }))
+  second.unmount()
+  const third = render(<AssistantTab />)
+  expect(screen.getByLabelText('Staged')).toHaveTextContent('plain')
+
+  // Explicit New Chat in the same scope clears both draft and staged mode.
+  state.signal++; third.rerender(<AssistantTab />)
+  expect(screen.getByLabelText('Draft')).toHaveValue('')
+  expect(screen.getByLabelText('Staged')).toHaveTextContent('none')
 })

@@ -14,8 +14,8 @@ function setup(props: Partial<React.ComponentProps<typeof ExistingFilesDialog>> 
   const close = vi.fn(), attach = vi.fn()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const invalidate = vi.spyOn(qc, 'invalidateQueries')
-  render(<QueryClientProvider client={qc}><ExistingFilesDialog onClose={close} onAttach={attach} {...props} /></QueryClientProvider>)
-  return { close, attach, invalidate }
+  const view = render(<QueryClientProvider client={qc}><ExistingFilesDialog onClose={close} onAttach={attach} {...props} /></QueryClientProvider>)
+  return { ...view, close, attach, invalidate }
 }
 beforeEach(() => {
   vi.resetAllMocks()
@@ -97,43 +97,63 @@ it('marks files already in the project folder as unavailable to move again', asy
   expect(moveFile).not.toHaveBeenCalled()
 })
 
-it('shows selectionHint (chat only) and distinguishes extraction errors, indexing, and check failures', async () => {
+it('shows selectionHint (chat only) and matches documentIssue precedence for indexing, failed check, stopped, and no text', async () => {
   vi.mocked(searchDocuments).mockResolvedValueOnce({
     items: [
-      { ...file('scan'), valid: true, processing: false, task_status: 'error' },
+      { ...file('scan'), valid: true, processing: false, task_status: 'error', extraction_stopped: false },
+      { ...file('stopped'), valid: true, processing: false, task_status: 'error', extraction_stopped: true },
       { ...file('indexing'), valid: true, processing: false, task_status: 'readying' },
-      { ...file('check-fail'), valid: false, processing: false, task_status: 'complete' },
+      { ...file('both-invalid'), valid: false, processing: false, task_status: 'error' },
     ],
-    total: 3,
+    total: 4,
   })
-  setup({ selectionHint: 'Select at least 2 files to continue.' })
+  const first = setup({ selectionHint: 'Select at least 2 files to continue.' })
   expect(screen.getByText('Select at least 2 files to continue.')).toBeInTheDocument()
   const scanBox = await screen.findByRole('checkbox', { name: /scan\.pdf No text/ })
   expect(scanBox).toBeEnabled()
+  expect(screen.getByRole('checkbox', { name: /stopped\.pdf Stopped/ })).toBeEnabled()
   expect(screen.getByRole('checkbox', { name: /indexing\.pdf Processing/ })).toBeEnabled()
-  expect(screen.getByRole('checkbox', { name: /check-fail\.pdf Failed check/ })).toBeEnabled()
+  // Failed check takes precedence over No text when both valid=false and task_status='error'
+  expect(screen.getByRole('checkbox', { name: /both-invalid\.pdf Failed check/ })).toBeEnabled()
+  // Attaching preserves status metadata so ChatPanel does not show a false Ready state.
+  fireEvent.click(scanBox)
+  fireEvent.click(screen.getByRole('button', { name: 'Attach 1 file' }))
+  expect(first.attach).toHaveBeenCalledWith([
+    expect.objectContaining({ uuid: 'scan', title: 'scan.pdf', task_status: 'error', valid: true, processing: false }),
+  ])
+  first.unmount()
 
   // selectionHint is suppressed when moving into a destination folder
   vi.mocked(searchDocuments).mockResolvedValueOnce({ items: [file('award')], total: 1 })
   setup({ destination, selectionHint: 'Select at least 2 files to continue.' })
-  await screen.findAllByRole('checkbox', { name: /award\.pdf/ })
-  expect(screen.getAllByText('Select at least 2 files to continue.')).toHaveLength(1)
+  await screen.findByRole('checkbox', { name: /award\.pdf/ })
+  expect(screen.queryByText('Select at least 2 files to continue.')).toBeNull()
 })
 
-it('closes on backdrop click only when mousedown began on backdrop and no move is pending, and hides in inactive RetainedPanel', async () => {
+it('closes on backdrop click only when mousedown began on backdrop and no move is pending, isolates drags, and hides in inactive RetainedPanel', async () => {
   const close = vi.fn()
+  const parentDrag = vi.fn()
+  let finishMove!: (value: { ok: boolean }) => void
+  vi.mocked(moveFile).mockImplementation(() => new Promise(resolve => { finishMove = resolve }))
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = (active: boolean) => (
-    <QueryClientProvider client={qc}>
-      <RetainedPanel active={active}>
-        <ExistingFilesDialog onClose={close} onAttach={vi.fn()} />
-      </RetainedPanel>
-    </QueryClientProvider>
+  const view = (active: boolean, dest?: typeof destination) => (
+    <div onDragEnter={parentDrag} onDrop={parentDrag}>
+      <QueryClientProvider client={qc}>
+        <RetainedPanel active={active}>
+          <ExistingFilesDialog destination={dest} onClose={close} onAttach={vi.fn()} />
+        </RetainedPanel>
+      </QueryClientProvider>
+    </div>
   )
   const { rerender } = render(view(true))
   await screen.findByRole('checkbox', { name: 'award.pdf' })
   const dialog = screen.getByRole('dialog')
   const backdrop = dialog.parentElement!
+
+  // Drag events inside the modal do not bubble to the underlying drop zone.
+  fireEvent.dragEnter(dialog)
+  fireEvent.drop(dialog)
+  expect(parentDrag).not.toHaveBeenCalled()
 
   // Dragging text selection from inside dialog onto backdrop must NOT close
   fireEvent.mouseDown(dialog)
@@ -143,6 +163,17 @@ it('closes on backdrop click only when mousedown began on backdrop and no move i
   // Direct click on backdrop closes
   fireEvent.mouseDown(backdrop)
   fireEvent.click(backdrop)
+  expect(close).toHaveBeenCalledOnce()
+
+  // Backdrop click is blocked while a move is pending
+  close.mockClear()
+  rerender(view(true, destination))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'award.pdf' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Move 1 file here' }))
+  fireEvent.mouseDown(backdrop)
+  fireEvent.click(backdrop)
+  expect(close).not.toHaveBeenCalled()
+  await act(async () => finishMove({ ok: true }))
   expect(close).toHaveBeenCalledOnce()
 
   // Hiding RetainedPanel hides the portaled dialog

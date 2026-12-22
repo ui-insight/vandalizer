@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { FocusTrap } from '../shared/PanelFocusTrap'
 import { createPortal } from '../shared/panelPortal'
 import { BookOpen, Check, Loader2, Search, X } from 'lucide-react'
@@ -28,6 +28,7 @@ interface Props {
 }
 
 export function AttachKBModal({ attachedUuids, maxAttached, onAttach, onClose }: Props) {
+  const titleId = useId()
   const [scope, setScope] = useState<KBScope>('mine')
   const [kbs, setKbs] = useState<KnowledgeBase[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -97,12 +98,12 @@ export function AttachKBModal({ attachedUuids, maxAttached, onAttach, onClose }:
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="attach-kb-title"
-          className="flex w-full max-w-md flex-col rounded-xl bg-white shadow-2xl"
+          aria-labelledby={titleId}
+          className="flex w-full max-w-md flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
           style={{ maxHeight: '85dvh' }}
         >
-          <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3.5">
-            <h3 id="attach-kb-title" className="text-base font-semibold text-gray-900">
+          <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-3.5">
+            <h3 id={titleId} className="text-base font-semibold text-gray-900">
               Attach knowledge bases
             </h3>
             <button type="button" onClick={onClose} aria-label="Close" className="rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700">
@@ -162,18 +163,27 @@ export function AttachKBModal({ attachedUuids, maxAttached, onAttach, onClose }:
                   const blocked = !already && !selected && remaining <= 0
                   const failed = kb.sources_failed ?? 0
                   const isError = kb.status === 'error' || (kb.total_sources > 0 && failed >= kb.total_sources)
-                  const hasWarning = isError || failed > 0
-                  const sourceMeta = kb.status === 'building'
-                    ? 'Building…'
-                    : isError
-                      ? 'Needs attention'
-                      : kb.status === 'empty' || kb.total_sources === 0
-                        ? 'Empty'
-                        : failed > 0 && typeof kb.sources_ready === 'number'
-                          ? `${kb.sources_ready}/${kb.total_sources} ready · ${failed} failed`
-                          : typeof kb.total_sources === 'number'
-                            ? `${kb.total_sources} ${kb.total_sources === 1 ? 'source' : 'sources'}`
-                            : null
+                  const meta: { text: string; warning: boolean } | null = (() => {
+                    if (kb.status === 'building') {
+                      return failed > 0
+                        ? { text: `Building… · ${failed} failed`, warning: true }
+                        : { text: 'Building…', warning: false }
+                    }
+                    if (isError) return { text: 'Needs attention', warning: true }
+                    if (kb.status === 'empty' || kb.total_sources === 0) return { text: 'Empty', warning: false }
+                    if (failed > 0) {
+                      return typeof kb.sources_ready === 'number'
+                        ? { text: `${kb.sources_ready}/${kb.total_sources} ready · ${failed} failed`, warning: true }
+                        : { text: `${failed} of ${kb.total_sources} failed`, warning: true }
+                    }
+                    if (typeof kb.sources_ready === 'number' && typeof kb.total_sources === 'number' && kb.sources_ready < kb.total_sources) {
+                      return { text: `${kb.sources_ready}/${kb.total_sources} ready`, warning: true }
+                    }
+                    if (typeof kb.total_sources === 'number') {
+                      return { text: `${kb.total_sources} ${kb.total_sources === 1 ? 'source' : 'sources'}`, warning: false }
+                    }
+                    return null
+                  })()
                   return (
                     <li key={kb.uuid}>
                       <button
@@ -189,9 +199,9 @@ export function AttachKBModal({ attachedUuids, maxAttached, onAttach, onClose }:
                       >
                         <BookOpen className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
                         <span className="min-w-0 flex-1 break-words font-medium text-gray-900">{kb.title}</span>
-                        {sourceMeta && !already && (
-                          <>{' '}<span className={`shrink-0 text-xs ${hasWarning ? 'font-medium text-amber-700' : 'text-gray-500'}`}>
-                            {sourceMeta}
+                        {meta && !already && (
+                          <>{' '}<span className={`shrink-0 text-xs ${meta.warning ? 'font-medium text-amber-700' : 'text-gray-500'}`}>
+                            {meta.text}
                           </span></>
                         )}
                         {already ? (

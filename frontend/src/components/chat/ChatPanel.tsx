@@ -58,6 +58,7 @@ import { markFirstSessionComplete } from '../../api/config'
 import type { CardDecision, FileAttachment, UrlAttachment } from '../../types/chat'
 import { useChatModelPreference } from '../../hooks/useChatModelPreference'
 import { stageCopy, isDocReady } from '../../utils/processingStatus'
+import { documentReadinessMessage, documentReadinessState } from '../../utils/documentReadiness'
 import { partitionNewFiles } from './attachmentDedup'
 import { missingFilesMessage } from './missingFiles'
 import { shouldAutoContinueAfterAttach } from './autoContinue'
@@ -68,13 +69,23 @@ interface ChatPanelProps {
   workspaceLabel?: string
   initialDraft?: string
   initialDraftStaged?: boolean
-  onDraftChange?: (draft: string, staged?: boolean) => void
+  initialDraftSource?: IdeaSource
+  onDraftChange?: (draft: string, staged?: boolean, source?: IdeaSource) => void
   conversationToLoad?: string | null
   pendingMessage?: PendingChatMessage | null
   onPendingMessageConsumed?: () => void
 }
 
-export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, initialDraftStaged = false, onDraftChange, workspaceLabel }: ChatPanelProps) {
+function computeNeedsSource(
+  source: IdeaSource | undefined,
+  docCount: number,
+  folderCount: number,
+  kbCount: number,
+): boolean {
+  return Boolean(source && (source === 'knowledge' ? kbCount === 0 : folderCount === 0 && docCount < (source === 'pair' ? 2 : 1)))
+}
+
+export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, initialDraftStaged = false, initialDraftSource, onDraftChange, workspaceLabel }: ChatPanelProps) {
   useEffect(() => {
     chatQaTrace('panel-mount')
     return () => chatQaTrace('panel-unmount')
@@ -182,11 +193,17 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [skillDialog, setSkillDialog] = useState<'change' | 'inspect' | null>(null)
   const [draftInsertion, setDraftInsertion] = useState<DraftInsertion>()
   const [hasDraft, setHasDraft] = useState(!!initialDraft?.trim())
+  const draftTextRef = useRef(initialDraft ?? '')
+  const initialSource = initialDraftStaged && initialDraft?.trim() ? initialDraftSource : undefined
   const [stagedDraft, setStagedDraft] = useState(Boolean(initialDraftStaged && initialDraft?.trim()))
   const stagedDraftRef = useRef(stagedDraft)
   stagedDraftRef.current = stagedDraft
-  const [stagedSource, setStagedSource] = useState<IdeaSource | undefined>(undefined)
-  const [pendingSourceNeed, setPendingSourceNeed] = useState(false)
+  const [stagedSource, setStagedSource] = useState<IdeaSource | undefined>(initialSource)
+  const stagedSourceRef = useRef<IdeaSource | undefined>(initialSource)
+  stagedSourceRef.current = stagedSource
+  const [pendingSourceNeed, setPendingSourceNeed] = useState(() =>
+    computeNeedsSource(initialSource, selectedDocUuids.length, selectedFolderUuids.length, activeKBs.length),
+  )
   const [showContextDialog, setShowContextDialog] = useState(false)
   const [showContextNudge, setShowContextNudge] = useState(false)
   const contextNudgeShownRef = useRef(false)
@@ -205,7 +222,11 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [documentErrors, setDocumentErrors] = useState<Record<string, string>>({})
   // What Files knows about each file's text, so a chip for a file whose
   // extraction failed or was stopped does not read "Ready" (support ticket).
-  const { documentReadiness = {} } = useWorkspace()
+  const { documentReadiness = {}, updateDocumentReadiness } = useWorkspace()
+  const updateDocumentReadinessRef = useRef(updateDocumentReadiness)
+  updateDocumentReadinessRef.current = updateDocumentReadiness
+  const selectedDocNamesRef = useRef(selectedDocNames)
+  selectedDocNamesRef.current = selectedDocNames
   const documentStates = useMemo(
     () => Object.fromEntries(selectedDocUuids.map(uuid => [uuid, documentReadiness[uuid]?.state])),
     [selectedDocUuids, documentReadiness],
@@ -573,6 +594,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         }
         if (pendingMessage.message.trim()) {
           stagedDraftRef.current = true
+          stagedSourceRef.current = undefined
           setStagedDraft(true)
           setStagedSource(undefined)
           setPendingSourceNeed(false)
@@ -606,7 +628,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const bannerProcessingDoc = processingDoc ?? (selectedDocsProcessing.length > 0
     ? { title: selectedDocsProcessing[0].title, status: selectedDocsProcessing[0].status }
     : firstDroppedUuid
-      ? { title: selectedDocNames[firstDroppedUuid] || 'Document', status: 'processing' }
+      ? { title: selectedDocNames[firstDroppedUuid] || 'Document', status: dropStatusByUuid[firstDroppedUuid] || 'processing' }
       : null)
   const processingCount = processingDoc ? 1 : Math.max(selectedDocsProcessing.length, attachedDroppedUuids.length)
 
@@ -700,6 +722,23 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           }
           return next
         })
+        updateDocumentReadinessRef.current?.(done.map(({ u, r }) => {
+          const isErr = Boolean(r.error_message) || r.status === 'error'
+          const docInfo = {
+            processing: isErr ? false : (r.complete ? Boolean(r.processing) : false),
+            task_status: isErr ? 'error' : (r.complete ? (r.status ?? 'complete') : 'complete'),
+            valid: r.valid ?? true,
+            validation_feedback: r.validation_feedback,
+            extraction_low_quality: r.extraction_low_quality,
+            extraction_stopped: r.extraction_stopped,
+          }
+          return {
+            uuid: u,
+            title: r.title || selectedDocNamesRef.current[u] || 'Document',
+            message: documentReadinessMessage(docInfo),
+            state: documentReadinessState(docInfo),
+          }
+        }))
         // Flag each finished doc as ready/errored for a brief grace window, then
         // clear it so the cell can collapse once the user has seen the result.
         setRecentlyReady(prev => {
@@ -1035,10 +1074,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
     if (projectSkillBlocked) {
       return {
-        title: 'Default Skill needs review',
+        title: 'Could not load default Skill',
         message: 'Choose Retry default Skill or Continue without Skill below before sending.',
         attention: true,
-        alert: true,
+        alert: !error,
       }
     }
     if (allAttachedDocsFailed) {
@@ -1103,6 +1142,13 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       return { title: 'Ready to send', message: readyMessage }
     }
     if (activeProjectUuid) {
+      if (partialFailedDocs) {
+        return {
+          title: 'Ask about this project',
+          message: `${failedDocCount === 1 ? '1 attached file has' : `${failedDocCount} attached files have`} no readable text. Retry in Files or remove ${failedDocCount === 1 ? 'it' : 'them'} above, or ask across this project.`,
+          attention: true,
+        }
+      }
       return {
         title: 'Ask about this project',
         message: projectEmpty
@@ -1133,6 +1179,22 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           attention: true,
         }
       }
+      if (attachedDocCount === 0 && attachedSourceKinds === 1 && selectedFolderUuids.length > 0) {
+        return {
+          title: selectedFolderUuids.length === 1 ? 'Folder ready for analysis' : 'Folders ready for analysis',
+          message: selectedFolderUuids.length === 1
+            ? 'Summarize, extract data, or ask anything about the files in this folder.'
+            : 'Summarize, extract data, compare, or ask anything about the files in these folders.',
+        }
+      }
+      if (attachedDocCount === 0 && attachedSourceKinds === 1 && urlAttachments.length > 0) {
+        return {
+          title: urlAttachments.length === 1 ? 'Link ready for analysis' : 'Links ready for analysis',
+          message: urlAttachments.length === 1
+            ? 'Summarize or ask anything about this web page.'
+            : 'Summarize, compare, or ask anything about these web pages.',
+        }
+      }
       return {
         title: isSingleDocOnly ? 'Document ready for analysis' : 'Documents ready for analysis',
         message: isSingleDocOnly
@@ -1150,6 +1212,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
   })()
   const quickActionsDisabled = !!bannerProcessingDoc || attachLoading || isSelectingSkill
+  const demoActionDisabled = homeActionsDisabled || isSelectingSkill
   const topExtractionName = onboardingStatus?.top_extraction_set_name?.trim() || ''
   const topWorkflowName = onboardingStatus?.top_workflow_name?.trim() || ''
   const showHome = showFirstSessionHome || showReturningHome
@@ -1208,6 +1271,42 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         onAttach={files => {
           setSelectedDocUuids(previous => [...new Set([...previous, ...files.map(file => file.uuid)])])
           setSelectedDocNames(previous => ({ ...previous, ...Object.fromEntries(files.map(file => [file.uuid, file.title])) }))
+          const readinessUpdates = files
+            .filter(file => file.processing !== undefined || file.task_status !== undefined || file.valid !== undefined)
+            .map(file => {
+              // In-progress files are already tracked by justDroppedUuids (chip spinner + banner + pollStatus);
+              // clear any stale failed/stopped entry without planting a sticky "Indexing…" InputReadinessNotice.
+              if (!isDocReady(file)) {
+                return { uuid: file.uuid, title: file.title, message: null, state: undefined }
+              }
+              return {
+                uuid: file.uuid,
+                title: file.title,
+                message: documentReadinessMessage({
+                  processing: Boolean(file.processing),
+                  task_status: file.task_status ?? null,
+                  valid: file.valid ?? true,
+                  validation_feedback: file.validation_feedback,
+                  extraction_low_quality: file.extraction_low_quality,
+                  ingestion_warning_text: file.ingestion_warning_text,
+                  extraction_stopped: file.extraction_stopped,
+                }),
+                state: documentReadinessState(file),
+              }
+            })
+          if (readinessUpdates.length) updateDocumentReadiness?.(readinessUpdates)
+          const stillProcessing = files.filter(file => !isDocReady(file))
+          if (stillProcessing.length) {
+            setJustDroppedUuids(previous => {
+              const next = new Set(previous)
+              stillProcessing.forEach(file => next.add(file.uuid))
+              return next
+            })
+            setDropStatusByUuid(previous => ({
+              ...previous,
+              ...Object.fromEntries(stillProcessing.map(file => [file.uuid, file.task_status || 'processing'])),
+            }))
+          }
           focusChat()
         }}
         onClose={() => setShowExistingFiles(false)}
@@ -1321,21 +1420,39 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
         <CoreSkillsNotice page={coreSkills.page} error={coreSkills.error} selectedSkill={activeSkill?.title} />
         <ChatInput
           initialDraft={initialDraft}
+          initialSource={initialSource}
           draftInsertion={draftInsertion}
           onDraftChange={text => {
+            draftTextRef.current = text
             const nonEmpty = !!text.trim()
             setHasDraft(nonEmpty)
             if (!nonEmpty) {
               stagedDraftRef.current = false
+              stagedSourceRef.current = undefined
               setStagedDraft(false)
               setStagedSource(undefined)
               setPendingSourceNeed(false)
             }
-            onDraftChange?.(text, nonEmpty && stagedDraftRef.current)
+            onDraftChange?.(text, nonEmpty && stagedDraftRef.current, nonEmpty && stagedDraftRef.current ? stagedSourceRef.current : undefined)
           }}
           onSourceNeedChange={setPendingSourceNeed}
+          onSourceChange={nextSource => {
+            if (stagedSourceRef.current === nextSource) return
+            stagedSourceRef.current = nextSource
+            setStagedSource(nextSource)
+            if (stagedDraftRef.current && draftTextRef.current.trim()) {
+              onDraftChange?.(draftTextRef.current, true, nextSource)
+            }
+          }}
           documentCount={attachedDocCount}
           singleDocument={isSingleDocOnly}
+          sourcePlaceholder={
+            attachedDocCount === 0 && attachedSourceKinds === 1 && urlAttachments.length > 0
+              ? urlAttachments.length === 1 ? 'Ask about this link…' : 'Ask about these links…'
+              : attachedDocCount === 0 && attachedSourceKinds === 1 && selectedFolderUuids.length > 0
+                ? selectedFolderUuids.length === 1 ? 'Ask about this folder…' : 'Ask about these folders…'
+                : undefined
+          }
           hasFolders={selectedFolderUuids.length > 0}
           hasKnowledge={activeKBs.length > 0}
           onSend={async (msg) => {
@@ -1441,12 +1558,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               onPrepareTask={(prompt, source) => {
                 if (prompt.trim()) {
                   stagedDraftRef.current = true
+                  stagedSourceRef.current = source
                   setStagedDraft(true)
                   setStagedSource(source)
-                  const needs = !!source && (source === 'knowledge'
-                    ? activeKBs.length === 0
-                    : selectedFolderUuids.length === 0 && attachedDocCount < (source === 'pair' ? 2 : 1))
-                  setPendingSourceNeed(needs)
+                  setPendingSourceNeed(computeNeedsSource(source, attachedDocCount, selectedFolderUuids.length, activeKBs.length))
                 }
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt, replace: true, source }))
                 focusChat()
@@ -1501,18 +1616,20 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     {emptyStateBanner.message}
                   </div>
                 </div>
-                {stagedDraft && !bannerProcessingDoc && !attachLoading && !isSelectingSkill && !projectSkillBlocked && !allAttachedDocsFailed && (
+                {stagedDraft && !bannerProcessingDoc && !attachLoading && !isSelectingSkill && (
                   <button
                     type="button"
                     className="home-text-action shrink-0"
                     onClick={() => {
                       stagedDraftRef.current = false
+                      stagedSourceRef.current = undefined
+                      draftTextRef.current = ''
                       setHasDraft(false)
                       setStagedDraft(false)
                       setStagedSource(undefined)
                       setPendingSourceNeed(false)
                       setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: '', replace: true }))
-                      onDraftChange?.('', false)
+                      focusChat()
                     }}
                   >
                     {workspaceMode === 'chat' && !activeProjectUuid && !hasDocContext && !activeKBUuid ? 'Back to Home' : 'Clear draft'}
@@ -1555,7 +1672,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               {/* Demonstrate on attached sources; use the sample only without a scope. */}
               {!activeProjectUuid && !(onboardingStatus?.has_run_workflow || onboardingStatus?.is_certified || (onboardingStatus?.has_extraction_sets && onboardingStatus?.has_workflows) || (onboardingStatus?.maturity_stage && ['practitioner', 'builder', 'architect'].includes(onboardingStatus.maturity_stage))) && (
               <button
-                disabled={homeActionsDisabled}
+                disabled={demoActionDisabled}
                 onClick={handleRunDemo}
                 style={{
                   display: 'inline-flex',
@@ -1569,12 +1686,12 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                   borderRadius: 20,
                   backgroundColor: 'color-mix(in srgb, var(--highlight-color, #eab308) 6%, white)',
                   color: '#374151',
-                  cursor: homeActionsDisabled ? 'default' : 'pointer',
+                  cursor: demoActionDisabled ? 'default' : 'pointer',
                   transition: 'all 0.15s',
-                  opacity: homeActionsDisabled ? 0.5 : 1,
+                  opacity: demoActionDisabled ? 0.5 : 1,
                 }}
                 onMouseEnter={e => {
-                  if (homeActionsDisabled) return
+                  if (demoActionDisabled) return
                   e.currentTarget.style.borderColor = 'var(--highlight-color, #eab308)'
                   e.currentTarget.style.backgroundColor = 'color-mix(in srgb, var(--highlight-color, #eab308) 12%, white)'
                 }}

@@ -44,7 +44,9 @@ export interface SearchResult {
   updated_at: string | null
   processing: boolean
   valid: boolean
+  validation_feedback?: string | null
   task_status: string | null
+  extraction_stopped?: boolean
   folder: string | null
   token_count: number
   extraction_low_quality?: boolean

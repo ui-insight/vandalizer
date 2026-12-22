@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatPanel } from '../chat/ChatPanel'
+import type { IdeaSource } from '../chat/ideaPool'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { useTeams } from '../../hooks/useTeams'
 
@@ -108,17 +109,23 @@ export function AssistantTab() {
   if (!currentTeam && teamsLoading) return <p role="status" className="p-4 text-sm text-gray-600">Loading conversation workspace…</p>
   if (!currentTeam && teamError) return <div className="p-4 text-sm"><p role="alert">Could not load the conversation workspace. Your team context is unavailable.</p><button type="button" className="mt-2 rounded border px-3 py-2" onClick={() => { void refreshTeams() }}>Retry workspace</button></div>
 
+  const rawStaged = sessionDraftStaged.get(draftScope)
+  const initialDraftStaged = Boolean(rawStaged)
+  const initialDraftSource: IdeaSource | undefined =
+    rawStaged === 'file' || rawStaged === 'pair' || rawStaged === 'knowledge' ? rawStaged : undefined
+
   return (
     <div className="h-full">
       <ChatPanel
         key={`${draftScope}:${resetKey}`}
         workspaceLabel={currentTeam ? `Team: ${currentTeam.name}` : 'Personal workspace'}
         initialDraft={drafts.current.get(draftScope) ?? ''}
-        initialDraftStaged={sessionDraftStaged.get(draftScope) === '1'}
-        onDraftChange={(draft, staged) => {
+        initialDraftStaged={initialDraftStaged}
+        initialDraftSource={initialDraftSource}
+        onDraftChange={(draft, staged, source) => {
           if (draft) {
             drafts.current.set(draftScope, draft)
-            if (staged) sessionDraftStaged.set(draftScope, '1')
+            if (staged) sessionDraftStaged.set(draftScope, source ?? 'plain')
             else sessionDraftStaged.delete(draftScope)
           } else {
             drafts.current.delete(draftScope)

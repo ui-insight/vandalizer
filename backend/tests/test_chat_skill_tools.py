@@ -257,7 +257,12 @@ def test_guidance_help_and_registry_distinguish_the_three_capabilities():
     assert "List only the Skills returned by that call" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Descriptions must come from the Skill itself" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "never paste raw second-person prompt openings" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "unless the user asks to inspect the raw instructions" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "without inventing a scope" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "list_skills returns at most 20 matches" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "A failed lookup is not an empty inventory" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "turn any Skill on for this chat" in AGENTIC_CHAT_SYSTEM_PROMPT
+    assert "/assistant#assistant-core-skills" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "no accessible Library Skills were found" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Skill availability is an exception" in AGENTIC_CHAT_SYSTEM_PROMPT
     assert "Keep internal deliberation about user intent, approval rules, and tool selection out of" in AGENTIC_CHAT_SYSTEM_PROMPT

@@ -112,6 +112,7 @@ async def search_documents(
             "valid": doc.valid,
             "validation_feedback": doc.validation_feedback,
             "task_status": doc.task_status,
+            "extraction_stopped": document_service.extraction_stopped(doc),
             "folder": doc.folder,
             "token_count": doc.token_count,
             "extraction_low_quality": document_service.is_extraction_low_quality(doc),

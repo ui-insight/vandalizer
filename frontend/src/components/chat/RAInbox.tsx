@@ -425,8 +425,8 @@ export function RAInbox({ projectUuid }: { projectUuid?: string | null } = {}) {
     }
   }, [load, showDismissed])
 
-  if (loadError) return <p role="status" className="home-meta">Project obligations could not be loaded. <button type="button" className="home-text-action" onClick={() => void load(showDismissed)}>Retry obligations</button></p>
-  if (items == null) return <p role="status" className="home-meta">Loading project obligations…</p>
+  if (loadError) return <p role="status" className="home-meta" style={projectUuid ? { marginTop: 'var(--workspace-space-12)' } : undefined}>Project obligations could not be loaded. <button type="button" className="home-text-action" onClick={() => void load(showDismissed)}>Retry obligations</button></p>
+  if (items == null) return <p role="status" className="home-meta" style={projectUuid ? { marginTop: 'var(--workspace-space-12)' } : undefined}>Loading project obligations…</p>
   // Turned off in Account → Home: gone for good until turned back on there.
   if (hidden) return null
   const visible = showDismissed ? items : items.filter(i => !i.dismissed)
