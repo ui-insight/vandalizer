@@ -10,6 +10,7 @@ import { ChatMessage } from './ChatMessage'
 import { ChatScrollRegion } from './ChatScrollRegion'
 import { useFollowCardResizes } from './announceResize'
 import { ChatInput, type DraftInsertion } from './ChatInput'
+import type { IdeaSource } from './ideaPool'
 import { AttachmentList } from './AttachmentList'
 import { ChatSkillDialog } from './ChatSkillDialog'
 import { SkillReviewDialog } from './SkillReviewDialog'
@@ -66,13 +67,14 @@ import { ApiError } from '../../api/client'
 interface ChatPanelProps {
   workspaceLabel?: string
   initialDraft?: string
-  onDraftChange?: (draft: string) => void
+  initialDraftStaged?: boolean
+  onDraftChange?: (draft: string, staged?: boolean) => void
   conversationToLoad?: string | null
   pendingMessage?: PendingChatMessage | null
   onPendingMessageConsumed?: () => void
 }
 
-export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, onDraftChange, workspaceLabel }: ChatPanelProps) {
+export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessageConsumed, initialDraft, initialDraftStaged = false, onDraftChange, workspaceLabel }: ChatPanelProps) {
   useEffect(() => {
     chatQaTrace('panel-mount')
     return () => chatQaTrace('panel-unmount')
@@ -180,7 +182,10 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   const [skillDialog, setSkillDialog] = useState<'change' | 'inspect' | null>(null)
   const [draftInsertion, setDraftInsertion] = useState<DraftInsertion>()
   const [hasDraft, setHasDraft] = useState(!!initialDraft?.trim())
-  const [stagedDraft, setStagedDraft] = useState(!!initialDraft?.trim())
+  const [stagedDraft, setStagedDraft] = useState(Boolean(initialDraftStaged && initialDraft?.trim()))
+  const stagedDraftRef = useRef(stagedDraft)
+  stagedDraftRef.current = stagedDraft
+  const [stagedSource, setStagedSource] = useState<IdeaSource | undefined>(undefined)
   const [pendingSourceNeed, setPendingSourceNeed] = useState(false)
   const [showContextDialog, setShowContextDialog] = useState(false)
   const [showContextNudge, setShowContextNudge] = useState(false)
@@ -566,7 +571,12 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
           draftAttach.current = { add: pendingMessage.documentUuids, names: pendingMessage.documentNames ?? {}, detach: pendingMessage.detachDocumentUuids ?? [] }
           applyDraftAttach()
         }
-        if (pendingMessage.message.trim()) setStagedDraft(true)
+        if (pendingMessage.message.trim()) {
+          stagedDraftRef.current = true
+          setStagedDraft(true)
+          setStagedSource(undefined)
+          setPendingSourceNeed(false)
+        }
         setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: pendingMessage.message }))
         focusChat()
       } else if (pendingMessage.skillUuid && pendingMessage.skillSelectionOnly) {
@@ -959,7 +969,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
   }, [selectedDocNames, selectedFolderNames, activeKBs, activeProjectUuid, activeProjectTitle])
 
   const homeActionsDisabled = isLoadingHistory || attachLoading || !!processingDoc
-  const showFirstSessionHome = workspaceMode === 'chat' && effectiveFirstSession && !hasDocContext && !activeKBUuid && !activeProjectUuid && messages.length === 0 && !isStreaming && !isLoadingHistory && !onboardingLoading
+  const showFirstSessionHome = workspaceMode === 'chat' && effectiveFirstSession && !hasDocContext && !activeKBUuid && !activeProjectUuid && !stagedDraft && messages.length === 0 && !isStreaming && !isLoadingHistory && !onboardingLoading
   const showReturningHome = workspaceMode === 'chat' && !effectiveFirstSession
     && messages.length === 0
     && !isStreaming
@@ -969,12 +979,14 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     && !activeProjectUuid
     && !activeKBUuid
     && !hasDocContext
-  const showSupportingHome = workspaceMode !== 'chat' && !hasDocContext && !activeKBUuid && !activeProjectUuid && messages.length === 0 && !isStreaming && !isLoadingHistory && !onboardingLoading
-  const showContextualEmptyState = (!effectiveFirstSession || hasDocContext || !!activeKBUuid || !!activeProjectUuid)
+    && !stagedDraft
+  const showSupportingHome = workspaceMode !== 'chat' && !hasDocContext && !activeKBUuid && !activeProjectUuid && !stagedDraft && messages.length === 0 && !isStreaming && !isLoadingHistory && !onboardingLoading
+  const showContextualEmptyState = (!effectiveFirstSession || hasDocContext || !!activeKBUuid || !!activeProjectUuid || stagedDraft)
     && messages.length === 0
     && !isStreaming
     && !onboardingLoading
     && !isLoadingHistory
+    && !showFirstSessionHome
     && !showReturningHome
     && !showSupportingHome
 
@@ -1047,9 +1059,18 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
     }
     if (stagedDraft) {
       if (pendingSourceNeed) {
+        const sourceHint = stagedSource === 'knowledge'
+          ? 'Choose a knowledge base below, then review your draft and press Send.'
+          : stagedSource === 'pair'
+            ? attachedDocCount === 1
+              ? 'Add one more file below, then review your draft and press Send.'
+              : 'Select at least two files below, then review your draft and press Send.'
+            : stagedSource === 'file'
+              ? 'Add a document below, then review your draft and press Send.'
+              : 'Finish adding your sources below, then review your draft and press Send.'
         return {
           title: 'Almost ready',
-          message: 'Finish adding your sources below, then review your draft and press Send.',
+          message: sourceHint,
         }
       }
       if (partialFailedDocs) {
@@ -1173,6 +1194,17 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
       {/* Attachments bar */}
       {showExistingFiles && <ExistingFilesDialog
         attachedUuids={selectedDocUuids}
+        selectionHint={
+          pendingSourceNeed
+            ? stagedSource === 'pair'
+              ? attachedDocCount === 1
+                ? 'Select at least 1 more file to continue.'
+                : 'Select at least 2 files to continue.'
+              : stagedSource === 'file'
+                ? 'Select a file to continue.'
+                : undefined
+            : undefined
+        }
         onAttach={files => {
           setSelectedDocUuids(previous => [...new Set([...previous, ...files.map(file => file.uuid)])])
           setSelectedDocNames(previous => ({ ...previous, ...Object.fromEntries(files.map(file => [file.uuid, file.title])) }))
@@ -1294,13 +1326,16 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             const nonEmpty = !!text.trim()
             setHasDraft(nonEmpty)
             if (!nonEmpty) {
+              stagedDraftRef.current = false
               setStagedDraft(false)
+              setStagedSource(undefined)
               setPendingSourceNeed(false)
             }
-            onDraftChange?.(text)
+            onDraftChange?.(text, nonEmpty && stagedDraftRef.current)
           }}
           onSourceNeedChange={setPendingSourceNeed}
           documentCount={attachedDocCount}
+          singleDocument={isSingleDocOnly}
           hasFolders={selectedFolderUuids.length > 0}
           hasKnowledge={activeKBs.length > 0}
           onSend={async (msg) => {
@@ -1343,7 +1378,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
             ) : null
           }
         />
-        {showHome && <BrowserDiscovery />}
+        {showHome && !hasDraft && <BrowserDiscovery />}
       </div>
 
       {/* Messages area */}
@@ -1404,7 +1439,15 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
               onOpenProjects={() => setWorkspaceMode('projects')}
               hasDraft={hasDraft}
               onPrepareTask={(prompt, source) => {
-                if (prompt.trim()) setStagedDraft(true)
+                if (prompt.trim()) {
+                  stagedDraftRef.current = true
+                  setStagedDraft(true)
+                  setStagedSource(source)
+                  const needs = !!source && (source === 'knowledge'
+                    ? activeKBs.length === 0
+                    : selectedFolderUuids.length === 0 && attachedDocCount < (source === 'pair' ? 2 : 1))
+                  setPendingSourceNeed(needs)
+                }
                 setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: prompt, replace: true, source }))
                 focusChat()
               }}
@@ -1450,7 +1493,7 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     <Sparkles className="h-7 w-7 opacity-90" />
                   )}
                 </div>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div style={{ fontSize: 'var(--workspace-font-card-title)', fontWeight: 600, lineHeight: 1.3 }}>
                     {emptyStateBanner.title}
                   </div>
@@ -1458,6 +1501,23 @@ export function ChatPanel({ conversationToLoad, pendingMessage, onPendingMessage
                     {emptyStateBanner.message}
                   </div>
                 </div>
+                {stagedDraft && !bannerProcessingDoc && !attachLoading && !isSelectingSkill && !projectSkillBlocked && !allAttachedDocsFailed && (
+                  <button
+                    type="button"
+                    className="home-text-action shrink-0"
+                    onClick={() => {
+                      stagedDraftRef.current = false
+                      setHasDraft(false)
+                      setStagedDraft(false)
+                      setStagedSource(undefined)
+                      setPendingSourceNeed(false)
+                      setDraftInsertion(previous => ({ id: (previous?.id ?? 0) + 1, text: '', replace: true }))
+                      onDraftChange?.('', false)
+                    }}
+                  >
+                    {workspaceMode === 'chat' && !activeProjectUuid && !hasDocContext && !activeKBUuid ? 'Back to Home' : 'Clear draft'}
+                  </button>
+                )}
               </div>
               {bannerProcessingDoc && (
                 <div className="relative z-[1]" style={{ marginTop: 'var(--workspace-space-16)', height: 4, borderRadius: 2, backgroundColor: '#dfe3e6', overflow: 'hidden' }}>

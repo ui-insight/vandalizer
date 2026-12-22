@@ -181,17 +181,43 @@ describe('HomeIdeas', () => {
   })
 
   it('uses the extraction UUID for test cases and skips other set types', async () => {
-    mocks.listSearchSets.mockResolvedValue([{ id: 'other', uuid: 'abc', title: 'Staffing', item_count: 2, validation_run_count: 0 },
-      { uuid: 'def', title: 'Formatter', set_type: 'formatter' }])
+    mocks.listSearchSets.mockResolvedValue([
+      { id: 'empty', uuid: 'empty-id', title: 'test (Copy)', item_count: 0, validation_run_count: 0 },
+      { id: 'other', uuid: 'abc', title: 'Staffing', item_count: 2, validation_run_count: 0 },
+      { uuid: 'def', title: 'Formatter', set_type: 'formatter' },
+    ])
     const { card, onPrepare, onSend } = await allIdeas()
     fireEvent.click(card('test-cases'))
     const target = await screen.findByText('Staffing')
     expect(screen.getByText('2 fields · 0 validation runs')).toBeVisible()
     expect(screen.queryByText('Formatter')).toBeNull()
-    expect(screen.getByRole('button', { name: /Staffing.*Choose extraction$/ })).toBeVisible()
+    const choiceButtons = within(screen.getByRole('dialog')).getAllByRole('button', { name: /Choose extraction$/ })
+    expect(choiceButtons[0]).toHaveAccessibleName(/Staffing.*Choose extraction$/)
+    expect(choiceButtons[1]).toHaveAccessibleName(/test \(Copy\).*Choose extraction$/)
     fireEvent.click(target)
     expect(onPrepare).toHaveBeenCalledWith(expect.stringContaining('"Staffing" (ID: abc)'), undefined)
     expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('ranks extractions for improve-accuracy by review/run history and tolerates nullish counts', async () => {
+    mocks.listSearchSets.mockResolvedValue([
+      { uuid: 'zero', title: 'Zero stub', item_count: 0, validation_run_count: 0 },
+      { uuid: 'fields', title: 'Has fields', item_count: 4, validation_run_count: 0 },
+      { uuid: 'runs', title: 'Has runs', item_count: 4, validation_run_count: 3 },
+      { uuid: 'review', title: 'Needs review set', item_count: undefined, validation_run_count: undefined, regression_pending_review: true },
+    ])
+    const { card } = await allIdeas()
+    fireEvent.click(card('improve-accuracy'))
+    await screen.findByText('Needs review set')
+    const buttons = within(screen.getByRole('dialog')).getAllByRole('button', { name: /Choose extraction$/ })
+    expect(buttons.map(b => b.textContent)).toEqual([
+      expect.stringContaining('Needs review set'),
+      expect.stringContaining('Has runs'),
+      expect.stringContaining('Has fields'),
+      expect.stringContaining('Zero stub'),
+    ])
+    // Nullish item_count must not render "undefined fields"
+    expect(screen.queryByText(/undefined|null/)).toBeNull()
   })
 
   it('opens a selected project with an editable request', async () => {

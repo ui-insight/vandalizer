@@ -20,6 +20,7 @@ function sessionStore(prefix: string) {
 }
 
 const sessionDrafts = sessionStore('vandalizer:chat-draft:')
+const sessionDraftStaged = sessionStore('vandalizer:chat-draft-staged:')
 // The conversation open in each scope. Web links and uploads attached before
 // sending live on that conversation, so reopening it on return restores them
 // along with the draft (#1014 item 50).
@@ -77,6 +78,7 @@ export function AssistantTab() {
       lastSignalRef.current = newChatSignal
       if (previousScope.current === draftScope) {
         drafts.current.delete(draftScope)
+        sessionDraftStaged.delete(draftScope)
         sessionConversations.delete(draftScope)
       }
       lastLoadedRef.current = null
@@ -112,7 +114,17 @@ export function AssistantTab() {
         key={`${draftScope}:${resetKey}`}
         workspaceLabel={currentTeam ? `Team: ${currentTeam.name}` : 'Personal workspace'}
         initialDraft={drafts.current.get(draftScope) ?? ''}
-        onDraftChange={draft => { if (draft) drafts.current.set(draftScope, draft); else drafts.current.delete(draftScope) }}
+        initialDraftStaged={sessionDraftStaged.get(draftScope) === '1'}
+        onDraftChange={(draft, staged) => {
+          if (draft) {
+            drafts.current.set(draftScope, draft)
+            if (staged) sessionDraftStaged.set(draftScope, '1')
+            else sessionDraftStaged.delete(draftScope)
+          } else {
+            drafts.current.delete(draftScope)
+            sessionDraftStaged.delete(draftScope)
+          }
+        }}
         conversationToLoad={lastLoadedRef.current ?? sessionConversations.get(draftScope) ?? null}
         // A template can request a fresh chat and send its first message in
         // one render. Let the reset complete before the old panel sees it.

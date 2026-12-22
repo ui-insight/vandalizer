@@ -137,6 +137,21 @@ describe('ChatInput', () => {
     fireEvent.change(input, { target: { value: 'Check the budget total.' } })
     expect(input).toHaveStyle({ height: '24px' })
   })
+
+  it('uses singular placeholder for one attached document and plural for multiple', () => {
+    const view = render(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} singleDocument />)
+    expect(screen.getByPlaceholderText('Ask about this document…')).toBeInTheDocument()
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={2} singleDocument={false} />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
+    // Omitted singleDocument falls back to documentCount === 1 && !hasFolders
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} hasFolders={false} />)
+    expect(screen.getByPlaceholderText('Ask about this document…')).toBeInTheDocument()
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} hasFolders />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
+    // Explicit singleDocument={false} overrides documentCount={1} (e.g. 1 doc + 1 link)
+    view.rerender(<ChatInput onSend={vi.fn()} hasDocuments documentCount={1} singleDocument={false} />)
+    expect(screen.getByPlaceholderText('Ask about these documents…')).toBeInTheDocument()
+  })
 })
 
 

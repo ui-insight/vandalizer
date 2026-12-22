@@ -20,6 +20,7 @@ interface Props {
   initialDraft?: string
   draftInsertion?: DraftInsertion
   documentCount?: number
+  singleDocument?: boolean
   /** An attached folder counts as files: its document count is not known
    *  here, and the model reads every document in it. */
   hasFolders?: boolean
@@ -71,7 +72,7 @@ export function ChatInput({
   onSend, onAttachFile, onAddExistingFiles, onAttachLink, onAddKnowledge, disabled, sendDisabled,
   isStreaming, onStop,
   selectedModel, onModelChange, onModelsLoaded, exportActions, onNewChat, hasMessages, hasDocuments,
-  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, onSourceNeedChange, draftInsertion, documentCount = 0, hasFolders = false, hasKnowledge,
+  contextMeter, contextNearLimit, moreAttention, memoryControl, activityControl, focusSignal, initialDraft = '', onDraftChange, onSourceNeedChange, draftInsertion, documentCount = 0, singleDocument, hasFolders = false, hasKnowledge,
 }: Props) {
   const branding = useBranding()
   const uploadPolicy = useUploadPolicy()
@@ -357,7 +358,9 @@ export function ChatInput({
             onKeyDown={handleKeyDown}
             placeholder={
               hasDocuments
-                ? 'Ask about these documents…'
+                ? (singleDocument ?? (documentCount === 1 && !hasFolders))
+                  ? 'Ask about this document…'
+                  : 'Ask about these documents…'
                 : `Ask ${branding.appName}…`
             }
             aria-label="Message input"
