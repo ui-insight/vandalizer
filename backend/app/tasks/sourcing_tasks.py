@@ -46,6 +46,17 @@ def sourcing_workers() -> int:
         return WORKERS
 
 
+def sourcing_max_judged() -> int:
+    """Maximum distinct claims judged per trace. Keep the time and retry limits independent."""
+    from app.services.output_sourcing import MAX_JUDGED
+
+    try:
+        limit = int(os.environ.get("WORKFLOW_SOURCING_MAX_JUDGED", ""))
+    except ValueError:
+        return MAX_JUDGED
+    return limit if 1 <= limit <= 1000 else MAX_JUDGED
+
+
 def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
 
@@ -188,6 +199,7 @@ def _trace(targets: dict, documents: list[dict], passages: list[dict], *, model:
             ask=_judge(model, sys_config),
             deadline=started + TIME_BUDGET_SECONDS,
             workers=sourcing_workers(),
+            max_judged=sourcing_max_judged(),
             first=first,
             publish=publish,
         )

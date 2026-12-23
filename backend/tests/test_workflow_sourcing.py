@@ -299,3 +299,16 @@ def test_a_deployment_can_make_fewer_calls_at_once(monkeypatch, value, workers):
 
     monkeypatch.setenv("WORKFLOW_SOURCING_WORKERS", value)
     assert sourcing_workers() == workers
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("", 400), ("600", 600), ("0", 400), ("1001", 400), ("bad", 400), ("1", 1), ("1000", 1000),
+])
+def test_judgment_limit_reaches_the_sourcing_task(monkeypatch, value, expected):
+    from app.tasks.sourcing_tasks import _trace
+
+    monkeypatch.setenv("WORKFLOW_SOURCING_MAX_JUDGED", value)
+    with patch("app.services.output_sourcing.trace_sources", return_value={}) as traced, \
+         patch("app.tasks.sourcing_tasks._judge"), patch("app.services.metering.metered"):
+        _trace({}, [], [], model="test", sys_config={}, user_id=None, team_id=None)
+    assert traced.call_args.kwargs["max_judged"] == expected
