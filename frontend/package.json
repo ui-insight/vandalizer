@@ -18,7 +18,7 @@
     "@fontsource-variable/public-sans": "^5.3.1",
     "@sentry/react": "^11.27.0",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/react-query": "^5.105.1",
+    "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.170.46",
     "@types/d3": "^7.4.3",
     "@types/dompurify": "^3.2.0",
