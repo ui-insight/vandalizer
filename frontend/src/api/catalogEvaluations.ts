@@ -1,7 +1,7 @@
 import { apiFetch } from './client'
 
 export type EvaluationItemKind = 'workflow' | 'search_set' | 'skill' | 'knowledge_base'
-export type EvaluationDocumentMode = 'provided' | 'synthetic' | 'upload'
+export type EvaluationDocumentMode = 'provided' | 'synthetic' | 'upload' | 'none'
 
 export interface EvaluationInviteInfo {
   item_name: string
@@ -228,6 +228,7 @@ export interface HomeEvaluationRequest {
   note: string
   document_mode: EvaluationDocumentMode
   created_at: string
+  updated_at?: string | null
   /** Where the signed-in person is on it. */
   status: 'not_started' | 'in_progress' | 'submitted'
   conversation_uuid: string | null

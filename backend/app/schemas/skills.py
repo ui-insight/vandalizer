@@ -21,6 +21,10 @@ class SkillSnapshot(BaseModel):
     # The author's own line on which tasks the Skill is for. Empty on Skills
     # saved before the field existed, and on snapshots pinned before it.
     when_to_use: str = Field(default="", max_length=WHEN_TO_USE_MAX)
+    # Whether this Skill is shared in the Sample library (verified catalog
+    # item), so chat knows a debrief can be offered after applying it. Not
+    # part of `version` so existing acceptances remain valid.
+    in_sample_library: bool = False
 
 
 class SelectSkillRequest(BaseModel):

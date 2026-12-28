@@ -94,3 +94,11 @@ it('tells a signed-out visitor what happens to their documents, before they sign
   expect(await screen.findByText('About your documents')).toBeInTheDocument()
   expect(screen.getByText('Uploads stay in your own files. Our model host does not train on them.')).toBeInTheDocument()
 })
+
+it('explains that no document upload is needed for a knowledge base evaluation with document_mode none', async () => {
+  auth = { ...auth, user: null }
+  api.info.mockResolvedValue({ ...INFO, item_name: 'NSF PAPPG Reference', item_kind: 'knowledge_base', item_kind_label: 'knowledge base', document_mode: 'none', document_count: 0 })
+  render(<EvaluationAccept />)
+  expect(await screen.findByText(/no document upload is needed/i)).toBeInTheDocument()
+  expect(screen.getByText(/answers your questions using this knowledge base/i)).toBeInTheDocument()
+})

@@ -98,7 +98,27 @@
   background: #f0f3f6;
   color: #4c5d70;
 }
+.home-request-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .home-request-copy strong { color: #242b32; }
+.home-request-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #d8dfe8;
+  background: #f5f7fa;
+  color: #4c5d70;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.home-request-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .home-evaluation-requests .home-request-progress,
 .home-evaluation-requests .home-request-document { font-weight: 600; }
 .home-evaluation-requests .home-request-progress { color: #28548c; }

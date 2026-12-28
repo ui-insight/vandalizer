@@ -19,7 +19,8 @@ def conversation_instructions(base: str, core_skill_note: str = "") -> Callable[
     def instructions(context: RunContext[AgenticChatDeps]) -> str:
         conversation = context.deps.conversation
         active = conversation.active_skill if conversation else None
-        return base + ("" if active else core_skill_note) + skill_service.skill_instructions(active)
+        allow_debrief = not bool(getattr(conversation, "catalog_evaluation_uuid", None))
+        return base + ("" if active else core_skill_note) + skill_service.skill_instructions(active, allow_debrief=allow_debrief)
     return instructions
 
 
@@ -62,10 +63,14 @@ async def list_skills(context: RunContext[AgenticChatDeps], search: str = "") ->
         except HTTPException:
             # Library membership is not a substitute for access to the Skill.
             continue
-        found = {"uuid": skill.uuid, "title": skill.title, "kind": "skill",
-                 "description": skill.instructions[:400], "version": skill.version}
+        found: dict[str, object] = {
+            "uuid": skill.uuid, "title": skill.title, "kind": "skill",
+            "description": skill.instructions[:400], "version": skill.version,
+        }
         if skill.when_to_use:
             found["when_to_use"] = skill.when_to_use
+        if skill.in_sample_library:
+            found["in_sample_library"] = True
         results.append(found)
         if len(results) == 20:
             break
@@ -143,8 +148,14 @@ async def select_skill(
     try:
         if skill_uuid:
             if stash and stash.get("skill"):
-                await skill_service.authorize_skill(skill_uuid, context.deps.user)
+                skill_doc = await skill_service.authorize_skill(skill_uuid, context.deps.user)
                 selected = SkillSnapshot.model_validate(stash["skill"])
+                if skill_doc is not None:
+                    verified = getattr(skill_doc, "verified", None)
+                    if verified is None or isinstance(verified, bool):
+                        is_sample = verified is True
+                        if selected.in_sample_library != is_sample:
+                            selected = selected.model_copy(update={"in_sample_library": is_sample})
             else:
                 selected, needs_review = await skill_service.skill_for_review(skill_uuid, context.deps.user)
         else:
@@ -182,11 +193,19 @@ async def select_skill(
     await conversation.set({"active_skill": snapshot, "last_context_tokens": 0, "last_context_message_count": -1})
     # Keep the live typed model in sync for dynamic instructions and message provenance.
     conversation.active_skill = selected
+    instruction = (
+        "If the user's request before this approval asked you to perform work with this Skill "
+        "(such as reviewing, analyzing, or drafting from an attached document), perform and "
+        "deliver that complete work in this same reply right now — do not stop after saying "
+        "the Skill is enabled or promise to do it next. Briefly note the Skill is active, then "
+        "deliver the requested result applying the Skill within its stated scope. Only pause "
+        "if the user asked solely to enable the Skill with no task yet. Never ask for approval "
+        "again or narrate internal deliberation about user intent or tool selection."
+        if selected else
+        "Briefly acknowledge that the Skill has been removed. Do not ask for approval again or "
+        "narrate internal deliberation. If the user also requested substantive work without "
+        "the Skill, continue it now."
+    )
     return {"status": "selected", "active_skill": snapshot,
             "message": f'Skill selected: {selected.title}.' if selected else "Skill removed.",
-            "assistant_instruction": (
-                "Briefly acknowledge the completed Skill change. Do not ask for approval again or "
-                "narrate internal deliberation about user intent or tool selection. If the user also "
-                "requested substantive work, continue it, applying any current Skill only within "
-                "its stated scope and conditions."
-            )}
+            "assistant_instruction": instruction}

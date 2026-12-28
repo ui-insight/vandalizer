@@ -33,6 +33,7 @@ function decidedDetail(label: string): string {
     case 'Canceled': return 'This was canceled. Nothing further will run.'
     case 'Queued':
     case 'Running': return 'This has started. Its progress is shown below.'
+    case 'Submitted': return 'Your feedback was submitted to the catalog team.'
     default: return 'Done. The result is shown below.'
   }
 }
@@ -92,8 +93,16 @@ export function approvalHistoryFor(message: ChatMessage, following: ChatMessage[
     // was locked as "no longer actionable" while the project it was meant to
     // create did not exist, leaving no way to carry it out.
     if (waiting.has(id) && approvedWithoutRunning(id, original?.tool_name, following, turnActive)) continue
-    const nextUser = following.findIndex(m => m.role === 'user' && (
-      (!m.approval_for && !m.decline_for) || m.approval_for === id || m.decline_for === id))
+    // Prefer an explicit button decision targeting this card (taking the latest
+    // click if retried) over an earlier untagged clarifying question, so asking
+    // a question before clicking Submit/Cancel still resolves the real outcome.
+    let explicitUser = -1
+    following.forEach((m, index) => {
+      if (m.role === 'user' && (m.approval_for === id || m.decline_for === id)) explicitUser = index
+    })
+    const nextUser = explicitUser >= 0
+      ? explicitUser
+      : following.findIndex(m => m.role === 'user' && !m.approval_for && !m.decline_for)
     if (nextUser < 0 && following.some(m => m.role === 'user')) continue
     if (nextUser >= 0) {
       const decider = following[nextUser]
@@ -135,6 +144,7 @@ export function approvalHistoryFor(message: ChatMessage, following: ChatMessage[
           : result.tool_name === 'create_workflow' && content.workflow_id ? 'Workflow created'
           : result.tool_name === 'update_workflow' && content.workflow_id ? 'Workflow updated'
           : result.tool_name === 'run_workflow' && content.session_id ? 'Run accepted'
+          : result.tool_name === 'submit_catalog_evaluation' && status === 'submitted' ? 'Submitted'
           : 'Result recorded'
         record = { label, detail: decidedDetail(label) }
         // Retry reuses the user message; the last receipt in this turn wins.
@@ -176,6 +186,22 @@ export function approvalHistoryFor(message: ChatMessage, following: ChatMessage[
             }
           }
         }
+      }
+    }
+    // Only mark an evaluation Submit feedback card as Replaced when it was not
+    // explicitly canceled and did not produce an execution outcome (Submitted /
+    // Failed / Canceled), and a newer Submit feedback preview appeared later.
+    if (
+      preview.tool_name === 'submit_catalog_evaluation'
+      && !waiting.has(id)
+      && record.label === 'Earlier action preview'
+      && following.some(m => m.role === 'assistant' && results(m).some(
+        r => r.tool_name === 'submit_catalog_evaluation' && object(r.content).needs_confirmation === true,
+      ))
+    ) {
+      record = {
+        label: 'Replaced',
+        detail: 'Updated after your changes. Review and submit the newer report below.',
       }
     }
     output[preview.tool_call_id] = record

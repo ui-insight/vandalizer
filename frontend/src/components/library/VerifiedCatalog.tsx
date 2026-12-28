@@ -16,7 +16,7 @@ import { useConfirm } from '../shared/useConfirm'
 import { EvaluateButton, ItemEvaluationsDialog } from './CatalogEvaluations'
 
 type KindFilter = '' | 'workflow' | 'search_set' | 'skill' | 'knowledge_base'
-function KindBadge({ kind }: { kind: string }) {
+function KindBadge({ kind, setType }: { kind: string; setType?: string | null }) {
   if (kind === 'workflow') {
     return (
       <span className="text-xs px-2 py-0.5 rounded border bg-purple-50 text-purple-700 border-purple-200">
@@ -28,6 +28,20 @@ function KindBadge({ kind }: { kind: string }) {
     return (
       <span className="text-xs px-2 py-0.5 rounded border bg-sky-50 text-sky-700 border-sky-200">
         Knowledge Base
+      </span>
+    )
+  }
+  if (kind === 'search_set' && setType === 'prompt') {
+    return (
+      <span className="text-xs px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+        Skill
+      </span>
+    )
+  }
+  if (kind === 'search_set' && setType === 'formatter') {
+    return (
+      <span className="text-xs px-2 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200">
+        Formatter
       </span>
     )
   }
@@ -104,7 +118,7 @@ function MetadataModal({ item, onClose, onSaved }: MetadataModalProps) {
           {saveError && <p role="alert" className="text-sm text-red-800">{saveError} Your draft is preserved; retry Save.</p>}
           {orgError && <p role="alert" className="text-sm text-red-800">Organization choices could not load. Existing assignments are retained. <button onClick={reloadOrgs} className="underline">Retry organizations</button></p>}
           <div className="text-xs text-gray-600 flex flex-wrap items-center gap-2">
-            <KindBadge kind={item.kind} />
+            <KindBadge kind={item.kind} setType={item.set_type} />
             <span className="font-mono break-all">{item.name}</span>
           </div>
           <div>
@@ -431,7 +445,7 @@ export function VerifiedCatalog() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <KindBadge kind={item.kind} />
+                    <KindBadge kind={item.kind} setType={item.set_type} />
                     <QualityContractBadge
                       status={item.last_validated_at ? 'monitored' : 'unmonitored'}
                       tier={item.quality_tier}

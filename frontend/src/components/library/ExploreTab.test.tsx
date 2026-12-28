@@ -295,3 +295,32 @@ it('lists Skills under their own filter, apart from extractions', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Skills' }))
   await waitFor(() => expect(listVerifiedItems).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'skill' })))
 })
+
+it('opens a Sample Library Skill directly in chat via Try in chat and explains Skill evaluation instead of empty numeric fields', async () => {
+  navigateMock.mockClear()
+  const item = makeItem({
+    id: 'cat-skill-1',
+    item_id: 'ss-skill-1',
+    kind: 'search_set',
+    set_type: 'prompt',
+    name: 'Agreement Pre-Review',
+    source_uuid: 'skill-uuid-1',
+    quality_score: null,
+    last_validated_at: null,
+    test_case_count: undefined,
+    validation_run_count: 0,
+  })
+  vi.mocked(listVerifiedItems).mockResolvedValue({ items: [item], total: 1 })
+  render(<ExploreTab />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Agreement Pre-Review' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Agreement Pre-Review' })
+  const evidence = within(dialog).getByRole('region', { name: 'Validation evidence' })
+  expect(within(evidence).getByText('How this Skill is evaluated')).toBeInTheDocument()
+  expect(within(evidence).queryByText('Recorded score')).not.toBeInTheDocument()
+  expect(within(dialog).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Try in chat' }))
+  expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({
+    to: '/',
+    search: expect.objectContaining({ mode: 'chat', skill: 'skill-uuid-1', extraction: undefined }),
+  }))
+})

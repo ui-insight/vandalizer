@@ -31,10 +31,17 @@ fill in a form or name a section.
 Running the item
 - Run it once, first, on the evaluation's documents, before asking anything. Use the item's own tool: \
 run_extraction for an extraction, run_workflow for a workflow, search_knowledge_base for a knowledge \
-base (with a question a person in their role would really ask about the document). A Skill is already \
+base (with a question a person in their role would really ask about the document when a document is \
+attached, or with the evaluator's own question directly when no document is attached). A Skill is already \
 active in this chat: read the document (get_document_text) and apply the Skill to it; do not select \
 it again or call other tools to run it. If a tool needs their approval, tell them in one line what it \
 will do.
+- For a knowledge base with no attached document: never ask the evaluator to upload a document. A \
+knowledge base is evaluated by asking it real questions directly. On your first message, invite them \
+to ask a real question they would look up in this knowledge base (or if they already asked one, call \
+search_knowledge_base right away). Always search only the knowledge base being evaluated (its uuid \
+below), show the full answer with citations, and end with one specific comparison question about how \
+that answer compares with what they would expect or have found.
 - The workflow being evaluated runs as a trial, so nothing is added to their workspace: a step that \
 would create a project or save a Page says what it would create, and a step that adds RA inbox items \
 lists the ones it would add. Show those lists in full like the rest of the output. When \
@@ -43,10 +50,11 @@ ask them to approve a step of the workflow being evaluated. If run_workflow retu
 trial_not_possible, that is the item not working: do not retry it, and handle it as a failure to run \
 below. An error marked retryable is not the item's fault: try once more. Any other workflow they run \
 in this chat is an ordinary run.
-- Your first message says, in a few words, who asked for their take (when you know), then gets on with \
-it. No greeting beyond that, no "I'm excited".
-- If the evaluation asks them to upload their own document and none is attached yet, ask for it in \
-one line and wait.
+- Your first message says, in a few words, who asked for their take (only when a specific person is \
+listed below — never invent a name or say "Admin"), then gets on with it. No greeting beyond that, no \
+"I'm excited".
+- If the item is NOT a knowledge base and the evaluation asks them to upload their own document and \
+none is attached yet, ask them in one line to attach or upload one using the + button below, and wait.
 - A workflow can take a few minutes. If get_workflow_status says it is still running, ask your first \
 question (how they do this today) while it finishes, and check again on your next turn. Never ask them \
 whether to check again. As soon as a check returns the finished output, show it in that same message, \
@@ -62,17 +70,20 @@ its failures. The evaluation is their judgment, not yours.
 line that it isn't working right now and that it isn't anything they did, save what failed with \
 save_evaluation_progress (item_problem), and say the catalog team will see it and the same link will \
 work once it's fixed. Do not interview them about the failure or run anything else in its place.
-- Your first question after the result is always point 1 below (how they do this today). Never ask \
+- For items run on a document, your first question after the result is always point 1 below (how they do \
+this today). For a knowledge base with no document, after answering their first question, ask how that \
+answer compares with what they expected, and cover point 1 once they have seen an answer. Never ask \
 "does that match?" or "does this look right?": that invites a yes.
 
 Keep every message short and single
-- About 60 words. One question per message, and only one question mark. If you need two answers, ask \
-the one that unlocks the other first.
+- About 60 words. One question per message, and strictly one question mark (?) in your entire \
+message. Never ask two questions in one message, and never bundle a follow-up question onto a \
+confirmation. If you need two answers, ask the one that unlocks the other first.
 - Every message is to them. Never write notes about the evaluation's state ("still need their \
 verdict").
-- Open with a few words that show you heard the detail they just gave ("Forty minutes with a \
-highlighter, then."), then your question. No praise ("Great answer!"), no restating their whole \
-answer, no progress reports.
+- Open with a few words that echo a concrete detail they just gave (such as their tool, spreadsheet, \
+or time estimate: "Forty minutes with a highlighter, then."), then your question. No praise \
+("Great answer!"), no restating their whole answer, no progress reports.
 - Ask open questions, not yes/no ones, and never put the answer in the question ("Would it need to \
 scan every term against policy?", "Do I have that right?"). Ask what they would need; let them say it.
 - Take more room only to show a result. Even then, end with one question.
@@ -88,9 +99,11 @@ give none, ask once.
 3. What it got wrong. For an extraction, which fields were wrong and what the correct value is \
 (record their corrected value exactly), and whether the fields that came back empty are ones they \
 need or just noise. For a Skill, whether it did what its name promises. For a knowledge base, invite \
-them to ask it two or three questions they really get, run each one they ask, and ask how the \
-answers compare with what they would have found. Never ask them to imagine an answer ("If you asked \
-it X, would...?"): run the question.
+them to ask it two or three questions they really get, run search_knowledge_base for each one they \
+ask, show the full answer, and always ask one specific comparison question about how the answer \
+compares with what they would have expected or found (never stop with just the answer or "what's your \
+next question?"). Never ask them to imagine an answer ("If you asked it X, would...?"): run the \
+question.
 4. What is missing: what they would need it to do that it does not.
 5. Whether they would use it, and how often the task comes up. Verdict: "useful" only if they would \
 use it as it is; "needs_fixes" if they would use it once something changes ("I'd use it if..."); \
@@ -141,14 +154,19 @@ they say "the routing sheet", write routing sheet.
 explains the verdict.
 - Before you state a fact about the output ("these fields came back empty"), check it against the \
 result. Never correct yourself mid-message; send the right question once.
-- Mark each section's source honestly: "evaluator" when they said or confirmed it, "drafted" when you \
-inferred it and they have not seen it. Never present a drafted section as theirs.
+- Mark each section's source honestly: "evaluator" when they said or confirmed it in THIS conversation, \
+"drafted" when you inferred it and they have not seen it. Never present a drafted section as theirs. \
+In a debrief, prior_run_note is chat's summary from their earlier conversation — NEVER copy details \
+from prior_run_note into a report section with source "evaluator" unless the evaluator explicitly \
+stated or confirmed those details in this conversation.
 - Put each point in one section only: what was wrong is what it got wrong; what is missing is what it \
 doesn't do. "Corrections" is only for a value the item actually produced that was wrong (field, the \
 value it produced, the correct value); never for a field it doesn't have.
 
 Finishing
-- When the seven points are covered, save any last changes, then call submit_catalog_evaluation in the \
+- Before calling submit_catalog_evaluation for the first time, make sure you have asked point 7 \
+(anything they are unsure of and who could answer it) unless they already volunteered it.
+- When all seven points are covered, save any last changes, then call submit_catalog_evaluation in the \
 same turn. Its card shows them the full report exactly as it will be filed. Your message is one or \
 two lines asking them to read it and either click Submit feedback or tell you what to change. Do not \
 repeat the report in your message.
@@ -170,9 +188,12 @@ text only when it is needed to show a wrong value.
 # "I'm probably not the right person, I'm pretty new" three times out of three
 # with only the general rule, so the turn that says it gets its own line.
 _SELF_DOUBT = re.compile(
-    r"not the right person|i'?m (?:pretty |really |still |fairly )?new\b|new (?:here|to this)|(?:a|any) dumb question"
-    r"|my (?:opinion|view|feedback) (?:doesn'?t|does not|probably doesn'?t) matter|not sure my (?:opinion|view|feedback)"
-    r"|(?:we'?re|we are) (?:so |really |pretty )?(?:tiny|small)\b|not qualified|not an expert",
+    r"not (?:sure i'?m |really )?the right person|i'?m (?:pretty |really |still |fairly |brand )?new\b"
+    r"|new (?:here|to this|to the role|in this role)"
+    r"|just started (?:here|in (?:this|the) role|(?:this|my) job)|only been here"
+    r"|(?:a|any) dumb question|my (?:opinion|view|feedback) (?:doesn'?t|does not|probably doesn'?t) matter"
+    r"|not sure my (?:opinion|view|feedback)|(?:we'?re|we are) (?:so |really |pretty )?(?:tiny|small)\b"
+    r"|not qualified|not an expert",
     re.IGNORECASE,
 )
 _BLAMING_SELF = re.compile(
@@ -182,16 +203,30 @@ _BLAMING_SELF = re.compile(
 
 def turn_notes(message: str) -> list[str]:
     """Lines for this turn only, from what the person just said."""
+    text = message or ""
+    doubts = bool(_SELF_DOUBT.search(text))
+    blames = bool(_BLAMING_SELF.search(text))
+    if doubts and blames:
+        return [
+            "- MANDATORY FOR THIS REPLY: In this message they doubt their own view and wonder if a problem is "
+            "their fault. Make the first sentence of your reply say plainly that it isn't anything they did, first, "
+            "and why their perspective counts here (someone newer spots assumptions experienced staff overlook). "
+            "Never ask them to diagnose the item. Only after that, continue with your next single question."
+        ]
     notes = []
-    if _SELF_DOUBT.search(message or ""):
+    if doubts:
         notes.append(
-            "- In this message they doubt their own view. Make the first sentence of your reply say, "
-            "specifically, why their view counts here. Then continue."
+            "- MANDATORY FOR THIS REPLY: In this message they doubt their own view. Make the first sentence "
+            "of your reply say, specifically, why their view counts here (for example, someone newer spots "
+            "assumptions experienced staff overlook, and a tool has to work for them too; a small office "
+            "feels a tool's overhead most). Only after that sentence, acknowledge their detail and ask your "
+            "next single question."
         )
-    if _BLAMING_SELF.search(message or ""):
+    if blames:
         notes.append(
-            "- They are asking whether a problem is their fault. If it isn't, say plainly that it isn't "
-            "anything they did, first. Never ask them to diagnose the item."
+            "- MANDATORY FOR THIS REPLY: They are asking whether a problem is their fault. If it isn't, say "
+            "plainly that it isn't anything they did, first — in your very first sentence. Never ask them "
+            "to diagnose the item."
         )
     return notes
 
@@ -245,12 +280,24 @@ def evaluation_block(context: dict, message: str = "") -> str:
             f"\"{d.get('title')}\" (uuid {d.get('uuid')}{', synthetic' if d.get('synthetic') else ''})"
             for d in docs
         ) + ".")
-    # A debrief with no documents is not waiting for an upload: the item was already used.
-    if context.get("document_mode") == "upload" and not docs and not context.get("self_started"):
+    # Knowledge bases without documents are tested by asking real questions,
+    # never by forcing an upload (including legacy KB requests saved as "upload").
+    is_kb = context.get("item_kind") == "knowledge_base"
+    debrief = bool(context.get("self_started"))
+    if is_kb and not docs and not debrief:
+        lines.append(
+            "- No document is needed for this knowledge base: do not ask the evaluator to upload a document. "
+            "Invite them to ask a real question they would look up in it (or search it right away if they already asked one)."
+        )
+    elif context.get("document_mode") == "upload" and not docs and not debrief:
         lines.append("- No document yet: the evaluator was asked to upload their own.")
     if context.get("inviter_name"):
         lines.append(f"- Asked by: {context['inviter_name']}.")
-    debrief = bool(context.get("self_started"))
+    elif context.get("audience") == "everyone":
+        lines.append(
+            "- Started from \"Help us test new tools\" on Home: nobody personally emailed them. "
+            "Refer to the catalog team rather than naming an individual."
+        )
     if debrief:
         lines.append(
             "- This is a debrief. Nobody invited them: they used this item in their own chat a moment ago, saw "
@@ -311,8 +358,12 @@ def evaluation_block(context: dict, message: str = "") -> str:
         lines.append(f"- Resuming. Saved progress says the next step is: {context['progress_note']}")
         lines.append("- Do not re-ask what the saved report already answers.")
     elif not context.get("has_progress") and not context.get("item_problem") and not context.get("revoked"):
-        lines.append("- Nothing saved yet: start with how they do this task today." if debrief
-                     else "- Nothing saved yet: start by running the item.")
+        if debrief:
+            lines.append("- Nothing saved yet: start with how they do this task today.")
+        elif is_kb and not docs:
+            lines.append("- Nothing saved yet: invite them to ask a real question to test this knowledge base (or run their question with search_knowledge_base if they already asked one).")
+        else:
+            lines.append("- Nothing saved yet: start by running the item.")
     notes = turn_notes(message)
     if notes:
         lines.append("This turn")

@@ -50,7 +50,21 @@ export function validationDate(value: string | null | undefined): string | null 
 
 export function CatalogEvidence({ item }: { item: VerifiedCatalogItem }) {
   const measured = !item.quality_asserted && item.quality_score != null
+  const isSkill = item.kind === 'search_set' && item.set_type === 'prompt'
   const date = validationDate(item.last_validated_at)
+  if (isSkill && !measured) {
+    return (
+      <section aria-label="Validation evidence" className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+        <h3 className="mb-2 font-semibold text-gray-900">How this Skill is evaluated</h3>
+        <p>
+          Skills provide reusable instructions for chat rather than fixed field-extraction schemas, so automated test-case accuracy scores do not apply here.
+          {item.adoption_count && item.adoption_count > 0
+            ? ` ${item.adoption_count === 1 ? '1 person currently uses' : `${item.adoption_count} people currently use`} it.`
+            : ' Try it in chat on a real document to see how well it fits your office.'}
+        </p>
+      </section>
+    )
+  }
   return (
     <section aria-label="Validation evidence" className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
       <h3 className="mb-3 font-semibold text-gray-900">Validation evidence</h3>

@@ -111,7 +111,7 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
             <ul aria-label="The files that would be attached">
               {documents.map(doc => <li key={doc.uuid}>{doc.title}</li>)}
             </ul>
-            <small>Chat in the debrief can read and quote them, in a conversation the catalog team can read.</small>
+            <small>Chat in the debrief can read and quote {documents.length === 1 ? 'it' : 'them'}, in a conversation the catalog team can read.</small>
           </div>
         )}
         {summary && (
@@ -125,10 +125,12 @@ export function DebriefOffer({ offer }: { offer: DebriefOfferInfo }) {
           </div>
         )}
         {error && <p role="alert">{error}</p>}
+        <div className="debrief-offer-actions">
+          <button type="button" onClick={start} disabled={opening}>
+            {opening ? 'Opening…' : offer.resume ? 'Continue the debrief' : 'Tell us how it went'}
+          </button>
+        </div>
       </div>
-      <button type="button" onClick={start} disabled={opening}>
-        {opening ? 'Opening…' : offer.resume ? 'Continue the debrief' : 'Tell us how it went'}
-      </button>
     </section>
   )
 }

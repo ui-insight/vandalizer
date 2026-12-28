@@ -29,6 +29,18 @@ describe('a chat-started workflow run names its model (ticket)', () => {
     render(<WorkflowProgress sessionId="s-2" />)
     expect(await screen.findByText('Models: moonshotai/kimi-k3, VandalAI')).toBeInTheDocument()
   })
+
+  it('hides internal default-* model aliases while keeping named models visible', async () => {
+    vi.mocked(getWorkflowStatus).mockResolvedValue(status({ model: 'default-agent-large', models_used: ['default-agent-large'] }))
+    const { unmount } = render(<WorkflowProgress sessionId="s-def" />)
+    expect(await screen.findByText('Workflow complete · 2/2 steps completed')).toBeInTheDocument()
+    expect(screen.queryByText(/default-agent-large/)).toBeNull()
+    unmount()
+
+    vi.mocked(getWorkflowStatus).mockResolvedValue(status({ model: 'default-agent-large', models_used: ['default-agent-large', 'moonshotai/kimi-k3'] }))
+    render(<WorkflowProgress sessionId="s-mix" />)
+    expect(await screen.findByText('Model: moonshotai/kimi-k3')).toBeInTheDocument()
+  })
 })
 
 // Ticket: an NOA Summary run from chat was hard to read on a laptop. The

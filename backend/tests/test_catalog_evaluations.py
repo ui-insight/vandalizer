@@ -295,3 +295,457 @@ def test_people_who_chose_to_be_named_come_first_and_the_rest_are_counted():
     assert "With feedback from Rae RA." in one["lines"]
     nobody = catalog_provenance.describe(kind="workflow", in_library=True, verdicts={"useful": 3})
     assert not any(line.startswith("With feedback from") for line in nobody["lines"])
+
+
+@pytest.mark.asyncio
+async def test_editing_before_submit_replaces_stale_confirmation_card():
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.catalog_evaluation import EvaluationReport, EvaluationReportUpdate, ReportSection
+    from app.services import catalog_evaluation_service as eval_svc
+    from app.services import chat_evaluation_tools
+
+    evaluation = SimpleNamespace(
+        uuid="ev-edit-1",
+        invite_uuid="inv-1",
+        user_id="u1",
+        status="in_progress",
+        report=EvaluationReport(
+            verdict="needs_fixes",
+            what_worked=ReportSection(text="Fast summary", source="evaluator"),
+        ),
+        credit_opt_in=False,
+        progress_note="",
+        item_problem="",
+    )
+    conv = SimpleNamespace(
+        user_id="u1",
+        pending_confirmations=[{"fp": "other-fp", "turn": 1, "tool": "move_files", "call_id": "call-other"}],
+        set=AsyncMock(),
+        save=AsyncMock(),
+    )
+    deps = SimpleNamespace(
+        user_id="u1",
+        user=SimpleNamespace(user_id="u1", name="Rae RA"),
+        conversation=conv,
+        turn_marker=2,
+        approved_confirmations=None,
+    )
+
+    def make_ctx(call_id: str):
+        return SimpleNamespace(deps=deps, tool_call_id=call_id)
+
+    async def fake_save(ev, updates, note="", problem=""):
+        merged = ev.report.model_dump()
+        merged.update(updates)
+        ev.report = EvaluationReport.model_validate(merged)
+        return ev
+
+    ctx_info = {"item_name": "Agreement Pre-Review", "item_kind": "skill", "revoked": False, "self_started": True}
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=evaluation)), \
+         patch.object(eval_svc, "chat_context", AsyncMock(return_value=ctx_info)), \
+         patch.object(eval_svc, "credit_label_for", AsyncMock(return_value="Rae RA")), \
+         patch.object(eval_svc, "save_progress", AsyncMock(side_effect=fake_save)), \
+         patch.object(eval_svc, "submit", AsyncMock()) as submit_mock:
+        card1 = await chat_evaluation_tools.submit_catalog_evaluation(make_ctx("call-submit-1"), confirmed=False)
+        assert card1["needs_confirmation"] is True
+        assert [p["call_id"] for p in conv.pending_confirmations] == ["call-other", "call-submit-1"]
+
+        # Next turn: evaluator edits the report before submitting.
+        deps.turn_marker = 4
+        saved = await chat_evaluation_tools.save_evaluation_progress(
+            make_ctx("call-save"),
+            EvaluationReportUpdate(what_worked=ReportSection(text="Caught IP and termination clauses", source="evaluator")),
+        )
+        assert saved["status"] == "saved"
+        assert "card_out_of_date" in saved
+        # Stale submit card is retired via targeted set() (never full save()); unrelated pending actions stay.
+        assert [p["call_id"] for p in conv.pending_confirmations] == ["call-other"]
+        conv.set.assert_awaited_once_with({"pending_confirmations": [{"fp": "other-fp", "turn": 1, "tool": "move_files", "call_id": "call-other"}]})
+
+        card2 = await chat_evaluation_tools.submit_catalog_evaluation(make_ctx("call-submit-2"), confirmed=False)
+        assert card2["needs_confirmation"] is True
+        assert [p["call_id"] for p in conv.pending_confirmations] == ["call-other", "call-submit-2"]
+
+        # Re-arming again without save still supersedes older submit card.
+        evaluation.report.what_is_missing = ReportSection(text="Add export control check", source="evaluator")
+        deps.turn_marker = 6
+        card3 = await chat_evaluation_tools.submit_catalog_evaluation(make_ctx("call-submit-3"), confirmed=False)
+        assert card3["needs_confirmation"] is True
+        assert [p["call_id"] for p in conv.pending_confirmations] == ["call-other", "call-submit-3"]
+
+        # Approving the latest card on the following turn files the report.
+        deps.turn_marker = 8
+        deps.approved_confirmations = frozenset({conv.pending_confirmations[-1]["fp"]})
+        done = await chat_evaluation_tools.submit_catalog_evaluation(make_ctx("call-submit-final"), confirmed=True)
+        assert done["status"] == "submitted"
+        submit_mock.assert_awaited_once_with(evaluation)
+
+
+def test_kb_evaluation_prompt_and_home_audience_never_demand_uploads_or_say_admin():
+    for mode in ("none", "upload"):
+        block = evaluation_block(_context(
+            item_kind="knowledge_base", item_name="NSF PAPPG Reference",
+            document_mode=mode, documents=[], audience="everyone", inviter_name="",
+        ))
+        assert "No document is needed for this knowledge base" in block
+        assert "evaluator was asked to upload their own" not in block
+        assert "Asked by" not in block
+        assert "Refer to the catalog team rather than naming an individual" in block
+
+
+def test_invite_models_and_email_support_document_free_kb_mode():
+    from app.routers.catalog_evaluations import CreateInviteRequest, CreateRequestRequest
+    from app.services.email_service import catalog_evaluation_invite_email
+
+    inv = CreateInviteRequest(item_kind="knowledge_base", item_id="kb-1", invitee_email="ra@other.test", document_mode="none")
+    req = CreateRequestRequest(item_kind="knowledge_base", item_id="kb-1", document_mode="none")
+    assert inv.document_mode == "none" and req.document_mode == "none"
+    _, html = catalog_evaluation_invite_email(
+        inviter_name="Ada", invitee_name="Rae", item_name="NSF PAPPG",
+        item_kind_label="knowledge base", note="", upload_own=False, accept_url="https://v/e", document_mode="none",
+    )
+    assert "no document upload is needed" in html
+
+
+@pytest.mark.asyncio
+async def test_create_invite_rejects_document_mode_none_for_non_kbs_or_with_docs():
+    from unittest.mock import AsyncMock, patch
+    from fastapi import HTTPException
+    from app.services import catalog_evaluation_service as svc
+
+    user = SimpleNamespace(user_id="u1", is_admin=True, is_examiner=False, name="Ada", email="a@x.test")
+    settings = SimpleNamespace(frontend_url="https://v.test")
+    with patch.object(svc, "item_problem", AsyncMock(return_value=None)):
+        with patch.object(svc, "resolve_catalog_item", AsyncMock(return_value={"item_kind": "skill", "item_ref": "s1", "item_name": "Skill", "item_version": None, "organization_ids": []})):
+            with pytest.raises(HTTPException) as exc:
+                await svc.create_invite(user=user, settings=settings, item_kind="search_set", item_id="oid", invitee_email="r@x.test", document_mode="none")
+            assert exc.value.status_code == 422
+        with patch.object(svc, "resolve_catalog_item", AsyncMock(return_value={"item_kind": "knowledge_base", "item_ref": "kb1", "item_name": "KB", "item_version": None, "organization_ids": []})):
+            with pytest.raises(HTTPException) as exc:
+                await svc.create_invite(user=user, settings=settings, item_kind="knowledge_base", item_id="oid", invitee_email="r@x.test", document_mode="none", document_uuids=["d1"])
+            assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_offer_sample_debrief_requires_factual_summary_for_skills():
+    from unittest.mock import AsyncMock, patch
+    from app.services import catalog_evaluation_service as eval_svc
+    from app.services import chat_evaluation_tools
+
+    ctx = SimpleNamespace(deps=SimpleNamespace(
+        user_id="u1",
+        user=SimpleNamespace(user_id="u1"),
+        conversation=SimpleNamespace(user_id="u1"),
+    ))
+    sample = {"item_kind": "skill", "item_ref": "sk-1", "item_name": "Agreement Pre-Review", "organization_ids": []}
+    with patch.object(eval_svc, "sample_item", AsyncMock(return_value=sample)), \
+         patch.object(eval_svc, "debrief_status", AsyncMock(return_value=None)):
+        early = await chat_evaluation_tools.offer_sample_debrief(ctx, "skill", "sk-1", what_it_produced="   ")
+        assert early["status"] == "not_ready"
+        offered = await chat_evaluation_tools.offer_sample_debrief(ctx, "skill", "sk-1", what_it_produced="Flagged IP and termination clauses.")
+        assert offered["status"] == "offered"
+        assert offered["debrief_offer"]["what_it_produced"] == "Flagged IP and termination clauses."
+
+
+@pytest.mark.asyncio
+async def test_requests_for_home_ignores_abandoned_in_progress_evaluations():
+    import datetime
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from app.services import catalog_evaluation_service as svc
+
+    # Naive UTC datetimes (as Motor returns without tz_aware).
+    naive_old = datetime.datetime(2026, 1, 1, 23, 30, 0)
+    abandoned = svc._HomeEvaluationState(
+        invite_uuid="inv-1", conversation_uuid="deleted-conv", status="in_progress",
+        started_at=naive_old, updated_at=naive_old,
+    )
+    invite = SimpleNamespace(
+        uuid="inv-1", item_name="NSF PAPPG", item_kind="knowledge_base", item_ref="kb-1",
+        note="", document_mode="none", created_at=naive_old,
+    )
+
+    class _AsyncCursor:
+        def __init__(self, rows):
+            self._rows = list(rows)
+        def sort(self, *_a, **_k):
+            return self
+        def __aiter__(self):
+            self._iter = iter(self._rows)
+            return self
+        async def __anext__(self):
+            try:
+                return next(self._iter)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    eval_query = MagicMock()
+    eval_query.project.return_value.to_list = AsyncMock(return_value=[abandoned])
+    conv_query = MagicMock()
+    conv_query.to_list = AsyncMock(return_value=[])
+
+    user = SimpleNamespace(user_id="u1")
+    with patch.object(svc.CatalogEvaluation, "find", return_value=eval_query), \
+         patch.object(svc.ChatConversation, "find", return_value=conv_query) as conv_find, \
+         patch.object(svc.CatalogEvaluationInvite, "find", side_effect=[_AsyncCursor([invite]), _AsyncCursor([invite])]), \
+         patch.object(svc, "_home_catalog_details", AsyncMock(return_value=([], "PAPPG policy reference"))), \
+         patch.object(svc, "item_problem", AsyncMock(return_value=None)), \
+         patch("app.services.organization_service.get_user_org_ancestry", AsyncMock(return_value=[])):
+        rows = await svc.requests_for_home(user)
+    conv_find.assert_called_once_with({"uuid": {"$in": ["deleted-conv"]}})
+    assert len(rows) == 1
+    assert rows[0]["status"] == "not_started"
+    assert rows[0]["conversation_uuid"] is None
+    assert rows[0]["updated_at"] is None
+    assert rows[0]["created_at"].tzinfo == datetime.timezone.utc
+
+
+@pytest.mark.asyncio
+async def test_trial_workflow_preview_labels_trial_run_clearly():
+    from unittest.mock import AsyncMock, patch
+
+    wf = SimpleNamespace(
+        id="wf-1", name="New Subaward Intake", steps=[], is_public=False, user_id="u1",
+        requires_document=True, text_input_only=False,
+    )
+    conv = SimpleNamespace(
+        user_id="u1", catalog_evaluation_uuid="ev-1", pending_confirmations=[], save=AsyncMock(),
+    )
+    ctx = SimpleNamespace(
+        deps=SimpleNamespace(
+            user_id="u1", user=SimpleNamespace(user_id="u1"), team_id=None, team_access=None,
+            conversation=conv, turn_marker=2, approved_confirmations=None, model_name=None,
+            active_project_uuid=None,
+        ),
+        tool_call_id="call-wf-1",
+    )
+    with patch.object(chat_tools.Workflow, "get", AsyncMock(return_value=wf)), \
+         patch.object(chat_tools, "_can_view_workflow", AsyncMock(return_value=True)), \
+         patch.object(chat_tools, "_trial_decision", AsyncMock(return_value=(True, None))), \
+         patch.object(chat_tools, "_workflow_run_model", return_value=(None, "default")), \
+         patch.object(chat_tools, "_with_provenance", AsyncMock(side_effect=lambda body, *_a, **_k: body)):
+        preview = await chat_tools.run_workflow(ctx, "wf-1", document_uuids=["doc-1"], confirmed=False)
+    assert preview["needs_confirmation"] is True
+    assert preview["approval_label"] == "Run trial"
+    assert preview["trial_run"] is True
+    assert "nothing will be saved to your workspace" in preview["preview"]
+
+    # Trial fingerprint must not authorize a non-trial run if trial_run later turns False.
+    trial_fp = conv.pending_confirmations[0]["fp"]
+    ctx.deps.turn_marker = 4
+    ctx.deps.approved_confirmations = frozenset({trial_fp})
+    with patch.object(chat_tools.Workflow, "get", AsyncMock(return_value=wf)), \
+         patch.object(chat_tools, "_can_view_workflow", AsyncMock(return_value=True)), \
+         patch.object(chat_tools, "_trial_decision", AsyncMock(return_value=(False, None))), \
+         patch.object(chat_tools, "_workflow_run_model", return_value=(None, "default")), \
+         patch.object(chat_tools, "_with_provenance", AsyncMock(side_effect=lambda body, *_a, **_k: body)), \
+         patch.object(chat_tools, "_execute_workflow", AsyncMock()) as exec_wf:
+        blocked = await chat_tools.run_workflow(ctx, "wf-1", document_uuids=["doc-1"], confirmed=True)
+    assert blocked["needs_confirmation"] is True
+    assert "trial_run" not in blocked
+    exec_wf.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_noop_save_evaluation_progress_preserves_matching_submit_card():
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.catalog_evaluation import EvaluationReport, EvaluationReportUpdate, ReportSection
+    from app.services import catalog_evaluation_service as eval_svc
+    from app.services import chat_evaluation_tools
+
+    evaluation = SimpleNamespace(
+        uuid="ev-noop-1",
+        invite_uuid="inv-1",
+        user_id="u1",
+        status="in_progress",
+        report=EvaluationReport(
+            verdict="useful",
+            what_worked=ReportSection(text="Accurate summary", source="evaluator"),
+        ),
+        credit_opt_in=False,
+        progress_note="",
+        item_problem="",
+    )
+    conv = SimpleNamespace(user_id="u1", pending_confirmations=[], save=AsyncMock())
+    deps = SimpleNamespace(
+        user_id="u1",
+        user=SimpleNamespace(user_id="u1", name="Rae RA"),
+        conversation=conv,
+        turn_marker=2,
+        approved_confirmations=None,
+    )
+
+    async def fake_save(ev, updates, note="", problem=""):
+        merged = ev.report.model_dump()
+        merged.update(updates)
+        ev.report = EvaluationReport.model_validate(merged)
+        ev.progress_note = note
+        return ev
+
+    ctx_info = {"item_name": "Agreement Pre-Review", "item_kind": "skill", "revoked": False, "self_started": True}
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=evaluation)), \
+         patch.object(eval_svc, "chat_context", AsyncMock(return_value=ctx_info)), \
+         patch.object(eval_svc, "credit_label_for", AsyncMock(return_value="Rae RA")), \
+         patch.object(eval_svc, "save_progress", AsyncMock(side_effect=fake_save)), \
+         patch.object(eval_svc, "submit", AsyncMock()) as submit_mock:
+        card = await chat_evaluation_tools.submit_catalog_evaluation(SimpleNamespace(deps=deps, tool_call_id="c1"), confirmed=False)
+        assert card["needs_confirmation"] is True
+        armed_fp = conv.pending_confirmations[0]["fp"]
+
+        # Progress-note-only save does NOT change report fingerprint, so c1 stays armed.
+        saved = await chat_evaluation_tools.save_evaluation_progress(
+            SimpleNamespace(deps=deps, tool_call_id="s1"),
+            EvaluationReportUpdate(),
+            progress_note="Waiting for submit click",
+        )
+        assert saved["status"] == "saved"
+        assert "card_out_of_date" not in saved
+        assert [p["call_id"] for p in conv.pending_confirmations] == ["c1"]
+
+        # Clicking c1 on next turn still succeeds even after a no-op save.
+        deps.turn_marker = 4
+        deps.approved_confirmations = frozenset({armed_fp})
+        done = await chat_evaluation_tools.submit_catalog_evaluation(SimpleNamespace(deps=deps, tool_call_id="c2"), confirmed=True)
+        assert done["status"] == "submitted"
+        submit_mock.assert_awaited_once_with(evaluation)
+
+
+@pytest.mark.asyncio
+async def test_abandoned_handles_missing_updated_at_and_grace_period_on_home_projection():
+    import datetime
+    from unittest.mock import AsyncMock, patch
+    from app.services import catalog_evaluation_service as svc
+
+    now_naive_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    legacy_missing = svc._HomeEvaluationState(
+        invite_uuid="inv-1", conversation_uuid="conv-gone", status="in_progress",
+        started_at=None, updated_at=None,
+    )
+    fresh = svc._HomeEvaluationState(
+        invite_uuid="inv-2", conversation_uuid="conv-creating", status="in_progress",
+        started_at=now_naive_utc,
+        updated_at=now_naive_utc,
+    )
+    # Started days ago, touched 10s ago, then deleted: grace anchors to started_at so it resets immediately.
+    recently_edited_old = svc._HomeEvaluationState(
+        invite_uuid="inv-3", conversation_uuid="conv-deleted", status="in_progress",
+        started_at=datetime.datetime(2026, 1, 1, 12, 0, 0),
+        updated_at=now_naive_utc,
+    )
+    with patch.object(svc.ChatConversation, "find_one", AsyncMock(return_value=None)):
+        assert await svc._abandoned(legacy_missing) is True
+        assert await svc._abandoned(fresh) is False
+        assert await svc._abandoned(recently_edited_old) is True
+
+
+@pytest.mark.asyncio
+async def test_offer_sample_debrief_guards_skill_even_when_caller_passes_search_set():
+    from unittest.mock import AsyncMock, patch
+    from app.services import catalog_evaluation_service as eval_svc
+    from app.services import chat_evaluation_tools
+
+    ctx = SimpleNamespace(deps=SimpleNamespace(
+        user_id="u1",
+        user=SimpleNamespace(user_id="u1"),
+        conversation=SimpleNamespace(user_id="u1"),
+    ))
+    resolved_skill = {"item_kind": "skill", "item_ref": "sk-1", "item_name": "Agreement Pre-Review", "organization_ids": []}
+    with patch.object(eval_svc, "sample_item", AsyncMock(return_value=resolved_skill)), \
+         patch.object(eval_svc, "debrief_status", AsyncMock(return_value=None)):
+        res = await chat_evaluation_tools.offer_sample_debrief(ctx, "search_set", "sk-1", what_it_produced="")
+    assert res["status"] == "not_ready"
+
+
+def test_self_doubt_regex_ignores_routine_tool_mentions_and_matches_role_newness():
+    from app.services.catalog_evaluation_prompt import turn_notes
+
+    assert turn_notes("We just started using Workday for routing awards.") == []
+    assert any("doubt their own view" in n for n in turn_notes("I just started in this role last month."))
+    combined = turn_notes("I'm pretty new here, am I doing this wrong?")
+    assert len(combined) == 1
+    assert "isn't anything they did, first" in combined[0]
+    assert "doubt their own view" in combined[0]
+
+
+@pytest.mark.asyncio
+async def test_home_chat_context_and_submit_omit_inviter_and_kb_invite_none_happy_path():
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.catalog_evaluation import EvaluationReport, ReportSection
+    from app.services import catalog_evaluation_service as svc
+    from app.services import chat_evaluation_tools
+    from app.services.email_service import catalog_evaluation_invite_email
+
+    # chat_context omits inviter_name for audience="everyone" and exposes audience.
+    home_invite = SimpleNamespace(
+        uuid="inv-home", item_kind="knowledge_base", item_name="NSF PAPPG", item_ref="kb-1",
+        document_mode="none", audience="everyone", note="", created_by_user_id="admin-1", revoked_at=None,
+    )
+    evaluation = SimpleNamespace(
+        uuid="ev-home", invite_uuid="inv-home", user_id="u1", status="in_progress",
+        provided_document_uuids=[], uploaded_document_uuids=[], item_problem="",
+        prior_run_note="", replies=[], progress_note="", credit_opt_in=False,
+        report=EvaluationReport(verdict="useful", what_worked=ReportSection(text="Clear answers", source="evaluator")),
+    )
+    conv = SimpleNamespace(user_id="u1", scope_document_uuids=[], pending_confirmations=[], save=AsyncMock())
+    with patch.object(svc.CatalogEvaluationInvite, "find_one", AsyncMock(return_value=home_invite)), \
+         patch.object(svc, "item_problem", AsyncMock(return_value=None)), \
+         patch.object(svc, "get_data_statement", AsyncMock(return_value="")), \
+         patch.object(svc.User, "find_one", AsyncMock()) as user_find:
+        ctx_info = await svc.chat_context(evaluation, conv)
+    user_find.assert_not_awaited()
+    assert ctx_info["inviter_name"] == ""
+    assert ctx_info["audience"] == "everyone"
+
+    # Submitting a Home evaluation does not say ", plus the person who invited them".
+    deps = SimpleNamespace(
+        user_id="u1", user=SimpleNamespace(user_id="u1", name="Rae"),
+        conversation=conv, turn_marker=2, approved_confirmations=None,
+    )
+    with patch.object(svc, "evaluation_for_conversation", AsyncMock(return_value=evaluation)), \
+         patch.object(svc, "chat_context", AsyncMock(return_value=ctx_info)), \
+         patch.object(svc, "credit_label_for", AsyncMock(return_value="Rae")), \
+         patch.object(svc, "submit", AsyncMock()):
+        await chat_evaluation_tools.submit_catalog_evaluation(SimpleNamespace(deps=deps, tool_call_id="c1"), confirmed=False)
+        deps.turn_marker = 4
+        deps.approved_confirmations = frozenset({conv.pending_confirmations[0]["fp"]})
+        done = await chat_evaluation_tools.submit_catalog_evaluation(SimpleNamespace(deps=deps, tool_call_id="c2"), confirmed=True)
+    assert done["status"] == "submitted"
+    assert "plus the person who invited them" not in done["assistant_instruction"]
+
+    # Happy path: creating a KB invite with document_mode="none" succeeds and sends document-free email.
+    admin = SimpleNamespace(user_id="admin-1", is_admin=True, is_examiner=False, name="Ada", email="ada@x.test")
+    settings = SimpleNamespace(frontend_url="https://v.test")
+    kb_item = {"item_kind": "knowledge_base", "item_ref": "kb-1", "item_name": "NSF PAPPG", "item_version": None, "organization_ids": []}
+    inserted = AsyncMock()
+    with patch.object(svc, "resolve_catalog_item", AsyncMock(return_value=kb_item)), \
+         patch.object(svc, "item_problem", AsyncMock(return_value=None)), \
+         patch.object(svc, "CatalogEvaluationInvite", side_effect=lambda **kw: SimpleNamespace(insert=inserted, **kw)), \
+         patch.object(svc, "send_invite_email", AsyncMock(return_value=True)) as send_mail:
+        created = await svc.create_invite(
+            user=admin, settings=settings, item_kind="knowledge_base", item_id="kb-oid",
+            invitee_email="ra@other.test", document_mode="none",
+        )
+    assert created.document_mode == "none"
+    inserted.assert_awaited_once()
+    send_mail.assert_awaited_once()
+    _, html = catalog_evaluation_invite_email(
+        inviter_name="Ada", invitee_name="Rae", item_name="NSF PAPPG",
+        item_kind_label="knowledge base", note="", upload_own=False, accept_url="https://v/e", document_mode="none",
+    )
+    assert "answers your questions using this knowledge base" in html
+    assert "open this evaluation." in html
+    assert "and its documents" not in html
+
+
+def test_chat_service_gates_both_builtin_kb_route_and_available_reminder_in_evaluations():
+    import inspect
+    from app.services import chat_service
+
+    src = inspect.getsource(chat_service)
+    # Both built-in KB routing and the available-KB reminder must be gated off in evaluation chats.
+    route_pos = src.index("builtin_kbs.route(")
+    avail_pos = src.index("builtin_kbs.available_reminder(")
+    assert 'getattr(conversation, "catalog_evaluation_uuid", None)' in src[route_pos - 400:route_pos]
+    assert 'getattr(conversation, "catalog_evaluation_uuid", None)' in src[avail_pos - 500:avail_pos]

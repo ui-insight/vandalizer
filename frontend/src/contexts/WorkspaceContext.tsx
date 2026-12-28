@@ -1106,7 +1106,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         sendChatMessage(kickoff.message, { conversationUuid: search.conversation, documentUuids: kickoff.documentUuids, documentNames: kickoff.documentNames })
       }
     }
-    if (search.skill) sendChatMessage('', { skillUuid: search.skill, skillSelectionOnly: true })
+    if (search.skill) {
+      if (!search.conversation) {
+        setLoadConversationId(null)
+        triggerNewChat()
+      }
+      sendChatMessage('', { skillUuid: search.skill, skillSelectionOnly: true })
+    }
     if (search.editPage) {
       let request = ''
       try { request = sessionStorage.getItem(`pages:edit-request:${search.editPage}`) || ''; sessionStorage.removeItem(`pages:edit-request:${search.editPage}`) } catch { /* A draft can still be prepared without stored details. */ }
@@ -1118,7 +1124,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         { draftOnly: true, ...(documentUuids.length ? { documentUuids, documentNames: attach.names ?? {}, detachDocumentUuids: Array.isArray(attach.detach) ? attach.detach : [] } : {}) })
     }
     updateSearch(prev => ({ ...prev, mode: 'chat', tab: undefined, conversation: undefined, skill: undefined, editPage: undefined }))
-  }, [search.project, search.conversation, search.skill, search.editPage, activeProjectUuid, sendChatMessage, updateSearch])
+  }, [search.project, search.conversation, search.skill, search.editPage, activeProjectUuid, sendChatMessage, triggerNewChat, updateSearch])
 
   // ── Memoized context values ─────────────────────────────────────────────
 

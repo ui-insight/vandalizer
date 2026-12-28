@@ -198,7 +198,12 @@ async def create_invite(
         raise HTTPException(status_code=422, detail="Enter the email address to invite.")
 
     doc_uuids = list(dict.fromkeys(document_uuids or []))
-    if document_mode == "upload":
+    if document_mode == "none":
+        if item["item_kind"] != "knowledge_base":
+            raise HTTPException(status_code=422, detail="Only knowledge bases can be evaluated without a document.")
+        if doc_uuids:
+            raise HTTPException(status_code=422, detail="Leave documents out when no document is needed.")
+    elif document_mode == "upload":
         if doc_uuids:
             raise HTTPException(status_code=422, detail="Leave documents out when the evaluator uploads their own.")
     elif document_mode in ("provided", "synthetic"):
@@ -249,13 +254,17 @@ def invite_url(invite: CatalogEvaluationInvite, settings: Settings) -> str:
 async def send_invite_email(invite: CatalogEvaluationInvite, inviter: User, settings: Settings) -> bool:
     from app.services.email_service import catalog_evaluation_invite_email, send_email
 
+    no_document = invite.document_mode == "none" or (
+        invite.item_kind == "knowledge_base" and invite.document_mode == "upload"
+    )
     subject, html = catalog_evaluation_invite_email(
         inviter_name=inviter.name or inviter.email or "A colleague",
         invitee_name=invite.invitee_name,
         item_name=invite.item_name,
         item_kind_label=KIND_LABELS.get(invite.item_kind, "item"),
         note=invite.note,
-        upload_own=invite.document_mode == "upload",
+        upload_own=invite.document_mode == "upload" and not no_document,
+        document_mode="none" if no_document else invite.document_mode,
         accept_url=invite_url(invite, settings),
     )
     try:
@@ -707,15 +716,31 @@ async def _discard_abandoned(evaluation: CatalogEvaluation, settings: Settings) 
         await leftover.delete()
 
 
-async def _abandoned(evaluation: CatalogEvaluation) -> bool:
+def _utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
+    """Attach UTC tzinfo to naive Mongo datetimes so JS never parses them as local time."""
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+
+
+def _in_setup_grace(evaluation: Any) -> bool:
+    """Whether an unfinished evaluation was started so recently another tab may still be setting it up."""
+    ts = getattr(evaluation, "started_at", None) or getattr(evaluation, "updated_at", None)
+    if ts is None:
+        return False
+    started = _utc(ts)
+    assert started is not None
+    return (_now() - started).total_seconds() < _SETUP_GRACE_SECONDS
+
+
+async def _abandoned(evaluation: Any) -> bool:
     """An unfinished evaluation whose conversation was deleted. A recent one
     may still be being set up by another tab: copying an invite's documents
     can take as long as the page waits for it (two minutes), so one is not
     judged abandoned until well past that."""
     if evaluation.status == "submitted":
         return False
-    updated = evaluation.updated_at if evaluation.updated_at.tzinfo else evaluation.updated_at.replace(tzinfo=datetime.timezone.utc)
-    if (_now() - updated).total_seconds() < _SETUP_GRACE_SECONDS:
+    if _in_setup_grace(evaluation):
         return False
     return await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}) is None
 
@@ -906,7 +931,10 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
     doc_uuids = provided + evaluation.uploaded_document_uuids
     found = {d.uuid: d for d in await SmartDocument.find({"uuid": {"$in": doc_uuids}, "user_id": evaluation.user_id}).to_list()} if doc_uuids else {}
     synthetic = bool(invite and invite.document_mode == "synthetic")
-    inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
+    inviter = (
+        await User.find_one({"user_id": invite.created_by_user_id})
+        if invite and invite.audience == "person" else None
+    )
     problem = None
     if invite and evaluation.status != "submitted":
         problem = await item_problem(invite.item_kind, invite.item_ref)
@@ -919,6 +947,7 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
         "item_ref": invite.item_ref if invite else "",
         "item_ref_label": "workflow_id" if invite and invite.item_kind == "workflow" else "uuid",
         "document_mode": invite.document_mode if invite else None,
+        "audience": invite.audience if invite else None,
         "note": invite.note if invite else "",
         "inviter_name": ((inviter.name or "").strip() if inviter else ""),
         "data_statement": await get_data_statement(),
@@ -1448,9 +1477,9 @@ def serialize_evaluation(evaluation: CatalogEvaluation) -> dict[str, Any]:
         "evaluator_email": evaluation.evaluator_email,
         "evaluator_name": evaluation.evaluator_name,
         "status": evaluation.status,
-        "started_at": evaluation.started_at,
-        "updated_at": evaluation.updated_at,
-        "submitted_at": evaluation.submitted_at,
+        "started_at": _utc(evaluation.started_at),
+        "updated_at": _utc(evaluation.updated_at),
+        "submitted_at": _utc(evaluation.submitted_at),
         "progress_note": evaluation.progress_note,
         "conversation_uuid": evaluation.conversation_uuid,
         "used_own_documents": bool(evaluation.uploaded_document_uuids),
@@ -1481,10 +1510,10 @@ def serialize_invite(invite: CatalogEvaluationInvite, evaluations: list[CatalogE
         "invitee_name": invite.invitee_name,
         "note": invite.note,
         "organization_limited": bool(invite.organization_ids),
-        "created_at": invite.created_at,
-        "expires_at": invite.expires_at,
-        "revoked_at": invite.revoked_at,
-        "email_sent_at": invite.email_sent_at,
+        "created_at": _utc(invite.created_at),
+        "expires_at": _utc(invite.expires_at),
+        "revoked_at": _utc(invite.revoked_at),
+        "email_sent_at": _utc(invite.email_sent_at),
         "email_error": invite.email_error,
         "status": _invite_status(invite, evaluations),
         "evaluations": [serialize_evaluation(e) for e in evaluations],
@@ -1564,6 +1593,8 @@ class _HomeEvaluationState(BaseModel):
     invite_uuid: str
     conversation_uuid: str
     status: str
+    started_at: Optional[datetime.datetime] = None
+    updated_at: Optional[datetime.datetime] = None
 
 
 async def _home_catalog_details(invite: CatalogEvaluationInvite) -> Optional[tuple[list[str], str]]:
@@ -1590,7 +1621,8 @@ def _home_request_row(
         "description": description,
         "note": invite.note,
         "document_mode": invite.document_mode,
-        "created_at": invite.created_at,
+        "created_at": _utc(invite.created_at),
+        "updated_at": _utc(evaluation.updated_at) if evaluation else None,
         "status": evaluation.status if evaluation else "not_started",
         "conversation_uuid": evaluation.conversation_uuid if evaluation else None,
     }
@@ -1600,24 +1632,45 @@ async def requests_for_home(user: User) -> list[dict[str, Any]]:
     """Unfinished evaluations, followed by the newest requests this person can start.
 
     The limit applies to requests the person can still start. Started evaluations
-    stay visible until submitted, even if the request is taken down.
+    stay visible until submitted, even if the request is taken down, unless the
+    person deleted that evaluation conversation (in which case the request returns
+    to "not_started" so they can start fresh).
     """
     from app.services import organization_service
 
-    mine = {
-        e.invite_uuid: e for e in await CatalogEvaluation.find({"user_id": user.user_id}).project(_HomeEvaluationState).to_list()
-    }
+    raw_mine = await CatalogEvaluation.find({"user_id": user.user_id}).project(_HomeEvaluationState).to_list()
+    mine_by_invite = {evaluation.invite_uuid: evaluation for evaluation in raw_mine}
+    submitted_invites = {uuid for uuid, ev in mine_by_invite.items() if ev.status == "submitted"}
+    in_progress_invites = [uuid for uuid, ev in mine_by_invite.items() if ev.status == "in_progress"]
+
     out: list[dict[str, Any]] = []
-    unfinished = [uuid for uuid, evaluation in mine.items() if evaluation.status == "in_progress"]
-    if unfinished:
-        async for invite in CatalogEvaluationInvite.find({"uuid": {"$in": unfinished}, "audience": "everyone"}).sort("-created_at"):
+    active_invites = set(submitted_invites)
+    if in_progress_invites:
+        home_in_progress: list[CatalogEvaluationInvite] = []
+        async for invite in CatalogEvaluationInvite.find({"uuid": {"$in": in_progress_invites}, "audience": "everyone"}).sort("-created_at"):
+            home_in_progress.append(invite)
+        # Single batched lookup for conversations past the setup grace window (avoids N+1).
+        check_convs = [
+            mine_by_invite[inv.uuid].conversation_uuid
+            for inv in home_in_progress
+            if not _in_setup_grace(mine_by_invite[inv.uuid])
+        ]
+        existing_convs: set[str] = set()
+        if check_convs:
+            docs = await ChatConversation.find({"uuid": {"$in": check_convs}}).to_list()
+            existing_convs = {d.uuid for d in docs}
+        for invite in home_in_progress:
+            evaluation = mine_by_invite[invite.uuid]
+            if not _in_setup_grace(evaluation) and evaluation.conversation_uuid not in existing_convs:
+                continue
+            active_invites.add(invite.uuid)
             catalog = await _home_catalog_details(invite)
-            out.append(_home_request_row(invite, catalog[1] if catalog is not None else "", mine[invite.uuid]))
+            out.append(_home_request_row(invite, catalog[1] if catalog is not None else "", evaluation))
 
     ceiling = len(out) + MAX_HOME_REQUESTS
     ancestry = await organization_service.get_user_org_ancestry(user)
     async for invite in CatalogEvaluationInvite.find({
-        "audience": "everyone", "revoked_at": None, "uuid": {"$nin": list(mine)},
+        "audience": "everyone", "revoked_at": None, "uuid": {"$nin": list(active_invites)},
     }).sort("-created_at"):
         catalog = await _home_catalog_details(invite)
         if catalog is None:

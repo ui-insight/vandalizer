@@ -809,6 +809,7 @@ def catalog_evaluation_invite_email(
     note: str,
     upload_own: bool,
     accept_url: str,
+    document_mode: str = "",
 ) -> tuple[str, str]:
     """Returns (subject, html_body) inviting someone to evaluate a catalog item."""
     import html as html_lib
@@ -826,11 +827,15 @@ def catalog_evaluation_invite_email(
       <div style="margin:16px 0;padding:12px 16px;background:rgba(255,255,255,0.05);border-left:3px solid #f1b300;border-radius:4px;">
         <p style="margin:0;font-size:14px;color:#d1d5db;"><strong style="color:#fff;">Note from {safe_inviter}:</strong><br/>{safe_note}</p>
       </div>"""
-    document_line = (
-        "You'll be asked to upload one of your own documents to try it on."
-        if upload_own else
-        "A document to try it on is ready for you."
-    )
+    if document_mode == "none":
+        document_line = "You'll ask it real questions you'd look up in your work — no document upload is needed."
+        assistant_line = "The assistant answers your questions using this knowledge base, then asks a few short questions about what it got right, what it got wrong and what's missing."
+    elif upload_own:
+        document_line = "You'll be asked to upload one of your own documents to try it on."
+        assistant_line = "The assistant runs it for you, then asks a few short questions about what it got right, what it got wrong and what's missing."
+    else:
+        document_line = "A document to try it on is ready for you."
+        assistant_line = "The assistant runs it for you, then asks a few short questions about what it got right, what it got wrong and what's missing."
 
     html = f"""<!DOCTYPE html><html><head>{_BASE_STYLE}</head><body>
     <div class="container"><div class="card">
@@ -839,11 +844,10 @@ def catalog_evaluation_invite_email(
       {greeting}
       <p><span class="highlight">{safe_inviter}</span> would like your feedback on the {safe_kind}
          <span class="highlight">{safe_item}</span>.</p>
-      <p>{document_line} The assistant runs it for you, then asks a few short questions about what it got right,
-         what it got wrong and what's missing. It takes about 15 minutes, and you can stop and come back with the same link.</p>
+      <p>{document_line} {assistant_line} It takes about 15 minutes, and you can stop and come back with the same link.</p>
       {note_block}
       <p style="margin-top:24px"><a class="btn" href="{accept_url}">Start the evaluation</a></p>
-      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open the evaluation and its documents.</p>
+      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open {"this evaluation" if document_mode == "none" else "the evaluation and its documents"}.</p>
       <div class="footer">Vandalizer</div>
     </div></div></body></html>"""
     return subject, html
