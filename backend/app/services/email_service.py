@@ -847,7 +847,7 @@ def catalog_evaluation_invite_email(
       <p>{document_line} {assistant_line} It takes about 15 minutes, and you can stop and come back with the same link.</p>
       {note_block}
       <p style="margin-top:24px"><a class="btn" href="{accept_url}">Start the evaluation</a></p>
-      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open the evaluation and its documents.</p>
+      <p style="font-size:12px;color:#9ca3af;">This link is just for you: whoever has it can open {"this evaluation" if document_mode == "none" else "the evaluation and its documents"}.</p>
       <div class="footer">Vandalizer</div>
     </div></div></body></html>"""
     return subject, html

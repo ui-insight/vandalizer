@@ -295,8 +295,16 @@ export function summarizeLookupReceipts(
     return `${getToolMeta(names[0]).label}${failedSuffix}`
   }
 
+  const saveOkCount = calls.filter((call, index) => {
+    if (names[index] !== 'save_evaluation_progress') return false
+    const res = resultMap.get(call.tool_call_id)
+    return Boolean(res && !toolResultFailed('save_evaluation_progress', res.content))
+  }).length
+  const lookupOnlyCount = count - calls.filter((_call, index) => names[index] === 'save_evaluation_progress').length
+  const saveSuffix = saveOkCount > 0 ? ' · saved feedback' : ''
+
   if (kbCalls.length > 0) {
-    return `Research steps · ${count} lookups (${kbCalls.length} knowledge base ${kbCalls.length === 1 ? 'search' : 'searches'})${failedSuffix}`
+    return `Research steps · ${lookupOnlyCount} ${lookupOnlyCount === 1 ? 'lookup' : 'lookups'} (${kbCalls.length} knowledge base ${kbCalls.length === 1 ? 'search' : 'searches'})${saveSuffix}${failedSuffix}`
   }
-  return `Research steps · ${count} lookups${failedSuffix}`
+  return `Research steps · ${lookupOnlyCount} ${lookupOnlyCount === 1 ? 'lookup' : 'lookups'}${saveSuffix}${failedSuffix}`
 }

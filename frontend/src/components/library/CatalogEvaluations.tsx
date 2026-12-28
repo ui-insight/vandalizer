@@ -89,7 +89,6 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
   const modeOptions: [EvaluationDocumentMode, string][] = isKB
     ? [
         ['none', 'No document needed (ask questions directly)'],
-        ['upload', forEveryone ? 'People use their own' : 'They upload their own'],
         ['provided', 'A document I choose'],
         ['synthetic', 'A synthetic document I choose'],
       ]

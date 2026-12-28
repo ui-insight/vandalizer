@@ -342,3 +342,34 @@ def test_select_skill_card_approval_reminder_continues_requested_work():
     # Skill instructions omit debrief guidance when allow_debrief=False (e.g. inside evaluations).
     sample = snapshot(in_sample_library=True)
     assert "offer_sample_debrief" not in skill_service.skill_instructions(sample, allow_debrief=False)
+
+    # conversation_instructions wires allow_debrief from catalog_evaluation_uuid.
+    instr_fn = tools.conversation_instructions("Base.")
+    eval_conv = SimpleNamespace(active_skill=sample, catalog_evaluation_uuid="ev-1")
+    normal_conv = SimpleNamespace(active_skill=sample, catalog_evaluation_uuid=None)
+    assert "offer_sample_debrief" not in instr_fn(SimpleNamespace(deps=SimpleNamespace(conversation=eval_conv)))
+    assert "offer_sample_debrief" in instr_fn(SimpleNamespace(deps=SimpleNamespace(conversation=normal_conv)))
+
+
+@pytest.mark.asyncio
+async def test_select_skill_removal_instruction_and_stash_verified_refresh():
+    conv = conversation()
+    ctx = _make_context(conversation=conv, turn_marker=5)
+    # Removing a Skill does not tell the assistant to "note the Skill is active".
+    await tools.select_skill(ctx, None, confirmed=False)
+    ctx.deps.turn_marker = 7
+    removed = await tools.select_skill(ctx, None, confirmed=True)
+    assert removed["status"] == "selected"
+    assert "Skill has been removed" in removed["assistant_instruction"]
+    assert "note the Skill is active" not in removed["assistant_instruction"]
+
+    # Confirming a stashed Skill clears in_sample_library if verified became None/False.
+    conv2 = conversation()
+    ctx2 = _make_context(conversation=conv2, turn_marker=5)
+    with patch.object(skill_service, "skill_for_review", AsyncMock(return_value=(snapshot(in_sample_library=True), False))), \
+         patch.object(skill_service, "authorize_skill", AsyncMock(return_value=SimpleNamespace(verified=None))), \
+         patch.object(skill_service, "accept_skill", AsyncMock()):
+        await tools.select_skill(ctx2, "s1", confirmed=False)
+        ctx2.deps.turn_marker = 7
+        selected = await tools.select_skill(ctx2, "s1", confirmed=True)
+    assert selected["active_skill"]["in_sample_library"] is False

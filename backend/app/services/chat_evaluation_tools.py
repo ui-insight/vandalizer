@@ -93,7 +93,10 @@ async def save_evaluation_progress(
                 if not (isinstance(p, dict) and p.get("tool") == "submit_catalog_evaluation" and p.get("fp") != current_fp)
             ]
             try:
-                await conversation.save()
+                if hasattr(conversation, "set"):
+                    await conversation.set({"pending_confirmations": conversation.pending_confirmations})
+                else:
+                    await conversation.save()
             except Exception:
                 logger.warning("Failed to retire stale submit_catalog_evaluation confirmation")
             out["card_out_of_date"] = (
@@ -167,11 +170,16 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
     from app.services.catalog_evaluation_prompt import after_report
 
     offer = after_report(evaluation.report.verdict, context_info.get("item_kind"))
+    was_person_invite = (
+        context_info.get("audience") == "person"
+        if context_info.get("audience") is not None
+        else not context_info.get("self_started")
+    )
     return {"status": "submitted",
             "message": "Feedback submitted to the catalog team.",
             "assistant_instruction": (
                 "Close in two or three short lines: thank them; say who reads it (the catalog team that "
-                "maintains this item" + ("" if context_info.get("self_started") else ", plus the person who invited them")
+                "maintains this item" + (", plus the person who invited them" if was_person_invite else "")
                 + "), that it is used to decide what "
                 "to fix, and that the team may write back to them here. Do not summarize it again. "
                 + (f"Then, as your last line: {offer}" if offer else

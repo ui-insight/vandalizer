@@ -216,6 +216,10 @@ describe('toolReceiptGroups', () => {
     expect(ok.foregroundReceipts).toEqual([])
     expect(ok.lookupReceipts).toEqual([saveCall])
     expect(summarizeLookupReceipts(ok.lookupReceipts, new Map([['sp-1', okResult]]))).toBe('Saved feedback progress')
+    expect(summarizeLookupReceipts(
+      [kbCall('kb-m', 'policy'), saveCall],
+      new Map([['kb-m', kbResult('kb-m', 2)], ['sp-1', okResult]]),
+    )).toBe('Research steps · 1 lookup (1 knowledge base search) · saved feedback')
 
     const failed = partitionMessageSegments(
       [

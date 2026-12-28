@@ -156,9 +156,12 @@ async def resolve_active_skill(user: User, current: SkillSnapshot | None, reques
         return await usable_skill(requested_uuid, user)
     if current is not None:
         skill = await require_reviewed(current, user)
-        verified = getattr(skill, "verified", None)
-        if isinstance(verified, bool) and current.in_sample_library != verified:
-            return current.model_copy(update={"in_sample_library": verified})
+        if skill is not None:
+            verified = getattr(skill, "verified", None)
+            if verified is None or isinstance(verified, bool):
+                is_sample = verified is True
+                if current.in_sample_library != is_sample:
+                    return current.model_copy(update={"in_sample_library": is_sample})
     return current
 
 

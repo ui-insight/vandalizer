@@ -142,10 +142,28 @@ it('keeps a restore control when the sole in-progress evaluation is hidden, and 
   fireEvent.click(screen.getByRole('button', { name: 'Show the one you set aside' }))
   expect(screen.getByText('Solo eval')).toBeInTheDocument()
 
-  // Hiding in_progress writes in_progress:ip-only, so if the server resets it to not_started it shows up again.
+  // Hiding in_progress keys by conversation_uuid, so abandoning & restarting with a new conversation never auto-hides it.
   fireEvent.click(screen.getByRole('button', { name: 'Hide: Solo eval' }))
   unmount()
   api.list.mockResolvedValue([request({ uuid: 'ip-only', item_name: 'Solo eval', status: 'not_started', conversation_uuid: null })])
-  renderHome()
+  const r2 = renderHome()
   expect(await screen.findByRole('button', { name: 'Try it: Solo eval' })).toBeInTheDocument()
+  r2.unmount()
+
+  api.list.mockResolvedValue([request({ uuid: 'ip-only', item_name: 'Solo eval', status: 'in_progress', conversation_uuid: 'c-new' })])
+  const r3 = renderHome()
+  expect(await screen.findByRole('button', { name: 'Continue: Solo eval' })).toBeInTheDocument()
+  r3.unmount()
+
+  // Mixed hidden banner keeps counts consistent when both an in-progress and a not-started item are hidden.
+  localStorage.clear()
+  api.list.mockResolvedValue([
+    request({ uuid: 'ip-mix', item_name: 'Started item', status: 'in_progress', conversation_uuid: 'c-mix' }),
+    request({ uuid: 'ns-mix', item_name: 'New item', status: 'not_started', conversation_uuid: null }),
+  ])
+  renderHome()
+  fireEvent.click(await screen.findByRole('button', { name: 'Hide: Started item' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Not now: New item' }))
+  expect(screen.getByText(/You set aside 2 evaluation requests \(including 1 in progress\)/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Show the 2 you set aside' })).toBeInTheDocument()
 })

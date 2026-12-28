@@ -2869,6 +2869,7 @@ async def chat_stream(
     # search by kb_uuid: follow-ups and questions the topic list misses.
     if (
         not active_kbs and not is_first_session and not include_onboarding_context and not run_demo
+        and not getattr(conversation, "catalog_evaluation_uuid", None)
         and "knowledge_bases" not in capabilities_off
     ):
         try:
@@ -3088,8 +3089,9 @@ async def chat_stream(
         core_skill_instructions(await core_skills(user, team_access), None)
         if user and team_access and active_skill is None else ""
     )
+    allow_skill_debrief = not bool(getattr(conversation, "catalog_evaluation_uuid", None))
     instructions_text += core_skill_note
-    instructions_text += skill_instructions(active_skill)
+    instructions_text += skill_instructions(active_skill, allow_debrief=allow_skill_debrief)
     reminder_bundle = "\n\n".join(
         _wrap_system_reminder(b) for b in reminder_blocks if b and b.strip()
     )
@@ -3395,7 +3397,7 @@ async def chat_stream(
             capabilities_off=capabilities_off,
             browser_available=browser_available,
             browser_own_sites=_browser_own_sites(settings, site_origin),
-            browser_skill_text=skill_instructions(active_skill),
+            browser_skill_text=skill_instructions(active_skill, allow_debrief=allow_skill_debrief),
             conversation=conversation,
             # Monotonic per-turn marker: the current user message is already
             # persisted (router add_message) before chat_stream runs, so this

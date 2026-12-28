@@ -3911,6 +3911,7 @@ async def run_workflow(
         key={
             "workflow_id": workflow_id, "docs": sorted(document_uuids),
             "text": text[:200], "model": run_model,
+            **({"trial_run": True} if trial_run else {}),
             **({"project_context": project_context} if project_context else {}),
         },
         preview=await _with_provenance(

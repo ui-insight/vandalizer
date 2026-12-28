@@ -93,8 +93,16 @@ export function approvalHistoryFor(message: ChatMessage, following: ChatMessage[
     // was locked as "no longer actionable" while the project it was meant to
     // create did not exist, leaving no way to carry it out.
     if (waiting.has(id) && approvedWithoutRunning(id, original?.tool_name, following, turnActive)) continue
-    const nextUser = following.findIndex(m => m.role === 'user' && (
-      (!m.approval_for && !m.decline_for) || m.approval_for === id || m.decline_for === id))
+    // Prefer an explicit button decision targeting this card (taking the latest
+    // click if retried) over an earlier untagged clarifying question, so asking
+    // a question before clicking Submit/Cancel still resolves the real outcome.
+    let explicitUser = -1
+    following.forEach((m, index) => {
+      if (m.role === 'user' && (m.approval_for === id || m.decline_for === id)) explicitUser = index
+    })
+    const nextUser = explicitUser >= 0
+      ? explicitUser
+      : following.findIndex(m => m.role === 'user' && !m.approval_for && !m.decline_for)
     if (nextUser < 0 && following.some(m => m.role === 'user')) continue
     if (nextUser >= 0) {
       const decider = following[nextUser]

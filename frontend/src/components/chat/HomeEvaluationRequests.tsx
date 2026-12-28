@@ -67,7 +67,11 @@ function EvaluationRequests({ userId, disabled }: { userId: string; disabled?: b
   const open = requests
     .filter(r => r.status !== 'submitted')
     .sort((a, b) => Number(b.status === 'in_progress') - Number(a.status === 'in_progress'))
-  const hiddenEntryFor = (r: HomeEvaluationRequest) => (r.status === 'in_progress' ? `in_progress:${r.uuid}` : r.uuid)
+  // Key hidden in-progress rows by conversation_uuid so deleting and restarting
+  // an evaluation creates a fresh conversation that is never auto-hidden.
+  const hiddenEntryFor = (r: HomeEvaluationRequest) => (
+    r.status === 'in_progress' ? `in_progress:${r.conversation_uuid || r.uuid}` : r.uuid
+  )
   const visible = open.filter(r => !hidden.includes(hiddenEntryFor(r)))
   const hiddenCount = open.length - visible.length
   const hiddenInProgressCount = open.filter(r => r.status === 'in_progress' && hidden.includes(hiddenEntryFor(r))).length
@@ -91,6 +95,12 @@ function EvaluationRequests({ userId, disabled }: { userId: string; disabled?: b
     setError(null)
     try {
       const opened = await openEvaluationRequest(request.uuid)
+      const staleKey = `in_progress:${opened.conversation_uuid}`
+      if (hidden.includes(request.uuid) || hidden.includes(staleKey)) {
+        const next = hidden.filter(k => k !== request.uuid && k !== staleKey)
+        writeHidden(hiddenKey, next)
+        setHidden(next)
+      }
       if (!opened.started) parkEvaluationKickoff(opened.conversation_uuid, opened.documents)
       void queryClient.invalidateQueries({ queryKey })
       try { localStorage.setItem('workspace:mode', 'chat') } catch { /* URL navigation remains available. */ }
@@ -153,11 +163,14 @@ function EvaluationRequests({ userId, disabled }: { userId: string; disabled?: b
   }
 
   if (visible.length === 0) {
+    const summary = hiddenCount === hiddenInProgressCount
+      ? `You hid ${hiddenInProgressCount === 1 ? '1 in-progress evaluation' : `${hiddenInProgressCount} in-progress evaluations`} from Home. Your chats are still in History.`
+      : `You set aside ${hiddenCount} evaluation requests (including ${hiddenInProgressCount} in progress). Your chats are still in History.`
     return (
       <section className="home-activity home-evaluation-requests" aria-label="Help us test new tools">
         <h3>Help us test new tools</h3>
         <p className="home-meta">
-          You hid {hiddenInProgressCount === 1 ? '1 in-progress evaluation' : `${hiddenInProgressCount} in-progress evaluations`} from Home. Your chats are still in History.{' '}
+          {summary}{' '}
           <button type="button" className="home-text-action" onClick={showHidden}>
             Show {hiddenCount === 1 ? 'the one' : `the ${hiddenCount}`} you set aside
           </button>

@@ -176,5 +176,13 @@ describe('evaluation submission replacement', () => {
       tool_results: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-ok', quality: null, content: { status: 'submitted' } }],
     }
     expect(approvalHistoryFor(first, [approveMsg, okResp], false, [])['sub-1'].label).toBe('Submitted')
+
+    // Asking a clarifying question before clicking Submit still resolves to Submitted (keeps CreditChoice mounted).
+    const question: ChatMessage = { role: 'user', content: 'Who sees my report?' }
+    const answer: ChatMessage = { role: 'assistant', content: 'The catalog team reads it.' }
+    expect(approvalHistoryFor(first, [question, answer, approveMsg, okResp], false, [])['sub-1'].label).toBe('Submitted')
+
+    // Asking a clarifying question before clicking Cancel still resolves to Cancellation requested even if a later preview appears.
+    expect(approvalHistoryFor(first, [question, answer, cancelMsg, { role: 'assistant', content: 'Canceled.' }, second], false, ['sub-2'])['sub-1'].label).toBe('Cancellation requested')
   })
 })

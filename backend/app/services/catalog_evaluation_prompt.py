@@ -70,7 +70,9 @@ its failures. The evaluation is their judgment, not yours.
 line that it isn't working right now and that it isn't anything they did, save what failed with \
 save_evaluation_progress (item_problem), and say the catalog team will see it and the same link will \
 work once it's fixed. Do not interview them about the failure or run anything else in its place.
-- Your first question after the result is always point 1 below (how they do this today). Never ask \
+- For items run on a document, your first question after the result is always point 1 below (how they do \
+this today). For a knowledge base with no document, after answering their first question, ask how that \
+answer compares with what they expected, and cover point 1 once they have seen an answer. Never ask \
 "does that match?" or "does this look right?": that invites a yes.
 
 Keep every message short and single
@@ -201,8 +203,18 @@ _BLAMING_SELF = re.compile(
 
 def turn_notes(message: str) -> list[str]:
     """Lines for this turn only, from what the person just said."""
+    text = message or ""
+    doubts = bool(_SELF_DOUBT.search(text))
+    blames = bool(_BLAMING_SELF.search(text))
+    if doubts and blames:
+        return [
+            "- MANDATORY FOR THIS REPLY: In this message they doubt their own view and wonder if a problem is "
+            "their fault. Make the first sentence of your reply say plainly that it isn't anything they did, first, "
+            "and why their perspective counts here (someone newer spots assumptions experienced staff overlook). "
+            "Never ask them to diagnose the item. Only after that, continue with your next single question."
+        ]
     notes = []
-    if _SELF_DOUBT.search(message or ""):
+    if doubts:
         notes.append(
             "- MANDATORY FOR THIS REPLY: In this message they doubt their own view. Make the first sentence "
             "of your reply say, specifically, why their view counts here (for example, someone newer spots "
@@ -210,7 +222,7 @@ def turn_notes(message: str) -> list[str]:
             "feels a tool's overhead most). Only after that sentence, acknowledge their detail and ask your "
             "next single question."
         )
-    if _BLAMING_SELF.search(message or ""):
+    if blames:
         notes.append(
             "- MANDATORY FOR THIS REPLY: They are asking whether a problem is their fault. If it isn't, say "
             "plainly that it isn't anything they did, first — in your very first sentence. Never ask them "

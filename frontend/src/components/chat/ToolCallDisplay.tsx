@@ -1968,7 +1968,6 @@ export function ToolStatusLine({
       </div>
       {!(needsConfirmation && name === 'propose_obligations') && !hideDuplicateSummary && (!isActive || activeHint) && (summaryText || unconfirmed) && <p className="agent-tool-summary">{unconfirmed ? 'No result was received for this call.' : summaryText}</p>}
       {result && name === 'use_core_skill' && !isError && <CoreSkillDetails value={obj?.skill} />}
-      {debriefOffer && <DebriefOffer offer={debriefOffer} />}
       {result && !isActive && !isError && !needsConfirmation && !canceled && result.quality && (
         <div className="agent-tool-evaluation"><QualityBadge quality={result.quality} showGrade /></div>
       )}
