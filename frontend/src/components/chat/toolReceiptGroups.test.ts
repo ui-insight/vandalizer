@@ -201,4 +201,80 @@ describe('toolReceiptGroups', () => {
     expect(isInterruptedAssistantMessage({ content: '_(no response — connection dropped)_' })).toBe(true)
     expect(isInterruptedAssistantMessage({ content: 'Please confirm this file list.' })).toBe(false)
   })
+
+  it('folds completed save_evaluation_progress into lookupReceipts and keeps failures visible', () => {
+    const saveCall: ToolCallInfo = { tool_name: 'save_evaluation_progress', tool_call_id: 'sp-1', args: {} }
+    const okResult: ToolResultInfo = { tool_name: 'save_evaluation_progress', tool_call_id: 'sp-1', quality: null, content: { status: 'saved' } }
+    const errResult: ToolResultInfo = { tool_name: 'save_evaluation_progress', tool_call_id: 'sp-1', quality: null, content: { error: 'Could not save' } }
+
+    const ok = partitionMessageSegments(
+      [{ kind: 'tool_call', call: saveCall }, { kind: 'text', content: 'What worked best?' }],
+      new Map([['sp-1', okResult]]),
+      new Set(),
+      new Map(),
+    )
+    expect(ok.foregroundReceipts).toEqual([])
+    expect(ok.lookupReceipts).toEqual([saveCall])
+    expect(summarizeLookupReceipts(ok.lookupReceipts, new Map([['sp-1', okResult]]))).toBe('Saved feedback progress')
+
+    const failed = partitionMessageSegments(
+      [
+        { kind: 'tool_call', call: kbCall('kb-ok', 'policy') },
+        { kind: 'tool_call', call: saveCall },
+        { kind: 'text', content: 'Try again.' },
+      ],
+      new Map([['kb-ok', kbResult('kb-ok', 2)], ['sp-1', errResult]]),
+      new Set(),
+      new Map(),
+      { settled: true },
+    )
+    expect(failed.lookupReceipts.map(c => c.tool_call_id)).toEqual(['kb-ok'])
+    expect(failed.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'sp-1')).toBe(true)
+
+    // A successful save_evaluation_progress must not count as a successful read lookup for folding failed lookups.
+    const failedKb = kbCall('kb-fail', 'policy')
+    const mixedFail = partitionMessageSegments(
+      [{ kind: 'tool_call', call: saveCall }, { kind: 'tool_call', call: failedKb }, { kind: 'text', content: 'Saved.' }],
+      new Map([
+        ['sp-1', okResult],
+        ['kb-fail', { tool_name: 'search_knowledge_base', tool_call_id: 'kb-fail', quality: null, content: [{ error: 'KB down' }] }],
+      ]),
+      new Set(),
+      new Map(),
+      { settled: true },
+    )
+    expect(mixedFail.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'kb-fail')).toBe(true)
+  })
+
+  it('folds redundant get_workflow_status only for matching session without pause or quality badge', () => {
+    const runCall: ToolCallInfo = { tool_name: 'run_workflow', tool_call_id: 'rw-1', args: {} }
+    const sameStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-same', args: { session_id: 's1' } }
+    const otherStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-other', args: { session_id: 's2' } }
+    const pausedStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-paused', args: { session_id: 's1' } }
+    const qualityStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-qual', args: { session_id: 's1' } }
+    const resultMap = new Map<string, ToolResultInfo>([
+      ['rw-1', { tool_name: 'run_workflow', tool_call_id: 'rw-1', quality: null, content: { session_id: 's1', status: 'running' } }],
+      ['gs-same', { tool_name: 'get_workflow_status', tool_call_id: 'gs-same', quality: null, content: { status: 'completed', output: 'Done' } }],
+      ['gs-other', { tool_name: 'get_workflow_status', tool_call_id: 'gs-other', quality: null, content: { status: 'completed', output: 'Other' } }],
+      ['gs-paused', { tool_name: 'get_workflow_status', tool_call_id: 'gs-paused', quality: null, content: { status: 'paused', awaiting_approval: true } }],
+      ['gs-qual', { tool_name: 'get_workflow_status', tool_call_id: 'gs-qual', quality: { grade: 'A', score: 95, status: 'verified' } as never, content: { status: 'completed', output: 'Scored' } }],
+    ])
+    const partitioned = partitionMessageSegments(
+      [
+        { kind: 'tool_call', call: runCall },
+        { kind: 'tool_call', call: sameStatus },
+        { kind: 'tool_call', call: otherStatus },
+        { kind: 'tool_call', call: pausedStatus },
+        { kind: 'tool_call', call: qualityStatus },
+        { kind: 'text', content: 'Finished.' },
+      ],
+      resultMap,
+      new Set(),
+      new Map(),
+    )
+    expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['gs-same'])
+    expect(partitioned.foregroundReceipts.map(s => (s.kind === 'tool_call' ? s.call.tool_call_id : s.kind))).toEqual([
+      'rw-1', 'gs-other', 'gs-paused', 'gs-qual',
+    ])
+  })
 })

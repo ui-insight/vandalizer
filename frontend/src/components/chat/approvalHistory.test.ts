@@ -132,3 +132,49 @@ describe('obligation approval receipts', () => {
     expect(approvalHistoryFor(original, [approval, receipt]).batch.label).toBe(same ? 'Added to inbox' : 'Approval requested')
   })
 })
+
+describe('evaluation submission replacement', () => {
+  it('marks an earlier Submit feedback card as Replaced once a newer preview exists', () => {
+    const first: ChatMessage = {
+      role: 'assistant',
+      content: 'Ready to submit.',
+      tool_calls: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-1', args: {} }],
+      tool_results: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-1', quality: null, content: { needs_confirmation: true, evaluation_uuid: 'e1' } }],
+    }
+    const edit: ChatMessage = { role: 'user', content: 'Please update the summary first.' }
+    const second: ChatMessage = {
+      role: 'assistant',
+      content: 'Updated.',
+      tool_calls: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-2', args: {} }],
+      tool_results: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-2', quality: null, content: { needs_confirmation: true, evaluation_uuid: 'e1' } }],
+    }
+    const record = approvalHistoryFor(first, [edit, second], false, ['sub-2'])['sub-1']
+    expect(record.label).toBe('Replaced')
+    expect(record.detail).toContain('newer report below')
+
+    // Explicitly canceled card retains Cancellation requested even when a newer preview appears later.
+    const cancelMsg: ChatMessage = { role: 'user', content: 'No, cancel that', decline_for: 'sub-1' }
+    const canceledRecord = approvalHistoryFor(first, [cancelMsg, { role: 'assistant', content: 'Canceled.' }, second], false, ['sub-2'])['sub-1']
+    expect(canceledRecord.label).toBe('Cancellation requested')
+
+    // Approved-and-failed card retains Failed even when a retry preview appears later.
+    const approveMsg: ChatMessage = { role: 'user', content: 'Yes, go ahead', approval_for: 'sub-1' }
+    const failedResp: ChatMessage = {
+      role: 'assistant',
+      content: 'Failed.',
+      tool_calls: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-exec', args: { confirmed: true } }],
+      tool_results: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-exec', quality: null, content: { error: 'Network error' } }],
+    }
+    const failedRecord = approvalHistoryFor(first, [approveMsg, failedResp, second], false, ['sub-2'])['sub-1']
+    expect(failedRecord.label).toBe('Failed')
+
+    // Successful submission records Submitted.
+    const okResp: ChatMessage = {
+      role: 'assistant',
+      content: 'Done.',
+      tool_calls: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-ok', args: { confirmed: true } }],
+      tool_results: [{ tool_name: 'submit_catalog_evaluation', tool_call_id: 'sub-ok', quality: null, content: { status: 'submitted' } }],
+    }
+    expect(approvalHistoryFor(first, [approveMsg, okResp], false, [])['sub-1'].label).toBe('Submitted')
+  })
+})

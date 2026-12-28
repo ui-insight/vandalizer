@@ -181,3 +181,33 @@ it('the catalog team writes back to the evaluator from the report', async () => 
   expect(await screen.findByText('We added the F&A rate field.')).toBeInTheDocument()
   expect(api.toast).toHaveBeenCalledWith('Sent. They got it by email and in Vandalizer.', 'success')
 })
+
+it('defaults knowledge base evaluations to no document needed and submits document_mode none', async () => {
+  const kb = { id: 'li-kb', item_id: 'kb-oid', kind: 'knowledge_base', source_uuid: 'kb-uuid', name: 'NSF PAPPG Reference', display_name: null } as unknown as VerifiedCatalogItem
+  api.createRequest.mockResolvedValue(invite({ item_kind: 'knowledge_base', item_ref: 'kb-uuid', item_name: 'NSF PAPPG Reference', document_mode: 'none', audience: 'everyone', invitee_email: '', status: 'open' }))
+  render(<ItemEvaluationsDialog item={kb} onClose={vi.fn()} />)
+  await waitFor(() => expect(api.list).toHaveBeenCalledWith({ item_kind: 'knowledge_base', item_ref: 'kb-uuid' }))
+  expect(screen.getByText(/asks this knowledge base real questions/)).toBeInTheDocument()
+  const everyone = within(screen.getByRole('region', { name: 'Ask everyone to try it' }))
+  expect(everyone.getByLabelText('No document needed (ask questions directly)')).toBeChecked()
+  fireEvent.click(everyone.getByRole('button', { name: 'Add to evaluation requests' }))
+  await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith({
+    item_kind: 'knowledge_base', item_id: 'kb-oid', note: '', document_mode: 'none', document_uuids: [],
+  }))
+})
+
+it('keeps blank DataStatement collapsed by default and explains empty in-progress reports clearly', async () => {
+  api.list.mockResolvedValue([invite({ evaluations: [{
+    uuid: 'ev-empty', evaluator_email: 'ra@other.test', evaluator_name: 'Sam', status: 'in_progress',
+    started_at: '2026-12-10T12:00:00Z', updated_at: '2026-12-10T12:00:00Z', submitted_at: null,
+    progress_note: '', conversation_uuid: 'c-empty', used_own_documents: false, item_problem: '', replies: [],
+    report: { current_practice: null, what_worked: null, what_was_wrong: null, corrections: [], what_is_missing: null,
+      verdict: null, verdict_reason: null, task_frequency: '', suggested_changes: [], open_questions: [] },
+  }] })])
+  render(<CatalogEvaluationsTab />)
+  const badge = await screen.findByText('(not written yet)')
+  expect(badge.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(await screen.findByRole('button', { name: /Show report/ }))
+  expect(screen.getByText(/no answers saved yet\./)).toBeInTheDocument()
+  expect(screen.queryByText('No verdict yet')).not.toBeInTheDocument()
+})

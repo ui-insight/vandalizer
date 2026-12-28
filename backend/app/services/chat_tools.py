@@ -695,6 +695,7 @@ async def _confirm_gate(
     confirmed: bool,
     preview: dict,
     stash: Optional[dict] = None,
+    replace_tool: bool = False,
 ) -> Optional[dict]:
     """Server-side enforcement of the write-tool preview→confirm handshake.
 
@@ -771,7 +772,7 @@ async def _confirm_gate(
     if conv is not None and not armed_this_turn:
         new_pending = [
             p for p in armed
-            if not (isinstance(p, dict) and p.get("fp") == fp)
+            if not (isinstance(p, dict) and (p.get("fp") == fp or (replace_tool and p.get("tool") == tool_name)))
         ]
         entry = {"fp": fp, "turn": marker, "tool": tool_name}
         # What the card's button says and what it will do, so the next turn
@@ -3290,6 +3291,11 @@ async def _execute_extraction(
         logger.exception("Quality badge failed for extraction set %s", extraction_set_uuid)
         response.pop("quality", None)
 
+    if getattr(context.deps.conversation, "catalog_evaluation_uuid", None):
+        # Evaluation chats instruct the assistant not to reprint the table
+        # because the evaluator judges it directly on screen — expand it now.
+        response["expand_results"] = True
+
     # What is known about the template itself, beside what it just produced:
     # the same pill an approval card carries.
     return await _with_provenance(response, "search_set", ss.uuid, context)
@@ -3886,6 +3892,19 @@ async def run_workflow(
     trial_run, refused = await _trial_decision(context, wf)
     if refused:
         return refused
+    preview_text = (
+        f"Run trial of workflow \"{wf.name}\" on {run_label}{model_note} — nothing will be saved to your workspace"
+        if trial_run else
+        f"Run workflow \"{wf.name}\" on {run_label}{model_note}"
+    ) + (" with saved project context for writing steps" if project_context else "")
+    preview_body: dict = {
+        "action": "run_workflow",
+        "preview": preview_text,
+        "needs_confirmation": True,
+    }
+    if trial_run:
+        preview_body["approval_label"] = "Run trial"
+        preview_body["trial_run"] = True
     gate = await _confirm_gate(
         context,
         tool_name="run_workflow",
@@ -3894,11 +3913,9 @@ async def run_workflow(
             "text": text[:200], "model": run_model,
             **({"project_context": project_context} if project_context else {}),
         },
-        preview=await _with_provenance({
-            "action": "run_workflow",
-            "preview": f"Run workflow \"{wf.name}\" on {run_label}{model_note}" + (" with saved project context for writing steps" if project_context else ""),
-            "needs_confirmation": True,
-        }, "workflow", workflow_id, context, run_model=run_model, run_model_forced=model_source == "named"),
+        preview=await _with_provenance(
+            preview_body, "workflow", workflow_id, context, run_model=run_model, run_model_forced=model_source == "named",
+        ),
         confirmed=confirmed,
     )
     if gate is not None:

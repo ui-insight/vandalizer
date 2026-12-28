@@ -283,3 +283,62 @@ async def test_discovery_returns_the_authors_when_to_use_line_only_when_written(
         result = await tools.list_skills(_make_context(), "award")
     assert result[0]["when_to_use"] == "Reviewing a new award notice"
     assert "when_to_use" not in result[1]
+
+
+def test_sample_skill_provenance_propagates_without_changing_version():
+    base = SimpleNamespace(uuid="sk-1", title="Agreement Pre-Review", extraction_config={"content": "Review clauses.", "when_to_use": "Pre-reviewing agreements"}, verified=False)
+    verified = SimpleNamespace(uuid="sk-1", title="Agreement Pre-Review", extraction_config={"content": "Review clauses.", "when_to_use": "Pre-reviewing agreements"}, verified=True)
+    snap_plain = skill_service._snapshot(base, [])
+    snap_sample = skill_service._snapshot(verified, [])
+    assert snap_plain.in_sample_library is False
+    assert snap_sample.in_sample_library is True
+    assert snap_plain.version == snap_sample.version
+
+    sample_instr = skill_service.skill_instructions(snap_sample)
+    plain_instr = skill_service.skill_instructions(snap_plain)
+    assert '"in_sample_library": true' in sample_instr
+    assert "offer_sample_debrief" in sample_instr
+    assert "in_sample_library" not in plain_instr
+    assert "offer_sample_debrief" not in plain_instr
+
+    core_instr = skill_service.core_skill_instructions([snap_sample, snap_plain], None)
+    assert '"in_sample_library": true' in core_instr
+
+
+@pytest.mark.asyncio
+async def test_list_skills_and_resolve_active_skill_propagate_sample_library_flag():
+    items = [{"set_type": "prompt", "item_uuid": "s1"}, {"set_type": "prompt", "item_uuid": "s2"}]
+    sample = snapshot(in_sample_library=True)
+    plain = snapshot(uuid="s2", title="Plain", in_sample_library=False)
+    with patch("app.services.library_service.search_libraries", AsyncMock(return_value=items)), \
+         patch.object(skill_service, "snapshot_skill", AsyncMock(side_effect=[sample, plain])):
+        result = await tools.list_skills(_make_context(), "")
+    assert result[0]["in_sample_library"] is True
+    assert "in_sample_library" not in result[1]
+
+    # Existing pinned snapshot refreshes in_sample_library live when the Skill is verified.
+    pinned = snapshot(in_sample_library=False)
+    verified_doc = SimpleNamespace(uuid="s1", verified=True)
+    with patch.object(skill_service, "require_reviewed", AsyncMock(return_value=verified_doc)):
+        refreshed = await skill_service.resolve_active_skill(SimpleNamespace(user_id="u1"), pinned)
+    assert refreshed is not None and refreshed.in_sample_library is True
+
+
+def test_select_skill_card_approval_reminder_continues_requested_work():
+    from app.services.approval_scope import approval_reminder, decide
+
+    pending = [{"fp": "fp-sk", "turn": 1, "tool": "select_skill", "label": "Use Skill", "call_id": "c-sk"}]
+    note = approval_reminder(decide(pending, approval_for="c-sk"), pending, approval_for="c-sk")
+    assert "do not stop with a one-sentence acknowledgment" in note
+    assert "carry out and deliver that complete work in this same reply" in note
+
+    typed_note = approval_reminder(decide(pending), pending)
+    assert "do not stop with a one-sentence acknowledgment" in typed_note
+
+    remove_pending = [{"fp": "fp-rm", "turn": 1, "tool": "select_skill", "label": "Remove Skill", "call_id": "c-rm"}]
+    remove_note = approval_reminder(decide(remove_pending, approval_for="c-rm"), remove_pending, approval_for="c-rm")
+    assert "Reply in one or two short sentences" in remove_note
+
+    # Skill instructions omit debrief guidance when allow_debrief=False (e.g. inside evaluations).
+    sample = snapshot(in_sample_library=True)
+    assert "offer_sample_debrief" not in skill_service.skill_instructions(sample, allow_debrief=False)

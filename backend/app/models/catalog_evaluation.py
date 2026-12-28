@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from pymongo import IndexModel
 
 ItemKind = Literal["workflow", "search_set", "skill", "knowledge_base"]
-DocumentMode = Literal["provided", "synthetic", "upload"]
+DocumentMode = Literal["provided", "synthetic", "upload", "none"]
 # "person": an invite emailed to one address. "everyone": an evaluation
 # request shown on everyone's Home, which each person can choose to try.
 # "debrief": one standing record per sample-library item, for people who used

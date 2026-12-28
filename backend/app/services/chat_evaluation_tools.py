@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 
 from fastapi import HTTPException
 from pydantic_ai import RunContext
@@ -20,6 +21,8 @@ from app.models.catalog_evaluation import CatalogEvaluation, EvaluationReportUpd
 from app.models.document import SmartDocument
 from app.services import catalog_evaluation_service as evaluations
 from app.services.chat_deps import AgenticChatDeps
+
+logger = logging.getLogger(__name__)
 
 _NOT_AN_EVALUATION = {"error": "This chat isn't a catalog evaluation.",
                       "hint": "Do not mention evaluations; carry on with the user's request."}
@@ -73,20 +76,45 @@ async def save_evaluation_progress(
         return {"error": str(exc.detail)}
     out: dict = {"status": "saved", "still_needed_to_submit": evaluations.missing_for_submit(evaluation.report)}
     conversation = getattr(context.deps, "conversation", None)
-    waiting = [p for p in (getattr(conversation, "pending_confirmations", None) or [])
+    pending_list = list(getattr(conversation, "pending_confirmations", None) or [])
+    waiting = [p for p in pending_list
                if isinstance(p, dict) and p.get("tool") == "submit_catalog_evaluation"]
-    if waiting:
-        # A card already up shows the report before this save; it can no
-        # longer file (its approval is tied to that version), so replace it.
-        out["card_out_of_date"] = (
-            "The Submit feedback card on screen shows the report before this change. Call "
-            "submit_catalog_evaluation now so they see this version."
+    if waiting and conversation is not None:
+        from app.services.chat_tools import _confirm_fingerprint
+
+        current_fp = _confirm_fingerprint("submit_catalog_evaluation", _submit_key(evaluation))
+        stale = [p for p in waiting if p.get("fp") != current_fp]
+        if stale:
+            # A card already up shows an earlier report; its approval is tied to
+            # that stale version, so retire only stale entries (leaving any card
+            # whose report fingerprint still matches untouched).
+            conversation.pending_confirmations = [
+                p for p in pending_list
+                if not (isinstance(p, dict) and p.get("tool") == "submit_catalog_evaluation" and p.get("fp") != current_fp)
+            ]
+            try:
+                await conversation.save()
+            except Exception:
+                logger.warning("Failed to retire stale submit_catalog_evaluation confirmation")
+            out["card_out_of_date"] = (
+                "The Submit feedback card on screen shows the report before this change. Call "
+                "submit_catalog_evaluation now so they see this version."
+            )
+    elif not out["still_needed_to_submit"] and not evaluation.report.open_questions:
+        out["before_submitting"] = (
+            "If you have not asked point 7 yet (anything they are unsure of and who could answer it), "
+            "ask that single question before calling submit_catalog_evaluation."
         )
     return out
 
 
 def _report_fingerprint(report_json: str) -> str:
     return hashlib.sha256(report_json.encode()).hexdigest()[:16]
+
+
+def _submit_key(evaluation: CatalogEvaluation) -> dict[str, str]:
+    report_json = json.dumps(evaluation.report.model_dump(mode="json"), sort_keys=True)
+    return {"evaluation": evaluation.uuid, "report": _report_fingerprint(report_json)}
 
 
 async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confirmed: bool = False) -> dict:
@@ -111,10 +139,9 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
     if context_info.get("revoked"):
         return {"error": "This evaluation was turned off by the person who sent it, so it can't be submitted.",
                 "hint": "Tell the evaluator in one line; they can contact the person who invited them."}
-    report_json = json.dumps(evaluation.report.model_dump(mode="json"), sort_keys=True)
     # The fingerprint ties the card to this exact report: a change saved after
     # the card appeared needs a fresh approval.
-    key = {"evaluation": evaluation.uuid, "report": _report_fingerprint(report_json)}
+    key = _submit_key(evaluation)
     # The card shows the whole report, exactly as the catalog team will see
     # it: approving a chat summary that differed from the saved report filed
     # text the evaluator had corrected (live QA).
@@ -130,7 +157,7 @@ async def submit_catalog_evaluation(context: RunContext[AgenticChatDeps], confir
         "credit_as": await evaluations.credit_label_for(context.deps.user),
     }
     pending = await _confirm_gate(context, tool_name="submit_catalog_evaluation", key=key,
-                                  confirmed=confirmed, preview=preview)
+                                  confirmed=confirmed, preview=preview, replace_tool=True)
     if pending is not None:
         return pending
     try:
@@ -175,7 +202,9 @@ async def offer_sample_debrief(
         item_ref: The workflow's id, or the extraction's, Skill's or knowledge base's uuid.
         what_it_produced: What the item produced in this chat, in plain words
             and at most a few paragraphs: what it filled in or wrote, what came
-            back empty, any error. Facts from the result only; no judgment of it.
+            back empty, any error. Strictly objective facts from the item's
+            output only — never include what the user said, how they reacted,
+            or whether they liked or disliked it.
         document_uuids: The person's documents the item was used on.
     """
     conversation = context.deps.conversation
@@ -191,6 +220,16 @@ async def offer_sample_debrief(
         return {"status": "not_offered",
                 "assistant_instruction": "Only items shared with everyone can be debriefed, and this is not one. "
                                          "Do not mention a debrief for it."}
+    if item["item_kind"] == "skill" and not (what_it_produced or "").strip():
+        return {
+            "status": "not_ready",
+            "assistant_instruction": (
+                "Only offer a debrief after you have applied this Skill to the user's task and delivered a "
+                "substantive result. If you have already shown the result, call offer_sample_debrief again "
+                "with a brief, strictly factual summary of what the Skill produced in what_it_produced "
+                "(no user reactions or judgments)."
+            ),
+        }
     status = await evaluations.debrief_status(context.deps.user, item["item_kind"], item["item_ref"])
     if status == "submitted":
         return {"status": "already_submitted",

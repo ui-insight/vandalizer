@@ -198,7 +198,12 @@ async def create_invite(
         raise HTTPException(status_code=422, detail="Enter the email address to invite.")
 
     doc_uuids = list(dict.fromkeys(document_uuids or []))
-    if document_mode == "upload":
+    if document_mode == "none":
+        if item["item_kind"] != "knowledge_base":
+            raise HTTPException(status_code=422, detail="Only knowledge bases can be evaluated without a document.")
+        if doc_uuids:
+            raise HTTPException(status_code=422, detail="Leave documents out when no document is needed.")
+    elif document_mode == "upload":
         if doc_uuids:
             raise HTTPException(status_code=422, detail="Leave documents out when the evaluator uploads their own.")
     elif document_mode in ("provided", "synthetic"):
@@ -256,6 +261,7 @@ async def send_invite_email(invite: CatalogEvaluationInvite, inviter: User, sett
         item_kind_label=KIND_LABELS.get(invite.item_kind, "item"),
         note=invite.note,
         upload_own=invite.document_mode == "upload",
+        document_mode=invite.document_mode,
         accept_url=invite_url(invite, settings),
     )
     try:
@@ -707,16 +713,18 @@ async def _discard_abandoned(evaluation: CatalogEvaluation, settings: Settings) 
         await leftover.delete()
 
 
-async def _abandoned(evaluation: CatalogEvaluation) -> bool:
+async def _abandoned(evaluation: Any) -> bool:
     """An unfinished evaluation whose conversation was deleted. A recent one
     may still be being set up by another tab: copying an invite's documents
     can take as long as the page waits for it (two minutes), so one is not
     judged abandoned until well past that."""
     if evaluation.status == "submitted":
         return False
-    updated = evaluation.updated_at if evaluation.updated_at.tzinfo else evaluation.updated_at.replace(tzinfo=datetime.timezone.utc)
-    if (_now() - updated).total_seconds() < _SETUP_GRACE_SECONDS:
-        return False
+    ts = getattr(evaluation, "updated_at", None) or getattr(evaluation, "started_at", None)
+    if ts is not None:
+        updated = ts if ts.tzinfo else ts.replace(tzinfo=datetime.timezone.utc)
+        if (_now() - updated).total_seconds() < _SETUP_GRACE_SECONDS:
+            return False
     return await ChatConversation.find_one({"uuid": evaluation.conversation_uuid}) is None
 
 
@@ -906,7 +914,10 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
     doc_uuids = provided + evaluation.uploaded_document_uuids
     found = {d.uuid: d for d in await SmartDocument.find({"uuid": {"$in": doc_uuids}, "user_id": evaluation.user_id}).to_list()} if doc_uuids else {}
     synthetic = bool(invite and invite.document_mode == "synthetic")
-    inviter = await User.find_one({"user_id": invite.created_by_user_id}) if invite else None
+    inviter = (
+        await User.find_one({"user_id": invite.created_by_user_id})
+        if invite and invite.audience == "person" else None
+    )
     problem = None
     if invite and evaluation.status != "submitted":
         problem = await item_problem(invite.item_kind, invite.item_ref)
@@ -919,6 +930,7 @@ async def chat_context(evaluation: CatalogEvaluation, conversation: Any) -> dict
         "item_ref": invite.item_ref if invite else "",
         "item_ref_label": "workflow_id" if invite and invite.item_kind == "workflow" else "uuid",
         "document_mode": invite.document_mode if invite else None,
+        "audience": invite.audience if invite else None,
         "note": invite.note if invite else "",
         "inviter_name": ((inviter.name or "").strip() if inviter else ""),
         "data_statement": await get_data_statement(),
@@ -1564,6 +1576,8 @@ class _HomeEvaluationState(BaseModel):
     invite_uuid: str
     conversation_uuid: str
     status: str
+    started_at: Optional[datetime.datetime] = None
+    updated_at: Optional[datetime.datetime] = None
 
 
 async def _home_catalog_details(invite: CatalogEvaluationInvite) -> Optional[tuple[list[str], str]]:
@@ -1591,6 +1605,7 @@ def _home_request_row(
         "note": invite.note,
         "document_mode": invite.document_mode,
         "created_at": invite.created_at,
+        "updated_at": evaluation.updated_at if evaluation else None,
         "status": evaluation.status if evaluation else "not_started",
         "conversation_uuid": evaluation.conversation_uuid if evaluation else None,
     }
@@ -1600,13 +1615,18 @@ async def requests_for_home(user: User) -> list[dict[str, Any]]:
     """Unfinished evaluations, followed by the newest requests this person can start.
 
     The limit applies to requests the person can still start. Started evaluations
-    stay visible until submitted, even if the request is taken down.
+    stay visible until submitted, even if the request is taken down, unless the
+    person deleted that evaluation conversation (in which case the request returns
+    to "not_started" so they can start fresh).
     """
     from app.services import organization_service
 
-    mine = {
-        e.invite_uuid: e for e in await CatalogEvaluation.find({"user_id": user.user_id}).project(_HomeEvaluationState).to_list()
-    }
+    raw_mine = await CatalogEvaluation.find({"user_id": user.user_id}).project(_HomeEvaluationState).to_list()
+    mine: dict[str, _HomeEvaluationState] = {}
+    for evaluation in raw_mine:
+        if evaluation.status == "in_progress" and await _abandoned(evaluation):
+            continue
+        mine[evaluation.invite_uuid] = evaluation
     out: list[dict[str, Any]] = []
     unfinished = [uuid for uuid, evaluation in mine.items() if evaluation.status == "in_progress"]
     if unfinished:

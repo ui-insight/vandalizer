@@ -130,6 +130,7 @@ export function partitionMessageSegments(
   // on one web page or a DB search timeout) doesn't sit as a giant red error
   // card above a completely recovered answer.
   let hasSuccessfulLookup = false
+  const runWorkflowSessionIds = new Set<string>()
   for (const seg of grouped) {
     if (seg.kind === 'text') {
       const visible = seg.content.replace(THINK_BLOCK_RE, '').replace(THINK_TRAILING_RE, '')
@@ -137,6 +138,10 @@ export function partitionMessageSegments(
     } else if (seg.kind === 'tool_call') {
       const result = resultMap.get(seg.call.tool_call_id)
       const name = result?.tool_name || seg.call.tool_name
+      const obj = result?.content && typeof result.content === 'object' ? result.content as Record<string, unknown> : null
+      if (name === 'run_workflow' && result && !isAwaitingConfirmation(result) && typeof obj?.session_id === 'string') {
+        runWorkflowSessionIds.add(obj.session_id)
+      }
       const isInternal = LOOKUP_TOOL_NAMES.has(name) && name !== OPEN_SOURCE && !seg.call.external_source && !externalSource(result?.content)
       if (
         result
@@ -190,7 +195,33 @@ export function partitionMessageSegments(
         primary.push(seg)
         continue
       }
-      if (isCompletedLookupReceipt(seg.call, result, recoveredIds)) {
+      const resultObj = result.content && typeof result.content === 'object' && !Array.isArray(result.content)
+        ? result.content as Record<string, unknown>
+        : null
+      const isQuietEvalSave = (
+        name === 'save_evaluation_progress'
+        && !failed
+        && !isAwaitingConfirmation(result)
+        && !isCanceledResult(result)
+        && !result.quality
+      )
+      const isRedundantWorkflowStatus = (() => {
+        if (name !== 'get_workflow_status' || runWorkflowSessionIds.size === 0) return false
+        if (failed || isAwaitingConfirmation(result) || isCanceledResult(result) || result.quality) return false
+        const st = typeof resultObj?.status === 'string' ? resultObj.status : ''
+        if (st === 'paused' || st === 'pending_approval' || resultObj?.awaiting_approval === true) return false
+        const sid = typeof seg.call.args?.session_id === 'string'
+          ? seg.call.args.session_id
+          : typeof resultObj?.session_id === 'string'
+            ? resultObj.session_id
+            : null
+        return sid !== null ? runWorkflowSessionIds.has(sid) : runWorkflowSessionIds.size === 1
+      })()
+      if (
+        isCompletedLookupReceipt(seg.call, result, recoveredIds)
+        || isQuietEvalSave
+        || isRedundantWorkflowStatus
+      ) {
         lookupReceipts.push(seg.call)
       } else {
         foregroundReceipts.push(seg)
@@ -244,6 +275,20 @@ export function summarizeLookupReceipts(
   if (names.every(name => DOCUMENT_LOOKUP_TOOLS.has(name))) {
     if (count === 1) return `${getToolMeta(names[0]).label}${failedSuffix}`
     return `Checked documents · ${count} steps${failedSuffix}`
+  }
+
+  if (names.every(name => name === 'save_evaluation_progress' || name === 'get_catalog_evaluation' || name === 'get_workflow_status')) {
+    const savedOk = calls.some((call, index) => {
+      if (names[index] !== 'save_evaluation_progress') return false
+      const res = resultMap.get(call.tool_call_id)
+      return Boolean(res && !toolResultFailed('save_evaluation_progress', res.content))
+    })
+    const label = savedOk
+      ? 'Saved feedback progress'
+      : names.every(name => name === 'get_workflow_status')
+        ? 'Checked workflow status'
+        : 'Checked evaluation details'
+    return `${label}${failedSuffix}`
   }
 
   if (count === 1) {

@@ -2642,6 +2642,7 @@ async def chat_stream(
     if (
         not kbs and not kb_uuid
         and not include_onboarding_context and not is_first_session and not run_demo
+        and not getattr(conversation, "catalog_evaluation_uuid", None)
         and "knowledge_bases" not in capabilities_off
     ):
         try:

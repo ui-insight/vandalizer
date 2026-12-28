@@ -80,6 +80,19 @@ _SHORT_REPLY = (
     "Put tables, notes and caveats in a :::details block."
 )
 
+_SKILL_SELECT_REPLY = (
+    "If the user's message before this approval asked for work with this Skill (such as "
+    "reviewing, analyzing, or drafting from a document), carry out and deliver that complete "
+    "work in this same reply after selecting the Skill — do not stop with a one-sentence "
+    "acknowledgment."
+)
+
+
+def _reply_guidance(entry: dict) -> str:
+    if entry.get("tool") == "select_skill" and entry.get("label") != "Remove Skill":
+        return _SKILL_SELECT_REPLY
+    return _SHORT_REPLY
+
 
 def approval_reminder(
     decision: TurnApproval, pending: list | None, *,
@@ -105,7 +118,7 @@ def approval_reminder(
         return (
             f"The user approved the card {_label(chosen)}. Run exactly that action now: call "
             f"{chosen.get('tool')} with the same arguments as its preview and confirmed=true. "
-            f"Do not run any other waiting action.{still_waiting(chosen)} {_SHORT_REPLY}"
+            f"Do not run any other waiting action.{still_waiting(chosen)} {_reply_guidance(chosen)}"
         )
     if decision.mode == "declined":
         skipped = next((p for p in entries if p.get("call_id") == decline_for), None)
@@ -124,7 +137,7 @@ def approval_reminder(
             f"with the same arguments and confirmed=true). A thank-you or an acknowledgement of "
             f"your last answer (ok, thanks, got it) is not an approval. Otherwise answer them and "
             f"end by pointing to that card as the next step. Never say the step was done unless "
-            f"you ran it in this reply. {_SHORT_REPLY}"
+            f"you ran it in this reply. {_reply_guidance(only)}"
         )
     if decision.mode == "typed_ambiguous":
         latest = max(int(p.get("turn", 0) or 0) for p in entries)

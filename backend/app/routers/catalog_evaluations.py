@@ -23,7 +23,7 @@ class CreateInviteRequest(BaseModel):
     invitee_email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
     invitee_name: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=2000)
-    document_mode: Literal["provided", "synthetic", "upload"] = "provided"
+    document_mode: Literal["provided", "synthetic", "upload", "none"] = "provided"
     document_uuids: list[str] = Field(default_factory=list, max_length=svc.MAX_DOCUMENTS)
     expires_in_days: Optional[int] = Field(default=svc.DEFAULT_EXPIRY_DAYS, ge=1, le=svc.MAX_EXPIRY_DAYS)
     send_email: bool = True
@@ -120,7 +120,7 @@ class CreateRequestRequest(BaseModel):
     item_kind: Literal["workflow", "search_set", "knowledge_base"]
     item_id: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=2000)
-    document_mode: Literal["provided", "synthetic", "upload"] = "upload"
+    document_mode: Literal["provided", "synthetic", "upload", "none"] = "upload"
     document_uuids: list[str] = Field(default_factory=list, max_length=svc.MAX_DOCUMENTS)
 
 

@@ -160,6 +160,7 @@ export function ItemDetailModal({
     } finally { adoptingRef.current = false; setAdopting(null) }
   }
   const tierStyle = item.quality_asserted || item.regression_pending_review ? undefined : TIER_STYLES[(item.quality_tier || '') as keyof typeof TIER_STYLES]
+  const isSkill = item.kind === 'search_set' && item.set_type === 'prompt'
   const kindConf = KIND_CONFIG[(item.kind === 'search_set' && (item.set_type === 'prompt' || item.set_type === 'formatter') ? item.set_type : item.kind) as keyof typeof KIND_CONFIG]
   const shareLink = useShareLink()
   const shareKind: 'workflow' | 'extraction' | 'kb' | null =
@@ -288,6 +289,15 @@ export function ItemDetailModal({
                 Open in Chat
               </button>
             )}
+            {isSkill && item.source_uuid && onTryIt && (
+              <button
+                onClick={() => onTryIt(item)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 transition-colors"
+              >
+                <MessageSquare className="h-4 w-4" />
+                Try in chat
+              </button>
+            )}
             {item.kind !== 'knowledge_base' && (
               <button
                 onClick={() => onAddToLibrary(item)}
@@ -297,7 +307,7 @@ export function ItemDetailModal({
                 Save to Library
               </button>
             )}
-            {(item.kind === 'search_set' || item.kind === 'workflow') && item.source_uuid && onTryIt && (
+            {((item.kind === 'search_set' && !isSkill) || item.kind === 'workflow') && item.source_uuid && onTryIt && (
               <button
                 onClick={() => onTryIt(item)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
@@ -613,6 +623,13 @@ export function ExploreTab() {
       navigate({
         to: '/',
         search: { mode: undefined, tab: 'library', workflow: item.source_uuid, extraction: undefined, automation: undefined, kb: undefined, project: undefined, workflow_share_token: undefined },
+      })
+    } else if (item.kind === 'search_set' && item.set_type === 'prompt') {
+      // Skills are reusable chat instructions, not field-extraction schemas:
+      // open them directly in Chat with the Skill active.
+      navigate({
+        to: '/',
+        search: { mode: 'chat', tab: undefined, workflow: undefined, extraction: undefined, automation: undefined, kb: undefined, project: undefined, workflow_share_token: undefined, skill: item.source_uuid },
       })
     } else if (item.kind === 'search_set') {
       navigate({

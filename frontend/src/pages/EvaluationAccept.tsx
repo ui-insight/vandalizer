@@ -102,12 +102,16 @@ export default function EvaluationAccept() {
           </h1>
           <p className="mt-2 text-sm text-gray-400">
             {info.inviter_name ? `${info.inviter_name} would like` : 'You’re invited to give'} your feedback on this {info.item_kind_label}.
-            {' '}{info.document_mode === 'upload'
-              ? 'You’ll upload one of your own documents to try it on.'
-              : 'A document to try it on is ready for you.'}
+            {' '}{info.document_mode === 'none' || (info.item_kind === 'knowledge_base' && info.document_mode === 'upload')
+              ? 'You’ll ask it real questions from your work — no document upload is needed.'
+              : info.document_mode === 'upload'
+                ? 'You’ll upload one of your own documents to try it on.'
+                : 'A document to try it on is ready for you.'}
           </p>
           <p className="mt-2 text-sm text-gray-400">
-            The assistant runs it for you, then asks a few short questions. About 15 minutes; this link brings you back if you stop.
+            {info.document_mode === 'none' || (info.item_kind === 'knowledge_base' && info.document_mode === 'upload')
+              ? 'The assistant answers your questions using this knowledge base, then asks a few short questions. About 15 minutes; this link brings you back if you stop.'
+              : 'The assistant runs it for you, then asks a few short questions. About 15 minutes; this link brings you back if you stop.'}
           </p>
           {info.expired && (
             <p role="status" className="mt-4 rounded border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-left text-sm text-amber-200">

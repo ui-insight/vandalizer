@@ -198,3 +198,47 @@ it('can open the debrief again from the same card', async () => {
   fireEvent.click(again)
   await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2))
 })
+
+it('uses singular grammar for one file, plural for multiple, and renders cleanly without an outer tool card', () => {
+  const { container, unmount } = offer({ documents: [{ uuid: 'd1', title: 'Award.pdf' }] })
+  expect(screen.getByText(/read and quote it, in a conversation/)).toBeInTheDocument()
+  expect(container.querySelector('.agent-tool-card')).toBeNull()
+  unmount()
+
+  offer({ documents: [{ uuid: 'd1', title: 'Award.pdf' }, { uuid: 'd2', title: 'Budget.xlsx' }] })
+  expect(screen.getByText(/read and quote them, in a conversation/)).toBeInTheDocument()
+})
+
+it('renders nothing for non-offered debrief statuses and hides CreditChoice on Replaced submit cards', () => {
+  const { container } = render(<ToolStatusLine
+    call={{ tool_name: 'offer_sample_debrief', tool_call_id: 'o2', args: {} }}
+    result={{ tool_name: 'offer_sample_debrief', tool_call_id: 'o2', quality: null, content: { status: 'not_ready' } }}
+  />)
+  expect(container).toBeEmptyDOMElement()
+
+  render(<ToolStatusLine
+    call={{ tool_name: 'submit_catalog_evaluation', tool_call_id: 's-old', args: {} }}
+    result={{ tool_name: 'submit_catalog_evaluation', tool_call_id: 's-old', quality: null, content: {
+      needs_confirmation: true, approval_label: 'Submit feedback', preview: 'Old report.', evaluation_uuid: 'e1',
+      evaluation_report: { verdict: 'useful', corrections: [], suggested_changes: [], open_questions: [] },
+    } }}
+    approvalHistory={{ label: 'Replaced', detail: 'Updated after your changes.' }}
+  />)
+  expect(screen.getByText('Updated after your changes.')).toBeInTheDocument()
+  expect(getEvaluationCredit).not.toHaveBeenCalled()
+})
+
+it('auto-expands extraction results when expand_results is set in an evaluation chat', () => {
+  const { container } = render(<ToolStatusLine
+    call={{ tool_name: 'run_extraction', tool_call_id: 'ex-1', args: {} }}
+    result={{ tool_name: 'run_extraction', tool_call_id: 'ex-1', quality: null, content: {
+      extraction_set: 'NIHAwardExtract',
+      fields: ['Award Number'],
+      entities: [{ 'Award Number': 'R01-GM123456' }],
+      expand_results: true,
+    } }}
+  />)
+  const details = container.querySelector('details.agent-extraction-result') as HTMLDetailsElement | null
+  expect(details).not.toBeNull()
+  expect(details?.open).toBe(true)
+})

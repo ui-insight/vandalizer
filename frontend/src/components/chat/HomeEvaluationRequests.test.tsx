@@ -106,3 +106,46 @@ it('says so when a request can no longer be opened', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('taken down')
   expect(api.navigate).not.toHaveBeenCalled()
 })
+
+it('shows item-kind pills, KB question-only mode, recency, Hide on in-progress rows, and never buries 4+ in-progress items', async () => {
+  api.list.mockResolvedValue([
+    request({ uuid: 'ip-1', item_name: 'Workflow A', item_kind: 'workflow', item_kind_label: 'workflow', status: 'in_progress', conversation_uuid: 'c1', updated_at: '2026-12-20T12:00:00Z' }),
+    request({ uuid: 'ip-2', item_name: 'Skill B', item_kind: 'skill', item_kind_label: 'Skill', status: 'in_progress', conversation_uuid: 'c2' }),
+    request({ uuid: 'ip-3', item_name: 'Extract C', item_kind: 'search_set', item_kind_label: 'extraction', status: 'in_progress', conversation_uuid: 'c3' }),
+    request({ uuid: 'ip-4', item_name: 'KB D', item_kind: 'knowledge_base', item_kind_label: 'knowledge base', status: 'in_progress', conversation_uuid: 'c4' }),
+    request({ uuid: 'kb-new', item_name: 'NSF PAPPG Reference', item_kind: 'knowledge_base', item_kind_label: 'knowledge base', document_mode: 'none', status: 'not_started' }),
+  ])
+  renderHome()
+  const section = await screen.findByRole('region', { name: 'Help us test new tools' })
+  // All 4 in-progress rows are directly visible above "More to try (1)".
+  expect(within(section).getByText('Workflow A')).toBeInTheDocument()
+  expect(within(section).getByText('KB D')).toBeInTheDocument()
+  expect(within(section).getByText('More to try (1)')).toBeInTheDocument()
+  expect(within(section).getByText('Workflow')).toBeInTheDocument()
+  expect(within(section).getByText('Skill')).toBeInTheDocument()
+  expect(within(section).getByText('Extraction')).toBeInTheDocument()
+  expect(within(section).getByText(/Updated Dec 20\./)).toBeInTheDocument()
+  expect(within(section).getByText('Ask your own questions')).toBeInTheDocument()
+
+  // An in-progress row can be hidden from Home via "Hide" and restored later.
+  fireEvent.click(within(section).getByRole('button', { name: 'Hide: Workflow A' }))
+  expect(within(section).queryByText('Workflow A')).not.toBeInTheDocument()
+  expect(within(section).getByRole('button', { name: 'Show the one you set aside' })).toBeInTheDocument()
+})
+
+it('keeps a restore control when the sole in-progress evaluation is hidden, and does not hide a reset request', async () => {
+  api.list.mockResolvedValue([request({ uuid: 'ip-only', item_name: 'Solo eval', status: 'in_progress', conversation_uuid: 'c-solo' })])
+  const { unmount } = renderHome()
+  fireEvent.click(await screen.findByRole('button', { name: 'Hide: Solo eval' }))
+  expect(screen.queryByText('Solo eval')).not.toBeInTheDocument()
+  expect(screen.getByText(/You hid 1 in-progress evaluation from Home/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Show the one you set aside' }))
+  expect(screen.getByText('Solo eval')).toBeInTheDocument()
+
+  // Hiding in_progress writes in_progress:ip-only, so if the server resets it to not_started it shows up again.
+  fireEvent.click(screen.getByRole('button', { name: 'Hide: Solo eval' }))
+  unmount()
+  api.list.mockResolvedValue([request({ uuid: 'ip-only', item_name: 'Solo eval', status: 'not_started', conversation_uuid: null })])
+  renderHome()
+  expect(await screen.findByRole('button', { name: 'Try it: Solo eval' })).toBeInTheDocument()
+})

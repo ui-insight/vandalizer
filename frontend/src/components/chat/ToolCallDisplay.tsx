@@ -1514,7 +1514,10 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
   const failed = effective === 'failed' || effective === 'error'
   const active = ['running', 'queued', 'pending'].includes(effective)
   const partial = status?.steps_output && Object.keys(status.steps_output).length ? status.steps_output : null
-  const showRunModel = Boolean(status?.models_used?.some(model => model !== 'default-llm-large'))
+  const visibleModels = status?.models_used?.filter(model => !/^default-/i.test(model)) ?? []
+  const visibleModel = status?.model && !/^default-/i.test(status.model) ? status.model : null
+  const modelStatus = status ? { ...status, model: visibleModel, models_used: visibleModels } : null
+  const showRunModel = visibleModels.length > 0 || Boolean(visibleModel)
   return (
     <section ref={cardRef} className="agent-workflow-progress" aria-label="Workflow run progress">
       <div role="status" aria-atomic="true" className="agent-run-status">
@@ -1522,7 +1525,7 @@ export function WorkflowProgress({ sessionId, initialStatus, workflowId }: { ses
         <span>{fetchFailed ? 'Workflow status unavailable' : labels[effective] || `Workflow status: ${effective}`}{total > 0 && ` · ${done}/${total} steps completed`}</span>
       </div>
       {fetchFailed && <div role="alert" className="agent-run-error">Could not refresh this run. {status ? `Last known state: ${labels[effective] || effective}.` : 'Its current state is not confirmed.'} Checking again does not start another run.</div>}
-      {showRunModel && runModelLabel(status) && <p className="agent-run-model">{runModelLabel(status)}</p>}
+      {showRunModel && runModelLabel(modelStatus) && <p className="agent-run-model">{runModelLabel(modelStatus)}</p>}
       {status?.current_step_name && <p><strong>{failed ? 'Failed step' : 'Current step'}:</strong> {status.current_step_name}</p>}
       {failed && <p className="agent-run-error">{status?.error || status?.current_step_detail || 'The run reported a failure without further details.'}</p>}
       {effective === 'canceled' && <p>The run was canceled. {partial ? 'Completed results remain available below.' : 'No completed step results were returned.'}</p>}
@@ -1944,6 +1947,12 @@ export function ToolStatusLine({
   // A site waiting for approval falls through to the approval card below.
   if (isBrowserTool(name) && !needsConfirmation && obj?.still_waiting !== true) return <BrowserRun calls={[call ?? { tool_name: name, tool_call_id: result?.tool_call_id ?? name, args: {} }]} results={new Map(result ? [[result.tool_call_id, result]] : [])} running={isActive} />
 
+  // A sample debrief offer renders as its own clean card without a generic
+  // "Offering a debrief · Result received" wrapper; non-offered statuses stay silent.
+  if (name === 'offer_sample_debrief' && !isActive && !isError) {
+    return debriefOffer ? <DebriefOffer offer={debriefOffer} /> : null
+  }
+
   return (
     <div className="agent-tool-result agent-tool-card" data-tool-state={executionLabel} data-tool-category={meta.category} data-tool-error={isError || undefined}>
       <div className="agent-tool-header">
@@ -1969,7 +1978,7 @@ export function ToolStatusLine({
 
       {/* Rich result bodies are opt-in so the answer leads the conversation. */}
       {result && name === 'run_extraction' && obj?.entities != null && (
-        <details className="agent-extraction-result"><summary>View extracted fields</summary><ExtractionContent content={obj} actions={kbActions} /></details>
+        <details className="agent-extraction-result" open={obj?.expand_results === true ? true : undefined}><summary>View extracted fields</summary><ExtractionContent content={obj} actions={kbActions} /></details>
       )}
       {result && name === 'search_knowledge_base' && !isError && kbPassages(result.content).length > 0 && (
         <details className="agent-kb-passages">
@@ -2024,7 +2033,7 @@ export function ToolStatusLine({
       {needsConfirmation && approvalHistory && <section className="agent-approval" aria-label="Earlier action decision">
         <strong>{approvalHistory.label}</strong><p>{approvalHistory.detail}</p>
         {/* Still theirs to change once the report is filed: the name can be taken back here. */}
-        {name === 'submit_catalog_evaluation' && typeof obj?.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}
+        {name === 'submit_catalog_evaluation' && ['Approved', 'Submitted', 'Result recorded', 'Completed'].includes(approvalHistory.label) && typeof obj?.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}
         {name === 'propose_obligations' && !!obj?.obligation_review && typeof obj.obligation_review === 'object' && <ObligationReview review={obj.obligation_review as Record<string, unknown>} />}
       </section>}
       {needsConfirmation && !approvalHistory && upNext && (

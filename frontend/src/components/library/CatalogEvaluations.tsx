@@ -60,7 +60,7 @@ function Modal({ label, onClose, busy = false, children, wide = false }: {
               <X className="h-5 w-5" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-5">{children}</div>
+          <div className="flex-1 overflow-y-auto p-5 pb-8">{children}</div>
         </div>
       </FocusTrap>
     </div>
@@ -73,18 +73,31 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
   audience?: 'person' | 'everyone'
 }) {
   const forEveryone = audience === 'everyone'
+  const isKB = item.kind === 'knowledge_base'
   const { toast } = useToast()
   const target = evaluationTarget(item)
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [note, setNote] = useState('')
-  const [mode, setMode] = useState<EvaluationDocumentMode>('upload')
+  const [mode, setMode] = useState<EvaluationDocumentMode>(isKB ? 'none' : 'upload')
   const [docs, setDocs] = useState<{ uuid: string; title: string }[]>([])
   const [picking, setPicking] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)
-  const needsDocs = mode !== 'upload'
+  const needsDocs = mode === 'provided' || mode === 'synthetic'
+  const modeOptions: [EvaluationDocumentMode, string][] = isKB
+    ? [
+        ['none', 'No document needed (ask questions directly)'],
+        ['upload', forEveryone ? 'People use their own' : 'They upload their own'],
+        ['provided', 'A document I choose'],
+        ['synthetic', 'A synthetic document I choose'],
+      ]
+    : [
+        ['upload', forEveryone ? 'People use their own' : 'They upload their own'],
+        ['provided', 'A document I choose'],
+        ['synthetic', 'A synthetic document I choose'],
+      ]
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -129,7 +142,7 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
       </div>}
       <fieldset className="text-sm text-gray-700" disabled={sending}>
         <legend className="mb-1 font-medium text-gray-900">Document to try it on</legend>
-        {([['upload', forEveryone ? 'People use their own' : 'They upload their own'], ['provided', 'A document I choose'], ['synthetic', 'A synthetic document I choose']] as [EvaluationDocumentMode, string][]).map(([value, label]) => (
+        {modeOptions.map(([value, label]) => (
           <label key={value} className="flex items-start gap-2 py-0.5">
             <input type="radio" name={`evaluation-document-mode-${audience}`} value={value} checked={mode === value} onChange={() => setMode(value)}
               className="mt-0.5 shrink-0 accent-slate-700" />
@@ -158,7 +171,7 @@ function InviteForm({ item, onInvited, audience = 'person' }: {
       <label className="block text-sm text-gray-700">{forEveryone ? 'Note shown with the request (optional)' : 'Note to them (optional)'}
         <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={2000} disabled={sending} className={`${field} mt-1 block resize-none`} />
       </label>
-      <div className="mt-auto">
+      <div className="mt-auto pt-1 shrink-0">
         <button type="submit" disabled={sending}
           className="rounded-md bg-gray-900 px-3 py-2 text-left text-sm font-medium text-white enabled:hover:bg-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600 disabled:opacity-50">
           {sending ? (forEveryone ? 'Adding...' : 'Sending...') : (forEveryone ? 'Add to evaluation requests' : 'Send invite')}
@@ -247,7 +260,32 @@ function EvaluationCreditLine({ evaluation, onChanged }: { evaluation: CatalogEv
   )
 }
 
+function hasReportContent(report: CatalogEvaluation['report'] | undefined): boolean {
+  if (!report) return false
+  return Boolean(
+    report.verdict
+    || report.current_practice?.text
+    || report.what_worked?.text
+    || report.what_was_wrong?.text
+    || report.what_is_missing?.text
+    || report.verdict_reason?.text
+    || report.task_frequency
+    || (report.corrections?.length ?? 0) > 0
+    || (report.suggested_changes?.length ?? 0) > 0
+    || (report.open_questions?.length ?? 0) > 0,
+  )
+}
+
+function formatEvaluationDate(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString()
+}
+
 export function EvaluationReportView({ evaluation, onChanged }: { evaluation: CatalogEvaluation; onChanged?: () => void }) {
+  const emptyInProgress = evaluation.status !== 'submitted' && !hasReportContent(evaluation.report)
+  const startedLabel = formatEvaluationDate(evaluation.started_at)
+  const updatedLabel = formatEvaluationDate(evaluation.updated_at)
   return (
     <div className="space-y-3">
       {evaluation.item_problem && (
@@ -262,8 +300,14 @@ export function EvaluationReportView({ evaluation, onChanged }: { evaluation: Ca
           <p className="text-slate-500">Chat's account, written before the debrief. It is not a record of the run.</p>
         </div>
       )}
-      <EvaluationReportBody report={evaluation.report}
-        changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} /> : undefined} />
+      {emptyInProgress ? (
+        <p className="text-sm text-gray-500">
+          In progress{startedLabel ? ` · started ${startedLabel}` : ''}{updatedLabel && updatedLabel !== startedLabel ? ` · last active ${updatedLabel}` : ''} — no answers saved yet.
+        </p>
+      ) : (
+        <EvaluationReportBody report={evaluation.report}
+          changesSlot={evaluation.status === 'submitted' ? <ChangeFollowups evaluation={evaluation} /> : undefined} />
+      )}
       <EvaluationTranscriptPanel evaluation={evaluation} />
       <EvaluationCreditLine evaluation={evaluation} onChanged={onChanged} />
       {evaluation.status !== 'submitted' && evaluation.progress_note && (
@@ -379,7 +423,18 @@ export function EvaluationInviteList({ invites, onChanged, showItem = false, foc
                         {!isRequest && evaluation.evaluator_email && evaluation.evaluator_email.toLowerCase() !== invite.invitee_email.toLowerCase() && (
                           <span className="text-xs text-amber-700">(not the invitee: the link was forwarded)</span>
                         )}
-                        <span className="text-xs text-gray-500">{evaluation.status === 'submitted' ? `Submitted ${new Date(evaluation.submitted_at!).toLocaleDateString()}` : 'In progress'}</span>
+                        <span className="text-xs text-gray-500">
+                          {evaluation.status === 'submitted'
+                            ? (() => {
+                                const submitted = formatEvaluationDate(evaluation.submitted_at)
+                                return submitted ? `Submitted ${submitted}` : 'Submitted'
+                              })()
+                            : (() => {
+                                const started = formatEvaluationDate(evaluation.started_at)
+                                const updated = formatEvaluationDate(evaluation.updated_at)
+                                return `In progress${started ? ` · started ${started}` : ''}${updated && updated !== started ? ` · updated ${updated}` : ''}`
+                              })()}
+                        </span>
                         {evaluation.report.verdict && <span className="text-xs">{VERDICT_LABELS[evaluation.report.verdict]}</span>}
                         {evaluation.used_own_documents && <span className="text-xs text-gray-500">· also tried their own document</span>}
                         {evaluation.item_problem && <span className="text-xs text-amber-700">· item didn't run</span>}
@@ -432,7 +487,9 @@ export function ItemEvaluationsDialog({ item, onClose }: { item: VerifiedCatalog
   return (
     <Modal label={`Evaluate ${item.display_name || item.name}`} onClose={onClose} wide>
       <p className="mb-4 max-w-prose text-sm text-gray-600">
-        The assistant runs the tool on a document, asks how well it worked, and files a report here after the evaluator approves it.
+        {item.kind === 'knowledge_base'
+          ? 'The evaluator asks this knowledge base real questions from their work, tells the assistant how well the answers held up, and files a report here after approving it.'
+          : 'The assistant runs the tool on a document, asks how well it worked, and files a report here after the evaluator approves it.'}
       </p>
       <div className={activeRequest ? 'grid gap-4' : 'grid gap-3 sm:grid-cols-2'}>
         {!activeRequest && <section aria-label="Ask everyone to try it" className={AUDIENCE_CARD}>
@@ -475,7 +532,7 @@ function DataStatement() {
     finally { setSaving(false) }
   }
   return (
-    <details className="mb-4 rounded-md border border-gray-200 p-3" open={data.can_edit && !data.data_statement}>
+    <details className="mb-4 rounded-md border border-gray-200 p-3">
       <summary className="cursor-pointer text-sm font-medium text-gray-800">
         What evaluators are told about their documents{!data.data_statement && <span className="ml-1.5 font-normal text-amber-700">(not written yet)</span>}
       </summary>
