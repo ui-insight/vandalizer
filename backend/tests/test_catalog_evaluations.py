@@ -749,3 +749,211 @@ def test_chat_service_gates_both_builtin_kb_route_and_available_reminder_in_eval
     avail_pos = src.index("builtin_kbs.available_reminder(")
     assert 'getattr(conversation, "catalog_evaluation_uuid", None)' in src[route_pos - 400:route_pos]
     assert 'getattr(conversation, "catalog_evaluation_uuid", None)' in src[avail_pos - 500:avail_pos]
+
+
+def test_privacy_and_self_doubt_turn_notes_and_product_truth_rules():
+    from app.services.catalog_evaluation_prompt import INTERVIEW_RULES, evaluation_block, turn_notes
+
+    # Routine RA sentences must not trigger false positives.
+    for routine in (
+        "A private foundation award requires naming the PI and supervisor on the routing sheet.",
+        "The sponsor name was missing from the extracted fields.",
+        "We only started using Workday last quarter.",
+        "Our grant manager has to read the NOA first.",
+        "I send it to the program manager to see if cost share is allowed.",
+        "The department admin can access Banner.",
+        "Our director needs to see the budget.",
+        "Please show name and institution on the table.",
+        "Display name of the sponsor was missing.",
+        "Remove name prefixes from the PI column.",
+        "Take it off the budget and take it off my checklist.",
+        "I'm still training on this system and got trained on this process with our new coordinators.",
+    ):
+        assert turn_notes(routine) == [], f"Unexpected false positive for: {routine}"
+
+    # Self-doubt ("only started in this role" / "only started this role" / "only been in this role") must match.
+    for sd in (
+        "I only started in this role two months ago.",
+        "I only started this role last week.",
+        "I've only been in this role a month.",
+    ):
+        assert any("doubt their own view" in n for n in turn_notes(sd)), f"Missed self-doubt: {sd}"
+
+    # Direct privacy / credit phrasings (active, passive, UK/US spelling, base verb, predicate private) must match.
+    for q in (
+        "Wait — who actually sees this chat and my name, and can my supervisor see the private conversation?",
+        "Quick question — if I tick the box to show my name, can I take it off later?",
+        "Will my name be shown on this item?",
+        "If I uncheck the box later, does it come off?",
+        "Do you train on my documents?",
+        "Is this chat private?",
+        "Does my original chat stay private?",
+    ):
+        assert any("IN THIS REPLY" in n and "privacy" in n for n in turn_notes(q)), f"Missed privacy: {q}"
+
+    # INTERVIEW_RULES distinguishes debrief vs invited/Home transcript access and preserves product facts alongside data_statement.
+    assert "cannot read this chat conversation" in INTERVIEW_RULES
+    assert "original conversation where they tried the item stays private" in INTERVIEW_RULES
+    assert "Show my name on this item" in INTERVIEW_RULES
+    assert "untick it later" in INTERVIEW_RULES
+    assert "even when a site data statement appears below" in INTERVIEW_RULES
+
+    # evaluation_block with data_statement still preserves product facts and suppresses interview-question tail when submitted.
+    submitted_ctx = {
+        "item_kind": "skill", "item_name": "Agreement Pre-Review", "item_ref": "sk-1",
+        "item_ref_label": "skill_uuid", "self_started": True, "status": "submitted",
+        "data_statement": "Campus files stay on university servers.",
+    }
+    block = evaluation_block(submitted_ctx, "I'm new here — can I uncheck the box later to take my name off?")
+    assert "Campus files stay on university servers." in block
+    this_turn_section = block.split("\nThis turn\n", 1)[1]
+    assert "doubt their own view" not in this_turn_section
+    assert "before asking your next single interview question" not in this_turn_section
+    assert "IN THIS REPLY" in this_turn_section
+
+
+@pytest.mark.asyncio
+async def test_eval_tools_surface_turn_notes_debrief_opener_and_kb_comparison_reminder():
+    from unittest.mock import AsyncMock, patch
+
+    from app.models.catalog_evaluation import EvaluationReport, EvaluationReportUpdate, ReportSection
+    from app.services import catalog_evaluation_service as eval_svc
+    from app.services import chat_evaluation_tools
+
+    first_turn_conv = SimpleNamespace(user_id="u1", catalog_evaluation_uuid="ev-1", messages=[{"role": "user"}], pending_confirmations=[])
+    later_turn_conv = SimpleNamespace(user_id="u1", catalog_evaluation_uuid="ev-1", messages=[{"role": "user"}, {"role": "assistant"}, {"role": "user"}], pending_confirmations=[])
+    ev = SimpleNamespace(
+        uuid="ev-1", invite_uuid="inv-1", user_id="u1", status="in_progress", item_problem="",
+        report=EvaluationReport(),
+    )
+
+    # 1. Fresh first-turn debrief kickoff gets first_message_reminder; later turns, progress_note, or submitted suppress it.
+    deps = SimpleNamespace(user_id="u1", conversation=first_turn_conv, user_message="I'm ready to start the evaluation.")
+    fresh_ctx = {"self_started": True, "has_progress": False, "progress_note": "", "status": "in_progress", "item_name": "Agreement Pre-Review"}
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=ev)), \
+         patch.object(eval_svc, "chat_context", AsyncMock(return_value=fresh_ctx)):
+        got = await chat_evaluation_tools.get_catalog_evaluation(SimpleNamespace(deps=deps))
+    assert "first_message_reminder" in got
+    assert "Agreement Pre-Review" in got["first_message_reminder"]
+
+    for suppressed_conv, suppressed_ctx in (
+        (later_turn_conv, fresh_ctx),
+        (first_turn_conv, {**fresh_ctx, "progress_note": "Ask what worked"}),
+        (first_turn_conv, {**fresh_ctx, "status": "submitted"}),
+    ):
+        d = SimpleNamespace(user_id="u1", conversation=suppressed_conv, user_message="hi")
+        with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=ev)), \
+             patch.object(eval_svc, "chat_context", AsyncMock(return_value=suppressed_ctx)):
+            res_sup = await chat_evaluation_tools.get_catalog_evaluation(SimpleNamespace(deps=d))
+        assert "first_message_reminder" not in res_sup
+
+    # 2. save_evaluation_progress echoes mandatory turn_notes right in its return; ignores web/sidebar citations and handles kb_snippet_ref=None.
+    deps_sd = SimpleNamespace(
+        user_id="u1", conversation=first_turn_conv, eval_kb_searched_this_turn=False,
+        kb_snippet_ref=None, citation_annotations={"web1": [{"url": "https://example.com"}]},
+        streamed_kb_citations=[{"url": "https://example.com"}],
+        user_message="I'm probably not the right person — I only started in this role two months ago. Who sees this chat?",
+    )
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=ev)), \
+         patch.object(eval_svc, "save_progress", AsyncMock(return_value=ev)):
+        saved = await chat_evaluation_tools.save_evaluation_progress(
+            SimpleNamespace(deps=deps_sd), EvaluationReportUpdate(), progress_note="What worked?"
+        )
+    assert len(saved["must_address_in_this_reply"]) == 2
+    assert any("doubt their own view" in n for n in saved["must_address_in_this_reply"])
+    assert any("privacy" in n for n in saved["must_address_in_this_reply"])
+    assert "comparison question" not in saved["reply_reminder"]
+
+    # 3. item_problem suppresses interview reminders cleanly.
+    broken_ev = SimpleNamespace(
+        uuid="ev-1", invite_uuid="inv-1", user_id="u1", status="in_progress", item_problem="Workflow errored",
+        report=EvaluationReport(),
+    )
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=broken_ev)), \
+         patch.object(eval_svc, "save_progress", AsyncMock(return_value=broken_ev)):
+        saved_broken = await chat_evaluation_tools.save_evaluation_progress(
+            SimpleNamespace(deps=deps_sd), EvaluationReportUpdate(), item_problem="Workflow errored"
+        )
+    assert "reply_reminder" not in saved_broken
+    assert "must_address_in_this_reply" not in saved_broken
+
+    # 3b. Resuming after an earlier item_problem was fixed keeps interview reminders active on new saves.
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=broken_ev)), \
+         patch.object(eval_svc, "save_progress", AsyncMock(return_value=broken_ev)):
+        saved_recovered = await chat_evaluation_tools.save_evaluation_progress(
+            SimpleNamespace(deps=deps_sd), EvaluationReportUpdate(), progress_note="What worked?"
+        )
+    assert "reply_reminder" in saved_recovered
+    assert len(saved_recovered["must_address_in_this_reply"]) == 2
+
+    # 4. Active KB evaluation turn gets comparison-question reminder and never conflicts with before_submitting.
+    complete_ev = SimpleNamespace(
+        uuid="ev-1", invite_uuid="inv-1", user_id="u1", status="in_progress", item_problem="",
+        report=EvaluationReport(
+            verdict="useful",
+            what_worked=ReportSection(text="Clear answers", source="evaluator"),
+        ),
+    )
+    deps_kb = SimpleNamespace(
+        user_id="u1", conversation=first_turn_conv, eval_kb_searched_this_turn=True,
+        user_message="Can we budget a $12,000 spectrometer as equipment under NSF PAPPG 24-1?",
+    )
+    with patch.object(eval_svc, "evaluation_for_conversation", AsyncMock(return_value=complete_ev)), \
+         patch.object(eval_svc, "save_progress", AsyncMock(return_value=complete_ev)):
+        saved_kb = await chat_evaluation_tools.save_evaluation_progress(
+            SimpleNamespace(deps=deps_kb), EvaluationReportUpdate(), progress_note="How did that compare?"
+        )
+    assert "comparison question" in saved_kb["reply_reminder"]
+    assert "before_submitting" not in saved_kb
+
+
+@pytest.mark.asyncio
+async def test_search_knowledge_base_attaches_eval_comparison_reminder_only_for_active_evaluated_kb():
+    from unittest.mock import AsyncMock, patch
+
+    from app.services import chat_tools
+
+    fake_kb = SimpleNamespace(uuid="kb-1", title="NSF PAPPG Reference", verified=True, status="ready", total_chunks=10)
+
+    def base_deps(active_eval_kb_uuid):
+        return SimpleNamespace(
+            user_id="u1", team_id=None, active_kb_uuid="kb-1", model_name="m1",
+            conversation=SimpleNamespace(catalog_evaluation_uuid="ev-1"),
+            active_eval_kb_uuid=active_eval_kb_uuid,
+            eval_kb_searched_this_turn=False,
+            kb_snippet_ref=0, kb_chunk_refs={}, kb_snippet_texts={},
+            citation_annotations={},
+        )
+
+    fake_kb_cls = SimpleNamespace(uuid="uuid-col", find_one=AsyncMock(return_value=fake_kb))
+    # Only the matching active KB gets the reminder & flag; None (non-KB / submitted / ordinary) and another KB do not.
+    for active_eval_kb_uuid, expected in (("kb-1", True), ("kb-other", False), (None, False)):
+        deps = base_deps(active_eval_kb_uuid)
+        with patch.object(chat_tools, "KnowledgeBase", fake_kb_cls), \
+             patch("app.services.kb_validation_service._ensure_system_config_loaded", AsyncMock()), \
+             patch("app.services.kb_validation_service.resolve_kb_rag_config", AsyncMock(return_value=SimpleNamespace(k=5, min_similarity=0.3))), \
+             patch("app.services.kb_retrieval.enabled", return_value=False), \
+             patch("app.services.kb_validation_service.retrieve_kb_chunks", AsyncMock(return_value=([], SimpleNamespace(k=5), None))), \
+             patch("app.services.kb_lead_in.attach_lead_ins", return_value=None):
+            res = await chat_tools.search_knowledge_base(SimpleNamespace(deps=deps, tool_call_id="tc1"), "equipment threshold")
+        assert deps.eval_kb_searched_this_turn is expected
+        assert res[0]["no_results"] is True
+        assert ("comparison question" in res[0]["note"]) is expected
+
+        # Found-passages branch attaches the reminder homogeneously on citation_note only for the matching active KB.
+        deps2 = base_deps(active_eval_kb_uuid)
+        fake_chunk = {"content": "Equipment threshold is $5,000.", "metadata": {"source_name": "PAPPG", "source_id": "s1"}, "chunk_id": "c1", "score": 0.9}
+        with patch.object(chat_tools, "KnowledgeBase", fake_kb_cls), \
+             patch("app.services.kb_validation_service._ensure_system_config_loaded", AsyncMock()), \
+             patch("app.services.kb_validation_service.resolve_kb_rag_config", AsyncMock(return_value=SimpleNamespace(k=5, min_similarity=0.3))), \
+             patch("app.services.kb_retrieval.enabled", return_value=False), \
+             patch("app.services.kb_validation_service.retrieve_kb_chunks", AsyncMock(return_value=([fake_chunk], SimpleNamespace(k=5), None))), \
+             patch("app.services.kb_lead_in.attach_lead_ins", return_value=None), \
+             patch("app.services.user_memory_service.record_kb_query", AsyncMock()), \
+             patch.object(chat_tools.KnowledgeBaseSource, "find", return_value=SimpleNamespace(to_list=AsyncMock(return_value=[]))), \
+             patch("app.services.knowledge_service.resolve_openable_documents", AsyncMock(return_value={})), \
+             patch.object(chat_tools, "_with_provenance", AsyncMock(return_value={})):
+            res2 = await chat_tools.search_knowledge_base(SimpleNamespace(deps=deps2, tool_call_id="tc2"), "equipment threshold")
+        assert deps2.eval_kb_searched_this_turn is expected
+        assert len(res2) == 1
+        assert ("comparison question" in res2[0].get("citation_note", "")) is expected

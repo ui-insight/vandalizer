@@ -1,4 +1,5 @@
-import type { StreamSegment, ToolCallInfo, ToolResultInfo } from '../../types/chat'
+import type { QualityMeta, StreamSegment, ToolCallInfo, ToolResultInfo } from '../../types/chat'
+import { badgeFlags, qualityPresentation } from '../../lib/qualityLabels'
 import type { BrowserGroup } from './browserToolGroups'
 import { groupBrowserSegments } from './browserToolGroups'
 import { THINK_BLOCK_RE, THINK_TRAILING_RE } from './markdown'
@@ -6,6 +7,19 @@ import { externalSource, getToolMeta, OPEN_SOURCE } from './toolActivity'
 import { kbPassages, listErrorEntry, toolResultFailed } from './ToolCallDisplay'
 
 export type GroupedSegment = StreamSegment | BrowserGroup
+
+function hasSubstantiveQuality(quality: QualityMeta | null | undefined): boolean {
+  if (!quality) return false
+  const flags = badgeFlags(quality)
+  const presentation = qualityPresentation({ ...quality, testCaseCount: quality.num_test_cases, ...flags })
+  return (
+    presentation.measured
+    || flags.needsReview
+    || Boolean(quality.plan_stale)
+    || Boolean(quality.optimization?.pending_recommendation)
+    || (quality.active_alerts?.length ?? 0) > 0
+  )
+}
 
 /** Read-only lookup tools whose completed receipts are background research
  *  behind an answer rather than primary deliverables or interactive cards. */
@@ -92,7 +106,7 @@ export function isCompletedLookupReceipt(
   // External MCP sources stay visible so the reader sees data left Vandalizer.
   if (call.external_source || externalSource(result.content)) return false
   if (isAwaitingConfirmation(result)) return false
-  if (result.quality) return false
+  if (hasSubstantiveQuality(result.quality)) return false
   const failed = toolResultFailed(name, result.content)
   if (failed && !recoveredIds.has(call.tool_call_id)) return false
   return true
@@ -203,11 +217,11 @@ export function partitionMessageSegments(
         && !failed
         && !isAwaitingConfirmation(result)
         && !isCanceledResult(result)
-        && !result.quality
+        && !hasSubstantiveQuality(result.quality)
       )
       const isRedundantWorkflowStatus = (() => {
         if (name !== 'get_workflow_status' || runWorkflowSessionIds.size === 0) return false
-        if (failed || isAwaitingConfirmation(result) || isCanceledResult(result) || result.quality) return false
+        if (failed || isAwaitingConfirmation(result) || isCanceledResult(result) || hasSubstantiveQuality(result.quality)) return false
         const st = typeof resultObj?.status === 'string' ? resultObj.status : ''
         if (st === 'paused' || st === 'pending_approval' || resultObj?.awaiting_approval === true) return false
         const sid = typeof seg.call.args?.session_id === 'string'

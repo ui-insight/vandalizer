@@ -86,6 +86,11 @@ class AgenticChatDeps:
     # returns takes the next one, after the pre-fetched snippets' [S1]..[Sn],
     # so the finished answer can mark which of them it used (#993).
     kb_snippet_ref: int = 0
+    # UUID of the knowledge base actively being evaluated in this chat (only
+    # when status != "submitted", not revoked, and no item_problem), plus a
+    # strict per-turn flag set when search_knowledge_base queries THAT KB.
+    active_eval_kb_uuid: Optional[str] = None
+    eval_kb_searched_this_turn: bool = False
     # The number each searched chunk was given this turn. A chunk a later
     # search returns again keeps its number, so the source list holds it once.
     kb_chunk_refs: dict[str, int] = field(default_factory=dict)

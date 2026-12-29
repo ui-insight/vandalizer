@@ -2067,7 +2067,7 @@ export function ToolStatusLine({
             // summary that differed from the saved report filed text the
             // evaluator had corrected (live QA).
             : name === 'submit_catalog_evaluation' && obj?.evaluation_report && typeof obj.evaluation_report === 'object'
-            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
+            ? <div aria-label="Report to submit" className="max-h-96 overflow-auto pr-3"><p className="text-sm">This is exactly what the catalog team will receive.</p><EvaluationReportBody report={obj.evaluation_report as Partial<EvaluationReport>} audience="evaluator" />
               {typeof obj.evaluation_uuid === 'string' && obj.evaluation_uuid && <CreditChoice evaluationUuid={obj.evaluation_uuid} creditAs={typeof obj.credit_as === 'string' ? obj.credit_as : ''} />}</div>
             : <dl><dt>Action</dt><dd>{actionLabel}</dd>{typeof target === 'string' && <><dt>Name</dt><dd>{target}</dd></>}<dt>Change</dt><dd>{approvalChangeText || 'Review the proposed action above before approving.'}</dd>{proposedFields.length > 0 && <><dt>Fields ({proposedFields.length})</dt><dd>{proposedFields.join(', ')}</dd></>}</dl>}
           {name === 'create_automation' && <AutomationSettings settings={obj?.automation_settings} />}

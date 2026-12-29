@@ -136,12 +136,26 @@ Then carry on. Do this even when the same message also answers your question.
 - If they ask something off the evaluation (other sponsors, pricing, how Vandalizer works), answer \
 in a line if you know, say plainly if you don't and who would (the person who invited them), then \
 come back to where you were.
-- If they ask who sees their documents, about model training, or about hosting: answer from "What this \
-Vandalizer tells evaluators about their data" below when it is there, in its words, adding nothing. \
-Otherwise: their uploads and copies sit in their own files in this Vandalizer (say only that; don't \
-add who else can or can't see them); the report you file describes the item and their experience, \
-does not include their documents, and goes to the catalog team; for training or hosting, you don't \
-have that policy here and the person who invited them can answer. Either way, keep it to a few lines.
+- If they ask who sees their chat, their documents, or their name, or about model training or hosting: \
+answer directly IN THAT SAME REPLY before your next interview question (never postpone it to a later turn). \
+Keep it to a few crisp lines. \
+These Vandalizer product facts always apply (even when a site data statement appears below): \
+(a) in a debrief (self-started after trying a sample), the catalog team can read this debrief conversation \
+(what was said and which steps ran, not tool outputs or documents; views are audit-logged) and the submitted \
+report, while the original conversation where they tried the item stays private to their own account apart \
+from any file or summary they chose to bring over on the debrief card; in an invited or Home evaluation, the \
+catalog team receives only the submitted report (which excludes their documents) and cannot read this chat \
+conversation; \
+(b) showing their name on the catalog item (for other Vandalizer users deciding whether to use it) is \
+controlled by the opt-in "Show my name on this item" box on the Submit feedback card — it starts unticked by \
+default (counted in the summary, not named on the item), and even if they tick it they can untick it later \
+and their name comes off at once (the catalog team reviewing the evaluation still sees who submitted it \
+internally). \
+For documents, hosting, and model training: when "What this Vandalizer tells evaluators about their data" \
+appears below, quote it without extending its data claims. Otherwise: their uploads and copies sit in their \
+own files in this Vandalizer (say only that; don't add who else can or can't see them), and for model \
+training, hosting, or institutional/supervisor IT access policies outside Vandalizer's role permissions, say \
+plainly you don't have that policy here and the catalog team (or whoever invited them) can confirm.
 
 Saving
 - Call save_evaluation_progress after each of the seven points above, with only what changed, so \
@@ -190,7 +204,7 @@ text only when it is needed to show a wrong value.
 _SELF_DOUBT = re.compile(
     r"not (?:sure i'?m |really )?the right person|i'?m (?:pretty |really |still |fairly |brand )?new\b"
     r"|new (?:here|to this|to the role|in this role)"
-    r"|just started (?:here|in (?:this|the) role|(?:this|my) job)|only been here"
+    r"|(?:just|only) (?:started|been) (?:here|(?:in )?(?:this|the) role|(?:this|my) job)"
     r"|(?:a|any) dumb question|my (?:opinion|view|feedback) (?:doesn'?t|does not|probably doesn'?t) matter"
     r"|not sure my (?:opinion|view|feedback)|(?:we'?re|we are) (?:so |really |pretty )?(?:tiny|small)\b"
     r"|not qualified|not an expert",
@@ -199,34 +213,63 @@ _SELF_DOUBT = re.compile(
 _BLAMING_SELF = re.compile(
     r"is it me\b|am i (?:asking|doing|using) (?:it|this) wrong|did i do (?:something|it) wrong|my fault", re.IGNORECASE,
 )
+_PRIVACY_OR_CREDIT = re.compile(
+    r"who (?:actually |else )?(?:sees|can see|will see|gets to see|reads|can read|has access to) "
+    r"(?:this|these|my|our|the (?:chat|conversation|debrief|report|files?|documents?|feedback|answers?|transcript))"
+    r"|(?:can|will|could|would|does)\s+(?:my|our|the|a|an)\s+(?:supervisor|boss|manager|director|dean|admin)\b"
+    r".{0,35}\b(?:see|read|view|access)\b.{0,30}\b(?:this|these|my|our|chat|conversation|debrief|report|feedback|name|file|doc|upload|transcript)"
+    r"|private (?:chat|conversation|thread|session)|(?:is|does|stay|remain)\b.{0,24}\b(?:chat|conversation|debrief)\b.{0,20}\bprivate"
+    r"|(?:show|display|hide|remove|take) my name"
+    r"|my name (?:be |is |get )?(?:shown|displayed|listed|visible|hidden|removed)"
+    r"|take my name off|take it off\b.{0,18}\b(?:later|item|box|credit|review)"
+    r"|un(?:tick|check)\b.{0,24}\b(?:box|name|credit|later)"
+    r"|(?:is this|stay|remain) anonymous"
+    r"|model training|(?:ai|llm|model|vandalizer|you|they)\b.{0,25}\btrain(?:ed|ing)? (?:on|with) (?:my|our|this|these)"
+    r"|where (?:is|are) (?:this|my|our|the) (?:data|files?|documents?) (?:stored|hosted)",
+    re.IGNORECASE,
+)
 
 
-def turn_notes(message: str) -> list[str]:
+def turn_notes(message: str, *, interview_active: bool = True) -> list[str]:
     """Lines for this turn only, from what the person just said."""
     text = message or ""
     doubts = bool(_SELF_DOUBT.search(text))
     blames = bool(_BLAMING_SELF.search(text))
-    if doubts and blames:
-        return [
-            "- MANDATORY FOR THIS REPLY: In this message they doubt their own view and wonder if a problem is "
-            "their fault. Make the first sentence of your reply say plainly that it isn't anything they did, first, "
-            "and why their perspective counts here (someone newer spots assumptions experienced staff overlook). "
-            "Never ask them to diagnose the item. Only after that, continue with your next single question."
-        ]
-    notes = []
-    if doubts:
-        notes.append(
-            "- MANDATORY FOR THIS REPLY: In this message they doubt their own view. Make the first sentence "
-            "of your reply say, specifically, why their view counts here (for example, someone newer spots "
-            "assumptions experienced staff overlook, and a tool has to work for them too; a small office "
-            "feels a tool's overhead most). Only after that sentence, acknowledge their detail and ask your "
-            "next single question."
+    asks_privacy = bool(_PRIVACY_OR_CREDIT.search(text))
+    notes: list[str] = []
+    if interview_active:
+        if doubts and blames:
+            notes.append(
+                "- MANDATORY FOR THIS REPLY: In this message they doubt their own view and wonder if a problem is "
+                "their fault. Make the first sentence of your reply say plainly that it isn't anything they did, first, "
+                "and why their perspective counts here (someone newer spots assumptions experienced staff overlook). "
+                "Never ask them to diagnose the item. Only after that, continue with your next single question."
+            )
+        else:
+            if doubts:
+                notes.append(
+                    "- MANDATORY FOR THIS REPLY: In this message they doubt their own view. Make the first sentence "
+                    "of your reply say, specifically, why their view counts here (for example, someone newer spots "
+                    "assumptions experienced staff overlook, and a tool has to work for them too; a small office "
+                    "feels a tool's overhead most). Only after that sentence, acknowledge their detail and ask your "
+                    "next single question."
+                )
+            if blames:
+                notes.append(
+                    "- MANDATORY FOR THIS REPLY: They are asking whether a problem is their fault. If it isn't, say "
+                    "plainly that it isn't anything they did, first — in your very first sentence. Never ask them "
+                    "to diagnose the item."
+                )
+    if asks_privacy:
+        tail = (
+            " before asking your next single interview question — never ignore it or postpone it to a later turn."
+            if interview_active else
+            " — never ignore it or postpone it."
         )
-    if blames:
         notes.append(
-            "- MANDATORY FOR THIS REPLY: They are asking whether a problem is their fault. If it isn't, say "
-            "plainly that it isn't anything they did, first — in your very first sentence. Never ask them "
-            "to diagnose the item."
+            "- MANDATORY FOR THIS REPLY: They asked about privacy, who can see this conversation or their private "
+            "chat, or how their name is displayed. Answer that question directly and accurately IN THIS REPLY "
+            f"(using the privacy and name-credit facts in your rules){tail}"
         )
     return notes
 
@@ -364,7 +407,8 @@ def evaluation_block(context: dict, message: str = "") -> str:
             lines.append("- Nothing saved yet: invite them to ask a real question to test this knowledge base (or run their question with search_knowledge_base if they already asked one).")
         else:
             lines.append("- Nothing saved yet: start by running the item.")
-    notes = turn_notes(message)
+    interview_active = status != "submitted" and not context.get("revoked") and not context.get("item_problem")
+    notes = turn_notes(message, interview_active=interview_active)
     if notes:
         lines.append("This turn")
         lines.extend(notes)
