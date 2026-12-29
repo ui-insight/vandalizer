@@ -2917,6 +2917,7 @@ async def chat_stream(
 
     # Catalog evaluation: the interview rules and where this evaluation
     # stands, every turn, so a resumed chat picks up at the saved next step.
+    active_eval_kb_uuid: Optional[str] = None
     if getattr(conversation, "catalog_evaluation_uuid", None):
         try:
             from app.services import catalog_evaluation_service as evaluation_svc
@@ -2924,7 +2925,17 @@ async def chat_stream(
 
             evaluation = await evaluation_svc.evaluation_for_conversation(conversation)
             if evaluation is not None:
-                reminder_blocks.append(evaluation_block(await evaluation_svc.chat_context(evaluation, conversation), message))
+                eval_ctx = await evaluation_svc.chat_context(evaluation, conversation)
+                reminder_blocks.append(evaluation_block(eval_ctx, message))
+                if (
+                    eval_ctx.get("item_kind") == "knowledge_base"
+                    and eval_ctx.get("status") != "submitted"
+                    and not eval_ctx.get("revoked")
+                    and not eval_ctx.get("item_problem")
+                    and isinstance(eval_ctx.get("item_ref"), str)
+                    and eval_ctx.get("item_ref")
+                ):
+                    active_eval_kb_uuid = eval_ctx["item_ref"]
         except Exception as e:  # never let evaluation context break a turn
             logger.warning("Catalog evaluation block failed: %s", e)
 
@@ -3413,6 +3424,7 @@ async def chat_stream(
                 (s["ref"] for s in kb_sources if isinstance(s.get("ref"), int)),
                 default=0,
             ),
+            active_eval_kb_uuid=active_eval_kb_uuid,
             documents_in_context=documents_in_context(doc_segments, compacted.documents),
             # The plan sized the first request only; tool results share
             # what it left (see ToolResultBudget).

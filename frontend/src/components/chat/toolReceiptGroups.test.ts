@@ -250,35 +250,56 @@ describe('toolReceiptGroups', () => {
     expect(mixedFail.primary.some(s => s.kind === 'tool_call' && s.call.tool_call_id === 'kb-fail')).toBe(true)
   })
 
-  it('folds redundant get_workflow_status only for matching session without pause or quality badge', () => {
+  it('folds redundant get_workflow_status for matching session (including unscored placeholder) while keeping pause, other session, or substantive quality signals visible', () => {
     const runCall: ToolCallInfo = { tool_name: 'run_workflow', tool_call_id: 'rw-1', args: {} }
     const sameStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-same', args: { session_id: 's1' } }
+    const unscoredStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-unscored', args: { session_id: 's1' } }
+    const unmeasuredOutdatedStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-unmeasured-outdated', args: { session_id: 's1' } }
     const otherStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-other', args: { session_id: 's2' } }
     const pausedStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-paused', args: { session_id: 's1' } }
     const qualityStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-qual', args: { session_id: 's1' } }
+    const zeroScoreStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-zero', args: { session_id: 's1' } }
+    const flaggedStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-flagged', args: { session_id: 's1' } }
+    const planStaleStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-plan-stale', args: { session_id: 's1' } }
+    const optPendingStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-opt', args: { session_id: 's1' } }
+    const alertStatus: ToolCallInfo = { tool_name: 'get_workflow_status', tool_call_id: 'gs-alert', args: { session_id: 's1' } }
     const resultMap = new Map<string, ToolResultInfo>([
       ['rw-1', { tool_name: 'run_workflow', tool_call_id: 'rw-1', quality: null, content: { session_id: 's1', status: 'running' } }],
       ['gs-same', { tool_name: 'get_workflow_status', tool_call_id: 'gs-same', quality: null, content: { status: 'completed', output: 'Done' } }],
+      ['gs-unscored', { tool_name: 'get_workflow_status', tool_call_id: 'gs-unscored', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, num_test_cases: 0, active_alerts: [] }, content: { status: 'completed', output: 'Done' } }],
+      ['gs-unmeasured-outdated', { tool_name: 'get_workflow_status', tool_call_id: 'gs-unmeasured-outdated', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, outdated: true, stale: true }, content: { status: 'completed', output: 'Done' } }],
       ['gs-other', { tool_name: 'get_workflow_status', tool_call_id: 'gs-other', quality: null, content: { status: 'completed', output: 'Other' } }],
       ['gs-paused', { tool_name: 'get_workflow_status', tool_call_id: 'gs-paused', quality: null, content: { status: 'paused', awaiting_approval: true } }],
-      ['gs-qual', { tool_name: 'get_workflow_status', tool_call_id: 'gs-qual', quality: { grade: 'A', score: 95, status: 'verified' } as never, content: { status: 'completed', output: 'Scored' } }],
+      ['gs-qual', { tool_name: 'get_workflow_status', tool_call_id: 'gs-qual', quality: { grade: 'A', score: 95, tier: 'excellent', last_validated_at: '2026-12-01T00:00:00Z' }, content: { status: 'completed', output: 'Scored' } }],
+      ['gs-zero', { tool_name: 'get_workflow_status', tool_call_id: 'gs-zero', quality: { grade: null, score: 0, tier: 'poor', last_validated_at: '2026-12-01T00:00:00Z' }, content: { status: 'completed', output: 'Zero score' } }],
+      ['gs-flagged', { tool_name: 'get_workflow_status', tool_call_id: 'gs-flagged', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, needs_review: true }, content: { status: 'completed', output: 'Needs review' } }],
+      ['gs-plan-stale', { tool_name: 'get_workflow_status', tool_call_id: 'gs-plan-stale', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, outdated: false, plan_stale: true }, content: { status: 'completed', output: 'Stale plan' } }],
+      ['gs-opt', { tool_name: 'get_workflow_status', tool_call_id: 'gs-opt', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, optimization: { status: 'completed', run_uuid: 'o1', pending_recommendation: true } }, content: { status: 'completed', output: 'Opt pending' } }],
+      ['gs-alert', { tool_name: 'get_workflow_status', tool_call_id: 'gs-alert', quality: { score: null, tier: 'unscored', grade: null, last_validated_at: null, active_alerts: [{ type: 'accuracy_floor', severity: 'warning', message: 'Drop' }] }, content: { status: 'completed', output: 'Alert' } }],
     ])
     const partitioned = partitionMessageSegments(
       [
         { kind: 'tool_call', call: runCall },
         { kind: 'tool_call', call: sameStatus },
+        { kind: 'tool_call', call: unscoredStatus },
+        { kind: 'tool_call', call: unmeasuredOutdatedStatus },
         { kind: 'tool_call', call: otherStatus },
         { kind: 'tool_call', call: pausedStatus },
         { kind: 'tool_call', call: qualityStatus },
+        { kind: 'tool_call', call: zeroScoreStatus },
+        { kind: 'tool_call', call: flaggedStatus },
+        { kind: 'tool_call', call: planStaleStatus },
+        { kind: 'tool_call', call: optPendingStatus },
+        { kind: 'tool_call', call: alertStatus },
         { kind: 'text', content: 'Finished.' },
       ],
       resultMap,
       new Set(),
       new Map(),
     )
-    expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['gs-same'])
+    expect(partitioned.lookupReceipts.map(c => c.tool_call_id)).toEqual(['gs-same', 'gs-unscored', 'gs-unmeasured-outdated'])
     expect(partitioned.foregroundReceipts.map(s => (s.kind === 'tool_call' ? s.call.tool_call_id : s.kind))).toEqual([
-      'rw-1', 'gs-other', 'gs-paused', 'gs-qual',
+      'rw-1', 'gs-other', 'gs-paused', 'gs-qual', 'gs-zero', 'gs-flagged', 'gs-plan-stale', 'gs-opt', 'gs-alert',
     ])
   })
 })

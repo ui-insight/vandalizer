@@ -1128,18 +1128,28 @@ async def search_knowledge_base(
             ),
         )]
 
+    is_active_eval_kb = getattr(context.deps, "active_eval_kb_uuid", None) == uuid
+    if is_active_eval_kb:
+        context.deps.eval_kb_searched_this_turn = True
     if not results:
+        no_res_note = (
+            f"No content in knowledge base \"{kb.title}\" matched this "
+            "query above its relevance threshold. You may search once "
+            "more with the source's own terms or a section number. If that "
+            "finds nothing either, tell the user nothing in the knowledge "
+            "base matched and suggest naming the section or policy. Do not "
+            "answer from general knowledge instead: a rule or figure from "
+            "memory may be out of date or wrong."
+        )
+        if is_active_eval_kb:
+            no_res_note += (
+                " You are evaluating this knowledge base with the user: state plainly what was not found, "
+                "then END your reply with ONE specific open comparison question about how that compares with "
+                "what they expected or would have found."
+            )
         return [{
             "no_results": True,
-            "note": (
-                f"No content in knowledge base \"{kb.title}\" matched this "
-                "query above its relevance threshold. You may search once "
-                "more with the source's own terms or a section number. If that "
-                "finds nothing either, tell the user nothing in the knowledge "
-                "base matched and suggest naming the section or policy. Do not "
-                "answer from general knowledge instead: a rule or figure from "
-                "memory may be out of date or wrong."
-            ),
+            "note": no_res_note,
         }]
 
     # Record behavioral memory — best-effort, never blocks the tool.
@@ -1327,6 +1337,13 @@ async def search_knowledge_base(
         )
     if any_section:
         notes.append(SECTION_NOTE)
+    if is_active_eval_kb:
+        notes.append(
+            "You are evaluating this knowledge base with the user. Show the full cited answer plainly "
+            "(and note plainly anything the retrieved excerpts did not cover), then END your reply with ONE "
+            "specific open comparison question about how this compares with what they expected or would have "
+            "found — never stop with just the answer."
+        )
     if notes:
         # On every entry rather than as a leading pseudo-passage. The array is
         # rendered by the UI as passages — a note dict prepended to it inflates

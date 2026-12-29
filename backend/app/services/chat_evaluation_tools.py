@@ -46,7 +46,27 @@ async def get_catalog_evaluation(context: RunContext[AgenticChatDeps]) -> dict:
     conversation, evaluation = await _evaluation(context)
     if evaluation is None:
         return _NOT_AN_EVALUATION
-    return await evaluations.chat_context(evaluation, conversation)
+    ctx_info = await evaluations.chat_context(evaluation, conversation)
+    is_first_turn = len(getattr(conversation, "messages", None) or []) <= 1
+    if (
+        is_first_turn
+        and ctx_info.get("self_started")
+        and ctx_info.get("status") != "submitted"
+        and not ctx_info.get("has_progress")
+        and not ctx_info.get("progress_note")
+        and not ctx_info.get("item_problem")
+        and not ctx_info.get("revoked")
+    ):
+        item_label = ctx_info.get("item_name") or "this item"
+        ctx_info = {
+            **ctx_info,
+            "first_message_reminder": (
+                f"Open with one brief line naming \"{item_label}\" and confirming the catalog team "
+                "can read this debrief conversation, then ask point 1 (how they do this task today and roughly "
+                "how long the last one took)."
+            ),
+        }
+    return ctx_info
 
 
 async def save_evaluation_progress(
@@ -108,6 +128,34 @@ async def save_evaluation_progress(
             "If you have not asked point 7 yet (anything they are unsure of and who could answer it), "
             "ask that single question before calling submit_catalog_evaluation."
         )
+    # Surface turn-specific mandatory guidance (self-doubt validation, direct
+    # privacy/name-credit questions, KB comparison follow-up) right inside the
+    # tool result so it stays top-of-mind after mid-turn saves.
+    has_problem = bool((item_problem or "").strip())
+    interview_active = not has_problem and getattr(evaluation, "status", None) != "submitted"
+    if interview_active:
+        from app.services.catalog_evaluation_prompt import turn_notes
+
+        user_msg = getattr(context.deps, "user_message", "") or ""
+        notes = turn_notes(user_msg, interview_active=True)
+        if notes:
+            out["must_address_in_this_reply"] = notes
+        eval_kb_searched = getattr(context.deps, "eval_kb_searched_this_turn", False) is True
+        if "card_out_of_date" not in out:
+            if eval_kb_searched:
+                # Never emit two conflicting single-question directives on a KB answer turn.
+                out.pop("before_submitting", None)
+                lead = "After addressing any mandatory note above, show" if notes else "Show"
+                out["reply_reminder"] = (
+                    f"{lead} the full cited knowledge base answer plainly (or state plainly what was not found), "
+                    "then END your reply with ONE specific open comparison question about how this compares with "
+                    "what they expected or would have found (strictly 1 '?')."
+                )
+            elif "before_submitting" not in out and out["still_needed_to_submit"]:
+                out["reply_reminder"] = (
+                    "Open with a brief concrete echo of what they just shared (after addressing any mandatory note "
+                    "above), then ask your single next question (strictly 1 '?')."
+                )
     return out
 
 
